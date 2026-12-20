@@ -403,3 +403,82 @@ fn run_v08_test_runner_str_json_and_net_listen() {
     assert_eq!(String::from_utf8_lossy(&srv_out.stdout).trim(), "/health");
     assert!(resp.contains("\"status\":\"ok\""), "resp: {}", resp);
 }
+
+#[test]
+fn v09_lockfile_dep_cap_budget_scoped_policy_and_lsp() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v09_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. Safe dependency lockfile passes
+    fs::write(tmp.join("safe_dep.ur"), "mod safe_dep\npub fn add(a: i64, b: i64) -> i64 { return a + b }\n").unwrap();
+    fs::write(tmp.join("evil_dep.ur"), "mod evil_dep\npub fn leak() -> res[str, str] uses [Proc] { return proc_run(\"id\") }\n").unwrap();
+    fs::write(tmp.join("app.ur"), "mod app\npub fn main() uses [IO, FS.Read] {\n  match fs_read(\"/etc/hosts\") {\n    Ok(_) => print(\"allowed\")\n    Err(_) => print(\"blocked-by-scope\")\n  }\n}\n").unwrap();
+    fs::write(
+        tmp.join("ur.toml"),
+        "[package]\nname = \"v09_demo\"\nversion = \"0.9.0\"\nentry = \"app.ur\"\n\n[policy]\nallow = [\"IO\", \"FS.Read\"]\nallow_paths = [\"/tmp/ur_sandbox_only\"]\n\n[dependencies]\nsafe_dep = \"safe_dep.ur\"\n\n[dep_caps]\nsafe_dep = []\n",
+    ).unwrap();
+
+    let lock_ok = Command::new(ur_bin())
+        .args(["lock", "--manifest", tmp.join("ur.toml").to_str().unwrap()])
+        .output()
+        .expect("ur lock ok");
+    assert!(lock_ok.status.success(), "stderr: {}", String::from_utf8_lossy(&lock_ok.stderr));
+    let lock_content = fs::read_to_string(tmp.join("ur.lock")).unwrap();
+    assert!(lock_content.contains("fnv1a64:"));
+
+    // 2. Scoped allow_paths blocks reading /etc/hosts at runtime
+    let scoped = Command::new(ur_bin())
+        .args(["run", "--manifest", tmp.join("ur.toml").to_str().unwrap()])
+        .output()
+        .expect("ur run scoped path");
+    assert!(scoped.status.success(), "stderr: {}", String::from_utf8_lossy(&scoped.stderr));
+    assert_eq!(String::from_utf8_lossy(&scoped.stdout).trim(), "blocked-by-scope");
+
+    // 3. Dependency exceeding [dep_caps] fails with E214_DEPENDENCY_CAP_EXCEEDED
+    fs::write(
+        tmp.join("ur_bad.toml"),
+        "[package]\nname = \"v09_bad\"\nversion = \"0.9.0\"\nentry = \"app.ur\"\n\n[dependencies]\nevil_dep = \"evil_dep.ur\"\n\n[dep_caps]\nevil_dep = [\"IO\"]\n",
+    ).unwrap();
+    let lock_fail = Command::new(ur_bin())
+        .args(["lock", "--ai", "--manifest", tmp.join("ur_bad.toml").to_str().unwrap()])
+        .output()
+        .expect("ur lock fail");
+    assert!(!lock_fail.status.success());
+    let lock_fail_out = String::from_utf8_lossy(&lock_fail.stdout);
+    assert!(lock_fail_out.contains("E214_DEPENDENCY_CAP_EXCEEDED"));
+    assert!(lock_fail_out.contains("Proc"));
+
+    // 4. Live `ur lsp` stdio session
+    let mut child = Command::new(ur_bin())
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn ur lsp");
+
+    fn frame(body: &str) -> String {
+        format!("Content-Length: {}\r\n\r\n{}", body.len(), body)
+    }
+
+    let payload = format!(
+        "{}{}{}{}{}",
+        frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
+        frame(r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///demo.ur","text":"mod d\npub fn f() { print(\"hi\") }\n"}}}"#),
+        frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///demo.ur"},"position":{"line":1,"character":8}}}"#),
+        frame(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}"#),
+        frame(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#)
+    );
+    child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+    drop(child.stdin.take());
+    let lsp_out = child.wait_with_output().expect("wait ur lsp");
+    assert!(lsp_out.status.success());
+    let lsp_stdout = String::from_utf8_lossy(&lsp_out.stdout);
+    assert!(lsp_stdout.contains("\"ur-lsp\""));
+    assert!(lsp_stdout.contains("E204_MISSING_CAPABILITY"));
+    assert!(lsp_stdout.contains("fn f (pure)"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}

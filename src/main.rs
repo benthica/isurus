@@ -7,6 +7,8 @@ mod fmt;
 mod fuzz;
 mod lexer;
 mod loader;
+mod lockfile;
+mod lsp;
 mod manifest;
 mod mcp;
 mod parser;
@@ -19,10 +21,12 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v0.8 — AI-native (90/10) systems language");
+    eprintln!("Ur v0.9 — AI-native (90/10) systems language");
     eprintln!("Usage:");
     eprintln!("  ur init [dir]");
     eprintln!("  ur mcp");
+    eprintln!("  ur lsp");
+    eprintln!("  ur lock [--ai] [--manifest <ur.toml>]");
     eprintln!("  ur fmt [--check | --stdout] <file.ur>");
     eprintln!("  ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
     eprintln!("  ur audit [--manifest <ur.toml>] [<file.ur>]");
@@ -102,7 +106,17 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
         }
     };
 
-    let c_code = codegen_c::emit_c(&module, &type_info);
+    let mut c_code = codegen_c::emit_c(&module, &type_info);
+    let mut pol_hdr = String::new();
+    if !pol.allow_hosts.is_empty() {
+        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_HOSTS \"{}\"\n", pol.allow_hosts.join(",")));
+    }
+    if !pol.allow_paths.is_empty() {
+        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_PATHS \"{}\"\n", pol.allow_paths.join(",")));
+    }
+    if !pol_hdr.is_empty() {
+        c_code = format!("{}{}", pol_hdr, c_code);
+    }
     let tmp_c = env::temp_dir().join(format!("ur_build_{}.c", std::process::id()));
     if let Err(e) = fs::write(&tmp_c, &c_code) {
         eprintln!("failed to write temp C file: {}", e);
@@ -280,6 +294,47 @@ fn main() {
         "mcp" => {
             mcp::run_mcp_server(find_runtime_dir());
             return;
+        }
+        "lsp" => {
+            lsp::run_lsp_server();
+            return;
+        }
+        "lock" => {
+            let parsed = parse_common_args(&args[2..]);
+            let mp = parsed
+                .manifest_opt
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("ur.toml"));
+            let m = match manifest::Manifest::load(&mp) {
+                Ok(m) => m,
+                Err(d) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&[d]));
+                    } else {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
+            };
+            match lockfile::generate_lockfile(&mp, &m) {
+                Ok(deps) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&[]));
+                    } else {
+                        println!("locked {} dependencies in ur.lock", deps.len());
+                    }
+                }
+                Err(diags) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&diags));
+                    } else {
+                        for d in &diags {
+                            eprintln!("{}", d.format_human());
+                        }
+                    }
+                    exit(1);
+                }
+            }
         }
         "init" => {
             exit(cmd_init(&args[2..]));
