@@ -1,14 +1,10 @@
 ---
-title: Quick Start — Ur
+title: Quick start
 ---
 
-[← Home](./) · [Language & Stdlib](./language) · [Benchmark](./benchmark) · [Changelog](./changelog)
+# Quick start
 
-# Quick Start
-
-## Build from Source
-
-Ur has **zero external Rust dependencies** and only requires `cargo` and a C99 compiler (`cc`).
+Ur compiles from source with zero external Rust crates. You only need `cargo` and a C99 compiler (`cc`).
 
 ```bash
 git clone https://github.com/dek1billiontoken/ur.git
@@ -17,14 +13,16 @@ cargo build --release
 cargo test --release
 ```
 
-## Create a Project (`ur.toml`)
+## Initialize a project
+
+Create a project directory containing `ur.toml` and `src/main.ur`:
 
 ```bash
 ./target/release/ur init my_app
 cd my_app
 ```
 
-Generated `ur.toml`:
+Default `ur.toml`:
 
 ```toml
 [package]
@@ -40,7 +38,7 @@ deny = ["Proc", "Net.Http", "FFI"]
 iters = 500
 ```
 
-Run commands directly against `ur.toml` (auto-discovered in the current directory or via `--manifest <path>`):
+When no `.ur` file is passed, `ur` loads `./ur.toml` automatically (or pass `--manifest <path>`):
 
 ```bash
 ur check
@@ -50,21 +48,21 @@ ur audit
 ur fuzz --ai
 ```
 
-## Core CLI Commands
+## Command reference
 
-| Command | Purpose |
+| Command | Action |
 | --- | --- |
 | `ur init [dir]` | Scaffold `ur.toml` and `src/main.ur` |
-| `ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]` | Type, capability, and policy check |
-| `ur run [--manifest <ur.toml>] [<file.ur>]` | Compile to ISO C99 native binary and run |
-| `ur build [--manifest <ur.toml>] [<file.ur>] [-o <out>]` | Emit native binary |
-| `ur audit [--manifest <ur.toml>] [<file.ur>]` | Human 10% security & contract view |
-| `ur audit --diff [--ai] <old.ur> <new.ur>` | Semantic security diff for PR reviews |
-| `ur fuzz [--ai] [--iters N] [<file.ur>]` | Contract-driven auto-fuzzer |
-| `ur fmt [--check \| --stdout] <file.ur>` | Canonical formatter |
-| `ur mcp` | Start 7-tool JSON-RPC 2.0 MCP stdio server |
+| `ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]` | Check types, capabilities, and policy |
+| `ur run [--manifest <ur.toml>] [<file.ur>]` | Compile to ISO C99 native binary and execute |
+| `ur build [--manifest <ur.toml>] [<file.ur>] [-o <out>]` | Build a native binary |
+| `ur audit [--manifest <ur.toml>] [<file.ur>]` | Print the 10% human audit surface |
+| `ur audit --diff [--ai] <old.ur> <new.ur>` | Compare capability and contract changes between revisions |
+| `ur fuzz [--ai] [--iters N] [<file.ur>]` | Fuzz pure contracted functions for counterexamples |
+| `ur fmt [--check \| --stdout] <file.ur>` | Format source to canonical layout |
+| `ur mcp` | Start the 7-tool JSON-RPC 2.0 MCP stdio server |
 
-## Connecting an AI Agent via MCP
+## Connect an agent over MCP
 
 ```json
 {
@@ -77,4 +75,4 @@ ur fuzz --ai
 }
 ```
 
-Available MCP tools: `ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_fmt`, `ur_emit_c`, and `ur_run`.
+Tools exposed by `ur mcp`: `ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_fmt`, `ur_emit_c`, and `ur_run`.

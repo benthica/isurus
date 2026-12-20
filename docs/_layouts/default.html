@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if page.title %}{{ page.title }} — {{ site.title }}{% else %}{{ site.title }}{% endif %}</title>
+  <meta name="description" content="{{ page.description | default: site.description }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Site navigation">
+      <div class="brand">
+        <a class="brand-name" href="{{ '/' | relative_url }}">Ur</a>
+        <span class="brand-ver">v0.7.0</span>
+      </div>
+      <p class="brand-note">Systems language for the 90/10 workflow.</p>
+      <nav class="nav">
+        <a href="{{ '/' | relative_url }}"{% if page.url == '/' or page.url == '/index.html' %} aria-current="page"{% endif %}>Overview</a>
+        <a href="{{ '/getting-started' | relative_url }}"{% if page.url contains 'getting-started' %} aria-current="page"{% endif %}>Quick start</a>
+        <a href="{{ '/language' | relative_url }}"{% if page.url contains 'language' %} aria-current="page"{% endif %}>Language and stdlib</a>
+        <a href="{{ '/benchmark' | relative_url }}"{% if page.url contains 'benchmark' %} aria-current="page"{% endif %}>Self-repair benchmark</a>
+        <a href="{{ '/changelog' | relative_url }}"{% if page.url contains 'changelog' %} aria-current="page"{% endif %}>Changelog</a>
+      </nav>
+      <div class="rail-links">
+        <a href="https://github.com/dek1billiontoken/ur">Source on GitHub</a>
+        <a href="https://github.com/dek1billiontoken/ur/releases">Releases</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      {{ content }}
+      <footer class="foot">
+        <p>Ur v0.7.0. Zero-dependency Pure Rust compiler targeting ISO C99 and POSIX threads. MIT License.</p>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
