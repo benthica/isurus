@@ -1,203 +1,1079 @@
 use crate::ast::*;
+use crate::checker::TypeInfo;
+use std::collections::{HashMap, HashSet};
 
-pub fn emit_c(module: &Module) -> String {
-    let mut out = String::new();
-    out.push_str("#include \"ur_rt.h\"\n\n");
-
-    // Forward declarations
-    for f in &module.functions {
-        if f.name == "main" {
-            continue;
-        }
-        out.push_str(&fn_sig_c(f));
-        out.push_str(";\n");
-    }
-    out.push('\n');
-
-    // Definitions
-    for f in &module.functions {
-        if f.name == "main" {
-            out.push_str("int main(void) {\n");
-        } else {
-            out.push_str(&fn_sig_c(f));
-            out.push_str(" {\n");
-        }
-
-        // Pre-contract assertions
-        for pre in &f.pre {
-            out.push_str(&format!(
-                "    if (!({})) {{ ur_contract_fail(\"pre\", \"{}\", \"{}\", {}); }}\n",
-                emit_expr(&pre.expr),
-                c_escape(&f.name),
-                c_escape(&pre.raw),
-                pre.span.line
-            ));
-        }
-
-        for stmt in &f.body {
-            emit_stmt(stmt, f, 1, &mut out);
-        }
-
-        if f.name == "main" && f.ret_ty == Type::Unit {
-            out.push_str("    return 0;\n");
-        }
-        out.push_str("}\n\n");
-    }
-
-    out
-}
-
-fn c_type(ty: &Type) -> &'static str {
-    match ty {
-        Type::I64 => "int64_t",
-        Type::Bool => "bool",
-        Type::Str => "ur_str",
-        Type::Unit => "void",
-    }
-}
-
-fn fn_sig_c(f: &FnDecl) -> String {
-    let params: Vec<String> = f
-        .params
-        .iter()
-        .map(|p| format!("{} {}", c_type(&p.ty), p.name))
-        .collect();
-    let pstr = if params.is_empty() {
-        "void".to_string()
-    } else {
-        params.join(", ")
+pub fn emit_c(module: &Module, type_info: &TypeInfo) -> String {
+    let mut gen = CGen {
+        module,
+        type_info,
+        structs: HashMap::new(),
+        enums: HashMap::new(),
+        out: String::new(),
+        tmp_id: 0,
+        rc_scopes: Vec::new(),
+        scope_stack: Vec::new(),
+        trampolines: String::new(),
     };
-    format!("{} ur_fn_{}({})", c_type(&f.ret_ty), f.name, pstr)
+    for s in &module.structs {
+        gen.structs.insert(s.name.clone(), s);
+    }
+    for e in &module.enums {
+        gen.enums.insert(e.name.clone(), e);
+    }
+    gen.generate();
+    gen.out
 }
 
-fn emit_stmt(stmt: &Stmt, f: &FnDecl, indent: usize, out: &mut String) {
-    let pad = "    ".repeat(indent);
-    match stmt {
-        Stmt::Let {
-            name, ty, value, ..
-        } => {
-            let ct = match ty {
-                Some(t) => c_type(t),
-                None => "int64_t",
-            };
-            // Simple type inference for emitted C when annotation omitted
-            let inferred = infer_c_type(value, ct);
-            out.push_str(&format!("{}{} {} = {};\n", pad, inferred, name, emit_expr(value)));
-        }
-        Stmt::Assign { name, value, .. } => {
-            out.push_str(&format!("{}{} = {};\n", pad, name, emit_expr(value)));
-        }
-        Stmt::If {
-            cond,
-            then_body,
-            else_body,
-            ..
-        } => {
-            out.push_str(&format!("{}if ({}) {{\n", pad, emit_expr(cond)));
-            for s in then_body {
-                emit_stmt(s, f, indent + 1, out);
-            }
-            out.push_str(&format!("{}}}", pad));
-            if !else_body.is_empty() {
-                out.push_str(" else {\n");
-                for s in else_body {
-                    emit_stmt(s, f, indent + 1, out);
-                }
-                out.push_str(&format!("{}}}", pad));
-            }
-            out.push('\n');
-        }
-        Stmt::While { cond, body, .. } => {
-            out.push_str(&format!("{}while ({}) {{\n", pad, emit_expr(cond)));
-            for s in body {
-                emit_stmt(s, f, indent + 1, out);
-            }
-            out.push_str(&format!("{}}}\n", pad));
-        }
-        Stmt::Return { value, .. } => match value {
-            Some(expr) => {
-                if f.post.is_empty() {
-                    out.push_str(&format!("{}return {};\n", pad, emit_expr(expr)));
+struct CGen<'a> {
+    module: &'a Module,
+    type_info: &'a TypeInfo,
+    structs: HashMap<String, &'a StructDecl>,
+    enums: HashMap<String, &'a EnumDecl>,
+    out: String,
+    tmp_id: usize,
+    rc_scopes: Vec<Vec<(String, String)>>,
+    scope_stack: Vec<String>,
+    trampolines: String,
+}
+
+impl<'a> CGen<'a> {
+    fn fresh_tmp(&mut self, prefix: &str) -> String {
+        self.tmp_id += 1;
+        format!("__ur_{}_{}", prefix, self.tmp_id)
+    }
+
+    fn c_type(&self, ty: &Type) -> String {
+        match ty {
+            Type::I64 => "int64_t".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Str => "ur_str".to_string(),
+            Type::Unit => "void".to_string(),
+            Type::Named(n) => {
+                if self.structs.contains_key(n) {
+                    format!("ur_struct_{}", n)
                 } else {
-                    let rt = if f.name == "main" {
-                        "int"
+                    format!("ur_enum_{}", n)
+                }
+            }
+            Type::Opt(inner) => format!("ur_opt_{}", inner.c_mangled()),
+            Type::Res(ok, err) => format!("ur_res_{}_{}", ok.c_mangled(), err.c_mangled()),
+            Type::Vec(inner) => format!("ur_vec_{}", inner.c_mangled()),
+            Type::Map(k, v) => format!("ur_map_{}_{}", k.c_mangled(), v.c_mangled()),
+        }
+    }
+
+    fn uses_user_type(ty: &Type) -> bool {
+        match ty {
+            Type::I64 | Type::Bool | Type::Str | Type::Unit => false,
+            Type::Named(_) => true,
+            Type::Opt(i) | Type::Vec(i) => Self::uses_user_type(i),
+            Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
+        }
+    }
+
+    fn collect_types(&self) -> (Vec<Type>, Vec<Type>) {
+        let mut seen = HashSet::new();
+        let mut ordered = Vec::new();
+
+        fn visit(ty: &Type, seen: &mut HashSet<Type>, ordered: &mut Vec<Type>) {
+            match ty {
+                Type::I64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
+                Type::Opt(inner) => {
+                    visit(inner, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Res(ok, err) => {
+                    visit(ok, seen, ordered);
+                    visit(err, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Vec(inner) => {
+                    visit(inner, seen, ordered);
+                    let opt_ty = Type::Opt(inner.clone());
+                    visit(&opt_ty, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Map(k, v) => {
+                    visit(k, seen, ordered);
+                    visit(v, seen, ordered);
+                    let opt_v = Type::Opt(v.clone());
+                    visit(&opt_v, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+            }
+        }
+
+        for s in &self.module.structs {
+            for f in &s.fields {
+                visit(&f.ty, &mut seen, &mut ordered);
+            }
+        }
+        for e in &self.module.enums {
+            for v in &e.variants {
+                if let Some(t) = &v.payload {
+                    visit(t, &mut seen, &mut ordered);
+                }
+            }
+        }
+        for f in &self.module.functions {
+            for p in &f.params {
+                visit(&p.ty, &mut seen, &mut ordered);
+            }
+            visit(&f.ret_ty, &mut seen, &mut ordered);
+        }
+        for t in self.type_info.expr_types.values() {
+            visit(t, &mut seen, &mut ordered);
+        }
+        for t in self.type_info.let_types.values() {
+            visit(t, &mut seen, &mut ordered);
+        }
+
+        let mut prim = Vec::new();
+        let mut compound = Vec::new();
+        for t in ordered {
+            if Self::uses_user_type(&t) {
+                compound.push(t);
+            } else {
+                prim.push(t);
+            }
+        }
+        (prim, compound)
+    }
+
+    fn emit_generic_def(&mut self, ty: &Type) {
+        match ty {
+            Type::Opt(inner) => {
+                let name = self.c_type(ty);
+                let inner_c = self.c_type(inner);
+                self.out
+                    .push_str(&format!("UR_DEFINE_OPT({}, {})\n", name, inner_c));
+            
+                if name == "ur_opt_str" {
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_env_get(ur_str key) { ur_str v = ur_raw_env_get(key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                }
+            }
+            Type::Res(ok, err) => {
+                let name = self.c_type(ty);
+                let ok_c = self.c_type(ok);
+                let err_c = self.c_type(err);
+                self.out
+                    .push_str(&format!("UR_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
+            
+                if name == "ur_res_str_str" {
+                    self.out.push_str("static inline ur_res_str_str ur_stdlib_fs_read(ur_str path) { char* b = ur_raw_fs_read(path); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"fs_read failed\"); }\n");
+                } else if name == "ur_res_i64_str" {
+                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_write(ur_str path, ur_str content) { int64_t n = ur_raw_fs_write(path, content); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"fs_write failed\"); }\n");
+                }
+            }
+            Type::Vec(inner) => {
+                let name = self.c_type(ty);
+                let inner_c = self.c_type(inner);
+                let opt_c = self.c_type(&Type::Opt(inner.clone()));
+                self.out.push_str(&format!(
+                    "UR_DEFINE_VEC({}, {}, {})\n",
+                    name, inner_c, opt_c
+                ));
+            }
+            Type::Map(k, v) => {
+                let name = self.c_type(ty);
+                let kc = self.c_type(k);
+                let vc = self.c_type(v);
+                let opt_c = self.c_type(&Type::Opt(v.clone()));
+                let eq_fn = match k.as_ref() {
+                    Type::I64 => "ur_eq_i64",
+                    Type::Bool => "ur_eq_bool",
+                    Type::Str => "ur_eq_str",
+                    _ => "ur_eq_i64",
+                };
+                self.out.push_str(&format!(
+                    "UR_DEFINE_MAP({}, {}, {}, {}, {})\n",
+                    name, kc, vc, opt_c, eq_fn
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    fn generate(&mut self) {
+        self.out.push_str("#include \"ur_rt.h\"\n\n");
+
+        let (prim_generics, compound_generics) = self.collect_types();
+
+        // 1. Primitive opt/res/vec templates
+        for t in &prim_generics {
+            self.emit_generic_def(t);
+        }
+        if !prim_generics.is_empty() {
+            self.out.push('\n');
+        }
+
+        // 2. User structs
+        for s in &self.module.structs {
+            self.out.push_str("typedef struct {\n");
+            for f in &s.fields {
+                self.out
+                    .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
+            }
+            self.out
+                .push_str(&format!("}} ur_struct_{};\n\n", s.name));
+        }
+
+        // 3. User tagged enums
+        for e in &self.module.enums {
+            let mut has_payload = false;
+            for (idx, v) in e.variants.iter().enumerate() {
+                self.out.push_str(&format!(
+                    "#define UR_TAG_{}_{} {}\n",
+                    e.name, v.name, idx
+                ));
+                if v.payload.is_some() {
+                    has_payload = true;
+                }
+            }
+            self.out.push_str("typedef struct {\n    int tag;\n");
+            if has_payload {
+                self.out.push_str("    union {\n");
+                for v in &e.variants {
+                    if let Some(pty) = &v.payload {
+                        self.out.push_str(&format!(
+                            "        {} {};\n",
+                            self.c_type(pty),
+                            v.name
+                        ));
+                    }
+                }
+                self.out.push_str("    } data;\n");
+            }
+            self.out.push_str(&format!("}} ur_enum_{};\n\n", e.name));
+        }
+
+        // 4. Compound opt/res/vec templates (referencing user structs/enums)
+        for t in &compound_generics {
+            self.emit_generic_def(t);
+        }
+        if !compound_generics.is_empty() {
+            self.out.push('\n');
+        }
+
+        // 5. Forward declarations
+        for f in &self.module.functions {
+            if f.name == "main" {
+                continue;
+            }
+            let sig = self.fn_sig_c(f);
+            self.out.push_str(&sig);
+            self.out.push_str(";\n");
+        }
+        self.out.push('\n');
+
+        let tramp_insert_pos = self.out.len();
+
+        // 6. Function definitions
+        for f in &self.module.functions {
+            self.rc_scopes.clear();
+            self.rc_scopes.push(Vec::new());
+
+            if f.name == "main" {
+                self.out.push_str("int main(void) {\n");
+            } else {
+                let sig = self.fn_sig_c(f);
+                self.out.push_str(&sig);
+                self.out.push_str(" {\n");
+            }
+
+            // Pre-contract assertions
+            for pre in &f.pre {
+                let mut prelude = String::new();
+                let cond_c = self.emit_expr(&pre.expr, f, 1, &mut prelude);
+                self.out.push_str(&prelude);
+                self.out.push_str(&format!(
+                    "    if (!({})) {{ ur_contract_fail(\"pre\", \"{}\", \"{}\", {}); }}\n",
+                    cond_c,
+                    c_escape(&f.name),
+                    c_escape(&pre.raw),
+                    pre.span.line
+                ));
+            }
+
+            for stmt in &f.body {
+                self.emit_stmt(stmt, f, 1);
+            }
+
+            // Emit RC dec for function-level vec locals on fallthrough
+            let top_rc = self.rc_scopes.pop().unwrap_or_default();
+            for (vname, cty) in top_rc.into_iter().rev() {
+                self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
+            }
+
+            if f.name == "main" && f.ret_ty == Type::Unit {
+                self.out.push_str("    return 0;\n");
+            }
+            self.out.push_str("}\n\n");
+        }
+
+        if !self.trampolines.is_empty() {
+            let tramps = std::mem::take(&mut self.trampolines);
+            self.out.insert_str(tramp_insert_pos, &tramps);
+        }
+    }
+
+    fn fn_sig_c(&self, f: &FnDecl) -> String {
+        let params: Vec<String> = f
+            .params
+            .iter()
+            .map(|p| format!("{} {}", self.c_type(&p.ty), p.name))
+            .collect();
+        let pstr = if params.is_empty() {
+            "void".to_string()
+        } else {
+            params.join(", ")
+        };
+        format!("{} ur_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
+    }
+
+    fn emit_dec_all_scopes(&mut self, indent: usize, skip_var: Option<&str>) {
+        let pad = "    ".repeat(indent);
+        let mut to_dec = Vec::new();
+        for scope in self.rc_scopes.iter().rev() {
+            for (vname, cty) in scope.iter().rev() {
+                if skip_var.map(|s| s == vname.as_str()).unwrap_or(false) {
+                    continue;
+                }
+                to_dec.push((vname.clone(), cty.clone()));
+            }
+        }
+        for (vname, cty) in to_dec {
+            self.out
+                .push_str(&format!("{}{}_dec({});\n", pad, cty, vname));
+        }
+    }
+
+    fn emit_dec_top_scope(&mut self, indent: usize) {
+        let pad = "    ".repeat(indent);
+        if let Some(scope) = self.rc_scopes.pop() {
+            for (vname, cty) in scope.into_iter().rev() {
+                self.out
+                    .push_str(&format!("{}{}_dec({});\n", pad, cty, vname));
+            }
+        }
+    }
+
+    fn emit_stmt(&mut self, stmt: &Stmt, f: &FnDecl, indent: usize) {
+        let pad = "    ".repeat(indent);
+        match stmt {
+            Stmt::Let {
+                name,
+                ty,
+                value,
+                span,
+                ..
+            } => {
+                let resolved_ty = self
+                    .type_info
+                    .let_types
+                    .get(span)
+                    .cloned()
+                    .or_else(|| ty.clone())
+                    .or_else(|| self.type_info.expr_types.get(&value.span).cloned())
+                    .unwrap_or(Type::I64);
+                let ct = self.c_type(&resolved_ty);
+                let mut prelude = String::new();
+                let val_c = self.emit_expr(value, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                // If aliasing an existing RC vec variable, increment refcount (Perceus RC)
+                if resolved_ty.is_rc() && matches!(value.kind, ExprKind::Ident(_)) {
+                    self.out.push_str(&format!(
+                        "{}{} {} = {}_inc({});\n",
+                        pad, ct, name, ct, val_c
+                    ));
+                } else {
+                    self.out
+                        .push_str(&format!("{}{} {} = {};\n", pad, ct, name, val_c));
+                }
+                if resolved_ty.is_rc() {
+                    if let Some(scope) = self.rc_scopes.last_mut() {
+                        scope.push((name.clone(), ct));
+                    }
+                }
+            }
+            Stmt::Assign { name, value, .. } => {
+                let mut prelude = String::new();
+                let val_c = self.emit_expr(value, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                self.out
+                    .push_str(&format!("{}{} = {};\n", pad, name, val_c));
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                let mut prelude = String::new();
+                let cond_c = self.emit_expr(cond, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                self.out.push_str(&format!("{}if ({}) {{\n", pad, cond_c));
+                self.rc_scopes.push(Vec::new());
+                for s in then_body {
+                    self.emit_stmt(s, f, indent + 1);
+                }
+                self.emit_dec_top_scope(indent + 1);
+                self.out.push_str(&format!("{}}}", pad));
+                if !else_body.is_empty() {
+                    self.out.push_str(" else {\n");
+                    self.rc_scopes.push(Vec::new());
+                    for s in else_body {
+                        self.emit_stmt(s, f, indent + 1);
+                    }
+                    self.emit_dec_top_scope(indent + 1);
+                    self.out.push_str(&format!("{}}}", pad));
+                }
+                self.out.push('\n');
+            }
+            Stmt::While { cond, body, .. } => {
+                let mut prelude = String::new();
+                let cond_c = self.emit_expr(cond, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                self.out
+                    .push_str(&format!("{}while ({}) {{\n", pad, cond_c));
+                self.rc_scopes.push(Vec::new());
+                for s in body {
+                    self.emit_stmt(s, f, indent + 1);
+                }
+                self.emit_dec_top_scope(indent + 1);
+                self.out.push_str(&format!("{}}}\n", pad));
+            }
+            Stmt::For {
+                var,
+                iter,
+                body,
+                span,
+            } => {
+                let mut prelude = String::new();
+                let iter_c = self.emit_expr(iter, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                let vec_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&iter.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+                let elem_ty = self
+                    .type_info
+                    .for_elem_types
+                    .get(span)
+                    .cloned()
+                    .unwrap_or(Type::I64);
+                let vec_c = self.c_type(&vec_ty);
+                let elem_c = self.c_type(&elem_ty);
+                let vtmp = self.fresh_tmp("vec");
+                let idx_tmp = self.fresh_tmp("idx");
+                self.out.push_str(&format!("{}{{\n", pad));
+                self.out
+                    .push_str(&format!("{}    {} {} = {};\n", pad, vec_c, vtmp, iter_c));
+                self.out.push_str(&format!(
+                    "{}    for (int64_t {} = 0; {} < {}_len({}); {}++) {{\n",
+                    pad, idx_tmp, idx_tmp, vec_c, vtmp, idx_tmp
+                ));
+                self.out.push_str(&format!(
+                    "{}        {} {} = {}_at({}, {});\n",
+                    pad, elem_c, var, vec_c, vtmp, idx_tmp
+                ));
+                self.rc_scopes.push(Vec::new());
+                for s in body {
+                    self.emit_stmt(s, f, indent + 2);
+                }
+                self.emit_dec_top_scope(indent + 2);
+                self.out.push_str(&format!("{}    }}\n", pad));
+                self.out.push_str(&format!("{}}}\n", pad));
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                let mut prelude = String::new();
+                let scrut_c = self.emit_expr(scrutinee, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                let scrut_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&scrutinee.span)
+                    .cloned()
+                    .unwrap_or(Type::I64);
+                let scrut_ct = self.c_type(&scrut_ty);
+                let stmp = self.fresh_tmp("match");
+                self.out.push_str(&format!("{}{{\n", pad));
+                self.out.push_str(&format!(
+                    "{}    {} {} = {};\n",
+                    pad, scrut_ct, stmp, scrut_c
+                ));
+                for (i, arm) in arms.iter().enumerate() {
+                    let kw = if i == 0 { "if" } else { "else if" };
+                    let (cond, bind_stmt) = self.emit_pattern_match(&arm.pattern, &scrut_ty, &stmp);
+                    if cond == "1" && i > 0 {
+                        self.out.push_str(&format!("{}    else {{\n", pad));
                     } else {
-                        c_type(&f.ret_ty)
+                        self.out
+                            .push_str(&format!("{}    {} ({}) {{\n", pad, kw, cond));
+                    }
+                    if let Some(bs) = bind_stmt {
+                        self.out.push_str(&format!("{}        {}\n", pad, bs));
+                    }
+                    self.rc_scopes.push(Vec::new());
+                    for s in &arm.body {
+                        self.emit_stmt(s, f, indent + 2);
+                    }
+                    self.emit_dec_top_scope(indent + 2);
+                    self.out.push_str(&format!("{}    }}\n", pad));
+                }
+                self.out.push_str(&format!("{}}}\n", pad));
+            }
+            Stmt::Scope { body, .. } => {
+                let sname = self.fresh_tmp("scope");
+                self.out.push_str(&format!("{}{{\n", pad));
+                self.out.push_str(&format!("{}    ur_scope {} = ur_scope_new();\n", pad, sname));
+                self.scope_stack.push(sname.clone());
+                self.rc_scopes.push(Vec::new());
+                for s in body {
+                    self.emit_stmt(s, f, indent + 1);
+                }
+                self.emit_dec_top_scope(indent + 1);
+                self.scope_stack.pop();
+                self.out.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sname));
+                self.out.push_str(&format!("{}}}\n", pad));
+            }
+            Stmt::Spawn { callee, args, .. } => {
+                let scope_var = self
+                    .scope_stack
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| "__ur_missing_scope".to_string());
+                let tid = self.fresh_tmp("tramp");
+                let arg_struct = format!("{}_args", tid);
+
+                // Emit arg struct + trampoline function into self.trampolines
+                let mut tdef = format!("typedef struct {{\n");
+                if args.is_empty() {
+                    tdef.push_str("    int _unused;\n");
+                } else {
+                    for (i, a) in args.iter().enumerate() {
+                        let aty = self
+                            .type_info
+                            .expr_types
+                            .get(&a.span)
+                            .cloned()
+                            .unwrap_or(Type::I64);
+                        tdef.push_str(&format!("    {} a{};\n", self.c_type(&aty), i));
+                    }
+                }
+                tdef.push_str(&format!("}} {};\n", arg_struct));
+                tdef.push_str(&format!("static void* {}(void* __raw) {{\n", tid));
+                tdef.push_str(&format!("    {}* __a = ({}*)__raw;\n", arg_struct, arg_struct));
+                let call_args: Vec<String> = (0..args.len()).map(|i| format!("__a->a{}", i)).collect();
+                let c_callee = match callee.as_str() {
+                    "print" => "ur_print".to_string(),
+                    "print_i64" => "ur_print_i64".to_string(),
+                    "print_bool" => "ur_print_bool".to_string(),
+                    other => format!("ur_fn_{}", other),
+                };
+                tdef.push_str(&format!("    {}({});\n", c_callee, call_args.join(", ")));
+                tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
+                self.trampolines.push_str(&tdef);
+
+                // Emit heap-allocated args and ur_scope_spawn call
+                let mut prelude = String::new();
+                let mut eval_args = Vec::new();
+                for a in args {
+                    eval_args.push(self.emit_expr(a, f, indent, &mut prelude));
+                }
+                self.out.push_str(&prelude);
+                let ap = self.fresh_tmp("sarg");
+                self.out.push_str(&format!(
+                    "{}{}* {} = ({}*)malloc(sizeof({}));\n",
+                    pad, arg_struct, ap, arg_struct, arg_struct
+                ));
+                self.out.push_str(&format!("{}if (!{}) ur_oom();\n", pad, ap));
+                for (i, val) in eval_args.iter().enumerate() {
+                    self.out.push_str(&format!("{}{}->a{} = {};\n", pad, ap, i, val));
+                }
+                self.out.push_str(&format!(
+                    "{}ur_scope_spawn(&{}, {}, {});\n",
+                    pad, scope_var, tid, ap
+                ));
+            }
+            Stmt::Return { value, .. } => match value {
+                Some(expr) => {
+                    let mut prelude = String::new();
+                    let val_c = self.emit_expr(expr, f, indent, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let moved_var = match &expr.kind {
+                        ExprKind::Ident(v) if f.ret_ty.is_rc() => Some(v.as_str()),
+                        _ => None,
                     };
-                    out.push_str(&format!("{}{{\n", pad));
-                    out.push_str(&format!("{}    {} __ur_ret = {};\n", pad, rt, emit_expr(expr)));
+                    let rt = if f.name == "main" {
+                        "int".to_string()
+                    } else {
+                        self.c_type(&f.ret_ty)
+                    };
+                    self.out.push_str(&format!("{}{{\n", pad));
+                    self.out
+                        .push_str(&format!("{}    {} __ur_ret = {};\n", pad, rt, val_c));
                     for post in &f.post {
-                        out.push_str(&format!(
+                        self.out.push_str(&format!(
                             "{}    {} {} = __ur_ret;\n",
                             pad, rt, post.result_name
                         ));
-                        out.push_str(&format!(
+                        let mut post_pre = String::new();
+                        let pcond = self.emit_expr(&post.expr, f, indent + 1, &mut post_pre);
+                        self.out.push_str(&post_pre);
+                        self.out.push_str(&format!(
                             "{}    if (!({})) {{ ur_contract_fail(\"post\", \"{}\", \"{}\", {}); }}\n",
                             pad,
-                            emit_expr(&post.expr),
+                            pcond,
                             c_escape(&f.name),
                             c_escape(&post.raw),
                             post.span.line
                         ));
                     }
-                    out.push_str(&format!("{}    return __ur_ret;\n", pad));
-                    out.push_str(&format!("{}}}\n", pad));
+                    for sv in self.scope_stack.clone().into_iter().rev() {
+                        self.out.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sv));
+                    }
+                    self.emit_dec_all_scopes(indent + 1, moved_var);
+                    self.out.push_str(&format!("{}    return __ur_ret;\n", pad));
+                    self.out.push_str(&format!("{}}}\n", pad));
                 }
+                None => {
+                    for sv in self.scope_stack.clone().into_iter().rev() {
+                        self.out.push_str(&format!("{}ur_scope_join(&{});\n", pad, sv));
+                    }
+                    self.emit_dec_all_scopes(indent, None);
+                    if f.name == "main" {
+                        self.out.push_str(&format!("{}return 0;\n", pad));
+                    } else {
+                        self.out.push_str(&format!("{}return;\n", pad));
+                    }
+                }
+            },
+            Stmt::Expr { expr, .. } => {
+                // Special case: v.push(x) mutates v in-place or COWs and updates variable v
+                if let ExprKind::MethodCall {
+                    receiver,
+                    method,
+                    args,
+                } = &expr.kind
+                {
+                    if method == "set" {
+                        if let ExprKind::Ident(mname) = &receiver.kind {
+                            let map_ty = self
+                                .type_info
+                                .expr_types
+                                .get(&receiver.span)
+                                .cloned()
+                                .unwrap_or_else(|| Type::Map(Box::new(Type::Str), Box::new(Type::I64)));
+                            let mc = self.c_type(&map_ty);
+                            let mut prelude = String::new();
+                            let k_c = self.emit_expr(&args[0], f, indent, &mut prelude);
+                            let v_c = self.emit_expr(&args[1], f, indent, &mut prelude);
+                            self.out.push_str(&prelude);
+                            self.out.push_str(&format!(
+                                "{}{} = {}_set({}, {}, {});\n",
+                                pad, mname, mc, mname, k_c, v_c
+                            ));
+                            return;
+                        }
+                    }
+                    if method == "push" {
+                        if let ExprKind::Ident(vname) = &receiver.kind {
+                            let vec_ty = self
+                                .type_info
+                                .expr_types
+                                .get(&receiver.span)
+                                .cloned()
+                                .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+                            let vc = self.c_type(&vec_ty);
+                            let mut prelude = String::new();
+                            let arg_c = self.emit_expr(&args[0], f, indent, &mut prelude);
+                            self.out.push_str(&prelude);
+                            self.out.push_str(&format!(
+                                "{}{} = {}_push({}, {});\n",
+                                pad, vname, vc, vname, arg_c
+                            ));
+                            return;
+                        }
+                    }
+                }
+                let mut prelude = String::new();
+                let expr_c = self.emit_expr(expr, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                self.out.push_str(&format!("{}{};\n", pad, expr_c));
             }
-            None => {
-                if f.name == "main" {
-                    out.push_str(&format!("{}return 0;\n", pad));
+        }
+    }
+
+    fn emit_pattern_match(
+        &self,
+        pat: &Pattern,
+        scrut_ty: &Type,
+        stmp: &str,
+    ) -> (String, Option<String>) {
+        match pat {
+            Pattern::Wildcard => ("1".to_string(), None),
+            Pattern::OptSome(binding) => {
+                let cond = format!("{}.is_some", stmp);
+                let bind = if let (Some(bname), Type::Opt(inner)) = (binding, scrut_ty) {
+                    Some(format!(
+                        "{} {} = {}.value;",
+                        self.c_type(inner),
+                        bname,
+                        stmp
+                    ))
                 } else {
-                    out.push_str(&format!("{}return;\n", pad));
+                    None
+                };
+                (cond, bind)
+            }
+            Pattern::OptNone => (format!("!{}.is_some", stmp), None),
+            Pattern::ResOk(binding) => {
+                let cond = format!("{}.is_ok", stmp);
+                let bind = if let (Some(bname), Type::Res(ok_ty, _)) = (binding, scrut_ty) {
+                    Some(format!(
+                        "{} {} = {}.data.ok;",
+                        self.c_type(ok_ty),
+                        bname,
+                        stmp
+                    ))
+                } else {
+                    None
+                };
+                (cond, bind)
+            }
+            Pattern::ResErr(binding) => {
+                let cond = format!("!{}.is_ok", stmp);
+                let bind = if let (Some(bname), Type::Res(_, err_ty)) = (binding, scrut_ty) {
+                    Some(format!(
+                        "{} {} = {}.data.err;",
+                        self.c_type(err_ty),
+                        bname,
+                        stmp
+                    ))
+                } else {
+                    None
+                };
+                (cond, bind)
+            }
+            Pattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                let cond = format!("{}.tag == UR_TAG_{}_{}", stmp, enum_name, variant);
+                let bind = if let Some(bname) = binding {
+                    let pty = self
+                        .enums
+                        .get(enum_name)
+                        .and_then(|e| e.variants.iter().find(|v| v.name == *variant))
+                        .and_then(|v| v.payload.as_ref());
+                    pty.map(|t| {
+                        format!("{} {} = {}.data.{};", self.c_type(t), bname, stmp, variant)
+                    })
+                } else {
+                    None
+                };
+                (cond, bind)
+            }
+        }
+    }
+
+    fn emit_expr(
+        &mut self,
+        expr: &Expr,
+        f: &FnDecl,
+        indent: usize,
+        prelude: &mut String,
+    ) -> String {
+        let pad = "    ".repeat(indent);
+        match &expr.kind {
+            ExprKind::Int(n) => format!("((int64_t){}LL)", n),
+            ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
+            ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
+            ExprKind::Ident(s) => s.clone(),
+            ExprKind::Unary { op, expr: inner } => {
+                let inner_c = self.emit_expr(inner, f, indent, prelude);
+                let sym = match op {
+                    UnaryOp::Neg => "-",
+                    UnaryOp::Not => "!",
+                };
+                format!("({}{})", sym, inner_c)
+            }
+            ExprKind::Binary { op, left, right } => {
+                let lc = self.emit_expr(left, f, indent, prelude);
+                let rc = self.emit_expr(right, f, indent, prelude);
+                let lt = self.type_info.expr_types.get(&left.span);
+                if matches!(lt, Some(Type::Str)) && matches!(op, BinOp::Eq | BinOp::Ne) {
+                    if *op == BinOp::Eq {
+                        return format!("(strcmp({}, {}) == 0)", lc, rc);
+                    } else {
+                        return format!("(strcmp({}, {}) != 0)", lc, rc);
+                    }
+                }
+                format!("({} {} {})", lc, op.symbol(), rc)
+            }
+            ExprKind::Call { callee, args } => {
+                let mut ac = Vec::new();
+                for a in args {
+                    ac.push(self.emit_expr(a, f, indent, prelude));
+                }
+                let c_name = match callee.as_str() {
+                    "print" => "ur_print".to_string(),
+                    "print_i64" => "ur_print_i64".to_string(),
+                    "print_bool" => "ur_print_bool".to_string(),
+                    "rc_live" => "ur_rc_live".to_string(),
+                    "rc_reuses" => "ur_rc_reuses".to_string(),
+                    "fs_read" => "ur_stdlib_fs_read".to_string(),
+                    "fs_write" => "ur_stdlib_fs_write".to_string(),
+                    "env_get" => "ur_stdlib_env_get".to_string(),
+                    "clock_now_ms" => "ur_clock_now_ms".to_string(),
+                    other => format!("ur_fn_{}", other),
+                };
+                format!("{}({})", c_name, ac.join(", "))
+            }
+            ExprKind::StructLit { name, fields } => {
+                let mut inits = Vec::new();
+                for (fname, fval) in fields {
+                    let vc = self.emit_expr(fval, f, indent, prelude);
+                    inits.push(format!(".{} = {}", fname, vc));
+                }
+                format!("((ur_struct_{}){{ {} }})", name, inits.join(", "))
+            }
+            ExprKind::EnumLit {
+                enum_name,
+                variant,
+                payload,
+            } => match payload {
+                Some(p) => {
+                    let pc = self.emit_expr(p, f, indent, prelude);
+                    format!(
+                        "((ur_enum_{}){{ .tag = UR_TAG_{}_{}, .data = {{ .{} = {} }} }})",
+                        enum_name, enum_name, variant, variant, pc
+                    )
+                }
+                None => format!(
+                    "((ur_enum_{}){{ .tag = UR_TAG_{}_{} }})",
+                    enum_name, enum_name, variant
+                ),
+            },
+            ExprKind::FieldAccess { object, field } => {
+                let oc = self.emit_expr(object, f, indent, prelude);
+                format!("({}).{}", oc, field)
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                let recv_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&receiver.span)
+                    .cloned()
+                    .unwrap_or(Type::I64);
+                let rc = self.emit_expr(receiver, f, indent, prelude);
+                match (&recv_ty, method.as_str()) {
+                    (Type::Str, "len") => format!("ur_str_len({})", rc),
+                    (Type::Vec(_), "len") => format!("{}_len({})", self.c_type(&recv_ty), rc),
+                    (Type::Vec(_), "get") => {
+                        let idx_c = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_get({}, {})", self.c_type(&recv_ty), rc, idx_c)
+                    }
+                    (Type::Vec(_), "pop") => {
+                        format!("{}_pop(&{})", self.c_type(&recv_ty), rc)
+                    }
+                    (Type::Map(_, _), "len") => format!("{}_len({})", self.c_type(&recv_ty), rc),
+                    (Type::Map(_, _), "get") => {
+                        let kc = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_get({}, {})", self.c_type(&recv_ty), rc, kc)
+                    }
+                    (Type::Map(_, _), "has") => {
+                        let kc = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_has({}, {})", self.c_type(&recv_ty), rc, kc)
+                    }
+                    (Type::Map(_, _), "remove") => {
+                        let kc = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_remove(&{}, {})", self.c_type(&recv_ty), rc, kc)
+                    }
+                    (Type::Map(_, _), "set") => {
+                        let kc = self.emit_expr(&args[0], f, indent, prelude);
+                        let vc = self.emit_expr(&args[1], f, indent, prelude);
+                        format!("{}_set({}, {}, {})", self.c_type(&recv_ty), rc, kc, vc)
+                    }
+                    (Type::Vec(_), "push") => {
+                        let arg_c = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_push({}, {})", self.c_type(&recv_ty), rc, arg_c)
+                    }
+                    _ => "0".to_string(),
                 }
             }
-        },
-        Stmt::Expr { expr, .. } => {
-            out.push_str(&format!("{}{};\n", pad, emit_expr(expr)));
-        }
-    }
-}
+            ExprKind::Index { object, index } => {
+                let obj_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&object.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+                let oc = self.emit_expr(object, f, indent, prelude);
+                let ic = self.emit_expr(index, f, indent, prelude);
+                format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
+            }
+            ExprKind::VecLit { elems, .. } => {
+                let vty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+                let vc = self.c_type(&vty);
+                let tmp = self.fresh_tmp("vlit");
+                prelude.push_str(&format!("{}{} {} = {}_new();\n", pad, vc, tmp, vc));
+                for e in elems {
+                    let ec = self.emit_expr(e, f, indent, prelude);
+                    prelude.push_str(&format!("{}{} = {}_push({}, {});\n", pad, tmp, vc, tmp, ec));
+                }
+                tmp
+            }
+            ExprKind::MapLit { key_ty, val_ty } => {
+                let mty = Type::Map(Box::new(key_ty.clone()), Box::new(val_ty.clone()));
+                format!("{}_new()", self.c_type(&mty))
+            }
+            ExprKind::OptSome(inner) => {
+                let oty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Opt(Box::new(Type::I64)));
+                let oc = self.c_type(&oty);
+                let ic = self.emit_expr(inner, f, indent, prelude);
+                format!("{}_some({})", oc, ic)
+            }
+            ExprKind::OptNone => {
+                let oty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Opt(Box::new(Type::I64)));
+                let oc = self.c_type(&oty);
+                format!("{}_none()", oc)
+            }
+            ExprKind::ResOk(inner) => {
+                let rty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Res(Box::new(Type::I64), Box::new(Type::Str)));
+                let rc = self.c_type(&rty);
+                let ic = self.emit_expr(inner, f, indent, prelude);
+                format!("{}_ok({})", rc, ic)
+            }
+            ExprKind::ResErr(inner) => {
+                let rty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Res(Box::new(Type::I64), Box::new(Type::Str)));
+                let rc = self.c_type(&rty);
+                let ic = self.emit_expr(inner, f, indent, prelude);
+                format!("{}_err({})", rc, ic)
+            }
+            ExprKind::Try(inner) => {
+                let inner_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&inner.span)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Opt(Box::new(Type::I64)));
+                let ic = self.emit_expr(inner, f, indent, prelude);
+                let ttmp = self.fresh_tmp("try");
+                let inner_c = self.c_type(&inner_ty);
+                let ret_c = self.c_type(&f.ret_ty);
+                prelude.push_str(&format!("{}{} {} = {};\n", pad, inner_c, ttmp, ic));
 
-fn infer_c_type(expr: &Expr, fallback: &'static str) -> &'static str {
-    match &expr.kind {
-        ExprKind::Int(_) => "int64_t",
-        ExprKind::Bool(_) => "bool",
-        ExprKind::Str(_) => "ur_str",
-        ExprKind::Unary { op: UnaryOp::Not, .. } => "bool",
-        ExprKind::Unary { op: UnaryOp::Neg, .. } => "int64_t",
-        ExprKind::Binary { op, .. } => match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => "int64_t",
-            _ => "bool",
-        },
-        _ => fallback,
-    }
-}
+                // Collect RC dec statements for early return
+                let mut dec_lines = String::new();
+                for scope in self.rc_scopes.iter().rev() {
+                    for (vname, cty) in scope.iter().rev() {
+                        dec_lines
+                            .push_str(&format!("{}    {}_dec({});\n", pad, cty, vname));
+                    }
+                }
 
-fn emit_expr(expr: &Expr) -> String {
-    match &expr.kind {
-        ExprKind::Int(n) => format!("((int64_t){}LL)", n),
-        ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-        ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
-        ExprKind::Ident(s) => s.clone(),
-        ExprKind::Unary { op, expr } => {
-            let sym = match op {
-                UnaryOp::Neg => "-",
-                UnaryOp::Not => "!",
-            };
-            format!("({}{})", sym, emit_expr(expr))
-        }
-        ExprKind::Binary { op, left, right } => {
-            format!("({} {} {})", emit_expr(left), op.symbol(), emit_expr(right))
-        }
-        ExprKind::Call { callee, args } => {
-            let a: Vec<String> = args.iter().map(emit_expr).collect();
-            let c_name = match callee.as_str() {
-                "print" => "ur_print".to_string(),
-                "print_i64" => "ur_print_i64".to_string(),
-                "print_bool" => "ur_print_bool".to_string(),
-                other => format!("ur_fn_{}", other),
-            };
-            format!("{}({})", c_name, a.join(", "))
+                match inner_ty {
+                    Type::Opt(_) => {
+                        prelude.push_str(&format!(
+                            "{}if (!{}.is_some) {{\n{}{}    return {}_none();\n{}}}\n",
+                            pad, ttmp, dec_lines, pad, ret_c, pad
+                        ));
+                        format!("{}.value", ttmp)
+                    }
+                    Type::Res(_, _) => {
+                        prelude.push_str(&format!(
+                            "{}if (!{}.is_ok) {{\n{}{}    return {}_err({}.data.err);\n{}}}\n",
+                            pad, ttmp, dec_lines, pad, ret_c, ttmp, pad
+                        ));
+                        format!("{}.data.ok", ttmp)
+                    }
+                    _ => ttmp,
+                }
+            }
+            ExprKind::MatchExpr { scrutinee, arms } => {
+                let scrut_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&scrutinee.span)
+                    .cloned()
+                    .unwrap_or(Type::I64);
+                let res_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or(Type::I64);
+                let sc = self.emit_expr(scrutinee, f, indent, prelude);
+                let stmp = self.fresh_tmp("mscrut");
+                let rtmp = self.fresh_tmp("mres");
+                let sct = self.c_type(&scrut_ty);
+                let rct = self.c_type(&res_ty);
+
+                prelude.push_str(&format!("{}{} {} = {};\n", pad, sct, stmp, sc));
+                prelude.push_str(&format!("{}{} {};\n", pad, rct, rtmp));
+                for (i, arm) in arms.iter().enumerate() {
+                    let kw = if i == 0 { "if" } else { "else if" };
+                    let (cond, bind_stmt) = self.emit_pattern_match(&arm.pattern, &scrut_ty, &stmp);
+                    if cond == "1" && i > 0 {
+                        prelude.push_str(&format!("{}else {{\n", pad));
+                    } else {
+                        prelude.push_str(&format!("{}{} ({}) {{\n", pad, kw, cond));
+                    }
+                    if let Some(bs) = bind_stmt {
+                        prelude.push_str(&format!("{}    {}\n", pad, bs));
+                    }
+                    let mut arm_pre = String::new();
+                    let arm_val = self.emit_expr(&arm.expr, f, indent + 1, &mut arm_pre);
+                    prelude.push_str(&arm_pre);
+                    prelude.push_str(&format!("{}    {} = {};\n", pad, rtmp, arm_val));
+                    prelude.push_str(&format!("{}}}\n", pad));
+                }
+                rtmp
+            }
         }
     }
 }
@@ -216,3 +1092,4 @@ fn c_escape(s: &str) -> String {
     }
     out
 }
+

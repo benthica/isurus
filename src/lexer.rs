@@ -9,7 +9,10 @@ pub enum TokenKind {
 
     // Keywords
     Mod,
+    Import,
     Pub,
+    Struct,
+    Enum,
     Fn,
     Uses,
     Pre,
@@ -19,9 +22,18 @@ pub enum TokenKind {
     If,
     Else,
     While,
+    For,
+    In,
+    Match,
+    Scope,
+    Spawn,
     Return,
     True,
     False,
+    Some,
+    None,
+    Ok,
+    Err,
 
     // Symbols
     LParen,
@@ -33,6 +45,7 @@ pub enum TokenKind {
     Comma,
     Colon,
     Dot,
+    Question, // ?
     Arrow,    // ->
     FatArrow, // =>
     Eq,       // =
@@ -182,7 +195,10 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
             }
             let kind = match ident.as_str() {
                 "mod" => TokenKind::Mod,
+                "import" => TokenKind::Import,
                 "pub" => TokenKind::Pub,
+                "struct" => TokenKind::Struct,
+                "enum" => TokenKind::Enum,
                 "fn" => TokenKind::Fn,
                 "uses" => TokenKind::Uses,
                 "pre" => TokenKind::Pre,
@@ -192,9 +208,18 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 "if" => TokenKind::If,
                 "else" => TokenKind::Else,
                 "while" => TokenKind::While,
+                "for" => TokenKind::For,
+                "in" => TokenKind::In,
+                "match" => TokenKind::Match,
+                "scope" => TokenKind::Scope,
+                "spawn" => TokenKind::Spawn,
                 "return" => TokenKind::Return,
                 "true" => TokenKind::True,
                 "false" => TokenKind::False,
+                "Some" => TokenKind::Some,
+                "None" => TokenKind::None,
+                "Ok" => TokenKind::Ok,
+                "Err" => TokenKind::Err,
                 _ => TokenKind::Ident(ident),
             };
             tokens.push(Token { kind, span });
@@ -234,6 +259,7 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
             ',' => Some(TokenKind::Comma),
             ':' => Some(TokenKind::Colon),
             '.' => Some(TokenKind::Dot),
+            '?' => Some(TokenKind::Question),
             '=' => Some(TokenKind::Eq),
             '!' => Some(TokenKind::Bang),
             '<' => Some(TokenKind::Lt),

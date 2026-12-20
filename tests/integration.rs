@@ -1,0 +1,243 @@
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn ur_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_ur")
+}
+
+#[test]
+fn run_v01_examples() {
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/hello.ur"])
+        .output()
+        .expect("run hello.ur");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello from Ur v0.1");
+
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/contracts.ur"])
+        .output()
+        .expect("run contracts.ur");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "8080\n55");
+}
+
+#[test]
+fn run_v02_modeling() {
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/v02_modeling.ur"])
+        .output()
+        .expect("run v02_modeling.ur");
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "7\nport ok:\n8080"
+    );
+}
+
+#[test]
+fn run_v03_opt_res_vec_and_perceus_rc() {
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/v03_opt_res_vec.ur"])
+        .output()
+        .expect("run v03_opt_res_vec.ur");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "150100\n0\ntrue\n42\nmust be positive\n20\nempty"
+    );
+}
+
+#[test]
+fn ai_diagnostics_errors() {
+    for (file, code) in [
+        ("examples/bad_cap.ur", "E204_MISSING_CAPABILITY"),
+        ("examples/bad_match.ur", "E207_NON_EXHAUSTIVE_MATCH"),
+        ("examples/bad_try.ur", "E208_INVALID_TRY_OP"),
+        ("examples/bad_spawn.ur", "E209_SPAWN_OUTSIDE_SCOPE"),
+        ("examples/cycle_a.ur", "E211_CIRCULAR_IMPORT"),
+    ] {
+        let out = Command::new(ur_bin())
+            .args(["check", "--ai", file])
+            .output()
+            .expect("check --ai");
+        assert!(!out.status.success(), "{} should fail", file);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains(code), "expected {} in {}", code, stdout);
+        assert!(
+            stdout.contains("\"suggested_patch\""),
+            "expected suggested_patch in {}",
+            stdout
+        );
+    }
+}
+
+#[test]
+fn fmt_check_and_idempotency() {
+    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur"] {
+        let out = Command::new(ur_bin())
+            .args(["fmt", "--check", file])
+            .output()
+            .expect("fmt --check");
+        assert!(
+            out.status.success(),
+            "{} failed fmt --check: {}",
+            file,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn audit_view_includes_types_and_contracts() {
+    let out = Command::new(ur_bin())
+        .args(["audit", "examples/v03_opt_res_vec.ur"])
+        .output()
+        .expect("audit");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("AUDIT mod v03_demo"));
+    assert!(stdout.contains("pub struct Item"));
+    assert!(stdout.contains("res[i64, str]"));
+    assert!(stdout.contains("opt[i64]"));
+    assert!(stdout.contains("vec[i64]"));
+    assert!(stdout.contains("post (out) =>"));
+}
+
+#[test]
+fn mcp_stdio_server_end_to_end() {
+    let mut child = Command::new(ur_bin())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn ur mcp");
+
+    let requests = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#, "\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#, "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ur_check","arguments":{"path":"examples/bad_cap.ur"}}}"#, "\n",
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ur_audit","arguments":{"path":"examples/v03_opt_res_vec.ur"}}}"#, "\n",
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ur_fmt","arguments":{"code":"mod t\npub fn f(x:i64)->i64{return x+1}"}}}"#, "\n",
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"ur_run","arguments":{"code":"mod hi\npub fn main() uses [IO] { print(\"mcp ok\") }"}}}"#, "\n"
+    );
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(requests.as_bytes())
+        .expect("write requests");
+    drop(child.stdin.take());
+
+    let out = child.wait_with_output().expect("wait ur mcp");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 6, "expected 6 JSON-RPC responses, got:\n{}", stdout);
+
+    assert!(lines[0].contains("\"name\":\"ur-mcp\""));
+    assert!(lines[1].contains("\"ur_check\"") && lines[1].contains("\"ur_run\""));
+    assert!(lines[2].contains("E204_MISSING_CAPABILITY") && lines[2].contains("\"isError\":true"));
+    assert!(lines[3].contains("AUDIT mod v03_demo") && lines[3].contains("\"isError\":false"));
+    assert!(lines[4].contains("pub fn f(x: i64) -> i64") && lines[4].contains("\"isError\":false"));
+    assert!(lines[5].contains("mcp ok") && lines[5].contains("\"isError\":false"));
+}
+
+#[test]
+fn run_v04_stdlib_and_structured_concurrency() {
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/v04_stdlib_concurrency.ur"])
+        .output()
+        .expect("run v04_stdlib_concurrency.ur");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "true");
+    assert_eq!(lines[1], "true");
+    assert_eq!(lines[2], "hello-ur-v04");
+    assert!(stdout.contains("worker-a"));
+    assert!(stdout.contains("worker-b"));
+    assert_eq!(lines.last().copied(), Some("all joined"));
+}
+
+#[test]
+fn capability_policy_deny_and_allow() {
+    let out = Command::new(ur_bin())
+        .args(["check", "--ai", "--deny", "FS.Write,Clock", "examples/v04_stdlib_concurrency.ur"])
+        .output()
+        .expect("check --deny");
+    assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("E210_POLICY_DENIED_CAPABILITY"));
+    assert!(stdout.contains("FS.Write"));
+    assert!(stdout.contains("Clock"));
+
+    let out_ok = Command::new(ur_bin())
+        .args(["check", "--allow", "IO", "examples/hello.ur"])
+        .output()
+        .expect("check --allow");
+    assert!(out_ok.status.success());
+}
+
+#[test]
+fn audit_diff_detects_capability_escalation_and_removed_contract() {
+    let out = Command::new(ur_bin())
+        .args(["audit", "--diff", "--ai", "examples/contracts.ur", "examples/v04_stdlib_concurrency.ur"])
+        .output()
+        .expect("audit --diff");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"CAPABILITY_ADDED\""));
+    assert!(stdout.contains("FS.Write"));
+}
+
+#[test]
+fn fuzz_passes_valid_and_catches_buggy_contract() {
+    // Valid contracted module passes fuzzing
+    let ok = Command::new(ur_bin())
+        .args(["fuzz", "--ai", "--iters", "200", "examples/contracts.ur"])
+        .output()
+        .expect("fuzz contracts.ur");
+    assert!(ok.status.success(), "stdout: {}", String::from_utf8_lossy(&ok.stdout));
+    let ok_out = String::from_utf8_lossy(&ok.stdout);
+    assert!(ok_out.contains("\"ok\":true"));
+
+    // Buggy contract module fails with exact counterexample
+    let fail = Command::new(ur_bin())
+        .args(["fuzz", "--ai", "--iters", "200", "examples/buggy_contract.ur"])
+        .output()
+        .expect("fuzz buggy_contract.ur");
+    assert!(!fail.status.success());
+    let fail_out = String::from_utf8_lossy(&fail.stdout);
+    assert!(fail_out.contains("\"ok\":false"));
+    assert!(fail_out.contains("\"function\":\"broken_abs\""));
+    assert!(fail_out.contains("r >= 0"));
+}
+
+#[test]
+fn run_v06_dag_import_and_perceus_map() {
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/v06_app_map.ur"])
+        .output()
+        .expect("run v06_app_map.ur");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "55\n1008095\n0\ntrue"
+    );
+}
