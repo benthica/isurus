@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.jpg" alt="Ur — AI-Native Systems Language" width="100%">
+</p>
+
 # Ur (`v1.0.0`)
 
 > Documentation: **https://dek1billiontoken.github.io/ur/**
