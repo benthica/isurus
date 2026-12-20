@@ -1,6 +1,6 @@
 use crate::diag::Diagnostic;
 use crate::policy::CapabilityPolicy;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,11 @@ pub struct Manifest {
     pub entry: String,
     pub allow: Option<Vec<String>>,
     pub deny: Vec<String>,
+    pub allow_hosts: Vec<String>,
+    pub allow_paths: Vec<String>,
     pub fuzz_iters: Option<usize>,
+    pub dependencies: BTreeMap<String, String>,
+    pub dep_caps: BTreeMap<String, Vec<String>>,
 }
 
 impl Manifest {
@@ -37,7 +41,11 @@ impl Manifest {
         let mut entry: Option<String> = None;
         let mut allow: Option<Vec<String>> = None;
         let mut deny: Vec<String> = Vec::new();
+        let mut allow_hosts: Vec<String> = Vec::new();
+        let mut allow_paths: Vec<String> = Vec::new();
         let mut fuzz_iters: Option<usize> = None;
+        let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
+        let mut dep_caps: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
         let mut section = String::new();
 
@@ -80,6 +88,18 @@ impl Manifest {
                 ("policy", "deny") => {
                     deny = parse_toml_string_array(path_str, line_no, val)?;
                 }
+                ("policy", "allow_hosts") => {
+                    allow_hosts = parse_toml_string_array(path_str, line_no, val)?;
+                }
+                ("policy", "allow_paths") => {
+                    allow_paths = parse_toml_string_array(path_str, line_no, val)?;
+                }
+                ("dependencies", k) => {
+                    dependencies.insert(k.to_string(), parse_toml_string(path_str, line_no, val)?);
+                }
+                ("dep_caps", k) => {
+                    dep_caps.insert(k.to_string(), parse_toml_string_array(path_str, line_no, val)?);
+                }
                 ("fuzz", "iters") => {
                     let parsed = val.parse::<usize>().map_err(|_| {
                         Diagnostic::new(
@@ -116,7 +136,11 @@ impl Manifest {
             entry,
             allow,
             deny,
+            allow_hosts,
+            allow_paths,
             fuzz_iters,
+            dependencies,
+            dep_caps,
         })
     }
 
@@ -152,7 +176,12 @@ impl Manifest {
             }
         }
 
-        CapabilityPolicy { allow, deny }
+        CapabilityPolicy {
+            allow,
+            deny,
+            allow_hosts: self.allow_hosts.clone(),
+            allow_paths: self.allow_paths.clone(),
+        }
     }
 
     pub fn default_template(name: &str) -> String {

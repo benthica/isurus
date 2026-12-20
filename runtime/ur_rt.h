@@ -416,7 +416,51 @@ static inline void ur_scope_join(ur_scope* s) {
 }
 
 /* Raw stdlib helpers used by capability-gated builtins (fs_read, fs_write, env_get) */
+
+/* Scoped runtime capability guards (compiled from ur.toml [policy].allow_hosts / allow_paths) */
+static inline bool ur_policy_host_allowed(const char* host) {
+#ifdef UR_POLICY_ALLOW_HOSTS
+    const char* list = UR_POLICY_ALLOW_HOSTS;
+    if (!list || list[0] == '\0') return true;
+    if (!host) return false;
+    const char* p = list;
+    while (*p) {
+        const char* comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (strlen(host) == len && strncmp(host, p, len) == 0) return true;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return false;
+#else
+    (void)host;
+    return true;
+#endif
+}
+
+static inline bool ur_policy_path_allowed(const char* path) {
+#ifdef UR_POLICY_ALLOW_PATHS
+    const char* list = UR_POLICY_ALLOW_PATHS;
+    if (!list || list[0] == '\0') return true;
+    if (!path) return false;
+    if (strstr(path, "..") != NULL) return false;
+    const char* p = list;
+    while (*p) {
+        const char* comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len > 0 && strncmp(path, p, len) == 0) return true;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return false;
+#else
+    (void)path;
+    return true;
+#endif
+}
+
 static inline char* ur_raw_fs_read(ur_str path) {
+    if (!ur_policy_path_allowed(path)) return NULL;
     FILE* fp = fopen(path ? path : "", "rb");
     if (!fp) return NULL;
     if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
@@ -432,6 +476,7 @@ static inline char* ur_raw_fs_read(ur_str path) {
 }
 
 static inline int64_t ur_raw_fs_write(ur_str path, ur_str content) {
+    if (!ur_policy_path_allowed(path)) return -1;
     FILE* fp = fopen(path ? path : "", "wb");
     if (!fp) return -1;
     size_t len = content ? strlen(content) : 0;
@@ -504,6 +549,7 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     if (host_len == 0 || host_len >= sizeof(host)) return NULL;
     memcpy(host, rest, host_len);
     host[host_len] = '\0';
+    if (!ur_policy_host_allowed(host)) return NULL;
     if (colon) {
         size_t port_len = (size_t)(host_end - (colon + 1));
         if (port_len == 0 || port_len >= sizeof(port)) return NULL;
