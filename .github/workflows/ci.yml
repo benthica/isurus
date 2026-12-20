@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build ur compiler
+        run: cargo build --release
+      - name: Verify valid examples
+        run: |
+          ./target/release/ur check examples/hello.ur
+          ./target/release/ur check examples/contracts.ur
+          ./target/release/ur audit examples/contracts.ur
+      - name: Run compiled binaries
+        run: |
+          test "$(./target/release/ur run examples/hello.ur)" = "hello from Ur v0.1"
+          ./target/release/ur run examples/contracts.ur
+      - name: Verify capability enforcement (--ai JSON)
+        run: |
+          ! ./target/release/ur check --ai examples/bad_cap.ur | tee /tmp/bad_cap.json
+          grep -q "E204_MISSING_CAPABILITY" /tmp/bad_cap.json
