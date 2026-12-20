@@ -1,36 +1,33 @@
 ---
-title: Language & Stdlib Reference — Ur
+title: Language and stdlib
 ---
 
-[← Home](./) · [Quick Start](./getting-started) · [Benchmark](./benchmark) · [Changelog](./changelog)
+# Language and stdlib
 
-# Language & Stdlib Reference
-
-## Core Types & Modeling
+## Types and control flow
 
 - Primitives: `i64`, `bool`, `str`, `()`
-- Composite: `struct` (with field access) and tagged `enum` (lowered to C99 tagged unions)
-- Exhaustive `match`: both statement and expression forms (`E207_NON_EXHAUSTIVE_MATCH`)
-- Error handling: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` propagation (`E208_INVALID_TRY_OP`)
-- Contracts: runtime `pre <cond>` and `post (r) => <cond>` checked on every call and fuzzable via `ur fuzz`
+- Composite data: `struct` with field access, tagged `enum` lowered to C99 tagged unions
+- Exhaustive `match`: statement and expression forms (`E207_NON_EXHAUSTIVE_MATCH`)
+- Error propagation: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` (`E208_INVALID_TRY_OP`)
+- Contracts: runtime `pre <cond>` and `post (r) => <cond>` verified at execution and via `ur fuzz`
 
-## DAG Multi-File Modules
+## DAG multi-file modules
 
 ```ur
 mod app
 import v06_math
 ```
 
-- Resolves `<mod>.ur` in topological order and exports only `pub struct`, `pub enum`, and `pub fn`.
-- Enforces an acyclic module graph (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`).
+The loader resolves `<mod>.ur` in topological order, exposes only `pub` declarations, and rejects import cycles at compile time (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`).
 
-## Perceus RC Collections
+## Perceus RC collections
 
-- `vec[T]`: `vec[T]()`, `[1, 2, 3]`, `push`, `pop`, `get`, `len`, bounds-checked `v[i]`, and `for x in v`
-- `map[K, V]`: `map[K, V]()` (keys: `i64`, `bool`, `str`), `set`, `get`, `has`, `remove`, `len`
-- Deterministic RC in `runtime/ur_rt.h`: unique in-place reuse when `rc == 1`, copy-on-write when `rc > 1`, telemetry via `rc_live()` and `rc_reuses()`.
+- `vec[T]`: `vec[T]()`, `[1, 2, 3]`, `push`, `pop`, `get`, `len`, bounds-checked `v[i]`, `for x in v`
+- `map[K, V]`: `map[K, V]()` with `i64`, `bool`, or `str` keys, plus `set`, `get`, `has`, `remove`, `len`
+- Memory behavior in `runtime/ur_rt.h`: in-place mutation when `rc == 1`, copy-on-write when `rc > 1`, telemetry via `rc_live()` and `rc_reuses()`.
 
-## Structured Concurrency
+## Structured concurrency
 
 ```ur
 scope {
@@ -39,13 +36,13 @@ scope {
 }
 ```
 
-Every `spawn` must live inside a lexical `scope { ... }` block (`E209_SPAWN_OUTSIDE_SCOPE`) and is joined automatically via POSIX threads before leaving the scope.
+`spawn` is valid only inside a lexical `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`). All spawned POSIX threads join before exiting the scope.
 
-## Capability-Gated Standard Library
+## Capability-gated standard library
 
-| Function | Signature | Required Capability |
+| Function | Signature | Capability |
 | --- | --- | --- |
-| `print` / `print_i64` / `print_bool` | `(str \| i64 \| bool) -> ()` | `IO` |
+| `print`, `print_i64`, `print_bool` | `(str \| i64 \| bool) -> ()` | `IO` |
 | `fs_read` | `(str) -> res[str, str]` | `FS.Read` |
 | `fs_write` | `(str, str) -> res[i64, str]` | `FS.Write` |
 | `env_get` | `(str) -> opt[str]` | `Env` |
@@ -55,16 +52,16 @@ Every `spawn` must live inside a lexical `scope { ... }` block (`E209_SPAWN_OUTS
 | `proc_run` | `(str) -> res[str, str]` | `Proc` |
 | `proc_status` | `(str) -> res[i64, str]` | `Proc` |
 
-## Diagnostic Codes (`--ai` JSON)
+## Diagnostic codes
 
-| Code | Meaning |
+| Code | Condition |
 | --- | --- |
-| `E204_MISSING_CAPABILITY` | Function calls an effectful function without declaring it in `uses [...]` |
-| `E206_UNKNOWN_CAPABILITY` | Unknown capability name in `uses [...]` |
-| `E207_NON_EXHAUSTIVE_MATCH` | `match` is missing one or more enum/opt/res arms |
+| `E204_MISSING_CAPABILITY` | Effectful call missing from function `uses [...]` |
+| `E206_UNKNOWN_CAPABILITY` | Unrecognized capability name in `uses [...]` |
+| `E207_NON_EXHAUSTIVE_MATCH` | Missing variant arm in `match` |
 | `E208_INVALID_TRY_OP` | `?` used in a function with incompatible return type |
-| `E209_SPAWN_OUTSIDE_SCOPE` | `spawn` called outside a lexical `scope { ... }` |
-| `E210_POLICY_DENIED_CAPABILITY` | Capability blocked by `--allow`, `--deny`, or `ur.toml` `[policy]` |
-| `E211_CIRCULAR_IMPORT` | Cycle detected in `import` graph |
-| `E212_IMPORT_NOT_FOUND` | Imported module file not found |
+| `E209_SPAWN_OUTSIDE_SCOPE` | `spawn` used outside a lexical `scope { ... }` |
+| `E210_POLICY_DENIED_CAPABILITY` | Capability rejected by `--allow`, `--deny`, or `ur.toml` |
+| `E211_CIRCULAR_IMPORT` | Cycle detected in module `import` graph |
+| `E212_IMPORT_NOT_FOUND` | Referenced module file does not exist |
 | `E213_INVALID_MANIFEST` | Missing or malformed `ur.toml` |

@@ -1,22 +1,22 @@
 ---
-title: Ur — AI-Native (90/10) Systems Language
+title: Overview
 ---
 
-# Ur (`v0.7.0`)
+# Write 90% with AI. Audit the 10% that matters.
 
-**AI writes 90%, human audits 10%.** Safer than Rust without fighting lifetimes or GC pauses, with Go-like compile speed and a zero-dependency Pure Rust compiler targeting strict ISO C99 + POSIX threads.
+<p class="lead">Ur is a systems programming language compiled by a zero-dependency Pure Rust compiler to strict ISO C99 and POSIX threads. It tracks capabilities, contracts, and memory ownership at compile time without lifetime annotations or garbage-collection pauses.</p>
 
-[Quick Start](./getting-started) · [Language & Stdlib](./language) · [AI Self-Repair Benchmark](./benchmark) · [Changelog](./changelog) · [GitHub Repo](https://github.com/dek1billiontoken/ur)
+<figure class="ratio-figure">
+  <div class="ratio-bar" role="img" aria-label="90 percent written by AI, 10 percent audited by humans">
+    <div class="ratio-ai">90% written by AI via ur mcp</div>
+    <div class="ratio-human">10% audit</div>
+  </div>
+  <figcaption class="ratio-caption">Human reviewers inspect only capabilities, data models, public signatures, and contracts with <code>ur audit</code>.</figcaption>
+</figure>
 
-## Why Ur?
+## What the human reviews
 
-- **Compiler-Enforced Capabilities (`uses [...]` + `--allow`/`--deny`)**: Every side effect (`IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http`, `Proc`) is tracked transitively at compile time and can be blocked project-wide in `ur.toml`.
-- **Perceus RC Memory Safety**: `vec[T]` and `map[K, V]` run on deterministic reference counting with unique in-place reuse (`rc == 1`), copy-on-write on alias (`rc > 1`), and zero leaks — no borrow-checker ceremony and no GC pauses.
-- **Structured Concurrency**: `scope { spawn fn(args...) }` runs on real POSIX threads and joins automatically at scope exit (`E209_SPAWN_OUTSIDE_SCOPE`).
-- **10% Human Audit Surface**: `ur audit` and `ur audit --diff` summarize only capabilities, public signatures, data models, and `pre`/`post` contracts — so reviewers don't wade through 500 lines of AI boilerplate.
-- **Built-in AI Tooling**: `--ai` JSON diagnostics with `suggested_patch`, contract-driven auto-fuzzing (`ur fuzz`), canonical formatting (`ur fmt`), and a 7-tool JSON-RPC 2.0 MCP server (`ur mcp`).
-
-## Example
+Instead of reading every line of generated implementation, `ur audit` and `ur audit --diff` isolate the security boundary of a module: declared capabilities (`uses [...]`), `struct` and `enum` layouts, and `pre`/`post` contracts.
 
 ```ur
 mod safe_service
@@ -42,12 +42,22 @@ pub fn main() uses [IO] {
 }
 ```
 
-## Verified Benchmark Snapshot (`ur mcp` vs `rustc`)
+## Core guarantees
+
+- **Compiler-enforced capabilities**: Every side effect (`IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http`, `Proc`) is verified transitively and can be blocked project-wide in `ur.toml` or via `--deny`.
+- **Perceus reference counting**: `vec[T]` and `map[K, V]` reuse memory in place when unique (`rc == 1`), copy on write when shared (`rc > 1`), and free deterministically with zero leaks.
+- **Structured concurrency**: `scope { spawn fn(args...) }` runs on POSIX threads and joins automatically before leaving the block (`E209_SPAWN_OUTSIDE_SCOPE`).
+- **Contract auto-fuzzing**: `ur fuzz` compiles a C99 harness for pure contracted functions and reports exact counterexamples when a `post` condition fails.
+- **Built-in MCP server**: `ur mcp` exposes 7 JSON-RPC 2.0 tools (`ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_fmt`, `ur_emit_c`, `ur_run`) directly to coding agents.
+
+## Measured self-repair results
+
+Run live against `ur mcp` and `rustc --error-format=json` across 6 tasks in [`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/ur/blob/main/bench/self_repair_bench.py):
 
 | Metric | Ur (`ur mcp`) | `rustc` |
-| --- | :---: | :---: |
-| Invariants caught automatically (6 tasks) | **6 / 6** | 2 / 6 |
-| 1-round deterministic self-repair rate | **100%** | — |
-| Total wall-clock check/fuzz loop time | **119.8 ms** | 591.2 ms |
+| --- | --- | --- |
+| Invariants caught automatically | 6 / 6 | 2 / 6 |
+| One-round deterministic repair rate | 100% | — |
+| Total wall-clock check and fuzz time | 119.8 ms | 591.2 ms |
 
-See the full reproducible breakdown in [AI Self-Repair Benchmark](./benchmark).
+Read the [Quick start](./getting-started) to build Ur from source, or inspect the full [Self-repair benchmark](./benchmark).
