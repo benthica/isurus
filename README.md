@@ -1,74 +1,20 @@
 # Ur
 
-**Ur** (`.ur`) is an AI-native systems programming language built around the **90/10 rule**:
+**Ur** is an AI-native (90/10) systems programming language implemented in zero-dependency Pure Rust with a fast ISO C99 + POSIX threads backend (`runtime/ur_rt.h`), strict DAG multi-file imports, Perceus RC collections (`vec[T]`, `map[K, V]`), compiler-enforced capability policies, semantic audit diffs, contract-driven auto-fuzzing, and a built-in MCP server (`ur mcp`).
 
-- **AI writes 90%**: canonical syntax, zero lifetimes, zero GC pauses, zero macros, and structured JSON diagnostics (`ur check --ai`) for single-pass self-repair.
-- **Humans audit 10%**: explicit types, transitive capabilities (`uses [...]`), and `pre`/`post` contracts surfaced directly via `ur audit`.
+## Implemented Features (v0.1 – v0.6)
+- **Type & Effect Core:** Lexer, parser, bidirectional type checker, transitive capability effects (`uses [...]`), `struct` + field access, tagged `enum`, exhaustive `match` (`E207`), `opt[T]` / `res[T, E]` + `?` (`E208`), `pre`/`post` contracts
+- **DAG Multi-File Modules:** `import <mod>` with automatic topological linking, `pub`-only visibility, and compile-time cycle detection (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
+- **Perceus RC Collections & Structured Concurrency:** `vec[T]` and `map[K, V]` (`set`, `get`, `has`, `remove`, `len`) with unique in-place reuse (`rc == 1`) and COW (`rc > 1`); `scope { spawn fn(args...) }` on POSIX threads with automatic lexical join (`E209`)
+- **Capability-Gated Stdlib:** `fs_read` (`FS.Read`), `fs_write` (`FS.Write`), `env_get` (`Env`), `clock_now_ms` (`Clock`), `print*` (`IO`)
+- **Security & AI-Native Tooling:** `--allow`/`--deny` capability policies (`E210`), `ur audit --diff`, `ur fuzz`, `ur fmt [--check]`, and 7-tool `ur mcp` JSON-RPC 2.0 server
 
-Named after the ancient Sumerian city — birthplace of cuneiform writing and early law codes.
-
-## Core Goals
-1. **Safer than Rust without fighting lifetimes**: value-by-default semantics + Perceus-style reference counting (planned full static reuse pass in v0.2), no `nil`, no exceptions.
-2. **Compiled as fast as Go**: explicit function signatures, DAG modules, zero proc-macros, transpiling to clean C99 in v0.1 (Cranelift backend planned).
-3. **Capability-based security**: functions cannot touch `IO`, `FS`, `Net`, `Env`, `Clock`, `Proc`, or `FFI` unless declared in `uses [...]`.
-
-## Quickstart
-
-Requires Rust (`cargo`) and a C99 compiler (`cc` / `gcc`).
-
+## Quick Start
 ```bash
 cargo build --release
+cargo test --release
 
-# 1. Human 10% audit view (signatures, capabilities, contracts only)
-./target/release/ur audit examples/contracts.ur
-
-# 2. AI 90% feedback loop (structured JSON diagnostics)
-./target/release/ur check --ai examples/bad_cap.ur
-
-# 3. Compile & run a native binary via C99
-./target/release/ur run examples/hello.ur
-./target/release/ur run examples/contracts.ur
+./target/release/ur run examples/v06_app_map.ur
+./target/release/ur check --ai examples/cycle_a.ur
+./target/release/ur fuzz --iters 500 examples/buggy_contract.ur
 ```
-
-## Example
-
-```text
-mod contracts
-
-pub fn clamp_port(port: i64) -> i64
-    pre port >= 0
-    post (out) => out >= 1 && out <= 65535
-{
-    if port < 1 {
-        return 1
-    }
-    if port > 65535 {
-        return 65535
-    }
-    return port
-}
-
-pub fn main() -> i64
-    uses [IO]
-{
-    let p = clamp_port(8080)
-    print_i64(p)
-    return 0
-}
-```
-
-## CLI Commands (v0.1)
-- `ur check [--ai] <file.ur>` — lex, parse, type-check, and verify transitive capabilities.
-- `ur audit <file.ur>` — display only public/declared signatures, `uses [...]`, and contracts.
-- `ur emit-c <file.ur>` — print generated C99 source to stdout.
-- `ur build <file.ur> [-o <out>]` — compile to a native binary via `cc`.
-- `ur run <file.ur>` — compile to a temporary native binary and execute it.
-
-## Roadmap
-- [x] **v0.1**: Zero-dependency Rust frontend (lexer, parser, type & transitive capability checker), `--ai` JSON diagnostics, `audit` view, C99 transpiler + runtime contract assertions.
-- [ ] **v0.2**: `struct`, `enum`, `match` (exhaustive), `opt[T]`, `res[T, E]`, `?` propagation, and `vec[T]`.
-- [ ] **v0.3**: Perceus RC static reuse analysis and `ur fmt` canonical formatter.
-- [ ] **v0.4**: Structured concurrency (`scope` + `spawn`), built-in MCP server mode, and Cranelift fast dev backend.
-
-## License
-MIT

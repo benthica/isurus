@@ -1,82 +1,30 @@
-# Ur v0.1 Language Spec (AI-Learnable Summary)
+# Ur v0.6 — One-Page Language Specification (AI-Native 90/10)
 
-Goal: fit the entire core language in a single context window.
+## 1. Design Invariants
+- **90/10 Split:** AI writes 90% of the code (`ur check --ai`, `ur fmt`, `ur fuzz`, `ur mcp`); humans audit 10% (`ur audit`, `ur audit --diff`, `--allow`/`--deny` policies).
+- **DAG Modules:** Multi-file `import <mod>` resolves `<mod>.ur` in strict topological DAG order; circular imports fail at compile time (`E211_CIRCULAR_IMPORT`). Only `pub` declarations are exported.
+- **Perceus Reference Counting:** Value semantics by default; `vec[T]` and `map[K, V]` use deterministic RC with unique in-place reuse (`rc == 1`) and copy-on-write on shared aliases (`rc > 1`).
+- **Structured Concurrency:** `spawn fn(args...)` is only valid inside `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`), with automatic lexical thread join.
 
-## 1. Module Header
-Every file starts with:
+## 2. Types & Stdlib
+- Primitives: `i64`, `bool`, `str`, `unit`
+- User types: `struct`, tagged `enum`; Generics: `opt[T]`, `res[T, E]`, `vec[T]`, `map[K, V]` (`K` in `i64 | bool | str`)
+- Capability-gated stdlib (`uses [...]`, enforced transitively `E204` + policy `E210`):
+  - `IO`: `print`, `print_i64`, `print_bool`
+  - `FS.Read`: `fs_read(path: str) -> res[str, str]`
+  - `FS.Write`: `fs_write(path: str, content: str) -> res[i64, str]`
+  - `Env`: `env_get(key: str) -> opt[str]`
+  - `Clock`: `clock_now_ms() -> i64`
+
+## 3. CLI & MCP Commands
 ```text
-mod <ident>
+ur mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
+ur fmt [--check | --stdout] <file.ur>
+ur check [--ai] [--allow <caps>] [--deny <caps>] <file.ur>
+ur audit <file.ur>
+ur audit --diff [--ai] <old.ur> <new.ur>
+ur fuzz [--ai] [--iters N] <file.ur>
+ur emit-c <file.ur>
+ur build [--allow <caps>] [--deny <caps>] <file.ur> [-o <out>]
+ur run [--allow <caps>] [--deny <caps>] <file.ur>
 ```
-
-## 2. Types (v0.1 implemented)
-- `i64` — 64-bit signed integer
-- `bool` — `true` | `false`
-- `str` — immutable UTF-8 string
-- `unit` — empty return value `()`
-
-Planned (v0.2): `u64`, `f64`, `byte`, `vec[T]`, `map[K, V]`, `opt[T]`, `res[T, E]`, `struct`, `enum`.
-
-## 3. Capabilities (`uses [...]`)
-Functions declare side effects explicitly on their signature:
-```text
-uses [IO, FS.Read, FS.Write, Net.Http, Net.Https, Env, Clock, Proc, FFI]
-```
-Rules:
-- Capability checking is **transitive**: calling a function that requires `C` requires the caller to declare `C` in its own `uses [...]`.
-- Builtins in v0.1:
-  - `print(s: str) -> unit` — requires `IO`
-  - `print_i64(n: i64) -> unit` — requires `IO`
-  - `print_bool(b: bool) -> unit` — requires `IO`
-
-## 4. Functions & Contracts
-```text
-[pub] fn <name>(<param>: <type>, ...) -> <return_type>
-    [uses [<cap>, ...]]
-    [pre <bool_expr>]...
-    [post (<result_ident>) => <bool_expr>]...
-{
-    <stmt>...
-}
-```
-- `pre` assertions execute before the function body.
-- `post` assertions execute on every `return` with the return value bound to `<result_ident>`.
-- Every branch on a non-`unit` function should end with `return <expr>`.
-
-## 5. Statements
-- `let [mut] <name>[: <type>] = <expr>`
-- `<name> = <expr>` (requires `mut`)
-- `if <cond> { ... } [else { ... }]`
-- `while <cond> { ... }`
-- `return [<expr>]`
-- `<expr>`
-
-## 6. Expressions
-- Literals: integer (`42`), string (`"hi"`), bool (`true`, `false`)
-- Identifiers & function calls: `foo(a, b)`
-- Binary operators (standard precedence):
-  - `||`
-  - `&&`
-  - `==`, `!=`, `<`, `<=`, `>`, `>=`
-  - `+`, `-`
-  - `*`, `/`, `%`
-- Unary operators: `!`, `-`
-- Grouping: `(<expr>)`
-
-## 7. Comments
-- Single-line: `// ...`
-
-## 8. AI Self-Repair Loop
-Run:
-```bash
-ur check --ai <file.ur>
-```
-Diagnostics are emitted as JSON with `code`, `line`, `col`, `message`, and optional `suggested_patch`.
-Common codes:
-- `E101_LEX_ERROR` — invalid token or unterminated string
-- `E102_PARSE_ERROR` — syntax error
-- `E201_UNKNOWN_SYMBOL` — undefined variable or function
-- `E202_TYPE_MISMATCH` — incompatible types
-- `E203_IMMUTABLE_ASSIGN` — assigning to non-`mut` variable
-- `E204_MISSING_CAPABILITY` — caller missing required `uses [...]` capability
-- `E205_ARITY_MISMATCH` — wrong number of function arguments
-- `E206_UNKNOWN_CAPABILITY` — invalid capability name

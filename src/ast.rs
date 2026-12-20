@@ -1,42 +1,100 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#![allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub line: usize,
     pub col: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     I64,
     Bool,
     Str,
     Unit,
+    Named(String),
+    Opt(Box<Type>),
+    Res(Box<Type>, Box<Type>),
+    Vec(Box<Type>),
+    Map(Box<Type>, Box<Type>),
 }
 
 impl Type {
-    pub fn display(&self) -> &'static str {
+    pub fn display(&self) -> String {
         match self {
-            Type::I64 => "i64",
-            Type::Bool => "bool",
-            Type::Str => "str",
-            Type::Unit => "unit",
+            Type::I64 => "i64".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Str => "str".to_string(),
+            Type::Unit => "unit".to_string(),
+            Type::Named(n) => n.clone(),
+            Type::Opt(inner) => format!("opt[{}]", inner.display()),
+            Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
+            Type::Vec(inner) => format!("vec[{}]", inner.display()),
+            Type::Map(k, v) => format!("map[{}, {}]", k.display(), v.display()),
         }
     }
 
-    pub fn from_name(s: &str) -> Option<Type> {
-        match s {
-            "i64" => Some(Type::I64),
-            "bool" => Some(Type::Bool),
-            "str" => Some(Type::Str),
-            "unit" => Some(Type::Unit),
-            _ => None,
+    pub fn c_mangled(&self) -> String {
+        match self {
+            Type::I64 => "i64".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Str => "str".to_string(),
+            Type::Unit => "unit".to_string(),
+            Type::Named(n) => n.clone(),
+            Type::Opt(inner) => format!("opt_{}", inner.c_mangled()),
+            Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
+            Type::Vec(inner) => format!("vec_{}", inner.c_mangled()),
+            Type::Map(k, v) => format!("map_{}_{}", k.c_mangled(), v.c_mangled()),
         }
     }
+
+    pub fn is_rc(&self) -> bool {
+        matches!(self, Type::Vec(_) | Type::Map(_, _))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportDecl {
+    pub name: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
 pub struct Module {
     pub name: String,
+    pub imports: Vec<ImportDecl>,
+    pub structs: Vec<StructDecl>,
+    pub enums: Vec<EnumDecl>,
     pub functions: Vec<FnDecl>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FieldDecl {
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct StructDecl {
+    pub is_pub: bool,
+    pub name: String,
+    pub fields: Vec<FieldDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct VariantDecl {
+    pub name: String,
+    pub payload: Option<Type>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDecl {
+    pub is_pub: bool,
+    pub name: String,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +133,34 @@ pub struct FnDecl {
 }
 
 #[derive(Debug, Clone)]
+pub enum Pattern {
+    EnumVariant {
+        enum_name: String,
+        variant: String,
+        binding: Option<String>,
+    },
+    OptSome(Option<String>),
+    OptNone,
+    ResOk(Option<String>),
+    ResErr(Option<String>),
+    Wildcard,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchExprArm {
+    pub pattern: Pattern,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
         mutable: bool,
@@ -97,6 +183,26 @@ pub enum Stmt {
     While {
         cond: Expr,
         body: Vec<Stmt>,
+        span: Span,
+    },
+    For {
+        var: String,
+        iter: Expr,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
+    Scope {
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    Spawn {
+        callee: String,
+        args: Vec<Expr>,
         span: Span,
     },
     Return {
@@ -176,5 +282,44 @@ pub enum ExprKind {
     Call {
         callee: String,
         args: Vec<Expr>,
+    },
+    StructLit {
+        name: String,
+        fields: Vec<(String, Expr)>,
+    },
+    EnumLit {
+        enum_name: String,
+        variant: String,
+        payload: Option<Box<Expr>>,
+    },
+    FieldAccess {
+        object: Box<Expr>,
+        field: String,
+    },
+    MethodCall {
+        receiver: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+    },
+    Index {
+        object: Box<Expr>,
+        index: Box<Expr>,
+    },
+    VecLit {
+        elem_ty: Option<Type>,
+        elems: Vec<Expr>,
+    },
+    MapLit {
+        key_ty: Type,
+        val_ty: Type,
+    },
+    OptSome(Box<Expr>),
+    OptNone,
+    ResOk(Box<Expr>),
+    ResErr(Box<Expr>),
+    Try(Box<Expr>),
+    MatchExpr {
+        scrutinee: Box<Expr>,
+        arms: Vec<MatchExprArm>,
     },
 }

@@ -1,5 +1,6 @@
-use crate::ast::Module;
-use std::collections::BTreeSet;
+use crate::ast::{FnDecl, Module};
+use crate::diag::json_escape;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn render_audit(module: &Module) -> String {
     let mut out = String::new();
@@ -16,6 +17,40 @@ pub fn render_audit(module: &Module) -> String {
     } else {
         let caps: Vec<&str> = all_caps.into_iter().collect();
         out.push_str(&format!("  capabilities: [{}]\n\n", caps.join(", ")));
+    }
+
+    for s in &module.structs {
+        let vis = if s.is_pub { "pub struct" } else { "struct" };
+        let fields: Vec<String> = s
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.ty.display()))
+            .collect();
+        out.push_str(&format!("{} {} {{ {} }}\n", vis, s.name, fields.join(", ")));
+    }
+    if !module.structs.is_empty() {
+        out.push('\n');
+    }
+
+    for e in &module.enums {
+        let vis = if e.is_pub { "pub enum" } else { "enum" };
+        let variants: Vec<String> = e
+            .variants
+            .iter()
+            .map(|v| match &v.payload {
+                Some(ty) => format!("{}({})", v.name, ty.display()),
+                None => v.name.clone(),
+            })
+            .collect();
+        out.push_str(&format!(
+            "{} {} {{ {} }}\n",
+            vis,
+            e.name,
+            variants.join(", ")
+        ));
+    }
+    if !module.enums.is_empty() {
+        out.push('\n');
     }
 
     for f in &module.functions {
@@ -45,4 +80,240 @@ pub fn render_audit(module: &Module) -> String {
     }
 
     out
+}
+
+#[derive(Debug, Clone)]
+pub struct AuditChange {
+    pub severity: &'static str, // "RISK" | "INFO"
+    pub kind: &'static str,
+    pub target: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuditDiff {
+    pub old_mod: String,
+    pub new_mod: String,
+    pub caps_added: Vec<String>,
+    pub caps_removed: Vec<String>,
+    pub changes: Vec<AuditChange>,
+}
+
+fn fn_sig_string(f: &FnDecl) -> String {
+    let vis = if f.is_pub { "pub fn" } else { "fn" };
+    let params: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, p.ty.display()))
+        .collect();
+    format!(
+        "{} {}({}) -> {}",
+        vis,
+        f.name,
+        params.join(", "),
+        f.ret_ty.display()
+    )
+}
+
+pub fn diff_modules(old: &Module, new: &Module) -> AuditDiff {
+    let old_caps: BTreeSet<String> = old
+        .functions
+        .iter()
+        .flat_map(|f| f.uses.iter().cloned())
+        .collect();
+    let new_caps: BTreeSet<String> = new
+        .functions
+        .iter()
+        .flat_map(|f| f.uses.iter().cloned())
+        .collect();
+
+    let caps_added: Vec<String> = new_caps.difference(&old_caps).cloned().collect();
+    let caps_removed: Vec<String> = old_caps.difference(&new_caps).cloned().collect();
+
+    let mut changes = Vec::new();
+    for c in &caps_added {
+        changes.push(AuditChange {
+            severity: "RISK",
+            kind: "CAPABILITY_ADDED",
+            target: new.name.clone(),
+            detail: format!("module gained capability '{}'", c),
+        });
+    }
+    for c in &caps_removed {
+        changes.push(AuditChange {
+            severity: "INFO",
+            kind: "CAPABILITY_REMOVED",
+            target: new.name.clone(),
+            detail: format!("module dropped capability '{}'", c),
+        });
+    }
+
+    let old_fns: BTreeMap<&str, &FnDecl> =
+        old.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let new_fns: BTreeMap<&str, &FnDecl> =
+        new.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+
+    for (name, nf) in &new_fns {
+        match old_fns.get(name) {
+            None => {
+                let sev = if !nf.uses.is_empty() { "RISK" } else { "INFO" };
+                let cap_note = if nf.uses.is_empty() {
+                    "pure".to_string()
+                } else {
+                    format!("uses [{}]", nf.uses.join(", "))
+                };
+                changes.push(AuditChange {
+                    severity: sev,
+                    kind: "FN_ADDED",
+                    target: (*name).to_string(),
+                    detail: format!("added {} ({})", fn_sig_string(nf), cap_note),
+                });
+            }
+            Some(of) => {
+                if fn_sig_string(of) != fn_sig_string(nf) {
+                    changes.push(AuditChange {
+                        severity: "INFO",
+                        kind: "SIGNATURE_CHANGED",
+                        target: (*name).to_string(),
+                        detail: format!("{} -> {}", fn_sig_string(of), fn_sig_string(nf)),
+                    });
+                }
+
+                let oc: BTreeSet<&str> = of.uses.iter().map(|s| s.as_str()).collect();
+                let nc: BTreeSet<&str> = nf.uses.iter().map(|s| s.as_str()).collect();
+                for added in nc.difference(&oc) {
+                    changes.push(AuditChange {
+                        severity: "RISK",
+                        kind: "FN_CAPABILITY_ADDED",
+                        target: (*name).to_string(),
+                        detail: format!("function gained capability '{}'", added),
+                    });
+                }
+
+                let op: BTreeSet<&str> = of.pre.iter().map(|p| p.raw.as_str()).collect();
+                let np: BTreeSet<&str> = nf.pre.iter().map(|p| p.raw.as_str()).collect();
+                for removed in op.difference(&np) {
+                    changes.push(AuditChange {
+                        severity: "RISK",
+                        kind: "PRE_CONTRACT_REMOVED",
+                        target: (*name).to_string(),
+                        detail: format!("removed pre-contract: {}", removed),
+                    });
+                }
+                for added in np.difference(&op) {
+                    changes.push(AuditChange {
+                        severity: "INFO",
+                        kind: "PRE_CONTRACT_ADDED",
+                        target: (*name).to_string(),
+                        detail: format!("added pre-contract: {}", added),
+                    });
+                }
+
+                let opo: BTreeSet<String> = of
+                    .post
+                    .iter()
+                    .map(|p| format!("({}) => {}", p.result_name, p.raw))
+                    .collect();
+                let npo: BTreeSet<String> = nf
+                    .post
+                    .iter()
+                    .map(|p| format!("({}) => {}", p.result_name, p.raw))
+                    .collect();
+                for removed in opo.difference(&npo) {
+                    changes.push(AuditChange {
+                        severity: "RISK",
+                        kind: "POST_CONTRACT_REMOVED",
+                        target: (*name).to_string(),
+                        detail: format!("removed post-contract: {}", removed),
+                    });
+                }
+                for added in npo.difference(&opo) {
+                    changes.push(AuditChange {
+                        severity: "INFO",
+                        kind: "POST_CONTRACT_ADDED",
+                        target: (*name).to_string(),
+                        detail: format!("added post-contract: {}", added),
+                    });
+                }
+            }
+        }
+    }
+
+    for (name, of) in &old_fns {
+        if !new_fns.contains_key(name) {
+            changes.push(AuditChange {
+                severity: if of.is_pub { "RISK" } else { "INFO" },
+                kind: "FN_REMOVED",
+                target: (*name).to_string(),
+                detail: format!("removed {}", fn_sig_string(of)),
+            });
+        }
+    }
+
+    AuditDiff {
+        old_mod: old.name.clone(),
+        new_mod: new.name.clone(),
+        caps_added,
+        caps_removed,
+        changes,
+    }
+}
+
+pub fn render_diff_human(diff: &AuditDiff) -> String {
+    let mut out = String::new();
+    let risk_count = diff.changes.iter().filter(|c| c.severity == "RISK").count();
+    out.push_str(&format!(
+        "AUDIT DIFF {} -> {} (risks: {}, total changes: {})\n",
+        diff.old_mod,
+        diff.new_mod,
+        risk_count,
+        diff.changes.len()
+    ));
+    if diff.changes.is_empty() {
+        out.push_str("  no security or contract boundary changes.\n");
+        return out;
+    }
+    for ch in &diff.changes {
+        out.push_str(&format!(
+            "  [{}] {} ({}): {}\n",
+            ch.severity, ch.kind, ch.target, ch.detail
+        ));
+    }
+    out
+}
+
+pub fn render_diff_json(diff: &AuditDiff) -> String {
+    let risk_count = diff.changes.iter().filter(|c| c.severity == "RISK").count();
+    let caps_add: Vec<String> = diff
+        .caps_added
+        .iter()
+        .map(|s| format!("\"{}\"", json_escape(s)))
+        .collect();
+    let caps_rem: Vec<String> = diff
+        .caps_removed
+        .iter()
+        .map(|s| format!("\"{}\"", json_escape(s)))
+        .collect();
+    let items: Vec<String> = diff
+        .changes
+        .iter()
+        .map(|c| {
+            format!(
+                "{{\"severity\":\"{}\",\"kind\":\"{}\",\"target\":\"{}\",\"detail\":\"{}\"}}",
+                c.severity,
+                c.kind,
+                json_escape(&c.target),
+                json_escape(&c.detail)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"old_mod\":\"{}\",\"new_mod\":\"{}\",\"risk_count\":{},\"caps_added\":[{}],\"caps_removed\":[{}],\"changes\":[{}]}}",
+        json_escape(&diff.old_mod),
+        json_escape(&diff.new_mod),
+        risk_count,
+        caps_add.join(","),
+        caps_rem.join(","),
+        items.join(",")
+    )
 }

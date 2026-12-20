@@ -27,9 +27,45 @@ struct VarInfo {
     mutable: bool,
 }
 
-pub fn check_module(file: &str, module: &Module) -> Vec<Diagnostic> {
+#[derive(Debug, Default, Clone)]
+pub struct TypeInfo {
+    pub expr_types: HashMap<Span, Type>,
+    pub let_types: HashMap<Span, Type>,
+    pub for_elem_types: HashMap<Span, Type>,
+}
+
+pub struct CheckResult {
+    pub diags: Vec<Diagnostic>,
+    pub type_info: TypeInfo,
+}
+
+pub fn check_module(file: &str, module: &Module) -> CheckResult {
     let mut diags = Vec::new();
+    let mut type_info = TypeInfo::default();
     let mut fns: HashMap<String, FnSig> = HashMap::new();
+    let mut structs: HashMap<String, &StructDecl> = HashMap::new();
+    let mut enums: HashMap<String, &EnumDecl> = HashMap::new();
+
+    for s in &module.structs {
+        structs.insert(s.name.clone(), s);
+    }
+    for e in &module.enums {
+        enums.insert(e.name.clone(), e);
+    }
+
+    // Validate struct field types and enum variant payload types
+    for s in &module.structs {
+        for f in &s.fields {
+            validate_type(file, &f.ty, f.span, &structs, &enums, &mut diags);
+        }
+    }
+    for e in &module.enums {
+        for v in &e.variants {
+            if let Some(ty) = &v.payload {
+                validate_type(file, ty, v.span, &structs, &enums, &mut diags);
+            }
+        }
+    }
 
     // Builtins
     fns.insert(
@@ -56,9 +92,62 @@ pub fn check_module(file: &str, module: &Module) -> Vec<Diagnostic> {
             uses: vec!["IO".to_string()],
         },
     );
+    fns.insert(
+        "rc_live".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "rc_reuses".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "fs_read".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["FS.Read".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_write".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
+        "env_get".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec!["Env".to_string()],
+        },
+    );
+    fns.insert(
+        "clock_now_ms".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec!["Clock".to_string()],
+        },
+    );
 
     // Collect function signatures
     for f in &module.functions {
+        for p in &f.params {
+            validate_type(file, &p.ty, p.span, &structs, &enums, &mut diags);
+        }
+        validate_type(file, &f.ret_ty, f.span, &structs, &enums, &mut diags);
+
         for cap in &f.uses {
             if !VALID_CAPS.contains(&cap.as_str()) {
                 diags.push(
@@ -88,19 +177,22 @@ pub fn check_module(file: &str, module: &Module) -> Vec<Diagnostic> {
         let mut checker = FnChecker {
             file,
             fns: &fns,
+            structs: &structs,
+            enums: &enums,
             diags: &mut diags,
+            type_info: &mut type_info,
             scopes: vec![HashMap::new()],
             allowed_caps: f.uses.iter().cloned().collect(),
             ret_ty: f.ret_ty.clone(),
+            scope_depth: 0,
         };
 
         for p in &f.params {
             checker.insert_var(p.name.clone(), p.ty.clone(), false);
         }
 
-        // Pre-contracts must be bool and pure (checked against function's allowed caps)
         for pre in &f.pre {
-            if let Some(t) = checker.check_expr(&pre.expr) {
+            if let Some(t) = checker.check_expr(&pre.expr, Some(&Type::Bool)) {
                 if t != Type::Bool {
                     checker.err(
                         pre.span,
@@ -111,11 +203,10 @@ pub fn check_module(file: &str, module: &Module) -> Vec<Diagnostic> {
             }
         }
 
-        // Post-contracts bind return value
         for post in &f.post {
             checker.scopes.push(HashMap::new());
             checker.insert_var(post.result_name.clone(), f.ret_ty.clone(), false);
-            if let Some(t) = checker.check_expr(&post.expr) {
+            if let Some(t) = checker.check_expr(&post.expr, Some(&Type::Bool)) {
                 if t != Type::Bool {
                     checker.err(
                         post.span,
@@ -132,16 +223,64 @@ pub fn check_module(file: &str, module: &Module) -> Vec<Diagnostic> {
         }
     }
 
-    diags
+    CheckResult { diags, type_info }
+}
+
+fn validate_type(
+    file: &str,
+    ty: &Type,
+    span: Span,
+    structs: &HashMap<String, &StructDecl>,
+    enums: &HashMap<String, &EnumDecl>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    match ty {
+        Type::I64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::Named(name) => {
+            if !structs.contains_key(name) && !enums.contains_key(name) {
+                diags.push(Diagnostic::new(
+                    "E201_UNKNOWN_SYMBOL",
+                    file,
+                    span.line,
+                    span.col,
+                    format!("unknown type '{}'", name),
+                ));
+            }
+        }
+        Type::Opt(inner) | Type::Vec(inner) => {
+            validate_type(file, inner, span, structs, enums, diags);
+        }
+        Type::Res(ok, err) => {
+            validate_type(file, ok, span, structs, enums, diags);
+            validate_type(file, err, span, structs, enums, diags);
+        }
+        Type::Map(k, v) => {
+            validate_type(file, k, span, structs, enums, diags);
+            validate_type(file, v, span, structs, enums, diags);
+            if !matches!(k.as_ref(), Type::I64 | Type::Bool | Type::Str) {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    span.line,
+                    span.col,
+                    format!("map key type must be i64, bool, or str; got {}", k.display()),
+                ));
+            }
+        }
+    }
 }
 
 struct FnChecker<'a> {
     file: &'a str,
     fns: &'a HashMap<String, FnSig>,
+    structs: &'a HashMap<String, &'a StructDecl>,
+    enums: &'a HashMap<String, &'a EnumDecl>,
     diags: &'a mut Vec<Diagnostic>,
+    type_info: &'a mut TypeInfo,
     scopes: Vec<HashMap<String, VarInfo>>,
     allowed_caps: HashSet<String>,
     ret_ty: Type,
+    scope_depth: usize,
 }
 
 impl<'a> FnChecker<'a> {
@@ -186,7 +325,10 @@ impl<'a> FnChecker<'a> {
                 value,
                 span,
             } => {
-                let inferred = self.check_expr(value);
+                if let Some(t) = ty {
+                    validate_type(self.file, t, *span, self.structs, self.enums, self.diags);
+                }
+                let inferred = self.check_expr(value, ty.as_ref());
                 let final_ty = match (ty, inferred) {
                     (Some(annotated), Some(actual)) => {
                         if *annotated != actual {
@@ -207,6 +349,7 @@ impl<'a> FnChecker<'a> {
                     (None, Some(actual)) => actual,
                     (None, None) => Type::I64,
                 };
+                self.type_info.let_types.insert(*span, final_ty.clone());
                 self.insert_var(name.clone(), final_ty, *mutable);
             }
             Stmt::Assign { name, value, span } => {
@@ -216,7 +359,7 @@ impl<'a> FnChecker<'a> {
                         "E201_UNKNOWN_SYMBOL",
                         format!("unknown variable '{}'", name),
                     );
-                    let _ = self.check_expr(value);
+                    let _ = self.check_expr(value, None);
                     return;
                 };
                 if !info.mutable {
@@ -227,7 +370,7 @@ impl<'a> FnChecker<'a> {
                         format!("declare with 'let mut {} = ...'", name),
                     );
                 }
-                if let Some(actual) = self.check_expr(value) {
+                if let Some(actual) = self.check_expr(value, Some(&info.ty)) {
                     if actual != info.ty {
                         self.err(
                             *span,
@@ -248,7 +391,7 @@ impl<'a> FnChecker<'a> {
                 else_body,
                 ..
             } => {
-                if let Some(t) = self.check_expr(cond) {
+                if let Some(t) = self.check_expr(cond, Some(&Type::Bool)) {
                     if t != Type::Bool {
                         self.err(
                             cond.span,
@@ -270,7 +413,7 @@ impl<'a> FnChecker<'a> {
                 self.scopes.pop();
             }
             Stmt::While { cond, body, .. } => {
-                if let Some(t) = self.check_expr(cond) {
+                if let Some(t) = self.check_expr(cond, Some(&Type::Bool)) {
                     if t != Type::Bool {
                         self.err(
                             cond.span,
@@ -285,9 +428,135 @@ impl<'a> FnChecker<'a> {
                 }
                 self.scopes.pop();
             }
+            Stmt::For {
+                var,
+                iter,
+                body,
+                span,
+            } => {
+                let iter_ty = self.check_expr(iter, None);
+                let elem_ty = match iter_ty {
+                    Some(Type::Vec(elem)) => *elem,
+                    Some(other) => {
+                        self.err(
+                            iter.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("for-in requires vec[T], got {}", other.display()),
+                        );
+                        Type::I64
+                    }
+                    None => Type::I64,
+                };
+                self.type_info.for_elem_types.insert(*span, elem_ty.clone());
+                self.scopes.push(HashMap::new());
+                self.insert_var(var.clone(), elem_ty, false);
+                for s in body {
+                    self.check_stmt(s);
+                }
+                self.scopes.pop();
+            }
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => {
+                let Some(scrut_ty) = self.check_expr(scrutinee, None) else {
+                    return;
+                };
+                let mut covered: HashSet<String> = HashSet::new();
+                let mut has_wildcard = false;
+
+                for arm in arms {
+                    self.scopes.push(HashMap::new());
+                    self.bind_pattern(
+                        &arm.pattern,
+                        &scrut_ty,
+                        arm.span,
+                        &mut covered,
+                        &mut has_wildcard,
+                    );
+                    for s in &arm.body {
+                        self.check_stmt(s);
+                    }
+                    self.scopes.pop();
+                }
+
+                self.check_exhaustiveness(&scrut_ty, *span, &covered, has_wildcard);
+            }
+            Stmt::Scope { body, .. } => {
+                self.scope_depth += 1;
+                self.scopes.push(HashMap::new());
+                for s in body {
+                    self.check_stmt(s);
+                }
+                self.scopes.pop();
+                self.scope_depth -= 1;
+            }
+            Stmt::Spawn { callee, args, span } => {
+                if self.scope_depth == 0 {
+                    self.err_patch(
+                        *span,
+                        "E209_SPAWN_OUTSIDE_SCOPE",
+                        format!("cannot 'spawn {}' outside a structured 'scope {{ ... }}' block", callee),
+                        "wrap 'spawn' inside a 'scope { ... }' block",
+                    );
+                }
+                let Some(sig) = self.fns.get(callee).cloned() else {
+                    self.err(
+                        *span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown function '{}'", callee),
+                    );
+                    for a in args {
+                        let _ = self.check_expr(a, None);
+                    }
+                    return;
+                };
+                if args.len() != sig.params.len() {
+                    self.err(
+                        *span,
+                        "E205_ARITY_MISMATCH",
+                        format!(
+                            "spawned function '{}' expects {} arg(s), got {}",
+                            callee,
+                            sig.params.len(),
+                            args.len()
+                        ),
+                    );
+                } else {
+                    for (i, (arg, exp)) in args.iter().zip(sig.params.iter()).enumerate() {
+                        if let Some(actual) = self.check_expr(arg, Some(exp)) {
+                            if actual != *exp {
+                                self.err(
+                                    arg.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "arg {} of spawned '{}': expected {}, got {}",
+                                        i + 1,
+                                        callee,
+                                        exp.display(),
+                                        actual.display()
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                for req in &sig.uses {
+                    if !self.allowed_caps.contains(req) {
+                        self.err_patch(
+                            *span,
+                            "E204_MISSING_CAPABILITY",
+                            format!("spawn of '{}' requires capability '{}'", callee, req),
+                            format!("add '{}' to caller signature: uses [{}]", req, req),
+                        );
+                    }
+                }
+            }
             Stmt::Return { value, span } => match value {
                 Some(expr) => {
-                    if let Some(actual) = self.check_expr(expr) {
+                    let expected = self.ret_ty.clone();
+                    if let Some(actual) = self.check_expr(expr, Some(&expected)) {
                         if actual != self.ret_ty {
                             self.err(
                                 *span,
@@ -312,12 +581,205 @@ impl<'a> FnChecker<'a> {
                 }
             },
             Stmt::Expr { expr, .. } => {
-                let _ = self.check_expr(expr);
+                let _ = self.check_expr(expr, None);
             }
         }
     }
 
-    fn check_expr(&mut self, expr: &Expr) -> Option<Type> {
+    fn bind_pattern(
+        &mut self,
+        pat: &Pattern,
+        scrut_ty: &Type,
+        span: Span,
+        covered: &mut HashSet<String>,
+        has_wildcard: &mut bool,
+    ) {
+        match pat {
+            Pattern::Wildcard => {
+                *has_wildcard = true;
+            }
+            Pattern::OptSome(binding) => match scrut_ty {
+                Type::Opt(inner) => {
+                    covered.insert("Some".to_string());
+                    if let Some(name) = binding {
+                        self.insert_var(name.clone(), *inner.clone(), false);
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern Some(...) does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::OptNone => match scrut_ty {
+                Type::Opt(_) => {
+                    covered.insert("None".to_string());
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern None does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::ResOk(binding) => match scrut_ty {
+                Type::Res(ok_ty, _) => {
+                    covered.insert("Ok".to_string());
+                    if let Some(name) = binding {
+                        self.insert_var(name.clone(), *ok_ty.clone(), false);
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern Ok(...) does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::ResErr(binding) => match scrut_ty {
+                Type::Res(_, err_ty) => {
+                    covered.insert("Err".to_string());
+                    if let Some(name) = binding {
+                        self.insert_var(name.clone(), *err_ty.clone(), false);
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern Err(...) does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                let Type::Named(expected_enum) = scrut_ty else {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "enum pattern {}.{} does not match type {}",
+                            enum_name,
+                            variant,
+                            scrut_ty.display()
+                        ),
+                    );
+                    return;
+                };
+                if expected_enum != enum_name {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "pattern uses enum '{}', but scrutinee has type '{}'",
+                            enum_name, expected_enum
+                        ),
+                    );
+                    return;
+                }
+                let Some(edecl) = self.enums.get(enum_name).copied() else {
+                    self.err(
+                        span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown enum '{}'", enum_name),
+                    );
+                    return;
+                };
+                let Some(vdecl) = edecl.variants.iter().find(|v| v.name == *variant) else {
+                    self.err(
+                        span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown variant '{}.{}'", enum_name, variant),
+                    );
+                    return;
+                };
+                covered.insert(variant.clone());
+                match (&vdecl.payload, binding) {
+                    (Some(pty), Some(bname)) => {
+                        self.insert_var(bname.clone(), pty.clone(), false);
+                    }
+                    (None, Some(_)) => {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!("variant '{}.{}' has no payload to bind", enum_name, variant),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn check_exhaustiveness(
+        &mut self,
+        scrut_ty: &Type,
+        span: Span,
+        covered: &HashSet<String>,
+        has_wildcard: bool,
+    ) {
+        if has_wildcard {
+            return;
+        }
+        let missing: Vec<String> = match scrut_ty {
+            Type::Named(enum_name) => {
+                if let Some(edecl) = self.enums.get(enum_name) {
+                    edecl
+                        .variants
+                        .iter()
+                        .filter(|v| !covered.contains(&v.name))
+                        .map(|v| format!("{}.{}", enum_name, v.name))
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            Type::Opt(_) => {
+                let mut m = Vec::new();
+                if !covered.contains("Some") {
+                    m.push("Some(_)".to_string());
+                }
+                if !covered.contains("None") {
+                    m.push("None".to_string());
+                }
+                m
+            }
+            Type::Res(_, _) => {
+                let mut m = Vec::new();
+                if !covered.contains("Ok") {
+                    m.push("Ok(_)".to_string());
+                }
+                if !covered.contains("Err") {
+                    m.push("Err(_)".to_string());
+                }
+                m
+            }
+            _ => Vec::new(),
+        };
+
+        if !missing.is_empty() {
+            let list = missing.join(", ");
+            self.err_patch(
+                span,
+                "E207_NON_EXHAUSTIVE_MATCH",
+                format!(
+                    "non-exhaustive match on '{}'; missing: {}",
+                    scrut_ty.display(),
+                    list
+                ),
+                format!("add match arm(s) for: {}", list),
+            );
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> Option<Type> {
+        let ty = self.check_expr_inner(expr, expected);
+        if let Some(t) = &ty {
+            self.type_info.expr_types.insert(expr.span, t.clone());
+        }
+        ty
+    }
+
+    fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Option<Type> {
         match &expr.kind {
             ExprKind::Int(_) => Some(Type::I64),
             ExprKind::Bool(_) => Some(Type::Bool),
@@ -335,7 +797,7 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Unary { op, expr: inner } => {
-                let t = self.check_expr(inner)?;
+                let t = self.check_expr(inner, None)?;
                 match op {
                     UnaryOp::Neg => {
                         if t != Type::I64 {
@@ -360,8 +822,8 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Binary { op, left, right } => {
-                let lt = self.check_expr(left)?;
-                let rt = self.check_expr(right)?;
+                let lt = self.check_expr(left, None)?;
+                let rt = self.check_expr(right, Some(&lt))?;
                 match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                         if lt != Type::I64 || rt != Type::I64 {
@@ -433,7 +895,7 @@ impl<'a> FnChecker<'a> {
                         format!("unknown function '{}'", callee),
                     );
                     for a in args {
-                        let _ = self.check_expr(a);
+                        let _ = self.check_expr(a, None);
                     }
                     return None;
                 };
@@ -450,9 +912,9 @@ impl<'a> FnChecker<'a> {
                         ),
                     );
                 } else {
-                    for (i, (arg, expected)) in args.iter().zip(sig.params.iter()).enumerate() {
-                        if let Some(actual) = self.check_expr(arg) {
-                            if actual != *expected {
+                    for (i, (arg, exp)) in args.iter().zip(sig.params.iter()).enumerate() {
+                        if let Some(actual) = self.check_expr(arg, Some(exp)) {
+                            if actual != *exp {
                                 self.err(
                                     arg.span,
                                     "E202_TYPE_MISMATCH",
@@ -460,7 +922,7 @@ impl<'a> FnChecker<'a> {
                                         "arg {} of '{}': expected {}, got {}",
                                         i + 1,
                                         callee,
-                                        expected.display(),
+                                        exp.display(),
                                         actual.display()
                                     ),
                                 );
@@ -469,22 +931,581 @@ impl<'a> FnChecker<'a> {
                     }
                 }
 
-                // Transitive capability enforcement
                 for req in &sig.uses {
                     if !self.allowed_caps.contains(req) {
                         self.err_patch(
                             expr.span,
                             "E204_MISSING_CAPABILITY",
-                            format!(
-                                "call to '{}' requires capability '{}'",
-                                callee, req
-                            ),
+                            format!("call to '{}' requires capability '{}'", callee, req),
                             format!("add '{}' to caller signature: uses [{}]", req, req),
                         );
                     }
                 }
 
                 Some(sig.ret)
+            }
+            ExprKind::StructLit { name, fields } => {
+                let Some(sdecl) = self.structs.get(name).copied() else {
+                    self.err(
+                        expr.span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown struct '{}'", name),
+                    );
+                    return None;
+                };
+                let mut seen = HashSet::new();
+                for (fname, fexpr) in fields {
+                    seen.insert(fname.as_str());
+                    if let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *fname) {
+                        if let Some(actual) = self.check_expr(fexpr, Some(&fdecl.ty)) {
+                            if actual != fdecl.ty {
+                                self.err(
+                                    fexpr.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "field '{}.{}' expects {}, got {}",
+                                        name,
+                                        fname,
+                                        fdecl.ty.display(),
+                                        actual.display()
+                                    ),
+                                );
+                            }
+                        }
+                    } else {
+                        self.err(
+                            fexpr.span,
+                            "E201_UNKNOWN_SYMBOL",
+                            format!("struct '{}' has no field '{}'", name, fname),
+                        );
+                    }
+                }
+                for fdecl in &sdecl.fields {
+                    if !seen.contains(fdecl.name.as_str()) {
+                        self.err(
+                            expr.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("missing field '{}' in struct '{}'", fdecl.name, name),
+                        );
+                    }
+                }
+                Some(Type::Named(name.clone()))
+            }
+            ExprKind::EnumLit {
+                enum_name,
+                variant,
+                payload,
+            } => {
+                let Some(edecl) = self.enums.get(enum_name).copied() else {
+                    self.err(
+                        expr.span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown enum '{}'", enum_name),
+                    );
+                    return None;
+                };
+                let Some(vdecl) = edecl.variants.iter().find(|v| v.name == *variant) else {
+                    self.err(
+                        expr.span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("enum '{}' has no variant '{}'", enum_name, variant),
+                    );
+                    return None;
+                };
+                match (&vdecl.payload, payload) {
+                    (Some(exp), Some(pexpr)) => {
+                        if let Some(actual) = self.check_expr(pexpr, Some(exp)) {
+                            if actual != *exp {
+                                self.err(
+                                    pexpr.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "variant '{}.{}' expects {}, got {}",
+                                        enum_name,
+                                        variant,
+                                        exp.display(),
+                                        actual.display()
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    (Some(exp), None) => {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            format!(
+                                "variant '{}.{}' requires payload of type {}",
+                                enum_name,
+                                variant,
+                                exp.display()
+                            ),
+                        );
+                    }
+                    (None, Some(_)) => {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            format!("variant '{}.{}' takes no payload", enum_name, variant),
+                        );
+                    }
+                    (None, None) => {}
+                }
+                Some(Type::Named(enum_name.clone()))
+            }
+            ExprKind::FieldAccess { object, field } => {
+                let obj_ty = self.check_expr(object, None)?;
+                let Type::Named(sname) = obj_ty else {
+                    self.err(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "cannot access field '{}' on non-struct type {}",
+                            field,
+                            obj_ty.display()
+                        ),
+                    );
+                    return None;
+                };
+                let Some(sdecl) = self.structs.get(&sname).copied() else {
+                    self.err(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        format!("type '{}' is not a struct", sname),
+                    );
+                    return None;
+                };
+                if let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *field) {
+                    Some(fdecl.ty.clone())
+                } else {
+                    self.err(
+                        expr.span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("struct '{}' has no field '{}'", sname, field),
+                    );
+                    None
+                }
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                let recv_ty = self.check_expr(receiver, None)?;
+                match (&recv_ty, method.as_str()) {
+                    (Type::Str, "len") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "str.len() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::I64)
+                    }
+                    (Type::Vec(_), "len") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "vec.len() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::I64)
+                    }
+                    (Type::Vec(elem), "push") => {
+                        if let ExprKind::Ident(vname) = &receiver.kind {
+                            if let Some(info) = self.lookup_var(vname) {
+                                if !info.mutable {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E203_IMMUTABLE_ASSIGN",
+                                        format!("cannot call push() on immutable vec '{}'", vname),
+                                        format!("declare with 'let mut {} = ...'", vname),
+                                    );
+                                }
+                            }
+                        }
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "vec.push(x) expects 1 argument",
+                            );
+                        } else if let Some(at) = self.check_expr(&args[0], Some(elem)) {
+                            if at != **elem {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "vec.push() expects {}, got {}",
+                                        elem.display(),
+                                        at.display()
+                                    ),
+                                );
+                            }
+                        }
+                        Some(Type::Unit)
+                    }
+                    (Type::Vec(elem), "pop") => {
+                        if let ExprKind::Ident(vname) = &receiver.kind {
+                            if let Some(info) = self.lookup_var(vname) {
+                                if !info.mutable {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E203_IMMUTABLE_ASSIGN",
+                                        format!("cannot call pop() on immutable vec '{}'", vname),
+                                        format!("declare with 'let mut {} = ...'", vname),
+                                    );
+                                }
+                            }
+                        }
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "vec.pop() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::Opt(elem.clone()))
+                    }
+                    (Type::Map(_, _), "len") => {
+                        if !args.is_empty() {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "map.len() takes 0 arguments");
+                        }
+                        Some(Type::I64)
+                    }
+                    (Type::Map(kt, vt), "set") => {
+                        if let ExprKind::Ident(mname) = &receiver.kind {
+                            if let Some(info) = self.lookup_var(mname) {
+                                if !info.mutable {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E203_IMMUTABLE_ASSIGN",
+                                        format!("cannot call set() on immutable map '{}'", mname),
+                                        format!("declare with 'let mut {} = ...'", mname),
+                                    );
+                                }
+                            }
+                        }
+                        if args.len() != 2 {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "map.set(k, v) expects 2 arguments");
+                        } else {
+                            if let Some(ak) = self.check_expr(&args[0], Some(kt)) {
+                                if ak != **kt {
+                                    self.err(args[0].span, "E202_TYPE_MISMATCH", format!("map.set() key expects {}, got {}", kt.display(), ak.display()));
+                                }
+                            }
+                            if let Some(av) = self.check_expr(&args[1], Some(vt)) {
+                                if av != **vt {
+                                    self.err(args[1].span, "E202_TYPE_MISMATCH", format!("map.set() value expects {}, got {}", vt.display(), av.display()));
+                                }
+                            }
+                        }
+                        Some(Type::Unit)
+                    }
+                    (Type::Map(kt, vt), "get") => {
+                        if args.len() != 1 {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "map.get(k) expects 1 argument");
+                        } else if let Some(ak) = self.check_expr(&args[0], Some(kt)) {
+                            if ak != **kt {
+                                self.err(args[0].span, "E202_TYPE_MISMATCH", format!("map.get() key expects {}, got {}", kt.display(), ak.display()));
+                            }
+                        }
+                        Some(Type::Opt(vt.clone()))
+                    }
+                    (Type::Map(kt, _), "has") => {
+                        if args.len() != 1 {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "map.has(k) expects 1 argument");
+                        } else if let Some(ak) = self.check_expr(&args[0], Some(kt)) {
+                            if ak != **kt {
+                                self.err(args[0].span, "E202_TYPE_MISMATCH", format!("map.has() key expects {}, got {}", kt.display(), ak.display()));
+                            }
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Map(kt, vt), "remove") => {
+                        if let ExprKind::Ident(mname) = &receiver.kind {
+                            if let Some(info) = self.lookup_var(mname) {
+                                if !info.mutable {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E203_IMMUTABLE_ASSIGN",
+                                        format!("cannot call remove() on immutable map '{}'", mname),
+                                        format!("declare with 'let mut {} = ...'", mname),
+                                    );
+                                }
+                            }
+                        }
+                        if args.len() != 1 {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "map.remove(k) expects 1 argument");
+                        } else if let Some(ak) = self.check_expr(&args[0], Some(kt)) {
+                            if ak != **kt {
+                                self.err(args[0].span, "E202_TYPE_MISMATCH", format!("map.remove() key expects {}, got {}", kt.display(), ak.display()));
+                            }
+                        }
+                        Some(Type::Opt(vt.clone()))
+                    }
+                    (Type::Vec(elem), "get") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "vec.get(index) expects 1 argument",
+                            );
+                        } else if let Some(it) = self.check_expr(&args[0], Some(&Type::I64)) {
+                            if it != Type::I64 {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("vec.get() index must be i64, got {}", it.display()),
+                                );
+                            }
+                        }
+                        Some(Type::Opt(elem.clone()))
+                    }
+                    _ => {
+                        self.err(
+                            expr.span,
+                            "E201_UNKNOWN_SYMBOL",
+                            format!(
+                                "no method '{}' on type {}",
+                                method,
+                                recv_ty.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            ExprKind::Index { object, index } => {
+                let obj_ty = self.check_expr(object, None)?;
+                if let Some(it) = self.check_expr(index, Some(&Type::I64)) {
+                    if it != Type::I64 {
+                        self.err(
+                            index.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("index must be i64, got {}", it.display()),
+                        );
+                    }
+                }
+                match obj_ty {
+                    Type::Vec(elem) => Some(*elem),
+                    other => {
+                        self.err(
+                            expr.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("cannot index into type {}", other.display()),
+                        );
+                        None
+                    }
+                }
+            }
+            ExprKind::VecLit { elem_ty, elems } => {
+                if let Some(et) = elem_ty {
+                    validate_type(self.file, et, expr.span, self.structs, self.enums, self.diags);
+                    return Some(Type::Vec(Box::new(et.clone())));
+                }
+                if elems.is_empty() {
+                    if let Some(Type::Vec(et)) = expected {
+                        return Some(Type::Vec(et.clone()));
+                    }
+                    self.err_patch(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "cannot infer element type of empty vec literal '[]'",
+                        "use explicit type annotation or 'vec[T]()'",
+                    );
+                    return None;
+                }
+                let exp_elem = match expected {
+                    Some(Type::Vec(et)) => Some(et.as_ref()),
+                    _ => None,
+                };
+                let first_ty = self.check_expr(&elems[0], exp_elem)?;
+                for e in &elems[1..] {
+                    if let Some(et) = self.check_expr(e, Some(&first_ty)) {
+                        if et != first_ty {
+                            self.err(
+                                e.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec element type mismatch: expected {}, got {}",
+                                    first_ty.display(),
+                                    et.display()
+                                ),
+                            );
+                        }
+                    }
+                }
+                Some(Type::Vec(Box::new(first_ty)))
+            }
+            ExprKind::MapLit { key_ty, val_ty } => {
+                let mty = Type::Map(Box::new(key_ty.clone()), Box::new(val_ty.clone()));
+                validate_type(self.file, &mty, expr.span, self.structs, self.enums, self.diags);
+                Some(mty)
+            }
+            ExprKind::OptSome(inner) => {
+                let exp_inner = match expected {
+                    Some(Type::Opt(t)) => Some(t.as_ref()),
+                    _ => None,
+                };
+                let inner_ty = self.check_expr(inner, exp_inner)?;
+                Some(Type::Opt(Box::new(inner_ty)))
+            }
+            ExprKind::OptNone => {
+                if let Some(Type::Opt(t)) = expected {
+                    Some(Type::Opt(t.clone()))
+                } else {
+                    self.err_patch(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "cannot infer type of 'None' without type context",
+                        "add type annotation, e.g. 'let x: opt[i64] = None'",
+                    );
+                    None
+                }
+            }
+            ExprKind::ResOk(inner) => {
+                let (exp_ok, exp_err) = match expected {
+                    Some(Type::Res(ok, err)) => (Some(ok.as_ref()), Some(err.as_ref().clone())),
+                    _ => (None, None),
+                };
+                let ok_ty = self.check_expr(inner, exp_ok)?;
+                if let Some(err_ty) = exp_err {
+                    Some(Type::Res(Box::new(ok_ty), Box::new(err_ty)))
+                } else if let Type::Res(_, err_ty) = &self.ret_ty {
+                    Some(Type::Res(Box::new(ok_ty), err_ty.clone()))
+                } else {
+                    self.err_patch(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "cannot infer error type E of 'Ok(...)' without type context",
+                        "annotate with 'res[T, E]'",
+                    );
+                    None
+                }
+            }
+            ExprKind::ResErr(inner) => {
+                let (exp_ok, exp_err) = match expected {
+                    Some(Type::Res(ok, err)) => (Some(ok.as_ref().clone()), Some(err.as_ref())),
+                    _ => (None, None),
+                };
+                let err_ty = self.check_expr(inner, exp_err)?;
+                if let Some(ok_ty) = exp_ok {
+                    Some(Type::Res(Box::new(ok_ty), Box::new(err_ty)))
+                } else if let Type::Res(ok_ty, _) = &self.ret_ty {
+                    Some(Type::Res(ok_ty.clone(), Box::new(err_ty)))
+                } else {
+                    self.err_patch(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "cannot infer ok type T of 'Err(...)' without type context",
+                        "annotate with 'res[T, E]'",
+                    );
+                    None
+                }
+            }
+            ExprKind::Try(inner) => {
+                let inner_ty = self.check_expr(inner, None)?;
+                match inner_ty {
+                    Type::Opt(t) => {
+                        if !matches!(self.ret_ty, Type::Opt(_)) {
+                            self.err_patch(
+                                expr.span,
+                                "E208_INVALID_TRY_OP",
+                                format!(
+                                    "'?' on opt[{}] requires enclosing function to return opt[_], got {}",
+                                    t.display(),
+                                    self.ret_ty.display()
+                                ),
+                                format!("change return type to '-> opt[...]' or handle with 'match'"),
+                            );
+                        }
+                        Some(*t)
+                    }
+                    Type::Res(ok_ty, err_ty) => match &self.ret_ty {
+                        Type::Res(_, ret_err) => {
+                            if *ret_err != err_ty {
+                                self.err(
+                                    expr.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "'?' error type mismatch: expression has error {}, function returns error {}",
+                                        err_ty.display(),
+                                        ret_err.display()
+                                    ),
+                                );
+                            }
+                            Some(*ok_ty)
+                        }
+                        other => {
+                            self.err_patch(
+                                expr.span,
+                                "E208_INVALID_TRY_OP",
+                                format!(
+                                    "'?' on res[{}, {}] requires enclosing function to return res[_, {}], got {}",
+                                    ok_ty.display(),
+                                    err_ty.display(),
+                                    err_ty.display(),
+                                    other.display()
+                                ),
+                                format!(
+                                    "change return type to '-> res[_, {}]' or handle with 'match'",
+                                    err_ty.display()
+                                ),
+                            );
+                            Some(*ok_ty)
+                        }
+                    },
+                    other => {
+                        self.err_patch(
+                            expr.span,
+                            "E208_INVALID_TRY_OP",
+                            format!("'?' operator requires opt[T] or res[T, E], got {}", other.display()),
+                            "remove '?' or return opt[T] / res[T, E]",
+                        );
+                        None
+                    }
+                }
+            }
+            ExprKind::MatchExpr { scrutinee, arms } => {
+                let scrut_ty = self.check_expr(scrutinee, None)?;
+                let mut covered = HashSet::new();
+                let mut has_wildcard = false;
+                let mut result_ty: Option<Type> = expected.cloned();
+
+                for arm in arms {
+                    self.scopes.push(HashMap::new());
+                    self.bind_pattern(
+                        &arm.pattern,
+                        &scrut_ty,
+                        arm.span,
+                        &mut covered,
+                        &mut has_wildcard,
+                    );
+                    if let Some(arm_ty) = self.check_expr(&arm.expr, result_ty.as_ref()) {
+                        match &result_ty {
+                            Some(exp) if *exp != arm_ty => {
+                                self.err(
+                                    arm.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "match arm type mismatch: expected {}, got {}",
+                                        exp.display(),
+                                        arm_ty.display()
+                                    ),
+                                );
+                            }
+                            None => result_ty = Some(arm_ty),
+                            _ => {}
+                        }
+                    }
+                    self.scopes.pop();
+                }
+
+                self.check_exhaustiveness(&scrut_ty, expr.span, &covered, has_wildcard);
+                result_ty
             }
         }
     }

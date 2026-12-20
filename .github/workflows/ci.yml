@@ -14,16 +14,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build ur compiler
         run: cargo build --release
-      - name: Verify valid examples
+      - name: Run integration test suite
+        run: cargo test --release
+      - name: Verify formatting and audit
         run: |
-          ./target/release/ur check examples/hello.ur
-          ./target/release/ur check examples/contracts.ur
-          ./target/release/ur audit examples/contracts.ur
-      - name: Run compiled binaries
-        run: |
-          test "$(./target/release/ur run examples/hello.ur)" = "hello from Ur v0.1"
-          ./target/release/ur run examples/contracts.ur
-      - name: Verify capability enforcement (--ai JSON)
-        run: |
-          ! ./target/release/ur check --ai examples/bad_cap.ur | tee /tmp/bad_cap.json
-          grep -q "E204_MISSING_CAPABILITY" /tmp/bad_cap.json
+          ./target/release/ur fmt --check examples/v02_modeling.ur
+          ./target/release/ur fmt --check examples/v03_opt_res_vec.ur
+          ./target/release/ur fmt --check examples/v04_stdlib_concurrency.ur
+          ./target/release/ur audit examples/v04_stdlib_concurrency.ur
