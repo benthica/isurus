@@ -169,8 +169,12 @@ impl<'a> CGen<'a> {
             
                 if name == "ur_res_str_str" {
                     self.out.push_str("static inline ur_res_str_str ur_stdlib_fs_read(ur_str path) { char* b = ur_raw_fs_read(path); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"fs_read failed\"); }\n");
+                    self.out.push_str("static inline ur_res_str_str ur_stdlib_proc_run(ur_str cmd) { char* b = ur_raw_proc_run(cmd); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"proc_run failed\"); }\n");
+                    self.out.push_str("static inline ur_res_str_str ur_stdlib_http_get(ur_str url) { char* b = ur_raw_http_get(url); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"http_get failed\"); }\n");
+                    self.out.push_str("static inline ur_res_str_str ur_stdlib_http_post(ur_str url, ur_str body) { char* b = ur_raw_http_post(url, body); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"http_post failed\"); }\n");
                 } else if name == "ur_res_i64_str" {
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_write(ur_str path, ur_str content) { int64_t n = ur_raw_fs_write(path, content); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"fs_write failed\"); }\n");
+                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_proc_status(ur_str cmd) { int64_t st = ur_raw_proc_status(cmd); return st >= 0 ? ur_res_i64_str_ok(st) : ur_res_i64_str_err(\"proc_status failed\"); }\n");
                 }
             }
             Type::Vec(inner) => {
@@ -840,6 +844,10 @@ impl<'a> CGen<'a> {
                     "fs_write" => "ur_stdlib_fs_write".to_string(),
                     "env_get" => "ur_stdlib_env_get".to_string(),
                     "clock_now_ms" => "ur_clock_now_ms".to_string(),
+                    "proc_run" => "ur_stdlib_proc_run".to_string(),
+                    "proc_status" => "ur_stdlib_proc_status".to_string(),
+                    "http_get" => "ur_stdlib_http_get".to_string(),
+                    "http_post" => "ur_stdlib_http_post".to_string(),
                     other => format!("ur_fn_{}", other),
                 };
                 format!("{}({})", c_name, ac.join(", "))

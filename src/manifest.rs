@@ -1,0 +1,231 @@
+use crate::diag::Diagnostic;
+use crate::policy::CapabilityPolicy;
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    pub name: String,
+    #[allow(dead_code)]
+    pub version: String,
+    pub entry: String,
+    pub allow: Option<Vec<String>>,
+    pub deny: Vec<String>,
+    pub fuzz_iters: Option<usize>,
+}
+
+impl Manifest {
+    pub fn load(path: &Path) -> Result<Self, Diagnostic> {
+        let path_str = path.to_string_lossy().to_string();
+        let content = fs::read_to_string(path).map_err(|e| {
+            Diagnostic::new(
+                "E213_INVALID_MANIFEST",
+                &path_str,
+                0,
+                0,
+                format!("failed to read manifest '{}': {}", path_str, e),
+            )
+            .with_patch("create a ur.toml file or run 'ur init <name>'")
+        })?;
+        Self::parse(&path_str, &content)
+    }
+
+    pub fn parse(path_str: &str, src: &str) -> Result<Self, Diagnostic> {
+        let mut name = String::from("ur_app");
+        let mut version = String::from("0.1.0");
+        let mut entry: Option<String> = None;
+        let mut allow: Option<Vec<String>> = None;
+        let mut deny: Vec<String> = Vec::new();
+        let mut fuzz_iters: Option<usize> = None;
+
+        let mut section = String::new();
+
+        for (idx, raw_line) in src.lines().enumerate() {
+            let line_no = idx + 1;
+            let line = strip_comment(raw_line).trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim().to_string();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                return Err(Diagnostic::new(
+                    "E213_INVALID_MANIFEST",
+                    path_str,
+                    line_no,
+                    1,
+                    format!("expected 'key = value' in ur.toml, found '{}'", line),
+                )
+                .with_patch("use TOML key = value syntax"));
+            };
+            let key = k.trim();
+            let val = v.trim();
+
+            match (section.as_str(), key) {
+                ("package", "name") => {
+                    name = parse_toml_string(path_str, line_no, val)?;
+                }
+                ("package", "version") => {
+                    version = parse_toml_string(path_str, line_no, val)?;
+                }
+                ("package", "entry") => {
+                    entry = Some(parse_toml_string(path_str, line_no, val)?);
+                }
+                ("policy", "allow") => {
+                    allow = Some(parse_toml_string_array(path_str, line_no, val)?);
+                }
+                ("policy", "deny") => {
+                    deny = parse_toml_string_array(path_str, line_no, val)?;
+                }
+                ("fuzz", "iters") => {
+                    let parsed = val.parse::<usize>().map_err(|_| {
+                        Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            path_str,
+                            line_no,
+                            1,
+                            format!("expected integer for [fuzz].iters, found '{}'", val),
+                        )
+                        .with_patch("set iters = 500")
+                    })?;
+                    fuzz_iters = Some(parsed);
+                }
+                _ => {
+                    // Ignore unknown forward-compatible keys
+                }
+            }
+        }
+
+        let entry = entry.ok_or_else(|| {
+            Diagnostic::new(
+                "E213_INVALID_MANIFEST",
+                path_str,
+                1,
+                1,
+                "missing required field 'entry' under [package] in ur.toml",
+            )
+            .with_patch("add `entry = \"src/main.ur\"` under [package]")
+        })?;
+
+        Ok(Self {
+            name,
+            version,
+            entry,
+            allow,
+            deny,
+            fuzz_iters,
+        })
+    }
+
+    pub fn entry_path(&self, manifest_path: &Path) -> PathBuf {
+        let ep = Path::new(&self.entry);
+        if ep.is_absolute() {
+            return ep.to_path_buf();
+        }
+        match manifest_path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.join(ep),
+            _ => ep.to_path_buf(),
+        }
+    }
+
+    pub fn merge_policy(&self, cli_allow: Option<&str>, cli_deny: Option<&str>) -> CapabilityPolicy {
+        let allow: Option<HashSet<String>> = if let Some(csv) = cli_allow {
+            Some(
+                csv.split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect(),
+            )
+        } else {
+            self.allow
+                .as_ref()
+                .map(|list| list.iter().cloned().collect())
+        };
+
+        let mut deny: HashSet<String> = self.deny.iter().cloned().collect();
+        if let Some(csv) = cli_deny {
+            for item in csv.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()) {
+                deny.insert(item.to_string());
+            }
+        }
+
+        CapabilityPolicy { allow, deny }
+    }
+
+    pub fn default_template(name: &str) -> String {
+        format!(
+            "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.ur\"\n\n[policy]\nallow = [\"IO\"]\ndeny = [\"Proc\", \"Net.Http\", \"FFI\"]\n\n[fuzz]\niters = 500\n",
+            name
+        )
+    }
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut in_str = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else if ch == '#' {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+fn parse_toml_string(path_str: &str, line_no: usize, val: &str) -> Result<String, Diagnostic> {
+    if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+        Ok(val[1..val.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\"))
+    } else {
+        Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            format!("expected quoted string in ur.toml, found '{}'", val),
+        )
+        .with_patch("wrap string value in double quotes"))
+    }
+}
+
+fn parse_toml_string_array(
+    path_str: &str,
+    line_no: usize,
+    val: &str,
+) -> Result<Vec<String>, Diagnostic> {
+    let trimmed = val.trim();
+    if !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            format!("expected array [...] in ur.toml, found '{}'", val),
+        )
+        .with_patch("use TOML array syntax, e.g. [\"IO\", \"FS.Read\"]"));
+    }
+    let inner = trimmed[1..trimmed.len() - 1].trim();
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for item in inner.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        out.push(parse_toml_string(path_str, line_no, item)?);
+    }
+    Ok(out)
+}

@@ -16,9 +16,14 @@ jobs:
         run: cargo build --release
       - name: Run integration test suite
         run: cargo test --release
-      - name: Verify formatting and audit
+      - name: Verify formatting, manifest, and audit
         run: |
           ./target/release/ur fmt --check examples/v02_modeling.ur
           ./target/release/ur fmt --check examples/v03_opt_res_vec.ur
           ./target/release/ur fmt --check examples/v04_stdlib_concurrency.ur
-          ./target/release/ur audit examples/v04_stdlib_concurrency.ur
+          ./target/release/ur fmt --check examples/v06_app_map.ur
+          ./target/release/ur fmt --check examples/v07_proc_http.ur
+          ./target/release/ur check --manifest examples/ur_project/ur.toml
+          ./target/release/ur audit examples/v07_proc_http.ur
+      - name: Run AI Self-Repair Benchmark
+        run: python3 bench/self_repair_bench.py

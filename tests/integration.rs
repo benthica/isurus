@@ -78,7 +78,7 @@ fn ai_diagnostics_errors() {
 
 #[test]
 fn fmt_check_and_idempotency() {
-    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur"] {
+    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur", "examples/v07_proc_http.ur", "examples/ur_project/src/main.ur"] {
         let out = Command::new(ur_bin())
             .args(["fmt", "--check", file])
             .output()
@@ -240,4 +240,110 @@ fn run_v06_dag_import_and_perceus_map() {
         String::from_utf8_lossy(&out.stdout).trim(),
         "55\n1008095\n0\ntrue"
     );
+}
+
+#[test]
+fn run_v07_proc_and_live_local_http_and_policy_deny() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local http");
+    let port = listener.local_addr().unwrap().port();
+    let srv = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut req_buf = [0u8; 512];
+            let _ = stream.read(&mut req_buf);
+            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nhello-from-ur-http");
+            let _ = stream.flush();
+        }
+    });
+
+    let url = format!("http://127.0.0.1:{}/ping", port);
+    let out = Command::new(ur_bin())
+        .args(["run", "examples/v07_proc_http.ur"])
+        .env("UR_TEST_HTTP_URL", &url)
+        .output()
+        .expect("run v07_proc_http.ur");
+    srv.join().expect("join http server");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "ur-proc-ok\nhello-from-ur-http"
+    );
+
+    // Missing capabilities caught
+    let bad = Command::new(ur_bin())
+        .args(["check", "--ai", "examples/bad_net_proc.ur"])
+        .output()
+        .expect("check bad_net_proc.ur");
+    assert!(!bad.status.success());
+    let bad_out = String::from_utf8_lossy(&bad.stdout);
+    assert!(bad_out.contains("E204_MISSING_CAPABILITY"));
+    assert!(bad_out.contains("Net.Http"));
+    assert!(bad_out.contains("Proc"));
+
+    // Policy --deny blocks Net.Http and Proc
+    let denied = Command::new(ur_bin())
+        .args(["check", "--ai", "--deny", "Net.Http,Proc", "examples/v07_proc_http.ur"])
+        .output()
+        .expect("check --deny Net.Http,Proc");
+    assert!(!denied.status.success());
+    let denied_out = String::from_utf8_lossy(&denied.stdout);
+    assert!(denied_out.contains("E210_POLICY_DENIED_CAPABILITY"));
+    assert!(denied_out.contains("Net.Http"));
+    assert!(denied_out.contains("Proc"));
+}
+
+#[test]
+fn manifest_ur_toml_check_run_fuzz_policy_and_init() {
+    let chk = Command::new(ur_bin())
+        .args(["check", "--manifest", "examples/ur_project/ur.toml"])
+        .output()
+        .expect("check --manifest");
+    assert!(chk.status.success(), "stderr: {}", String::from_utf8_lossy(&chk.stderr));
+
+    let run = Command::new(ur_bin())
+        .args(["run", "--manifest", "examples/ur_project/ur.toml"])
+        .output()
+        .expect("run --manifest");
+    assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "0\n42");
+
+    let fz = Command::new(ur_bin())
+        .args(["fuzz", "--ai", "--manifest", "examples/ur_project/ur.toml"])
+        .output()
+        .expect("fuzz --manifest");
+    assert!(fz.status.success(), "stdout: {}", String::from_utf8_lossy(&fz.stdout));
+    assert!(String::from_utf8_lossy(&fz.stdout).contains("\"ok\":true"));
+
+    // Applying ur.toml policy to v07_proc_http.ur must deny Proc & Net.Http
+    let blocked = Command::new(ur_bin())
+        .args(["check", "--ai", "--manifest", "examples/ur_project/ur.toml", "examples/v07_proc_http.ur"])
+        .output()
+        .expect("manifest policy deny");
+    assert!(!blocked.status.success());
+    let blocked_out = String::from_utf8_lossy(&blocked.stdout);
+    assert!(blocked_out.contains("E210_POLICY_DENIED_CAPABILITY"));
+    assert!(blocked_out.contains("Proc"));
+    assert!(blocked_out.contains("Net.Http"));
+
+    // ur init scaffolds a valid project
+    let tmp_dir = std::env::temp_dir().join(format!("ur_init_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let init = Command::new(ur_bin())
+        .args(["init", tmp_dir.to_str().unwrap()])
+        .output()
+        .expect("ur init");
+    assert!(init.status.success());
+    let init_chk = Command::new(ur_bin())
+        .args(["check", "--manifest", tmp_dir.join("ur.toml").to_str().unwrap()])
+        .output()
+        .expect("check initialized project");
+    assert!(init_chk.status.success());
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }
