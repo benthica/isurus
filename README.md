@@ -1,5 +1,7 @@
 # Ur
 
+> Documentation: **https://dek1billiontoken.github.io/ur/**
+
 **Ur** is an AI-native (90/10) systems programming language implemented in zero-dependency Pure Rust with a fast ISO C99 + POSIX threads backend (`runtime/ur_rt.h`), `ur.toml` project manifests, strict DAG multi-file imports, Perceus RC collections (`vec[T]`, `map[K, V]`), capability-gated stdlib (`FS`, `Env`, `Clock`, `Net.Http`, `Proc`), compiler-enforced capability policies, semantic audit diffs, contract-driven auto-fuzzing, and a built-in MCP server (`ur mcp`).
 
 ## Implemented Features (v0.1 – v0.7)
