@@ -1,3 +1,4 @@
+use crate::tester;
 use crate::audit;
 use crate::checker;
 use crate::codegen_c;
@@ -352,6 +353,13 @@ fn handle_tool_call(name: &str, args: &JsonVal, rt_dir: &PathBuf) -> String {
                 Err(diags) => tool_result(&format_json_report(&diags), true),
             }
         }
+        "ur_test" => match check_src_with_policy(&file, &src, &pol) {
+            Ok((m, ti)) => match tester::run_tests(&m, &ti, rt_dir) {
+                Ok(report) => tool_result(&report.to_json(), !report.ok),
+                Err(e) => tool_result(&e, true),
+            },
+            Err(diags) => tool_result(&format_json_report(&diags), true),
+        },
         "ur_emit_c" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => tool_result(&codegen_c::emit_c(&m, &ti), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
@@ -419,6 +427,7 @@ fn tools_list_json() -> &'static str {
         r#"{"name":"ur_audit","description":"Generate the 10% human audit summary (capabilities, structs, enums, signatures, pre/post contracts).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"ur_audit_diff","description":"Semantically diff two Ur modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
         r#"{"name":"ur_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
+        r#"{"name":"ur_test","description":"Run built-in test_* unit tests in a Ur module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
         r#"{"name":"ur_fmt","description":"Format Ur source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"ur_emit_c","description":"Transpile Ur source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"ur_run","description":"Compile Ur source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}}"#,

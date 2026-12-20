@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <netdb.h>
+#include <arpa/inet.h>
 #include <unistd.h>
 
 typedef const char* ur_str;
@@ -60,6 +61,192 @@ static inline int64_t ur_clock_now_ms(void) {
 static inline void ur_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
     fprintf(stderr, "UR CONTRACT FAILURE [%s] in %s (line %d): %s\n", kind, fn_name, line, expr);
     exit(101);
+}
+
+static inline void ur_assert_fail(const char* msg) {
+    fprintf(stderr, "UR ASSERTION FAILURE: %s\n", msg ? msg : "assertion failed");
+    exit(105);
+}
+
+static inline void ur_assert(bool cond) {
+    if (!cond) ur_assert_fail("assert(false) failed");
+}
+
+static inline void ur_assert_eq(int64_t a, int64_t b) {
+    if (a != b) {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "assert_eq failed: %lld != %lld", (long long)a, (long long)b);
+        ur_assert_fail(buf);
+    }
+}
+
+static inline void ur_assert_str_eq(ur_str a, ur_str b) {
+    const char* sa = a ? a : "";
+    const char* sb = b ? b : "";
+    if (strcmp(sa, sb) != 0) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "assert_str_eq failed: '%s' != '%s'", sa, sb);
+        ur_assert_fail(buf);
+    }
+}
+
+static inline void ur_oom(void);
+
+/* String & JSON stdlib helpers */
+static inline ur_str ur_str_concat(ur_str a, ur_str b) {
+    const char* sa = a ? a : "";
+    const char* sb = b ? b : "";
+    size_t la = strlen(sa);
+    size_t lb = strlen(sb);
+    char* out = (char*)malloc(la + lb + 1);
+    if (!out) ur_oom();
+    memcpy(out, sa, la);
+    memcpy(out + la, sb, lb + 1);
+    return out;
+}
+
+static inline bool ur_str_contains(ur_str hay, ur_str needle) {
+    if (!hay || !needle) return false;
+    return strstr(hay, needle) != NULL;
+}
+
+static inline ur_str ur_str_trim(ur_str s) {
+    if (!s) return "";
+    const char* start = s;
+    while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') start++;
+    const char* end = start + strlen(start);
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
+    size_t n = (size_t)(end - start);
+    char* out = (char*)malloc(n + 1);
+    if (!out) ur_oom();
+    memcpy(out, start, n);
+    out[n] = '\0';
+    return out;
+}
+
+static inline bool ur_str_eq(ur_str a, ur_str b) {
+    if (a == b) return true;
+    if (!a || !b) return false;
+    return strcmp(a, b) == 0;
+}
+
+static inline ur_str ur_i64_to_str(int64_t n) {
+    char* buf = (char*)malloc(32);
+    if (!buf) ur_oom();
+    snprintf(buf, 32, "%lld", (long long)n);
+    return buf;
+}
+
+static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
+    if (!json || !key) return NULL;
+    size_t klen = strlen(key);
+    char* pat = (char*)malloc(klen + 3);
+    if (!pat) ur_oom();
+    pat[0] = '"';
+    memcpy(pat + 1, key, klen);
+    pat[klen + 1] = '"';
+    pat[klen + 2] = '\0';
+    const char* p = json;
+    while ((p = strstr(p, pat)) != NULL) {
+        p += klen + 2;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (*p != ':') continue;
+        p++;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        free(pat);
+        if (*p == '"') {
+            p++;
+            const char* start = p;
+            while (*p && *p != '"') {
+                if (*p == '\\' && p[1]) p += 2;
+                else p++;
+            }
+            size_t len = (size_t)(p - start);
+            char* out = (char*)malloc(len + 1);
+            if (!out) ur_oom();
+            memcpy(out, start, len);
+            out[len] = '\0';
+            return out;
+        } else {
+            const char* start = p;
+            while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') p++;
+            size_t len = (size_t)(p - start);
+            if (len == 0) return NULL;
+            char* out = (char*)malloc(len + 1);
+            if (!out) ur_oom();
+            memcpy(out, start, len);
+            out[len] = '\0';
+            return out;
+        }
+    }
+    free(pat);
+    return NULL;
+}
+
+/* Net.Listen stdlib helper: accept one HTTP request on 127.0.0.1:port and respond 200 OK */
+static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
+    if (port <= 0 || port > 65535) return NULL;
+    int sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd < 0) return NULL;
+    int opt = 1;
+    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((uint16_t)port);
+    if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        close(sfd);
+        return NULL;
+    }
+    if (listen(sfd, 4) != 0) {
+        close(sfd);
+        return NULL;
+    }
+    int cfd = accept(sfd, NULL, NULL);
+    close(sfd);
+    if (cfd < 0) return NULL;
+    char req[1024];
+    ssize_t rn = recv(cfd, req, sizeof(req) - 1, 0);
+    if (rn <= 0) {
+        close(cfd);
+        return NULL;
+    }
+    req[rn] = '\0';
+    char* sp1 = strchr(req, ' ');
+    char* path_out = NULL;
+    if (sp1) {
+        char* pstart = sp1 + 1;
+        char* sp2 = strchr(pstart, ' ');
+        size_t plen = sp2 ? (size_t)(sp2 - pstart) : strlen(pstart);
+        path_out = (char*)malloc(plen + 1);
+        if (!path_out) { close(cfd); ur_oom(); }
+        memcpy(path_out, pstart, plen);
+        path_out[plen] = '\0';
+    } else {
+        path_out = (char*)malloc(2);
+        if (!path_out) { close(cfd); ur_oom(); }
+        strcpy(path_out, "/");
+    }
+    const char* b = body ? body : "";
+    size_t blen = strlen(b);
+    size_t rcap = blen + 160;
+    char* resp = (char*)malloc(rcap);
+    if (!resp) { free(path_out); close(cfd); ur_oom(); }
+    int n = snprintf(resp, rcap,
+        "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+        blen, b);
+    if (n > 0) {
+        size_t sent = 0;
+        while (sent < (size_t)n) {
+            ssize_t w = send(cfd, resp + sent, (size_t)n - sent, 0);
+            if (w <= 0) break;
+            sent += (size_t)w;
+        }
+    }
+    free(resp);
+    close(cfd);
+    return path_out;
 }
 
 static inline void ur_bounds_fail(int64_t idx, int64_t len) {
