@@ -1,0 +1,5 @@
+title: Ur
+description: AI-native (90/10) systems programming language — zero-dependency Pure Rust, ISO C99, Perceus RC, capabilities, contracts & MCP
+theme: jekyll-theme-cayman
+markdown: kramdown
+show_downloads: true
