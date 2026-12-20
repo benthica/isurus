@@ -158,6 +158,7 @@ impl<'a> CGen<'a> {
             
                 if name == "ur_opt_str" {
                     self.out.push_str("static inline ur_opt_str ur_stdlib_env_get(ur_str key) { ur_str v = ur_raw_env_get(key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_json_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                 }
             }
             Type::Res(ok, err) => {
@@ -172,6 +173,7 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline ur_res_str_str ur_stdlib_proc_run(ur_str cmd) { char* b = ur_raw_proc_run(cmd); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"proc_run failed\"); }\n");
                     self.out.push_str("static inline ur_res_str_str ur_stdlib_http_get(ur_str url) { char* b = ur_raw_http_get(url); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"http_get failed\"); }\n");
                     self.out.push_str("static inline ur_res_str_str ur_stdlib_http_post(ur_str url, ur_str body) { char* b = ur_raw_http_post(url, body); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"http_post failed\"); }\n");
+                    self.out.push_str("static inline ur_res_str_str ur_stdlib_http_serve_once(int64_t port, ur_str body) { char* p = ur_raw_http_serve_once(port, body); return p ? ur_res_str_str_ok(p) : ur_res_str_str_err(\"http_serve_once failed\"); }\n");
                 } else if name == "ur_res_i64_str" {
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_write(ur_str path, ur_str content) { int64_t n = ur_raw_fs_write(path, content); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"fs_write failed\"); }\n");
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_proc_status(ur_str cmd) { int64_t st = ur_raw_proc_status(cmd); return st >= 0 ? ur_res_i64_str_ok(st) : ur_res_i64_str_err(\"proc_status failed\"); }\n");
@@ -848,6 +850,17 @@ impl<'a> CGen<'a> {
                     "proc_status" => "ur_stdlib_proc_status".to_string(),
                     "http_get" => "ur_stdlib_http_get".to_string(),
                     "http_post" => "ur_stdlib_http_post".to_string(),
+                    "http_serve_once" => "ur_stdlib_http_serve_once".to_string(),
+                    "assert" => "ur_assert".to_string(),
+                    "assert_eq" => "ur_assert_eq".to_string(),
+                    "assert_str_eq" => "ur_assert_str_eq".to_string(),
+                    "str_len" => "ur_str_len".to_string(),
+                    "str_concat" => "ur_str_concat".to_string(),
+                    "str_contains" => "ur_str_contains".to_string(),
+                    "str_trim" => "ur_str_trim".to_string(),
+                    "str_eq" => "ur_str_eq".to_string(),
+                    "i64_to_str" => "ur_i64_to_str".to_string(),
+                    "json_get" => "ur_stdlib_json_get".to_string(),
                     other => format!("ur_fn_{}", other),
                 };
                 format!("{}({})", c_name, ac.join(", "))

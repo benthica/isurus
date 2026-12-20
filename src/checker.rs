@@ -8,6 +8,7 @@ const VALID_CAPS: &[&str] = &[
     "FS.Write",
     "Net.Http",
     "Net.Https",
+    "Net.Listen",
     "Env",
     "Clock",
     "Proc",
@@ -170,6 +171,94 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             params: vec![Type::Str, Type::Str],
             ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
             uses: vec!["Net.Http".to_string()],
+        },
+    );
+    fns.insert(
+        "http_serve_once".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "assert".to_string(),
+        FnSig {
+            params: vec![Type::Bool],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "assert_eq".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "assert_str_eq".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_len".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_concat".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_contains".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_trim".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_eq".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "i64_to_str".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "json_get".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
         },
     );
 

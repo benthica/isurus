@@ -78,7 +78,7 @@ fn ai_diagnostics_errors() {
 
 #[test]
 fn fmt_check_and_idempotency() {
-    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur", "examples/v07_proc_http.ur", "examples/ur_project/src/main.ur"] {
+    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur", "examples/v07_proc_http.ur", "examples/ur_project/src/main.ur", "examples/v08_str_json_test.ur", "examples/v08_http_server.ur"] {
         let out = Command::new(ur_bin())
             .args(["fmt", "--check", file])
             .output()
@@ -346,4 +346,60 @@ fn manifest_ur_toml_check_run_fuzz_policy_and_init() {
         .expect("check initialized project");
     assert!(init_chk.status.success());
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn run_v08_test_runner_str_json_and_net_listen() {
+    use std::io::Read;
+    use std::net::TcpStream;
+    use std::thread;
+    use std::time::Duration;
+
+    // 1. Built-in `ur test --ai`
+    let out = Command::new(ur_bin())
+        .args(["test", "--ai", "examples/v08_str_json_test.ur"])
+        .output()
+        .expect("ur test --ai");
+    assert!(out.status.success(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"ok\":true"));
+    assert!(stdout.contains("\"passed\":2"));
+    assert!(stdout.contains("\"test_strings\""));
+    assert!(stdout.contains("\"test_json_extract\""));
+
+    // 2. Policy --deny Net.Listen blocks http_serve_once
+    let denied = Command::new(ur_bin())
+        .args(["check", "--ai", "--deny", "Net.Listen", "examples/v08_http_server.ur"])
+        .output()
+        .expect("deny Net.Listen");
+    assert!(!denied.status.success());
+    let denied_out = String::from_utf8_lossy(&denied.stdout);
+    assert!(denied_out.contains("E210_POLICY_DENIED_CAPABILITY"));
+    assert!(denied_out.contains("Net.Listen"));
+
+    // 3. Live Net.Listen HTTP server round-trip
+    let srv = Command::new(ur_bin())
+        .args(["run", "examples/v08_http_server.ur"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn v08_http_server");
+
+    let mut resp = String::new();
+    for _ in 0..40 {
+        if let Ok(mut stream) = TcpStream::connect("127.0.0.1:18088") {
+            let _ = stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
+            let _ = stream.read_to_string(&mut resp);
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let srv_out = srv.wait_with_output().expect("wait v08_http_server");
+    assert!(
+        srv_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&srv_out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&srv_out.stdout).trim(), "/health");
+    assert!(resp.contains("\"status\":\"ok\""), "resp: {}", resp);
 }

@@ -11,6 +11,7 @@ mod manifest;
 mod mcp;
 mod parser;
 mod policy;
+mod tester;
 
 use std::env;
 use std::fs;
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v0.7 — AI-native (90/10) systems language");
+    eprintln!("Ur v0.8 — AI-native (90/10) systems language");
     eprintln!("Usage:");
     eprintln!("  ur init [dir]");
     eprintln!("  ur mcp");
@@ -26,6 +27,7 @@ fn print_usage() {
     eprintln!("  ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
     eprintln!("  ur audit [--manifest <ur.toml>] [<file.ur>]");
     eprintln!("  ur audit --diff [--ai] <old.ur> <new.ur>");
+    eprintln!("  ur test [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
     eprintln!("  ur fuzz [--ai] [--manifest <ur.toml>] [--iters N] [<file.ur>]");
     eprintln!("  ur emit-c <file.ur>");
     eprintln!("  ur build [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>] [-o <out>]");
@@ -416,6 +418,50 @@ fn main() {
                         }
                         exit(1);
                     }
+                }
+            }
+        }
+        "test" => {
+            let parsed = parse_common_args(&args[2..]);
+            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+                Ok(v) => v,
+                Err(diags) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&diags));
+                    } else {
+                        for d in &diags {
+                            eprintln!("{}", d.format_human());
+                        }
+                    }
+                    exit(1);
+                }
+            };
+            match load_and_check_with_policy(&path, &pol) {
+                Ok((m, ti)) => match tester::run_tests(&m, &ti, &find_runtime_dir()) {
+                    Ok(report) => {
+                        if parsed.ai_mode {
+                            println!("{}", report.to_json());
+                        } else {
+                            print!("{}", report.format_human());
+                        }
+                        if !report.ok {
+                            exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        exit(1);
+                    }
+                },
+                Err(diags) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&diags));
+                    } else {
+                        for d in &diags {
+                            eprintln!("{}", d.format_human());
+                        }
+                    }
+                    exit(1);
                 }
             }
         }
