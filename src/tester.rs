@@ -107,7 +107,6 @@ static void ur_test_contract_fail(const char* kind, const char* fn_name, const c
     snprintf(__ur_test_err, sizeof(__ur_test_err), "contract [%s] in %s (line %d): %s", kind, fn_name, line, expr);
     longjmp(__ur_test_jmp, 1);
 }
-#define ur_assert_fail ur_test_assert_fail
 #define ur_contract_fail ur_test_contract_fail
 "#;
 
@@ -117,7 +116,7 @@ static void ur_test_contract_fail(const char* kind, const char* fn_name, const c
         1,
     );
 
-    let mut runner = String::from("\nint main(void) {\n");
+    let mut runner = String::from("\nint main(void) {\n    ur_assert_fail_hook = ur_test_assert_fail;\n");
     for t in &tests {
         runner.push_str(&format!(
             "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        ur_fn_{}();\n        printf(\"UR_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"UR_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",

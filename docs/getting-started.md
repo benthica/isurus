@@ -58,9 +58,12 @@ ur fuzz --ai
 | `ur build [--manifest <ur.toml>] [<file.ur>] [-o <out>]` | Build a native binary |
 | `ur audit [--manifest <ur.toml>] [<file.ur>]` | Print the 10% human audit surface |
 | `ur audit --diff [--ai] <old.ur> <new.ur>` | Compare capability and contract changes between revisions |
+| `ur test [--ai] [--manifest <ur.toml>] [<file.ur>]` | Run built-in `test_*` unit tests |
 | `ur fuzz [--ai] [--iters N] [<file.ur>]` | Fuzz pure contracted functions for counterexamples |
+| `ur lock [--ai] [--manifest <ur.toml>]` | Generate `ur.lock` and verify `[dep_caps]` budgets |
+| `ur lsp` | Start the built-in Language Server over stdio |
 | `ur fmt [--check \| --stdout] <file.ur>` | Format source to canonical layout |
-| `ur mcp` | Start the 7-tool JSON-RPC 2.0 MCP stdio server |
+| `ur mcp` | Start the 8-tool JSON-RPC 2.0 MCP stdio server |
 
 ## Connect an agent over MCP
 
@@ -75,4 +78,4 @@ ur fuzz --ai
 }
 ```
 
-Tools exposed by `ur mcp`: `ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_fmt`, `ur_emit_c`, and `ur_run`.
+Tools exposed by `ur mcp`: `ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_test`, `ur_fmt`, `ur_emit_c`, and `ur_run`.

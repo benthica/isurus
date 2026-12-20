@@ -6,6 +6,22 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/dek1billiontoken/ur/releases).
 
+## [v1.0.0](https://github.com/dek1billiontoken/ur/releases/tag/v1.0.0)
+- Frozen `SPEC.md` 1.0 specification and compatibility guarantee for the `1.x` series
+- Self-hosted Ur CLI demo (`examples/ur_healthcheck.ur`) with built-in unit tests and JSON HTTP health checking
+- Expanded 10-task AI self-repair benchmark (`10/10` caught and repaired in 1 round, `213.7 ms` vs `rustc` `818.4 ms`)
+- Automated cross-platform release binary workflow (`.github/workflows/release.yml` for Linux x86_64 and macOS arm64)
+
+## [v0.9.0](https://github.com/dek1billiontoken/ur/releases/tag/v0.9.0)
+- Scoped runtime capability policies (`allow_hosts`, `allow_paths` in `ur.toml`)
+- Deterministic lockfiles (`ur lock` -> `ur.lock`) with `[dep_caps]` supply-chain budgets (`E214_DEPENDENCY_CAP_EXCEEDED`)
+- Zero-dependency built-in Language Server (`ur lsp`) with live diagnostics and hover
+
+## [v0.8.0](https://github.com/dek1billiontoken/ur/releases/tag/v0.8.0)
+- Pure string and JSON stdlib (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`, `json_get`)
+- Built-in unit test runner (`ur test [--ai]`, `assert`/`assert_eq`/`assert_str_eq`) and 8th MCP tool (`ur_test`)
+- Capability-gated HTTP server (`Net.Listen` / `http_serve_once`)
+
 ## [v0.7.0](https://github.com/dek1billiontoken/ur/releases/tag/v0.7.0)
 - Capability-gated `Net.Http` (`http_get`, `http_post` on a pure POSIX TCP HTTP/1.0 client) and `Proc` (`proc_run`, `proc_status`) stdlib
 - Zero-dependency `ur.toml` project manifest (`[package]`, `[policy]`, `[fuzz]`), `--manifest <path>`, auto-discovery, and `ur init [dir]` (`E213_INVALID_MANIFEST`)

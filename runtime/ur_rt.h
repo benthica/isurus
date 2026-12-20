@@ -63,7 +63,13 @@ static inline void ur_contract_fail(const char* kind, const char* fn_name, const
     exit(101);
 }
 
+static void (*ur_assert_fail_hook)(const char*) = NULL;
+
 static inline void ur_assert_fail(const char* msg) {
+    if (ur_assert_fail_hook) {
+        ur_assert_fail_hook(msg);
+        return;
+    }
     fprintf(stderr, "UR ASSERTION FAILURE: %s\n", msg ? msg : "assertion failed");
     exit(105);
 }

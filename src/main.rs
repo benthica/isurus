@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v0.9 — AI-native (90/10) systems language");
+    eprintln!("Ur v1.0.0 — AI-native (90/10) systems language");
     eprintln!("Usage:");
     eprintln!("  ur init [dir]");
     eprintln!("  ur mcp");
