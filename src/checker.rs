@@ -140,6 +140,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec!["Clock".to_string()],
         },
     );
+    fns.insert(
+        "proc_run".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Proc".to_string()],
+        },
+    );
+    fns.insert(
+        "proc_status".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["Proc".to_string()],
+        },
+    );
+    fns.insert(
+        "http_get".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net.Http".to_string()],
+        },
+    );
+    fns.insert(
+        "http_post".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net.Http".to_string()],
+        },
+    );
 
     // Collect function signatures
     for f in &module.functions {

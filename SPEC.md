@@ -28,3 +28,13 @@ ur emit-c <file.ur>
 ur build [--allow <caps>] [--deny <caps>] <file.ur> [-o <out>]
 ur run [--allow <caps>] [--deny <caps>] <file.ur>
 ```
+
+
+## v0.7 Additions
+- **Network & Process Stdlib**:
+  - `http_get(url: str) -> res[str, str]` and `http_post(url: str, body: str) -> res[str, str]` (require `uses [Net.Http]`; pure POSIX TCP HTTP/1.0 client in `runtime/ur_rt.h`)
+  - `proc_run(cmd: str) -> res[str, str]` and `proc_status(cmd: str) -> res[i64, str]` (require `uses [Proc]`)
+- **Project Manifest (`ur.toml`)**:
+  - Zero-dependency TOML manifest (`[package]`, `[policy]`, `[fuzz]`) auto-discovered when no `<file.ur>` is passed or via `--manifest <path>`, plus `ur init [dir]` (`E213_INVALID_MANIFEST`)
+- **AI Self-Repair Benchmark**:
+  - Reproducible live harness in `bench/self_repair_bench.py` comparing `ur mcp` JSON-RPC self-repair loops against `rustc --error-format=json`

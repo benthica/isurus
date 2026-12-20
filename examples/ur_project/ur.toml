@@ -1,0 +1,11 @@
+[package]
+name = "ur_project_demo"
+version = "0.7.0"
+entry = "src/main.ur"
+
+[policy]
+allow = ["IO"]
+deny = ["Proc", "Net.Http", "FFI"]
+
+[fuzz]
+iters = 200

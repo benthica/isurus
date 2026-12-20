@@ -7,6 +7,7 @@ mod fmt;
 mod fuzz;
 mod lexer;
 mod loader;
+mod manifest;
 mod mcp;
 mod parser;
 mod policy;
@@ -17,17 +18,18 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v0.6 — AI-native (90/10) systems language");
+    eprintln!("Ur v0.7 — AI-native (90/10) systems language");
     eprintln!("Usage:");
+    eprintln!("  ur init [dir]");
     eprintln!("  ur mcp");
     eprintln!("  ur fmt [--check | --stdout] <file.ur>");
-    eprintln!("  ur check [--ai] [--allow <caps>] [--deny <caps>] <file.ur>");
-    eprintln!("  ur audit <file.ur>");
+    eprintln!("  ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
+    eprintln!("  ur audit [--manifest <ur.toml>] [<file.ur>]");
     eprintln!("  ur audit --diff [--ai] <old.ur> <new.ur>");
-    eprintln!("  ur fuzz [--ai] [--iters N] <file.ur>");
+    eprintln!("  ur fuzz [--ai] [--manifest <ur.toml>] [--iters N] [<file.ur>]");
     eprintln!("  ur emit-c <file.ur>");
-    eprintln!("  ur build [--allow <caps>] [--deny <caps>] <file.ur> [-o <out>]");
-    eprintln!("  ur run [--allow <caps>] [--deny <caps>] <file.ur>");
+    eprintln!("  ur build [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>] [-o <out>]");
+    eprintln!("  ur run [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -129,11 +131,23 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     }
 }
 
-fn parse_policy_and_files(args: &[String]) -> (policy::CapabilityPolicy, bool, Vec<String>, Option<String>) {
+struct ParsedArgs {
+    allow: Option<String>,
+    deny: Option<String>,
+    manifest_opt: Option<String>,
+    ai_mode: bool,
+    out_opt: Option<String>,
+    iters_opt: Option<usize>,
+    positional: Vec<String>,
+}
+
+fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut allow: Option<String> = None;
     let mut deny: Option<String> = None;
+    let mut manifest_opt: Option<String> = None;
     let mut ai_mode = false;
     let mut out_opt: Option<String> = None;
+    let mut iters_opt: Option<usize> = None;
     let mut positional = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -147,6 +161,14 @@ fn parse_policy_and_files(args: &[String]) -> (policy::CapabilityPolicy, bool, V
                 deny = Some(args[i + 1].clone());
                 i += 1;
             }
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--iters" if i + 1 < args.len() => {
+                iters_opt = args[i + 1].parse().ok();
+                i += 1;
+            }
             "-o" if i + 1 < args.len() => {
                 out_opt = Some(args[i + 1].clone());
                 i += 1;
@@ -155,8 +177,94 @@ fn parse_policy_and_files(args: &[String]) -> (policy::CapabilityPolicy, bool, V
         }
         i += 1;
     }
-    let pol = policy::CapabilityPolicy::from_csv(allow.as_deref(), deny.as_deref());
-    (pol, ai_mode, positional, out_opt)
+    ParsedArgs {
+        allow,
+        deny,
+        manifest_opt,
+        ai_mode,
+        out_opt,
+        iters_opt,
+        positional,
+    }
+}
+
+fn resolve_target_and_policy(
+    parsed: &ParsedArgs,
+) -> Result<(String, policy::CapabilityPolicy, Option<manifest::Manifest>), Vec<diag::Diagnostic>> {
+    let manifest_path: Option<PathBuf> = if let Some(mp) = &parsed.manifest_opt {
+        Some(PathBuf::from(mp))
+    } else if parsed.positional.is_empty() {
+        let local = PathBuf::from("ur.toml");
+        if local.exists() {
+            Some(local)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(mp) = manifest_path {
+        let m = manifest::Manifest::load(&mp).map_err(|d| vec![d])?;
+        let target = if let Some(f) = parsed.positional.first() {
+            f.clone()
+        } else {
+            m.entry_path(&mp).to_string_lossy().to_string()
+        };
+        let pol = m.merge_policy(parsed.allow.as_deref(), parsed.deny.as_deref());
+        Ok((target, pol, Some(m)))
+    } else if let Some(f) = parsed.positional.first() {
+        let pol = policy::CapabilityPolicy::from_csv(parsed.allow.as_deref(), parsed.deny.as_deref());
+        Ok((f.clone(), pol, None))
+    } else {
+        Err(vec![diag::Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            "ur.toml",
+            0,
+            0,
+            "no input file specified and no ur.toml found in current directory",
+        )
+        .with_patch("pass a <file.ur> argument or create a ur.toml with 'ur init'")])
+    }
+}
+
+fn cmd_init(args: &[String]) -> i32 {
+    let dir = args
+        .first()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let name = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty() && *s != ".")
+        .unwrap_or("ur_app");
+
+    let src_dir = dir.join("src");
+    if let Err(e) = fs::create_dir_all(&src_dir) {
+        eprintln!("failed to create directory {}: {}", src_dir.display(), e);
+        return 1;
+    }
+    let manifest_path = dir.join("ur.toml");
+    let entry_path = src_dir.join("main.ur");
+    if !manifest_path.exists() {
+        if let Err(e) = fs::write(&manifest_path, manifest::Manifest::default_template(name)) {
+            eprintln!("failed to write {}: {}", manifest_path.display(), e);
+            return 1;
+        }
+    }
+    if !entry_path.exists() {
+        let starter = format!(
+            "mod {}\n\npub fn main() uses [IO] {{\n  print(\"hello from {}\")\n}}\n",
+            name.replace('-', "_"),
+            name
+        );
+        if let Err(e) = fs::write(&entry_path, starter) {
+            eprintln!("failed to write {}: {}", entry_path.display(), e);
+            return 1;
+        }
+    }
+    println!("initialized Ur project at {}", manifest_path.display());
+    0
 }
 
 fn main() {
@@ -166,17 +274,14 @@ fn main() {
         exit(1);
     }
 
-    if args[1] == "mcp" {
-        mcp::run_mcp_server(find_runtime_dir());
-        return;
-    }
-
-    if args.len() < 3 {
-        print_usage();
-        exit(1);
-    }
-
     match args[1].as_str() {
+        "mcp" => {
+            mcp::run_mcp_server(find_runtime_dir());
+            return;
+        }
+        "init" => {
+            exit(cmd_init(&args[2..]));
+        }
         "fmt" => {
             let mut check_only = false;
             let mut to_stdout = false;
@@ -219,21 +324,30 @@ fn main() {
             }
         }
         "check" => {
-            let (pol, ai_mode, files, _) = parse_policy_and_files(&args[2..]);
-            let Some(path) = files.first() else {
-                print_usage();
-                exit(1);
+            let parsed = parse_common_args(&args[2..]);
+            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+                Ok(v) => v,
+                Err(diags) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&diags));
+                    } else {
+                        for d in &diags {
+                            eprintln!("{}", d.format_human());
+                        }
+                    }
+                    exit(1);
+                }
             };
-            match load_and_check_with_policy(path, &pol) {
+            match load_and_check_with_policy(&path, &pol) {
                 Ok(_) => {
-                    if ai_mode {
+                    if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else {
                         println!("ok: {}", path);
                     }
                 }
                 Err(diags) => {
-                    if ai_mode {
+                    if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&diags));
                     } else {
                         for d in &diags {
@@ -246,21 +360,21 @@ fn main() {
         }
         "audit" => {
             let mut diff_mode = false;
-            let mut ai_mode = false;
-            let mut files = Vec::new();
+            let mut rest = Vec::new();
             for arg in &args[2..] {
-                match arg.as_str() {
-                    "--diff" => diff_mode = true,
-                    "--ai" => ai_mode = true,
-                    other => files.push(other),
+                if arg == "--diff" {
+                    diff_mode = true;
+                } else {
+                    rest.push(arg.clone());
                 }
             }
+            let parsed = parse_common_args(&rest);
             if diff_mode {
-                if files.len() < 2 {
+                if parsed.positional.len() < 2 {
                     print_usage();
                     exit(1);
                 }
-                let (_, old_m) = match load_and_parse(files[0]) {
+                let (_, old_m) = match load_and_parse(&parsed.positional[0]) {
                     Ok(v) => v,
                     Err(diags) => {
                         for d in &diags {
@@ -269,7 +383,7 @@ fn main() {
                         exit(1);
                     }
                 };
-                let (_, new_m) = match load_and_parse(files[1]) {
+                let (_, new_m) = match load_and_parse(&parsed.positional[1]) {
                     Ok(v) => v,
                     Err(diags) => {
                         for d in &diags {
@@ -279,17 +393,22 @@ fn main() {
                     }
                 };
                 let diff = audit::diff_modules(&old_m, &new_m);
-                if ai_mode {
+                if parsed.ai_mode {
                     println!("{}", audit::render_diff_json(&diff));
                 } else {
                     print!("{}", audit::render_diff_human(&diff));
                 }
             } else {
-                let Some(path) = files.first() else {
-                    print_usage();
-                    exit(1);
+                let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+                    Ok(v) => v,
+                    Err(diags) => {
+                        for d in &diags {
+                            eprintln!("{}", d.format_human());
+                        }
+                        exit(1);
+                    }
                 };
-                match load_and_check(path) {
+                match load_and_check_with_policy(&path, &pol) {
                     Ok((m, _)) => print!("{}", audit::render_audit(&m)),
                     Err(diags) => {
                         for d in &diags {
@@ -301,29 +420,28 @@ fn main() {
             }
         }
         "fuzz" => {
-            let mut ai_mode = false;
-            let mut iters: usize = 500;
-            let mut file = None;
-            let mut i = 2;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--ai" => ai_mode = true,
-                    "--iters" if i + 1 < args.len() => {
-                        iters = args[i + 1].parse().unwrap_or(500);
-                        i += 1;
+            let parsed = parse_common_args(&args[2..]);
+            let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
+                Ok(v) => v,
+                Err(diags) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&diags));
+                    } else {
+                        for d in &diags {
+                            eprintln!("{}", d.format_human());
+                        }
                     }
-                    other => file = Some(other),
+                    exit(1);
                 }
-                i += 1;
-            }
-            let Some(path) = file else {
-                print_usage();
-                exit(1);
             };
-            match load_and_check(path) {
+            let iters = parsed
+                .iters_opt
+                .or_else(|| manifest_opt.and_then(|m| m.fuzz_iters))
+                .unwrap_or(500);
+            match load_and_check_with_policy(&path, &pol) {
                 Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters, &find_runtime_dir()) {
                     Ok(report) => {
-                        if ai_mode {
+                        if parsed.ai_mode {
                             println!("{}", report.to_json());
                         } else {
                             print!("{}", report.format_human());
@@ -338,7 +456,7 @@ fn main() {
                     }
                 },
                 Err(diags) => {
-                    if ai_mode {
+                    if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&diags));
                     } else {
                         for d in &diags {
@@ -350,6 +468,10 @@ fn main() {
             }
         }
         "emit-c" => {
+            if args.len() < 3 {
+                print_usage();
+                exit(1);
+            }
             let path = &args[2];
             match load_and_check(path) {
                 Ok((m, ti)) => print!("{}", codegen_c::emit_c(&m, &ti)),
@@ -362,30 +484,44 @@ fn main() {
             }
         }
         "build" => {
-            let (pol, _, files, out_opt) = parse_policy_and_files(&args[2..]);
-            let Some(path) = files.first() else {
-                print_usage();
-                exit(1);
+            let parsed = parse_common_args(&args[2..]);
+            let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
+                Ok(v) => v,
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
             };
-            let out = out_opt.map(PathBuf::from).unwrap_or_else(|| {
-                PathBuf::from(
-                    Path::new(path)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("a.out"),
-                )
+            let out = parsed.out_opt.map(PathBuf::from).unwrap_or_else(|| {
+                if let Some(m) = manifest_opt {
+                    PathBuf::from(m.name)
+                } else {
+                    PathBuf::from(
+                        Path::new(&path)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("a.out"),
+                    )
+                }
             });
-            let code = compile_to_bin(path, &out, &pol);
+            let code = compile_to_bin(&path, &out, &pol);
             exit(code);
         }
         "run" => {
-            let (pol, _, files, _) = parse_policy_and_files(&args[2..]);
-            let Some(path) = files.first() else {
-                print_usage();
-                exit(1);
+            let parsed = parse_common_args(&args[2..]);
+            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+                Ok(v) => v,
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
             };
             let out = env::temp_dir().join(format!("ur_run_{}", std::process::id()));
-            let code = compile_to_bin(path, &out, &pol);
+            let code = compile_to_bin(&path, &out, &pol);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);

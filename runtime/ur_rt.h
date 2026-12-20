@@ -10,6 +10,11 @@
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <netdb.h>
+#include <unistd.h>
 
 typedef const char* ur_str;
 
@@ -252,6 +257,159 @@ static inline int64_t ur_raw_fs_write(ur_str path, ur_str content) {
 static inline ur_str ur_raw_env_get(ur_str key) {
     if (!key) return NULL;
     return getenv(key);
+}
+
+/* Proc stdlib helpers (requires uses [Proc]) */
+static inline char* ur_raw_proc_run(ur_str cmd) {
+    if (!cmd) return NULL;
+    FILE* fp = popen(cmd, "r");
+    if (!fp) return NULL;
+    size_t cap = 256;
+    size_t len = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) { pclose(fp); ur_oom(); }
+    for (;;) {
+        if (len + 128 >= cap) {
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (!nb) { free(buf); pclose(fp); ur_oom(); }
+            buf = nb;
+        }
+        size_t n = fread(buf + len, 1, cap - len - 1, fp);
+        len += n;
+        if (n == 0) break;
+    }
+    buf[len] = '\0';
+    int st = pclose(fp);
+    if (st == -1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+static inline int64_t ur_raw_proc_status(ur_str cmd) {
+    if (!cmd) return -1;
+    FILE* fp = popen(cmd, "r");
+    if (!fp) return -1;
+    char sink[256];
+    while (fread(sink, 1, sizeof(sink), fp) > 0) {}
+    int st = pclose(fp);
+    if (st == -1) return -1;
+    if (WIFEXITED(st)) return (int64_t)WEXITSTATUS(st);
+    return -1;
+}
+
+/* Net.Http stdlib helpers (pure POSIX HTTP/1.0 TCP client, requires uses [Net.Http]) */
+static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) {
+    if (!method || !url) return NULL;
+    if (strncmp(url, "http://", 7) != 0) return NULL;
+    const char* rest = url + 7;
+    const char* slash = strchr(rest, '/');
+    const char* host_end = slash ? slash : rest + strlen(rest);
+    const char* colon = NULL;
+    for (const char* p = rest; p < host_end; p++) {
+        if (*p == ':') { colon = p; break; }
+    }
+    char host[256];
+    char port[16];
+    size_t host_len = (size_t)((colon ? colon : host_end) - rest);
+    if (host_len == 0 || host_len >= sizeof(host)) return NULL;
+    memcpy(host, rest, host_len);
+    host[host_len] = '\0';
+    if (colon) {
+        size_t port_len = (size_t)(host_end - (colon + 1));
+        if (port_len == 0 || port_len >= sizeof(port)) return NULL;
+        memcpy(port, colon + 1, port_len);
+        port[port_len] = '\0';
+    } else {
+        strcpy(port, "80");
+    }
+    const char* path = slash ? slash : "/";
+
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* res = NULL;
+    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) return NULL;
+
+    int fd = -1;
+    for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
+        fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (fd < 0) continue;
+        if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0) return NULL;
+
+    size_t body_len = body ? strlen(body) : 0;
+    size_t req_cap = strlen(method) + strlen(path) + strlen(host) + body_len + 256;
+    char* req = (char*)malloc(req_cap);
+    if (!req) { close(fd); ur_oom(); }
+    int req_n = 0;
+    if (body) {
+        req_n = snprintf(req, req_cap,
+            "%s %s HTTP/1.0\r\nHost: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+            method, path, host, body_len, body);
+    } else {
+        req_n = snprintf(req, req_cap,
+            "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
+            method, path, host);
+    }
+    if (req_n <= 0) { free(req); close(fd); return NULL; }
+    size_t total_sent = 0;
+    while (total_sent < (size_t)req_n) {
+        ssize_t s = send(fd, req + total_sent, (size_t)req_n - total_sent, 0);
+        if (s <= 0) { free(req); close(fd); return NULL; }
+        total_sent += (size_t)s;
+    }
+    free(req);
+
+    size_t cap = 512;
+    size_t len = 0;
+    char* resp = (char*)malloc(cap);
+    if (!resp) { close(fd); ur_oom(); }
+    for (;;) {
+        if (len + 256 >= cap) {
+            cap *= 2;
+            char* nr = (char*)realloc(resp, cap);
+            if (!nr) { free(resp); close(fd); ur_oom(); }
+            resp = nr;
+        }
+        ssize_t r = recv(fd, resp + len, cap - len - 1, 0);
+        if (r < 0) { free(resp); close(fd); return NULL; }
+        if (r == 0) break;
+        len += (size_t)r;
+    }
+    close(fd);
+    resp[len] = '\0';
+
+    if (strncmp(resp, "HTTP/", 5) != 0) { free(resp); return NULL; }
+    const char* sp = strchr(resp, ' ');
+    if (!sp) { free(resp); return NULL; }
+    int code = atoi(sp + 1);
+    if (code < 200 || code >= 400) { free(resp); return NULL; }
+
+    char* sep = strstr(resp, "\r\n\r\n");
+    if (!sep) { free(resp); return NULL; }
+    char* body_start = sep + 4;
+    size_t out_len = strlen(body_start);
+    char* out = (char*)malloc(out_len + 1);
+    if (!out) { free(resp); ur_oom(); }
+    memcpy(out, body_start, out_len + 1);
+    free(resp);
+    return out;
+}
+
+static inline char* ur_raw_http_get(ur_str url) {
+    return ur_raw_http_request("GET", url, NULL);
+}
+
+static inline char* ur_raw_http_post(ur_str url, ur_str body) {
+    return ur_raw_http_request("POST", url, body ? body : "");
 }
 
 
