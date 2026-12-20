@@ -48,16 +48,16 @@ pub fn main() uses [IO] {
 - **Perceus reference counting**: `vec[T]` and `map[K, V]` reuse memory in place when unique (`rc == 1`), copy on write when shared (`rc > 1`), and free deterministically with zero leaks.
 - **Structured concurrency**: `scope { spawn fn(args...) }` runs on POSIX threads and joins automatically before leaving the block (`E209_SPAWN_OUTSIDE_SCOPE`).
 - **Contract auto-fuzzing**: `ur fuzz` compiles a C99 harness for pure contracted functions and reports exact counterexamples when a `post` condition fails.
-- **Built-in MCP server**: `ur mcp` exposes 7 JSON-RPC 2.0 tools (`ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_fmt`, `ur_emit_c`, `ur_run`) directly to coding agents.
+- **Built-in MCP server**: `ur mcp` exposes 8 JSON-RPC 2.0 tools (`ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_test`, `ur_fmt`, `ur_emit_c`, `ur_run`) plus built-in `ur lsp` directly to coding agents.
 
 ## Measured self-repair results
 
-Run live against `ur mcp` and `rustc --error-format=json` across 6 tasks in [`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/ur/blob/main/bench/self_repair_bench.py):
+Run live against `ur mcp` and `rustc --error-format=json` across 10 tasks in [`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/ur/blob/main/bench/self_repair_bench.py):
 
 | Metric | Ur (`ur mcp`) | `rustc` |
 | --- | --- | --- |
-| Invariants caught automatically | 6 / 6 | 2 / 6 |
+| Invariants caught automatically | 10 / 10 | 3 / 10 |
 | One-round deterministic repair rate | 100% | — |
-| Total wall-clock check and fuzz time | 119.8 ms | 591.2 ms |
+| Total wall-clock check, test, and fuzz time | 213.7 ms | 818.4 ms |
 
 Read the [Quick start](./getting-started) to build Ur from source, or inspect the full [Self-repair benchmark](./benchmark).

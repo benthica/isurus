@@ -38,3 +38,9 @@ ur run [--allow <caps>] [--deny <caps>] <file.ur>
   - Zero-dependency TOML manifest (`[package]`, `[policy]`, `[fuzz]`) auto-discovered when no `<file.ur>` is passed or via `--manifest <path>`, plus `ur init [dir]` (`E213_INVALID_MANIFEST`)
 - **AI Self-Repair Benchmark**:
   - Reproducible live harness in `bench/self_repair_bench.py` comparing `ur mcp` JSON-RPC self-repair loops against `rustc --error-format=json`
+
+
+## v0.8 – v1.0.0 Frozen Specification
+- **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `ur test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `ur_test`; `Net.Listen` (`http_serve_once`).
+- **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `ur.toml`); deterministic `ur.lock` lockfiles (`ur lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `ur lsp` Language Server (`publishDiagnostics`, `hover`).
+- **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `ur.toml` / `ur.lock` schemas, and the 8-tool `ur mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.

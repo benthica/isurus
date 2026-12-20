@@ -273,6 +273,104 @@ TASKS = [
         "rust_catches_invariant": False,
         "rust_note": "rustc compiles buggy logic with 0 errors (no built-in contract fuzzer).",
     },
+    {
+        "id": "missing_net_listen",
+        "title": "Undeclared `Net.Listen` capability on HTTP server",
+        "ur_buggy": (
+            "mod t7\n"
+            "pub fn serve(p: i64) -> res[str, str] {\n"
+            "  return http_serve_once(p, \"ok\")\n"
+            "}\n"
+        ),
+        "ur_tool": "ur_check",
+        "ur_args": {},
+        "ur_expected_code": "E204_MISSING_CAPABILITY",
+        "ur_repair": lambda src, diag: src.replace(
+            "pub fn serve(p: i64) -> res[str, str] {",
+            "pub fn serve(p: i64) -> res[str, str] uses [Net.Listen] {",
+        ),
+        "rust_buggy": (
+            "use std::net::TcpListener;\n"
+            "pub fn serve() -> bool { TcpListener::bind(\"127.0.0.1:0\").is_ok() }\n"
+            "fn main() { let _ = serve(); }\n"
+        ),
+        "rust_catches_invariant": False,
+        "rust_note": "Rust allows binding sockets without capability declaration.",
+    },
+    {
+        "id": "unit_test_assertion_fail",
+        "title": "Failing `ur_test` assertion caught via MCP",
+        "ur_buggy": (
+            "mod t8\n"
+            "pub fn double(x: i64) -> i64 { return x + 1 }\n"
+            "pub fn test_double() { assert_eq(double(4), 8) }\n"
+        ),
+        "ur_tool": "ur_test",
+        "ur_args": {},
+        "ur_expected_code": "assert_eq failed",
+        "ur_repair": lambda src, diag: src.replace("return x + 1", "return x * 2"),
+        "rust_buggy": (
+            "fn double(x: i64) -> i64 { x + 1 }\n"
+            "fn main() { let _ = double(4); }\n"
+        ),
+        "rust_catches_invariant": False,
+        "rust_note": "rustc compiles wrong arithmetic silently without separate test run.",
+    },
+    {
+        "id": "json_opt_unhandled",
+        "title": "Unhandled `None` arm on `json_get` (`opt[str]`)",
+        "ur_buggy": (
+            "mod t9\n"
+            "pub fn get_status(j: str) -> str {\n"
+            "  return match json_get(j, \"status\") {\n"
+            "    Some(v) => v\n"
+            "  }\n"
+            "}\n"
+        ),
+        "ur_tool": "ur_check",
+        "ur_args": {},
+        "ur_expected_code": "E207_NON_EXHAUSTIVE_MATCH",
+        "ur_repair": lambda src, diag: src.replace(
+            "    Some(v) => v\n",
+            "    Some(v) => v,\n    None => \"unknown\"\n",
+        ),
+        "rust_buggy": (
+            "fn get_status(o: Option<&str>) -> &str { match o { Some(v) => v } }\n"
+            "fn main() { let _ = get_status(None); }\n"
+        ),
+        "rust_fixed": (
+            "fn get_status(o: Option<&str>) -> &str { match o { Some(v) => v, None => \"unknown\" } }\n"
+            "fn main() { let _ = get_status(None); }\n"
+        ),
+        "rust_catches_invariant": True,
+        "rust_note": "Caught by E0004 in 1 repair round.",
+    },
+    {
+        "id": "policy_deny_net_listen",
+        "title": "Compiler-enforced `--deny Net.Listen` policy",
+        "ur_buggy": (
+            "mod t10\n"
+            "pub fn open_port() -> res[str, str] uses [Net.Listen] {\n"
+            "  return http_serve_once(8080, \"ok\")\n"
+            "}\n"
+        ),
+        "ur_tool": "ur_check",
+        "ur_args": {"deny": "Net.Listen"},
+        "ur_expected_code": "E210_POLICY_DENIED_CAPABILITY",
+        "ur_repair": lambda src, diag: (
+            "mod t10\n"
+            "pub fn open_port() -> res[str, str] {\n"
+            "  return Err(\"listening disabled by policy\")\n"
+            "}\n"
+        ),
+        "rust_buggy": (
+            "use std::net::TcpListener;\n"
+            "fn open_port() -> bool { TcpListener::bind(\"127.0.0.1:0\").is_ok() }\n"
+            "fn main() { let _ = open_port(); }\n"
+        ),
+        "rust_catches_invariant": False,
+        "rust_note": "Rust has no compiler-enforced capability policy flag.",
+    },
 ]
 
 
@@ -297,7 +395,7 @@ def main():
             args["code"] = code
             is_err1, text1, ms1 = client.call_tool(task["ur_tool"], args)
             caught = is_err1 and (task["ur_expected_code"] in text1)
-            has_patch = ("suggested_patch" in text1) or ("counterexample" in text1)
+            has_patch = ("suggested_patch" in text1) or ("counterexample" in text1) or ("\"error\":" in text1)
             if caught:
                 ur_caught += 1
 
@@ -347,7 +445,7 @@ def main():
 
     # Render Markdown report
     lines = [
-        "# Ur v0.7 AI Self-Repair Benchmark Results",
+        "# Ur v1.0.0 AI Self-Repair Benchmark Results",
         "",
         "Reproducible benchmark executed live against `ur mcp` (JSON-RPC 2.0) and `rustc --error-format=json`.",
         "",

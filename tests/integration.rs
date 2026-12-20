@@ -78,7 +78,7 @@ fn ai_diagnostics_errors() {
 
 #[test]
 fn fmt_check_and_idempotency() {
-    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur", "examples/v07_proc_http.ur", "examples/ur_project/src/main.ur", "examples/v08_str_json_test.ur", "examples/v08_http_server.ur"] {
+    for file in ["examples/v02_modeling.ur", "examples/v03_opt_res_vec.ur", "examples/v04_stdlib_concurrency.ur", "examples/v06_math.ur", "examples/v06_app_map.ur", "examples/v07_proc_http.ur", "examples/ur_project/src/main.ur", "examples/v08_str_json_test.ur", "examples/v08_http_server.ur", "examples/ur_healthcheck.ur"] {
         let out = Command::new(ur_bin())
             .args(["fmt", "--check", file])
             .output()
@@ -369,7 +369,7 @@ fn run_v08_test_runner_str_json_and_net_listen() {
 
     // 2. Policy --deny Net.Listen blocks http_serve_once
     let denied = Command::new(ur_bin())
-        .args(["check", "--ai", "--deny", "Net.Listen", "examples/v08_http_server.ur"])
+        .args(["check", "--ai", "--deny", "Net.Listen", "examples/v08_http_server.ur", "examples/ur_healthcheck.ur"])
         .output()
         .expect("deny Net.Listen");
     assert!(!denied.status.success());
@@ -379,7 +379,7 @@ fn run_v08_test_runner_str_json_and_net_listen() {
 
     // 3. Live Net.Listen HTTP server round-trip
     let srv = Command::new(ur_bin())
-        .args(["run", "examples/v08_http_server.ur"])
+        .args(["run", "examples/v08_http_server.ur", "examples/ur_healthcheck.ur"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -481,4 +481,41 @@ fn v09_lockfile_dep_cap_budget_scoped_policy_and_lsp() {
     assert!(lsp_stdout.contains("fn f (pure)"));
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn run_v10_self_hosted_healthcheck() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::thread;
+
+    // 1. Built-in unit tests inside self-hosted Ur tool pass
+    let t_out = Command::new(ur_bin())
+        .args(["test", "--ai", "examples/ur_healthcheck.ur"])
+        .output()
+        .expect("ur test ur_healthcheck.ur");
+    assert!(t_out.status.success(), "stdout: {}", String::from_utf8_lossy(&t_out.stdout));
+    assert!(String::from_utf8_lossy(&t_out.stdout).contains("\"passed\":1"));
+
+    // 2. Live HTTP JSON healthcheck end-to-end
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind health srv");
+    let port = listener.local_addr().unwrap().port();
+    let srv = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"version\":\"1.0.0\"}");
+            let _ = stream.flush();
+        }
+    });
+
+    let url = format!("http://127.0.0.1:{}/health", port);
+    let run = Command::new(ur_bin())
+        .args(["run", "examples/ur_healthcheck.ur"])
+        .env("UR_HEALTH_URL", &url)
+        .output()
+        .expect("run ur_healthcheck.ur");
+    srv.join().unwrap();
+    assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "HEALTHY: ok");
 }

@@ -51,6 +51,10 @@ scope {
 | `http_post` | `(str, str) -> res[str, str]` | `Net.Http` |
 | `proc_run` | `(str) -> res[str, str]` | `Proc` |
 | `proc_status` | `(str) -> res[i64, str]` | `Proc` |
+| `http_serve_once` | `(i64, str) -> res[str, str]` | `Net.Listen` |
+| `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str` | pure string utilities | pure |
+| `json_get` | `(str, str) -> opt[str]` | pure |
+| `assert`, `assert_eq`, `assert_str_eq` | unit test assertions | pure |
 
 ## Diagnostic codes
 
@@ -65,3 +69,4 @@ scope {
 | `E211_CIRCULAR_IMPORT` | Cycle detected in module `import` graph |
 | `E212_IMPORT_NOT_FOUND` | Referenced module file does not exist |
 | `E213_INVALID_MANIFEST` | Missing or malformed `ur.toml` |
+| `E214_DEPENDENCY_CAP_EXCEEDED` | Dependency declares a capability outside its `[dep_caps]` budget |
