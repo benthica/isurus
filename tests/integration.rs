@@ -1375,6 +1375,10 @@ fn v17_untrusted_taint_e222_e223_and_hardened_build() {
         &ok_src,
         r#"mod hardened_demo
 
+fn rt_i64(v: i64) -> i64 {
+    return v
+}
+
 pub fn check_pos(x: i64) -> i64 pre x > 0 {
     return x
 }
@@ -1382,7 +1386,7 @@ pub fn check_pos(x: i64) -> i64 pre x > 0 {
 pub fn main() uses [IO] {
     let raw: untrusted[str] = untrusted("validated-ok")
     print(trust(raw))
-    print_i64(check_pos(-1))
+    print_i64(check_pos(rt_i64(-1)))
 }
 "#,
     )
@@ -1542,8 +1546,11 @@ mod st_test
 fn inner(x: i64) -> i64 pre x > 0 {
     return x
 }
+fn rt_i64(v: i64) -> i64 {
+    return v
+}
 fn outer() -> i64 {
-    return inner(-5)
+    return inner(rt_i64(-5))
 }
 fn main() -> unit {
     let _ = outer()
@@ -2601,6 +2608,98 @@ fn v25_cross_compile_target_validation() {
     assert!(!res2.status.success(), "expected unsafe --target to fail");
     let stderr2 = String::from_utf8_lossy(&res2.stderr);
     assert!(stderr2.contains("invalid --target value"), "unexpected stderr2: {}", stderr2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v25_contract_static_prover() {
+    let dir = std::env::temp_dir().join(format!("yant_contract_prover_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // E234: call site statically violates pre-contract
+    let e234 = dir.join("e234.yant");
+    std::fs::write(
+        &e234,
+        r#"mod e234
+fn need_pos(x: i64) -> i64 pre x > 0 {
+    return x
+}
+fn main() -> i64 {
+    return need_pos(-3)
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(yant_bin()).args(["check", e234.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("E234_PRECONDITION_VIOLATED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // E235: return value statically violates post-contract
+    let e235 = dir.join("e235.yant");
+    std::fs::write(
+        &e235,
+        r#"mod e235
+fn always_pos() -> i64 post(r) => r > 0 {
+    return 0
+}
+fn main() -> i64 {
+    return always_pos()
+}
+"#,
+    )
+    .unwrap();
+    let out2 = Command::new(yant_bin()).args(["check", e235.to_str().unwrap()]).output().unwrap();
+    assert!(!out2.status.success());
+    assert!(
+        String::from_utf8_lossy(&out2.stderr).contains("E235_POSTCONDITION_VIOLATED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    // E236: contradictory pre-contract
+    let e236 = dir.join("e236.yant");
+    std::fs::write(
+        &e236,
+        r#"mod e236
+fn impossible(x: i64) -> i64 pre x > 10 pre x < 5 {
+    return x
+}
+fn main() -> i64 {
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out3 = Command::new(yant_bin()).args(["check", e236.to_str().unwrap()]).output().unwrap();
+    assert!(!out3.status.success());
+    assert!(
+        String::from_utf8_lossy(&out3.stderr).contains("E236_CONTRADICTORY_PRE"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out3.stderr)
+    );
+
+    // Valid call + valid return must pass cleanly
+    let ok = dir.join("ok.yant");
+    std::fs::write(
+        &ok,
+        r#"mod ok
+fn safe_pos(x: i64) -> i64 pre x > 0 post(r) => r > 0 {
+    return x
+}
+fn main() -> i64 {
+    return safe_pos(7)
+}
+"#,
+    )
+    .unwrap();
+    let out4 = Command::new(yant_bin()).args(["check", ok.to_str().unwrap()]).output().unwrap();
+    assert!(out4.status.success(), "stderr: {}", String::from_utf8_lossy(&out4.stderr));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

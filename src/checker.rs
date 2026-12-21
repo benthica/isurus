@@ -156,6 +156,13 @@ struct FnSig {
     uses: Vec<String>,
 }
 
+#[derive(Clone, Default)]
+struct FnContract {
+    param_names: Vec<String>,
+    pre: Vec<Expr>,
+    post: Vec<(String, Expr)>,
+}
+
 #[derive(Clone)]
 struct VarInfo {
     ty: Type,
@@ -1064,6 +1071,24 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         }
     }
 
+    let mut fn_contracts: HashMap<String, FnContract> = HashMap::new();
+    for f in &module.functions {
+        if !f.pre.is_empty() || !f.post.is_empty() {
+            fn_contracts.insert(
+                f.name.clone(),
+                FnContract {
+                    param_names: f.params.iter().map(|p| p.name.clone()).collect(),
+                    pre: f.pre.iter().map(|c| c.expr.clone()).collect(),
+                    post: f
+                        .post
+                        .iter()
+                        .map(|c| (c.result_name.clone(), c.expr.clone()))
+                        .collect(),
+                },
+            );
+        }
+    }
+
     for f in &module.functions {
         let is_lure = f.uses.iter().any(|c| {
             let (base, _) = split_cap(c);
@@ -1109,9 +1134,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             }
             continue;
         }
+        let cur_post = fn_contracts
+            .get(&f.name)
+            .map(|c| c.post.as_slice())
+            .unwrap_or(&[]);
         let mut checker = FnChecker {
             file,
             fns: &fns,
+            fn_contracts: &fn_contracts,
             trait_methods: &trait_methods,
             structs: &structs,
             enums: &enums,
@@ -1121,11 +1151,15 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             intervals: vec![HashMap::new()],
             allowed_caps: f.uses.iter().cloned().collect(),
             ret_ty: f.ret_ty.clone(),
+            current_post: cur_post,
             scope_depth: 0,
         };
 
         for p in &f.params {
             checker.insert_var(p.name.clone(), p.ty.clone(), false);
+            if let Some(top) = Interval::top(&p.ty) {
+                checker.set_interval(p.name.clone(), Some(top));
+            }
         }
 
         for pre in &f.pre {
@@ -1136,7 +1170,23 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                         "E202_TYPE_MISMATCH",
                         format!("pre-contract must evaluate to bool, got {}", t.display()),
                     );
+                    continue;
                 }
+            }
+            let pre_env: HashMap<String, Interval> = checker
+                .intervals
+                .iter()
+                .flat_map(|m| m.iter().map(|(k, v)| (k.clone(), *v)))
+                .collect();
+            if checker.eval_bool_with_env(&pre.expr, &pre_env) == Some(false) {
+                checker.err_patch(
+                    pre.span,
+                    "E236_CONTRADICTORY_PRE",
+                    "pre-contract is statically contradictory (always false)",
+                    "relax or fix the conflicting pre-contract bounds",
+                );
+            } else if let Some((vname, narrowed)) = checker.narrow_cond(&pre.expr, false) {
+                checker.update_existing_interval(&vname, Some(narrowed));
             }
         }
 
@@ -1165,6 +1215,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             let mut fc = FnChecker {
                 file,
                 fns: &fns,
+                fn_contracts: &fn_contracts,
                 trait_methods: &trait_methods,
                 structs: &structs,
                 enums: &enums,
@@ -1174,6 +1225,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 intervals: vec![HashMap::new()],
                 allowed_caps: f.uses.iter().cloned().collect(),
                 ret_ty: f.ret_ty.clone(),
+                current_post: &[],
                 scope_depth: 0,
             };
             for p in &f.params {
@@ -1251,6 +1303,7 @@ fn validate_type(
 struct FnChecker<'a> {
     file: &'a str,
     fns: &'a HashMap<String, FnSig>,
+    fn_contracts: &'a HashMap<String, FnContract>,
     trait_methods: &'a HashMap<(String, String), (String, FnSig)>,
     structs: &'a HashMap<String, &'a StructDecl>,
     enums: &'a HashMap<String, &'a EnumDecl>,
@@ -1260,6 +1313,7 @@ struct FnChecker<'a> {
     intervals: Vec<HashMap<String, Interval>>,
     allowed_caps: HashSet<String>,
     ret_ty: Type,
+    current_post: &'a [(String, Expr)],
     scope_depth: usize,
 }
 
@@ -1293,6 +1347,127 @@ impl<'a> FnChecker<'a> {
                 }
                 return;
             }
+        }
+    }
+
+    fn eval_interval_with_env(&self, expr: &Expr, env: &HashMap<String, Interval>) -> Option<Interval> {
+        match &expr.kind {
+            ExprKind::Int(n) => Some(Interval::exact(*n as i128)),
+            ExprKind::UInt(n) => Some(Interval::exact(*n as i128)),
+            ExprKind::Ident(name) => env.get(name).copied(),
+            ExprKind::Unary { op: UnaryOp::Neg, expr: inner } => {
+                let iv = self.eval_interval_with_env(inner, env)?;
+                Some(Interval { min: iv.max.checked_neg()?, max: iv.min.checked_neg()? })
+            }
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval_interval_with_env(left, env)?;
+                let r = self.eval_interval_with_env(right, env)?;
+                match op {
+                    BinOp::Add => Some(Interval { min: l.min.checked_add(r.min)?, max: l.max.checked_add(r.max)? }),
+                    BinOp::Sub => Some(Interval { min: l.min.checked_sub(r.max)?, max: l.max.checked_sub(r.min)? }),
+                    BinOp::Mul => {
+                        let p1 = l.min.checked_mul(r.min)?;
+                        let p2 = l.min.checked_mul(r.max)?;
+                        let p3 = l.max.checked_mul(r.min)?;
+                        let p4 = l.max.checked_mul(r.max)?;
+                        Some(Interval {
+                            min: p1.min(p2).min(p3).min(p4),
+                            max: p1.max(p2).max(p3).max(p4),
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn eval_bool_with_env(&self, expr: &Expr, env: &HashMap<String, Interval>) -> Option<bool> {
+        match &expr.kind {
+            ExprKind::Bool(b) => Some(*b),
+            ExprKind::Unary { op: UnaryOp::Not, expr: inner } => {
+                self.eval_bool_with_env(inner, env).map(|b| !b)
+            }
+            ExprKind::Binary { op: BinOp::And, left, right } => {
+                let l = self.eval_bool_with_env(left, env);
+                let r = self.eval_bool_with_env(right, env);
+                match (l, r) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                }
+            }
+            ExprKind::Binary { op: BinOp::Or, left, right } => {
+                let l = self.eval_bool_with_env(left, env);
+                let r = self.eval_bool_with_env(right, env);
+                match (l, r) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                }
+            }
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval_interval_with_env(left, env)?;
+                let r = self.eval_interval_with_env(right, env)?;
+                match op {
+                    BinOp::Eq => {
+                        if l.min == l.max && r.min == r.max && l.min == r.min {
+                            Some(true)
+                        } else if l.max < r.min || r.max < l.min {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                    BinOp::Ne => {
+                        if l.min == l.max && r.min == r.max && l.min == r.min {
+                            Some(false)
+                        } else if l.max < r.min || r.max < l.min {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    }
+                    BinOp::Lt => {
+                        if l.max < r.min {
+                            Some(true)
+                        } else if l.min >= r.max {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                    BinOp::Le => {
+                        if l.max <= r.min {
+                            Some(true)
+                        } else if l.min > r.max {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                    BinOp::Gt => {
+                        if l.min > r.max {
+                            Some(true)
+                        } else if l.max <= r.min {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                    BinOp::Ge => {
+                        if l.min >= r.max {
+                            Some(true)
+                        } else if l.max < r.min {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -1760,6 +1935,30 @@ impl<'a> FnChecker<'a> {
                 Some(expr) => {
                     let expected = self.ret_ty.clone();
                     if let Some(actual) = self.check_expr(expr, Some(&expected)) {
+                        if !self.current_post.is_empty() {
+                            if let Some(ret_iv) = self.eval_interval(expr) {
+                                let mut post_env: HashMap<String, Interval> = self
+                                    .intervals
+                                    .iter()
+                                    .flat_map(|m| m.iter().map(|(k, v)| (k.clone(), *v)))
+                                    .collect();
+                                for (rname, pexpr) in self.current_post {
+                                    post_env.insert(rname.clone(), ret_iv);
+                                    if self.eval_bool_with_env(pexpr, &post_env) == Some(false) {
+                                        self.err_patch(
+                                            *span,
+                                            "E235_POSTCONDITION_VIOLATED",
+                                            format!(
+                                                "return value in [{}, {}] statically violates post-contract",
+                                                ret_iv.min, ret_iv.max
+                                            ),
+                                            "return a value that satisfies the function's post-contract",
+                                        );
+                                    }
+                                    post_env.remove(rname);
+                                }
+                            }
+                        }
                         if let Type::Secret(inner) = &actual {
                             if inner.as_ref() == &self.ret_ty {
                                 self.err_patch(
@@ -2779,6 +2978,28 @@ impl<'a> FnChecker<'a> {
                                 format!("call to '{}' requires capability '{}'", callee, req),
                                 format!("add '{}' to caller signature: uses [{}]", req, req),
                             );
+                        }
+                    }
+                }
+
+                if let Some(contract) = self.fn_contracts.get(callee) {
+                    if !contract.pre.is_empty() && args.len() == contract.param_names.len() {
+                        let mut arg_env: HashMap<String, Interval> = HashMap::new();
+                        for (pname, arg) in contract.param_names.iter().zip(args.iter()) {
+                            if let Some(iv) = self.eval_interval(arg) {
+                                arg_env.insert(pname.clone(), iv);
+                            }
+                        }
+                        for pre_expr in &contract.pre {
+                            if self.eval_bool_with_env(pre_expr, &arg_env) == Some(false) {
+                                self.err_patch(
+                                    expr.span,
+                                    "E234_PRECONDITION_VIOLATED",
+                                    format!("call to '{}' statically violates pre-contract", callee),
+                                    "pass arguments that satisfy the callee's pre-contract",
+                                );
+                                break;
+                            }
                         }
                     }
                 }
