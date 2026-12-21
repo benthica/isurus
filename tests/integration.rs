@@ -2018,3 +2018,41 @@ fn main() -> unit uses [IO] {
     assert_eq!(lines, vec!["false", "true", "false", "a\\\"b\\nc"]);
     let _ = fs::remove_file(&tmp);
 }
+
+#[test]
+fn v21_incremental_build_cache() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v21_cache");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("app.ur");
+    let bin = tmp.join(if cfg!(windows) { "app.exe" } else { "app" });
+    fs::write(
+        &src,
+        "mod cache_app\nfn main() -> unit uses [IO] { print(\"cached-ok\") }\n",
+    ).unwrap();
+
+    let b1 = Command::new(ur_bin())
+        .args(["build", src.to_str().unwrap(), "-o", bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(b1.status.success(), "stderr: {}", String::from_utf8_lossy(&b1.stderr));
+    let sidecar = bin.with_extension("ur_hash");
+    assert!(sidecar.exists(), "expected .ur_hash sidecar after build");
+    let h1 = fs::read_to_string(&sidecar).unwrap();
+    assert_eq!(h1.trim().len(), 16);
+
+    // Second build hits incremental cache and keeps same hash
+    let b2 = Command::new(ur_bin())
+        .args(["build", src.to_str().unwrap(), "-o", bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(b2.status.success());
+    let h2 = fs::read_to_string(&sidecar).unwrap();
+    assert_eq!(h1, h2);
+
+    let run = Command::new(&bin).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(stdout_norm(&run).trim(), "cached-ok");
+    let _ = fs::remove_dir_all(&tmp);
+}
