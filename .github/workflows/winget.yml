@@ -20,7 +20,7 @@ jobs:
             Repair-WinGetPackageManager -Force -Latest
           }
           winget --version
-          $manifest = 'packaging/winget/2.4.0'
+          $manifest = 'packaging/winget/2.5.0'
           winget validate --manifest $manifest --disable-interactivity
           if ($LASTEXITCODE) { throw 'Manifest validation failed' }
           winget settings --enable LocalManifestFiles
@@ -28,7 +28,7 @@ jobs:
             winget install --manifest $manifest --scope user --disable-interactivity
             if ($LASTEXITCODE) { throw 'WinGet install failed' }
             $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\yant.exe'
-            if ((& $exe --version) -ne 'yant 2.4.0') { throw 'Wrong installed version' }
+            if ((& $exe --version) -ne 'yant 2.5.0') { throw 'Wrong installed version' }
             & $exe check examples/hello.yant
             if ($LASTEXITCODE) { throw 'Check failed' }
           } finally {

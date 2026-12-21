@@ -1,15 +1,15 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: YantLang.Yant
-PackageVersion: 2.4.0
+PackageVersion: 2.5.0
 PackageLocale: en-US
 Publisher: YantLang
-PublisherUrl: https://github.com/dek1billiontoken/yant
-PublisherSupportUrl: https://github.com/dek1billiontoken/yant/issues
+PublisherUrl: https://github.com/yantna/yant
+PublisherSupportUrl: https://github.com/yantna/yant/issues
 PackageName: Yant
 PackageUrl: https://dek1billiontoken.github.io/yant/
 License: MIT
-LicenseUrl: https://github.com/dek1billiontoken/yant/blob/v2.4.0/LICENSE
+LicenseUrl: https://github.com/yantna/yant/blob/v2.5.0/LICENSE
 ShortDescription: Yant programming language compiler with capability checks, contracts and C99 code generation.
 Description: Yant includes a compiler, formatter, test runner and language server. Native builds and runs require a C compiler such as Clang or Zig.
 Moniker: yant-lang
@@ -17,6 +17,6 @@ Tags:
 - cli
 - compiler
 - programming-language
-ReleaseNotesUrl: https://github.com/dek1billiontoken/yant/releases/tag/v2.4.0
+ReleaseNotesUrl: https://github.com/yantna/yant/releases/tag/v2.5.0
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0
