@@ -1651,6 +1651,7 @@ fn main() -> unit uses [Deception.Alert, Deception.Tarpit, IO] {
 
 #[test]
 fn v17_static_scoped_capabilities() {
+    use std::fs;
     let tmp = std::env::temp_dir().join(format!("ur_v17_scoped_{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);
 
