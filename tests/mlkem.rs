@@ -11,8 +11,7 @@ fn xwing_round_trip_and_secret_boundaries() {
     let dir = std::env::temp_dir().join(format!("yant_xwing_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let source = dir.join("xwing.yant");
-    let compiler = dir.join(format!("yant{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_yant"), &compiler).unwrap();
+    let compiler = std::path::PathBuf::from(env!("CARGO_BIN_EXE_yant"));
     let program = r#"
 mod xwing
 fn receive(key: secret[bytes[32]], ct: bytes[1120]) -> secret[bytes[32]] {
@@ -174,8 +173,7 @@ fn mlkem768_round_trip_and_declared_capabilities() {
     let dir = std::env::temp_dir().join(format!("yant_mlkem_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let source = dir.join("kem.yant");
-    let compiler = dir.join(format!("yant{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_yant"), &compiler).unwrap();
+    let compiler = std::path::PathBuf::from(env!("CARGO_BIN_EXE_yant"));
     let program = r#"
 mod kem
 fn receive(key: secret[bytes[2400]], ciphertext: bytes[1088]) -> res[secret[bytes[32]], str] {
