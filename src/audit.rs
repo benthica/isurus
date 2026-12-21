@@ -317,3 +317,34 @@ pub fn render_diff_json(diff: &AuditDiff) -> String {
         items.join(",")
     )
 }
+
+
+pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnostic]) -> String {
+    let mut results = Vec::new();
+    for d in diags {
+        results.push(format!(
+            "{{\"ruleId\":\"{}\",\"level\":\"error\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
+            json_escape(d.code),
+            json_escape(&d.message),
+            json_escape(&d.file),
+            d.line.max(1),
+            d.col.max(1),
+        ));
+    }
+    for f in &module.functions {
+        if !f.uses.is_empty() {
+            let msg = format!("function '{}' uses capabilities [{}]", f.name, f.uses.join(", "));
+            results.push(format!(
+                "{{\"ruleId\":\"UR_CAPABILITY_SURFACE\",\"level\":\"note\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
+                json_escape(&msg),
+                json_escape(file),
+                f.span.line.max(1),
+                f.span.col.max(1),
+            ));
+        }
+    }
+    format!(
+        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"ur\",\"version\":\"1.1.0\"}}}},\"results\":[{}]}}]}}",
+        results.join(",")
+    )
+}

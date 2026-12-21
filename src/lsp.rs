@@ -1,5 +1,6 @@
 use crate::checker;
 use crate::diag::json_escape;
+use crate::fmt;
 use crate::lexer;
 use crate::parser;
 use std::collections::HashMap;
@@ -165,6 +166,50 @@ fn hover_info(uri: &str, text: &str, line_zero: usize) -> Option<String> {
     None
 }
 
+fn word_at(text: &str, line_zero: usize, char_zero: usize) -> Option<String> {
+    let line = text.lines().nth(line_zero)?;
+    let bytes = line.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let idx = char_zero.min(bytes.len().saturating_sub(1));
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    if !is_id(bytes[idx]) {
+        return None;
+    }
+    let mut start = idx;
+    while start > 0 && is_id(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < bytes.len() && is_id(bytes[end]) {
+        end += 1;
+    }
+    Some(line[start..end].to_string())
+}
+
+fn definition_line_col(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Option<(usize, usize)> {
+    let ident = word_at(text, line_zero, char_zero)?;
+    let tokens = lexer::tokenize(uri, text).ok()?;
+    let module = parser::parse_module(uri, &tokens).ok()?;
+    for f in &module.functions {
+        if f.name == ident {
+            return Some((f.span.line.saturating_sub(1), f.span.col.saturating_sub(1)));
+        }
+    }
+    for s in &module.structs {
+        if s.name == ident {
+            return Some((s.span.line.saturating_sub(1), s.span.col.saturating_sub(1)));
+        }
+    }
+    for e in &module.enums {
+        if e.name == ident {
+            return Some((e.span.line.saturating_sub(1), e.span.col.saturating_sub(1)));
+        }
+    }
+    None
+}
+
 pub fn run_lsp_server() {
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -180,7 +225,7 @@ pub fn run_lsp_server() {
             "initialize" => {
                 if let Some(id_str) = id {
                     let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true}},\"serverInfo\":{{\"name\":\"ur-lsp\",\"version\":\"0.9.0\"}}}}}}",
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true}},\"serverInfo\":{{\"name\":\"ur-lsp\",\"version\":\"1.1.0\"}}}}}}",
                         id_str
                     );
                     let _ = write_lsp_message(&mut writer, &resp);
@@ -207,6 +252,50 @@ pub fn run_lsp_server() {
                         )
                     } else {
                         format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str)
+                    };
+                    let _ = write_lsp_message(&mut writer, &resp);
+                }
+            }
+            "textDocument/definition" => {
+                if let Some(id_str) = id {
+                    let uri = extract_json_str(&msg, "uri").unwrap_or_default();
+                    let line = extract_json_u64(&msg, "line").unwrap_or(0) as usize;
+                    let character = extract_json_u64(&msg, "character").unwrap_or(0) as usize;
+                    let text = docs.get(&uri).cloned().unwrap_or_default();
+                    let resp = if let Some((dl, dc)) = definition_line_col(&uri, &text, line, character) {
+                        format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"uri\":\"{}\",\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}}}}}",
+                            id_str,
+                            json_escape(&uri),
+                            dl,
+                            dc,
+                            dl,
+                            dc + 1
+                        )
+                    } else {
+                        format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str)
+                    };
+                    let _ = write_lsp_message(&mut writer, &resp);
+                }
+            }
+            "textDocument/formatting" => {
+                if let Some(id_str) = id {
+                    let uri = extract_json_str(&msg, "uri").unwrap_or_default();
+                    let text = docs.get(&uri).cloned().unwrap_or_default();
+                    let formatted = lexer::tokenize(&uri, &text)
+                        .ok()
+                        .and_then(|toks| parser::parse_module(&uri, &toks).ok())
+                        .map(|m| fmt::format_module(&m));
+                    let resp = if let Some(new_text) = formatted {
+                        let end_line = text.lines().count();
+                        format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[{{\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":{},\"character\":0}}}},\"newText\":\"{}\"}}]}}",
+                            id_str,
+                            end_line,
+                            json_escape(&new_text)
+                        )
+                    } else {
+                        format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[]}}", id_str)
                     };
                     let _ = write_lsp_message(&mut writer, &resp);
                 }

@@ -158,6 +158,7 @@ impl<'a> CGen<'a> {
             
                 if name == "ur_opt_str" {
                     self.out.push_str("static inline ur_opt_str ur_stdlib_env_get(ur_str key) { ur_str v = ur_raw_env_get(key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_args_get(int64_t idx) { ur_str v = ur_raw_args_get(idx); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                     self.out.push_str("static inline ur_opt_str ur_stdlib_json_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                 }
             }
@@ -176,6 +177,7 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline ur_res_str_str ur_stdlib_http_serve_once(int64_t port, ur_str body) { char* p = ur_raw_http_serve_once(port, body); return p ? ur_res_str_str_ok(p) : ur_res_str_str_err(\"http_serve_once failed\"); }\n");
                 } else if name == "ur_res_i64_str" {
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_write(ur_str path, ur_str content) { int64_t n = ur_raw_fs_write(path, content); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"fs_write failed\"); }\n");
+                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_remove(ur_str path) { int64_t r = ur_raw_fs_remove(path); return r == 0 ? ur_res_i64_str_ok(0) : ur_res_i64_str_err(\"fs_remove failed\"); }\n");
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_proc_status(ur_str cmd) { int64_t st = ur_raw_proc_status(cmd); return st >= 0 ? ur_res_i64_str_ok(st) : ur_res_i64_str_err(\"proc_status failed\"); }\n");
                 }
             }
@@ -288,7 +290,7 @@ impl<'a> CGen<'a> {
             self.rc_scopes.push(Vec::new());
 
             if f.name == "main" {
-                self.out.push_str("int main(void) {\n");
+                self.out.push_str("int main(int argc, char** argv) {\n  ur_init_args(argc, argv);\n");
             } else {
                 let sig = self.fn_sig_c(f);
                 self.out.push_str(&sig);
@@ -844,7 +846,11 @@ impl<'a> CGen<'a> {
                     "rc_reuses" => "ur_rc_reuses".to_string(),
                     "fs_read" => "ur_stdlib_fs_read".to_string(),
                     "fs_write" => "ur_stdlib_fs_write".to_string(),
+                    "fs_exists" => "ur_fs_exists".to_string(),
+                    "fs_remove" => "ur_stdlib_fs_remove".to_string(),
                     "env_get" => "ur_stdlib_env_get".to_string(),
+                    "args_len" => "ur_args_len".to_string(),
+                    "args_get" => "ur_stdlib_args_get".to_string(),
                     "clock_now_ms" => "ur_clock_now_ms".to_string(),
                     "proc_run" => "ur_stdlib_proc_run".to_string(),
                     "proc_status" => "ur_stdlib_proc_status".to_string(),
@@ -859,6 +865,8 @@ impl<'a> CGen<'a> {
                     "str_contains" => "ur_str_contains".to_string(),
                     "str_trim" => "ur_str_trim".to_string(),
                     "str_eq" => "ur_str_eq".to_string(),
+                    "str_starts_with" => "ur_str_starts_with".to_string(),
+                    "str_slice" => "ur_str_slice".to_string(),
                     "i64_to_str" => "ur_i64_to_str".to_string(),
                     "json_get" => "ur_stdlib_json_get".to_string(),
                     other => format!("ur_fn_{}", other),

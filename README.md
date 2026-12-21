@@ -2,19 +2,20 @@
   <img src="assets/banner.jpg" alt="Ur — AI-Native Systems Language" width="100%">
 </p>
 
-# Ur (`v1.0.0`)
+# Ur (`v1.1.0`)
 
 > Documentation: **https://dek1billiontoken.github.io/ur/**
 
 **Ur** is an AI-native (90/10) systems programming language implemented in zero-dependency Pure Rust compiling to strict ISO C99 + POSIX threads (`runtime/ur_rt.h`).
 
-## Implemented Features (v0.1 – v1.0.0)
+## Implemented Features (v0.1 – v1.1.0)
 - **Type & Effect Core:** Lexer, parser, bidirectional type checker, transitive capability effects (`uses [...]`), `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]` / `res[T, E]` + `?` (`E208`), `pre`/`post` runtime contracts
 - **DAG Multi-File Modules:** `import <mod>` with topological linking, `pub`-only visibility, cycle detection (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
 - **Perceus RC & Structured Concurrency:** `vec[T]` and `map[K, V]` with unique in-place reuse (`rc == 1`) and COW (`rc > 1`); `scope { spawn fn(args...) }` on POSIX threads (`E209`)
 - **Capability-Gated Stdlib:** `IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http` (`http_get`, `http_post`), `Net.Listen` (`http_serve_once`), `Proc` (`proc_run`, `proc_status`), plus pure `str_*`, `i64_to_str`, and `json_get`
 - **Project Manifest, Scoped Policies & Supply-Chain Lockfile:** Zero-dependency `ur.toml` (`[package]`, `[policy]` with `allow`/`deny`/`allow_hosts`/`allow_paths`, `[fuzz]`, `[dependencies]`, `[dep_caps]`), `ur init`, and `ur lock` (`ur.lock` with `E214_DEPENDENCY_CAP_EXCEEDED`)
 - **AI-Native & Editor Tooling:** `ur test [--ai]`, `ur fuzz [--ai]`, `ur audit --diff [--ai]`, `ur fmt [--check]`, 8-tool `ur mcp` JSON-RPC 2.0 server, and built-in `ur lsp` Language Server
+- **v1.1.0 Production Systems & Sandbox:** `args_len`/`args_get` (`ur run -- <args...>`), `fs_exists`/`fs_remove`, `str_starts_with`/`str_slice`, 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `ur audit --sarif` (SARIF 2.1.0), `ur lsp` go-to-definition + formatting, and `ur build --release` (`-O3`)
 - **Self-Hosted Demo:** `examples/ur_healthcheck.ur` — HTTP JSON health-checker written in Ur with built-in unit tests
 
 ## AI Self-Repair Benchmark (`ur mcp` vs `rustc`)

@@ -8,6 +8,8 @@ pub struct CapabilityPolicy {
     pub deny: HashSet<String>,
     pub allow_hosts: Vec<String>,
     pub allow_paths: Vec<String>,
+    pub allow_cmds: Vec<String>,
+    pub allow_env: Vec<String>,
 }
 
 impl CapabilityPolicy {
@@ -26,7 +28,14 @@ impl CapabilityPolicy {
                     .collect()
             })
             .unwrap_or_default();
-        Self { allow, deny, allow_hosts: Vec::new(), allow_paths: Vec::new() }
+        Self {
+            allow,
+            deny,
+            allow_hosts: Vec::new(),
+            allow_paths: Vec::new(),
+            allow_cmds: Vec::new(),
+            allow_env: Vec::new(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {

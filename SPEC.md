@@ -44,3 +44,16 @@ ur run [--allow <caps>] [--deny <caps>] <file.ur>
 - **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `ur test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `ur_test`; `Net.Listen` (`http_serve_once`).
 - **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `ur.toml`); deterministic `ur.lock` lockfiles (`ur lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `ur lsp` Language Server (`publishDiagnostics`, `hover`).
 - **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `ur.toml` / `ur.lock` schemas, and the 8-tool `ur mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.
+
+
+## v1.1.0 Additions (Backward-Compatible `1.x`)
+- **CLI Args, FS & String Stdlib**:
+  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [Env]`; `ur run <file.ur> -- <args...>` forwards CLI arguments)
+  - `fs_exists(path: str) -> bool` (`FS.Read`) and `fs_remove(path: str) -> res[i64, str]` (`FS.Write`), both enforced by `allow_paths`
+  - Pure `str_starts_with(s: str, prefix: str) -> bool` and `str_slice(s: str, start: i64, end: i64) -> str`
+- **4-Pillar Scoped Runtime Capability Sandbox**:
+  - `ur.toml` `[policy]` now enforces `allow_cmds` (`Proc` command prefix allowlist with shell-metacharacter rejection) and `allow_env` (`Env` exact key allowlist) alongside `allow_hosts` and `allow_paths`
+- **Security & Editor Tooling**:
+  - `ur audit --sarif <file.ur>`: SARIF 2.1.0 JSON export for GitHub Code Scanning
+  - `ur lsp`: adds `textDocument/definition` (jump to `fn`/`struct`/`enum`) and `textDocument/formatting`
+  - `ur build --release`: compiles C99 output with `-O3 -DNDEBUG`
