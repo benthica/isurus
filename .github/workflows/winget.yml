@@ -15,10 +15,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+          if (!(Get-Command winget -ErrorAction SilentlyContinue) -or [version]((winget --version).TrimStart("v")) -lt [version]"1.28.0") {
             Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
             Repair-WinGetPackageManager -Force -Latest
           }
+          winget --version
           $manifest = 'packaging/winget/1.3.1'
           winget validate --manifest $manifest --disable-interactivity
           if ($LASTEXITCODE) { throw 'Manifest validation failed' }
@@ -33,3 +34,4 @@ jobs:
           } finally {
             winget settings --disable LocalManifestFiles
           }
+
