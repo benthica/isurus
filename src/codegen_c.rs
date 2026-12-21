@@ -61,6 +61,7 @@ impl<'a> CGen<'a> {
             Type::Unit => "void".to_string(),
             Type::Bytes(n) => format!("ur_bytes_{}", n),
             Type::Secret(inner) => format!("ur_secret_{}", inner.c_mangled()),
+            Type::Untrusted(inner) => format!("ur_untrusted_{}", inner.c_mangled()),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
                     format!("ur_struct_{}", n)
@@ -79,7 +80,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => false,
             Type::Named(_) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
         }
     }
@@ -97,6 +98,12 @@ impl<'a> CGen<'a> {
                     }
                 }
                 Type::Secret(inner) => {
+                    visit(inner, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Untrusted(inner) => {
                     visit(inner, seen, ordered);
                     if seen.insert(ty.clone()) {
                         ordered.push(ty.clone());
@@ -213,6 +220,13 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "UR_DEFINE_VEC({}, {}, {})\n",
                     name, inner_c, opt_c
+                ));
+            }
+            Type::Untrusted(inner) => {
+                let name = self.c_type(ty);
+                let ic = self.c_type(inner);
+                self.out.push_str(&format!(
+                    "typedef struct {{ {ic} value; }} {name};\n"
                 ));
             }
             Type::Secret(inner) => {
@@ -995,8 +1009,23 @@ impl<'a> CGen<'a> {
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
                 }
-                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "csprng_bytes" | "rotl" | "rotr" | "secret" | "declassify" | "ct_eq")
+                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "csprng_bytes" | "rotl" | "rotr" | "secret" | "declassify" | "untrusted" | "trust" | "ct_eq")
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "untrusted" {
+                    let uty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked untrusted type");
+                    let uc = self.c_type(&uty);
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(({uc}){{ .value = ({arg0}) }})");
+                }
+                if is_intrinsic && callee == "trust" {
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(({arg0}).value)");
+                }
                 if is_intrinsic && callee == "secret" {
                     let sty = self
                         .type_info

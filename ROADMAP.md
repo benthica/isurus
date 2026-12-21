@@ -103,16 +103,16 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 - [ ] **12. Hybrid Post-Quantum Cryptography**
   - `X25519 + ML-KEM-768` (FIPS 203) and `Ed25519 + ML-DSA` (FIPS 204), backed
     by formally verified C99 (e.g. libcrux); FIPS KAT vectors.
-- [ ] **13. Non-exportable hardware-bound keys and raw-Env guard**
+- [~] **13. Non-exportable hardware-bound keys and raw-Env guard** (raw-Env `E222_RAW_ENV_SECRET` shipped)
   - `Crypto.HardwareKey` (TPM/DPAPI, Secure Enclave, Kernel Keyring, PKCS#11).
   - Reject raw `Env` reads flowing directly into key constructors.
   - Proposed code: `E222_RAW_ENV_SECRET`.
-- [ ] **14. `untrusted[T]` taint tracking for AI/MCP inputs**
+- [x] **14. `untrusted[T]` taint tracking for AI/MCP inputs**
   - Network/CLI/file/tool inputs start as `untrusted[str]`/`untrusted[bytes]`;
     cannot reach `Proc` args, `FS.*` paths, `Net.*` URLs, or privileged sinks
     until validated by a function with a `post` contract.
   - Proposed code: `E223_UNTRUSTED_SINK`.
-- [ ] **15. Side-channel barriers and `--hardened` builds**
+- [~] **15. Side-channel barriers and `--hardened` builds** (`--hardened` zero-oracle + stack protector shipped)
   - Compiler fences/register wipes around secret boundaries; `--hardened`:
     strip contract internals from error output (zero-oracle) and per-build
     randomization of struct field order, enum tags, and internal symbols

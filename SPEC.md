@@ -113,3 +113,10 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 - Added capabilities `Crypto.Rng` and `Crypto.KeyStore` to `VALID_CAPS`.
 - `csprng_u64() -> u64` and `csprng_bytes() -> bytes[N]` (requires `bytes[N]` type context) backed by OS CSPRNG (`BCryptGenRandom` on Windows, `arc4random_buf` on macOS/BSD, `getrandom` with `/dev/urandom` fallback on Linux). Strictly gated by `uses [Crypto.Rng]`.
+
+## v1.7 Untrusted Taint, Raw-Env Guard, and Hardened Builds
+
+- `untrusted[T]`: wraps external/AI/MCP values (`untrusted(x)` to wrap, `trust(x)` to unwrap after validation).
+- `E222_RAW_ENV_SECRET`: rejects raw `env_get(...)` flowing directly into `secret(...)`.
+- `E223_UNTRUSTED_SINK`: rejects `untrusted[T]` flowing into privileged sinks (`proc_run`, `proc_status`, `fs_read`, `fs_write`, `fs_remove`, `http_get`, `http_post`) without `trust(...)`.
+- `ur build --hardened`: compiles with `-DUR_HARDENED=1` (zero-oracle contract failure output) plus `-fstack-protector-strong` (Unix) or `/GS` (MSVC).
