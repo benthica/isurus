@@ -6,10 +6,69 @@ use std::fmt::Write;
 use std::fs;
 use std::process::Command;
 
-fn native_kat_source() -> String {
-    let mut source = String::from(include_str!("../runtime/yant_rt.h"));
-    source.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
-    for line in include_str!("mlkem768_acvp.txt").lines() {
+#[test]
+fn xwing_round_trip_and_secret_boundaries() {
+    let dir = std::env::temp_dir().join(format!("yant_xwing_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("xwing.yant");
+    let compiler = dir.join(format!("yant{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_yant"), &compiler).unwrap();
+    let program = r#"
+mod xwing
+fn receive(key: secret[bytes[32]], ct: bytes[1120]) -> secret[bytes[32]] {
+    return crypto_xwing_decapsulate(key, ct)
+}
+fn main() uses [IO, Crypto.Rng] {
+    let keys = crypto_xwing_keygen()
+    match crypto_xwing_encapsulate(keys.public_key) {
+        Ok(enc) => {
+            let shared = receive(keys.private_key, enc.ciphertext)
+            print_bool(ct_eq(shared, enc.shared_secret))
+        }
+        Err(e) => { print(e) }
+    }
+}
+"#;
+    let invoke = |args: &[&str]| {
+        Command::new(&compiler)
+            .current_dir(&dir)
+            .args(args)
+            .arg(&source)
+            .output()
+            .unwrap()
+    };
+    for (program, expected) in [
+        (
+            program.replace("[IO, Crypto.Rng]", "[IO]"),
+            "E204_MISSING_CAPABILITY",
+        ),
+        (
+            program.replace(
+                "print_bool(ct_eq(shared, enc.shared_secret))",
+                "print(shared)",
+            ),
+            "E216_SECRET_LEAK",
+        ),
+    ] {
+        fs::write(&source, program).unwrap();
+        let rejected = invoke(&["check", "--ai"]);
+        assert!(!rejected.status.success());
+        let docs = String::from_utf8_lossy(&rejected.stdout);
+        assert!(docs.contains(expected), "{docs}");
+    }
+    fs::write(&source, program).unwrap();
+    let output = invoke(&["run"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "true");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn append_hex_arrays(source: &mut String, fixture: &str) {
+    for line in fixture.lines() {
         if line.starts_with('#') {
             continue;
         }
@@ -24,6 +83,12 @@ fn native_kat_source() -> String {
         }
         source.push_str("\n};\n");
     }
+}
+
+fn native_kat_source() -> String {
+    let mut source = String::from(include_str!("../runtime/yant_rt.h"));
+    source.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
+    append_hex_arrays(&mut source, include_str!("mlkem768_acvp.txt"));
     source.push_str(
         r#"
 int main(void) {
@@ -59,13 +124,48 @@ int main(void) {
 
 #[test]
 fn mlkem768_matches_nist_acvp() {
-    let dir = std::env::temp_dir().join(format!("yant_mlkem_kat_{}", std::process::id()));
+    run_native_kat("mlkem", &native_kat_source());
+}
+
+#[test]
+fn xwing_matches_pinned_ietf_draft_vector() {
+    let mut source = String::from(include_str!("../runtime/yant_rt.h"));
+    source.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
+    source.push_str(&include_str!("../runtime/vendor/monocypher.c").replacen(
+        "#include \"monocypher.h\"",
+        include_str!("../runtime/vendor/monocypher.h"),
+        1,
+    ));
+    source.push_str(include_str!("../runtime/yant_xwing_core.h"));
+    append_hex_arrays(&mut source, include_str!("xwing_v11.txt"));
+    source.push_str(
+        r#"
+int main(void) {
+    uint8_t pk[sizeof(xwing_pk)];
+    uint8_t ct[sizeof(xwing_ct)];
+    uint8_t ss[sizeof(xwing_ss)];
+    yant_xwing_keygen_derand(pk, xwing_seed);
+    if (memcmp(pk, xwing_pk, sizeof(pk)) != 0) return 1;
+    if (yant_xwing_encaps_derand(ct, ss, xwing_pk, xwing_eseed) != 0 ||
+        memcmp(ct, xwing_ct, sizeof(ct)) != 0 ||
+        memcmp(ss, xwing_ss, sizeof(ss)) != 0) return 2;
+    yant_xwing_decaps(ss, xwing_ct, xwing_seed);
+    if (memcmp(ss, xwing_ss, sizeof(ss)) != 0) return 3;
+    return 0;
+}
+"#,
+    );
+    run_native_kat("xwing", &source);
+}
+
+fn run_native_kat(name: &str, contents: &str) {
+    let dir = std::env::temp_dir().join(format!("yant_{name}_kat_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let source = dir.join("kat.c");
-    fs::write(&source, native_kat_source()).unwrap();
+    fs::write(&source, contents).unwrap();
     let binary = cc::compile_c(&source, &dir.join("kat"), cc::OptLevel::Release).unwrap();
     let status = Command::new(binary).status().unwrap();
-    assert!(status.success(), "ML-KEM KAT failure: {status}");
+    assert!(status.success(), "{name} KAT failure: {status}");
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -189,7 +189,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     let mut structs: HashMap<String, &StructDecl> = HashMap::new();
     let mut enums: HashMap<String, &EnumDecl> = HashMap::new();
-    let mlkem_structs = crate::mlkem::structs();
+    let pqc_structs = crate::pqc::structs();
 
     for s in &module.structs {
         structs.insert(s.name.clone(), s);
@@ -197,7 +197,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     for e in &module.enums {
         enums.insert(e.name.clone(), e);
     }
-    for s in &mlkem_structs {
+    for s in &pqc_structs {
         if let Some(span) = structs.get(&s.name).map(|decl| decl.span)
             .or_else(|| enums.get(&s.name).map(|decl| decl.span))
         {
@@ -230,25 +230,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     check_type_cycles(file, module, &mut diags);
 
     // Builtins
-    use crate::mlkem;
-    let kem_result = |ok| Type::Res(Box::new(ok), Box::new(Type::Str));
-    fns.extend([
-        (mlkem::KEYGEN.into(), FnSig {
-            params: vec![],
-            ret: Type::Named(mlkem::KEY_PAIR.into()),
-            uses: vec!["Crypto.Rng".into()],
-        }),
-        (mlkem::ENCAPS.into(), FnSig {
-            params: vec![mlkem::PUBLIC_KEY],
-            ret: kem_result(Type::Named(mlkem::ENCAPSULATION.into())),
-            uses: vec!["Crypto.Rng".into()],
-        }),
-        (mlkem::DECAPS.into(), FnSig {
-            params: vec![mlkem::private_key(), mlkem::CIPHERTEXT],
-            ret: kem_result(mlkem::shared_secret()),
-            uses: vec![],
-        }),
-    ]);
+    for name in crate::pqc::BUILTINS {
+        let builtin = crate::pqc::builtin(name).expect("registered PQC builtin");
+        fns.insert(name.into(), FnSig {
+            params: builtin.params,
+            ret: builtin.ret,
+            uses: if builtin.rng { vec!["Crypto.Rng".into()] } else { vec![] },
+        });
+    }
     fns.insert(
         "arena_mark".to_string(),
         FnSig {

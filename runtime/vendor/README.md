@@ -13,3 +13,12 @@ See `mlkem_native.LICENSE` for upstream terms. Redistributors of generated
 ML-KEM source or executables should include the applicable upstream notices.
 The upstream implementation's formal-verification scope is described in its
 README; using this backend does not make Yant a FIPS-validated module.
+
+## X-Wing backend
+
+X-Wing reuses the embedded `mlkem-native` FIPS 202 and ML-KEM-768 functions
+and calls the X25519 functions from unmodified
+[Monocypher 4.0.2](https://github.com/LoupVaillant/Monocypher/tree/0d85f98c9d9b0227e42cf795cb527dff372b40a4)
+(commit `0d85f98c9d9b0227e42cf795cb527dff372b40a4`). The compiler inlines the
+upstream `monocypher.h` into `monocypher.c` for standalone generated C. See
+`monocypher.LICENCE` for the upstream terms.

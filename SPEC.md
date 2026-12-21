@@ -126,6 +126,15 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `crypto_mlkem768_decapsulate(private_key: secret[bytes[2400]], ciphertext: bytes[1088]) -> res[secret[bytes[32]], str]` is deterministic and requires no capability. An invalid decapsulation key returns `Err`. For a valid key, an invalid ciphertext produces an implicit-rejection secret in `Ok`; the API does not expose ciphertext validity.
   - Keys and ciphertexts use the FIPS 203 binary encodings. Key generation and encapsulation draw fresh OS entropy without writing it to record/replay traces. Secret fields remain tainted; generated C wipes backend work buffers and tracked secret locals at scope exit. ML-KEM alone does not authenticate the peer.
 
+- **X-Wing hybrid KEM (X25519 + ML-KEM-768)** implements section 5 of the pinned
+  [`draft-connolly-cfrg-xwing-kem-11`](https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.html),
+  including its SHA3-256 combiner and binary encodings. This profile is an
+  Internet-Draft revision.
+  - `crypto_xwing_keygen() -> XWingKeyPair` requires `Crypto.Rng`. The result has `public_key: bytes[1216]` and `private_key: secret[bytes[32]]`.
+  - `crypto_xwing_encapsulate(public_key: bytes[1216]) -> res[XWingEncapsulation, str]` requires `Crypto.Rng`. The success value has `ciphertext: bytes[1120]` and `shared_secret: secret[bytes[32]]`; an invalid ML-KEM component key returns `Err`.
+  - `crypto_xwing_decapsulate(private_key: secret[bytes[32]], ciphertext: bytes[1120]) -> secret[bytes[32]]` requires no capability. The ML-KEM component uses implicit rejection, and the call does not expose a ciphertext-validity flag.
+  - The private key is the draft's 32-byte seed; it is not an ML-KEM key or an X25519 scalar. X-Wing establishes a shared secret; it does not authenticate the peer.
+
 ## v1.7 Untrusted Taint, Raw-Env Guard, and Hardened Builds
 
 - `untrusted[T]`: wraps external/AI/MCP values (`untrusted(x)` to wrap, `trust(x)` to unwrap after validation).
