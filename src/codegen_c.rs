@@ -50,10 +50,14 @@ impl<'a> CGen<'a> {
     fn c_type(&self, ty: &Type) -> String {
         match ty {
             Type::I64 => "int64_t".to_string(),
+            Type::U8 => "uint8_t".to_string(),
+            Type::U32 => "uint32_t".to_string(),
+            Type::U64 => "uint64_t".to_string(),
             Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "ur_str".to_string(),
             Type::Unit => "void".to_string(),
+            Type::Bytes(n) => format!("ur_bytes_{}", n),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
                     format!("ur_struct_{}", n)
@@ -70,7 +74,7 @@ impl<'a> CGen<'a> {
 
     fn uses_user_type(ty: &Type) -> bool {
         match ty {
-            Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => false,
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => false,
             Type::Named(_) => true,
             Type::Opt(i) | Type::Vec(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
@@ -83,7 +87,12 @@ impl<'a> CGen<'a> {
 
         fn visit(ty: &Type, seen: &mut HashSet<Type>, ordered: &mut Vec<Type>) {
             match ty {
-                Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
+                Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
+                Type::Bytes(_) => {
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
                 Type::Opt(inner) => {
                     visit(inner, seen, ordered);
                     if seen.insert(ty.clone()) {
@@ -195,6 +204,18 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "UR_DEFINE_VEC({}, {}, {})\n",
                     name, inner_c, opt_c
+                ));
+            }
+            Type::Bytes(n) => {
+                let name = self.c_type(ty);
+                self.out.push_str(&format!(
+                    "typedef struct {{ uint8_t data[{n}]; }} {name};\n\
+                     static inline uint8_t {name}_at({name} value, int64_t index) {{\n\
+                         return ur_bytes_at(value.data, {n}, index);\n\
+                     }}\n\
+                     static inline bool {name}_eq({name} a, {name} b) {{\n\
+                         return ur_bytes_eq(a.data, b.data, {n});\n\
+                     }}\n"
                 ));
             }
             Type::Map(k, v) => {
@@ -599,7 +620,7 @@ impl<'a> CGen<'a> {
                     "f64_to_i64" => "ur_f64_to_i64".to_string(),
                     "f64_to_str" => "ur_f64_to_str".to_string(),
                     "f64_abs" => "ur_f64_abs".to_string(),
-                    other => format!("ur_fn_{}", other),
+                    other => self.emit_integer_builtin_name(other),
                 };
                 tdef.push_str(&format!("    {}({});\n", c_callee, call_args.join(", ")));
                 tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
@@ -695,16 +716,18 @@ impl<'a> CGen<'a> {
                                 .get(&receiver.span)
                                 .cloned()
                                 .unwrap_or_else(|| Type::Map(Box::new(Type::Str), Box::new(Type::I64)));
-                            let mc = self.c_type(&map_ty);
-                            let mut prelude = String::new();
-                            let k_c = self.emit_expr(&args[0], f, indent, &mut prelude);
-                            let v_c = self.emit_expr(&args[1], f, indent, &mut prelude);
-                            self.out.push_str(&prelude);
-                            self.out.push_str(&format!(
-                                "{}{} = {}_set({}, {}, {});\n",
-                                pad, mname, mc, mname, k_c, v_c
-                            ));
-                            return;
+                            if matches!(map_ty, Type::Map(_, _)) {
+                                let mc = self.c_type(&map_ty);
+                                let mut prelude = String::new();
+                                let k_c = self.emit_expr(&args[0], f, indent, &mut prelude);
+                                let v_c = self.emit_expr(&args[1], f, indent, &mut prelude);
+                                self.out.push_str(&prelude);
+                                self.out.push_str(&format!(
+                                    "{}{} = {}_set({}, {}, {});\n",
+                                    pad, mname, mc, mname, k_c, v_c
+                                ));
+                                return;
+                            }
                         }
                     }
                     if method == "push" {
@@ -818,24 +841,85 @@ impl<'a> CGen<'a> {
     ) -> String {
         let pad = "    ".repeat(indent);
         match &expr.kind {
-            ExprKind::Int(n) => format!("((int64_t){}LL)", n),
+            ExprKind::Int(n) => {
+                match self.type_info.expr_types.get(&expr.span) {
+                    Some(Type::U8) => format!("((uint8_t){})", n),
+                    Some(Type::U32) => format!("((uint32_t){}U)", n),
+                    Some(Type::U64) => format!("((uint64_t){}ULL)", n),
+                    _ => format!("((int64_t){}LL)", n),
+                }
+            }
+            ExprKind::UInt(n) => {
+                match self.type_info.expr_types.get(&expr.span) {
+                    Some(Type::U8) => format!("((uint8_t){}ULL)", n),
+                    Some(Type::U32) => format!("((uint32_t){}ULL)", n),
+                    Some(Type::I64) => format!("((int64_t){}LL)", n),
+                    _ => format!("((uint64_t){}ULL)", n),
+                }
+            }
             ExprKind::Float(f) => format!("((double){})", f),
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
             ExprKind::Ident(s) => s.clone(),
             ExprKind::Unary { op, expr: inner } => {
                 let inner_c = self.emit_expr(inner, f, indent, prelude);
+                if *op == UnaryOp::Neg
+                    && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
+                {
+                    return format!("ur_i64_neg({})", inner_c);
+                }
+                if *op == UnaryOp::BitNot {
+                    return match self.type_info.expr_types.get(&inner.span) {
+                        Some(Type::U8) => format!("((uint8_t)(~({})))", inner_c),
+                        Some(Type::U32) => format!("((uint32_t)(~({})))", inner_c),
+                        Some(Type::U64) => format!("((uint64_t)(~({})))", inner_c),
+                        _ => format!("(~({}))", inner_c),
+                    };
+                }
                 let sym = match op {
                     UnaryOp::Neg => "-",
                     UnaryOp::Not => "!",
+                    UnaryOp::BitNot => "~",
                 };
                 format!("({}{})", sym, inner_c)
             }
             ExprKind::Binary { op, left, right } => {
                 let lc = self.emit_expr(left, f, indent, prelude);
                 let rc = self.emit_expr(right, f, indent, prelude);
-                let lt = self.type_info.expr_types.get(&left.span);
-                if matches!(lt, Some(Type::Str)) && matches!(op, BinOp::Eq | BinOp::Ne) {
+                let lt = self.type_info.expr_types.get(&left.span).cloned();
+                if let Some(lty) = lt.as_ref() {
+                    let int_tag = match lty {
+                        Type::I64 => Some("i64"),
+                        Type::U8 => Some("u8"),
+                        Type::U32 => Some("u32"),
+                        Type::U64 => Some("u64"),
+                        _ => None,
+                    };
+                    if let Some(tag) = int_tag {
+                        let helper = match op {
+                            BinOp::Add => Some("add"),
+                            BinOp::Sub => Some("sub"),
+                            BinOp::Mul => Some("mul"),
+                            BinOp::Div => Some("div"),
+                            BinOp::Mod => Some("mod"),
+                            _ => None,
+                        };
+                        if let Some(h) = helper {
+                            return format!("ur_{}_{}({}, {})", tag, h, lc, rc);
+                        }
+                        if matches!(op, BinOp::Shl | BinOp::Shr) {
+                            let shift = if *op == BinOp::Shl { "shl" } else { "shr" };
+                            return format!("ur_{tag}_{shift}({lc}, {})", self.emit_bit_count(right, &rc));
+                        }
+                    }
+                }
+                if let Some(ty @ Type::Bytes(_)) = lt.as_ref() {
+                    if matches!(op, BinOp::Eq | BinOp::Ne) {
+                        let negate = if *op == BinOp::Ne { "!" } else { "" };
+                        return format!("({negate}{}_eq({lc}, {rc}))", self.c_type(ty));
+                    }
+                }
+                if matches!(lt.as_ref(), Some(Type::Str)) && matches!(op, BinOp::Eq | BinOp::Ne) {
                     if *op == BinOp::Eq {
                         return format!("(strcmp({}, {}) == 0)", lc, rc);
                     } else {
@@ -848,6 +932,33 @@ impl<'a> CGen<'a> {
                 let mut ac = Vec::new();
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
+                }
+                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "rotl" | "rotr")
+                    && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "bytes_zero" {
+                    let bty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked bytes_zero type");
+                    return format!("(({}){{0}})", self.c_type(&bty));
+                }
+                if is_intrinsic {
+                    let rty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .unwrap_or(Type::U64);
+                    let tag = match rty {
+                        Type::I64 => "i64",
+                        Type::U8 => "u8",
+                        Type::U32 => "u32",
+                        _ => "u64",
+                    };
+                    let count = self.emit_bit_count(&args[1], &ac[1]);
+                    return format!("ur_{tag}_{callee}({}, {count})", ac[0]);
                 }
                 let c_name = match callee.as_str() {
                     "print" => "ur_print".to_string(),
@@ -885,8 +996,12 @@ impl<'a> CGen<'a> {
                     "str_starts_with" => "ur_str_starts_with".to_string(),
                     "str_slice" => "ur_str_slice".to_string(),
                     "i64_to_str" => "ur_i64_to_str".to_string(),
+                    "wrapping_add" => "ur_i64_wrapping_add".to_string(),
+                    "wrapping_sub" => "ur_i64_wrapping_sub".to_string(),
+                    "wrapping_mul" => "ur_i64_wrapping_mul".to_string(),
+                    "wrapping_neg" => "ur_i64_wrapping_neg".to_string(),
                     "json_get" => "ur_stdlib_json_get".to_string(),
-                    other => format!("ur_fn_{}", other),
+                    other => self.emit_integer_builtin_name(other),
                 };
                 format!("{}({})", c_name, ac.join(", "))
             }
@@ -932,6 +1047,16 @@ impl<'a> CGen<'a> {
                     .unwrap_or(Type::I64);
                 let rc = self.emit_expr(receiver, f, indent, prelude);
                 match (&recv_ty, method.as_str()) {
+                    (Type::Bytes(n), "len") => format!("((void)({rc}), (int64_t){n})"),
+                    (Type::Bytes(_), "get") => {
+                        let idx_c = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_at({rc}, {idx_c})", self.c_type(&recv_ty))
+                    }
+                    (Type::Bytes(n), "set") => {
+                        let idx_c = self.emit_expr(&args[0], f, indent, prelude);
+                        let val_c = self.emit_expr(&args[1], f, indent, prelude);
+                        format!("ur_bytes_set(({}).data, {}, {}, {})", rc, n, idx_c, val_c)
+                    }
                     (Type::Str, "len") => format!("ur_str_len({})", rc),
                     (Type::Vec(_), "len") => format!("{}_len({})", self.c_type(&recv_ty), rc),
                     (Type::Vec(_), "get") => {
@@ -1120,6 +1245,27 @@ impl<'a> CGen<'a> {
                 }
                 rtmp
             }
+        }
+    }
+
+    fn emit_bit_count(&self, expr: &Expr, value: &str) -> String {
+        if self.type_info.expr_types.get(&expr.span) == Some(&Type::U64) {
+            format!("ur_u64_to_i64({value})")
+        } else {
+            format!("(int64_t)({value})")
+        }
+    }
+
+    fn emit_integer_builtin_name(&self, name: &str) -> String {
+        if matches!(
+            name,
+            "print_u8" | "print_u32" | "print_u64" | "u8_to_i64" | "u32_to_i64"
+                | "u64_to_i64" | "i64_to_u64"
+        ) && !self.module.functions.iter().any(|fun| fun.name == name)
+        {
+            format!("ur_{name}")
+        } else {
+            format!("ur_fn_{name}")
         }
     }
 }

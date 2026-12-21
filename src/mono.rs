@@ -91,7 +91,7 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
                 subst_expr(&mut arm.expr, subst);
             }
         }
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Ident(_) | ExprKind::OptNone => {}
+        ExprKind::Int(_) | ExprKind::UInt(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Ident(_) | ExprKind::OptNone => {}
     }
 }
 
@@ -159,6 +159,7 @@ fn infer_quick_type(
 ) -> Option<Type> {
     match &expr.kind {
         ExprKind::Int(_) => Some(Type::I64),
+        ExprKind::UInt(_) => Some(Type::U64),
         ExprKind::Float(_) => Some(Type::F64),
         ExprKind::Bool(_) => Some(Type::Bool),
         ExprKind::Str(_) => Some(Type::Str),
@@ -276,7 +277,7 @@ impl MonoCtx {
                     self.rewrite_expr(&mut arm.expr, env);
                 }
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Ident(_) | ExprKind::OptNone => {}
+            ExprKind::Int(_) | ExprKind::UInt(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Ident(_) | ExprKind::OptNone => {}
         }
     }
 

@@ -8,12 +8,15 @@ title: Language and stdlib
 
 ## Types and control flow
 
-- Primitives: `i64`, `f64`, `bool`, `str`, `()`
+- Primitives: `i64`, `u8` (`byte`), `u32`, `u64`, `f64`, `bool`, `str`, `()`
 - Generic functions: `fn id[T](x: T) -> T` lowered via zero-cost compile-time monomorphization
 - Composite data: `struct` with field access, tagged `enum` lowered to C99 tagged unions
 - Exhaustive `match`: statement and expression forms (`E207_NON_EXHAUSTIVE_MATCH`)
 - Error propagation: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` (`E208_INVALID_TRY_OP`)
 - Contracts: runtime `pre <cond>` and `post (r) => <cond>` verified at execution and via `ur fuzz`
+- Checked `i64` arithmetic: `+`, `-`, `*`, `/`, `%`, unary `-` trap with exit code `106` on overflow or division by zero; use `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` for explicit two's-complement wrapping
+- Unsigned arithmetic is also checked. Integer bitwise operators are `&`, `|`, `^`, `~`, `<<`, `>>`; `rotl` and `rotr` rotate within the width of the value's type. Counts outside that width are rejected for literals and trap with exit `102` at runtime.
+- `bytes[N]` copies by value. For example, `let mut buffer: bytes[4] = bytes_zero()` creates four zero bytes. Read with `buffer[0]` or `buffer.get(0)`, write with `buffer.set(0, 255)`, and get the length with `buffer.len()`.
 
 ## DAG multi-file modules
 
@@ -58,6 +61,8 @@ scope {
 | `http_serve_once`, `http_serve_n` | `(i64, str) -> res[str, str]` / `(i64, i64, str) -> res[i64, str]` | `Net.Listen` |
 | `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `str_starts_with`, `str_slice` | pure string utilities | pure |
 | `i64_to_str`, `i64_to_f64`, `f64_to_i64`, `f64_to_str`, `f64_abs` | pure numeric conversions & math | pure |
+| `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` | `(i64, i64) -> i64` / `(i64) -> i64` explicit wrapping arithmetic | pure |
+| `print_u8`, `print_u32`, `print_u64` | Print the corresponding unsigned type in decimal | `IO` |
 | `json_get` | `(str, str) -> opt[str]` | pure |
 | `assert`, `assert_eq`, `assert_str_eq` | unit test assertions | pure |
 

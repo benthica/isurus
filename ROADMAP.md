@@ -1,0 +1,202 @@
+# Ur Roadmap (post-v1.3.1)
+
+Baseline: `ur-lang 1.3.1` (`main` @ `04f725a`). This document tracks the
+remaining work to make Ur safe for crypto, ledger, and network-facing code —
+where the compiler, not the reviewer, catches the classic footguns (overflow UB,
+key leaks, nonce reuse, timing leaks, poisoned dependencies, and AI-agent
+attack surfaces).
+
+Existing `1.x` syntax, schemas, and contracts stay backward-compatible (see
+`AGENTS.md` and `SPEC.md`).
+
+Legend: `[x]` shipped · `[~]` partially shipped · `[ ]` planned
+
+---
+
+## Already shipped (v0.1 – v1.3.1)
+
+- [x] Type & effect core: `struct`, tagged `enum`, exhaustive `match`,
+  `opt[T]`/`res[T, E]` + `?`, `pre`/`post` runtime contracts, transitive
+  capabilities (`uses [...]`).
+- [x] DAG multi-file modules (`import`, `pub`-only visibility, cycle detection
+  `E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`).
+- [x] Perceus RC for `vec[T]` / `map[K, V]` with unique in-place reuse and COW.
+- [x] Structured concurrency: `scope { spawn fn(...) }`, non-`Send` argument
+  check `E215_NON_SEND_SPAWN_ARG`.
+- [x] Generics (monomorphized generic functions), `f64` + math stdlib.
+- [x] Project manifest `ur.toml`, runtime policies `allow_hosts`, `allow_paths`,
+  `allow_cmds`, `allow_env`, and `ur.lock` dependency capability budgets
+  (`E214_DEPENDENCY_CAP_EXCEEDED`).
+- [x] Tooling: `ur fmt`, `ur test`, `ur fuzz`, `ur audit --diff` / `--sarif`,
+  `ur mcp` (8 tools), `ur lsp`, `ur --version`, HTTP/HTTPS client, HTTP server.
+
+---
+
+## v1.4 — Numeric and byte safety foundation
+
+Why first: every secret type, cipher, hash, and nonce needs unsigned integers,
+fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
+
+- [x] **1. Checked arithmetic by default** (shipped in v1.4.0 work)
+  - `i64` `+`, `-`, `*`, `/`, `%`, and unary `-` lower to runtime helpers
+    (`ur_i64_*` in `runtime/ur_rt.h`) instead of raw C operators; traps with
+    exit code `106` on overflow, division/modulo by zero, `INT64_MIN / -1`,
+    `INT64_MIN % -1`, and `-INT64_MIN`.
+  - Uses `__builtin_*_overflow` where available with a portable fallback.
+  - Explicit escape hatch: `wrapping_add`, `wrapping_sub`, `wrapping_mul`,
+    `wrapping_neg` builtins (later optional `+%`/`-%`/`*%` operators).
+  - Covered by `v14_*` tests in `tests/integration.rs`.
+- [x] **2. Unsigned integers, fixed-size bytes, bitwise operators**
+  - New types: `u8` (alias `byte`), `u32`, `u64` — literals, printing, `audit`,
+    checked arithmetic, C99 lowering.
+  - Fixed-size byte arrays `bytes[N]` for keys, hashes, nonces. Unlike `str`
+    (`const char*`, truncates at `\0`), `bytes[N]` is value-semantic,
+    null-byte-safe, and has compile-time length.
+  - Bitwise `&`, `|`, `^`, `~`, `<<`, `>>` with static shift-range checking;
+    builtins `rotl(x, n)` / `rotr(x, n)`.
+  - Bounds failures reuse exit code `102`.
+
+## v1.5 — Secrets and memory hygiene
+
+- [ ] **3. `secret[T]` with taint tracking in the type checker**
+  - Reject `print(secret)`, printing builtins on secrets, implicit
+    `secret -> str`, and mixing `secret[T]` with `T` without unwrapping.
+  - Only explicit `declassify(x)` or a crypto boundary may reveal a secret;
+    `ur audit` lists secret values and declassify sites.
+  - Proposed codes: `E216_SECRET_LEAK`, `E220_MISSING_DECLASSIFY`.
+- [ ] **4. Constant-time comparison and secret-safe control flow**
+  - Equality on `secret[T]`/`bytes[N]` lowers to constant-time `ct_eq`
+    (`ur_rt.h` string equality currently uses `strcmp` and `ur_rt.h` has no
+    constant-time helper).
+  - Reject secrets in `if`/`while` conditions, `match` scrutinees, and
+    array/vector indices.
+  - Proposed codes: `E217_SECRET_IN_CONTROL_FLOW`,
+    `E218_SECRET_COMPARE_NOT_CONST_TIME`.
+- [ ] **5. Zeroize on drop, move-only secrets**
+  - Emit wipes (`SecureZeroMemory` / `explicit_bzero`, volatile fallback) when
+    `secret[T]`/`bytes[N]` owners leave scope, including early returns.
+  - Optional `mlock`/`VirtualLock`; reject accidental copies.
+
+## v1.6 — Crypto capabilities and audited primitives
+
+- [~] **7. `Crypto.Rng` and `Crypto.KeyStore` capabilities**
+  - Current `VALID_CAPS`: `IO`, `FS.Read`, `FS.Write`, `Net.Http`, `Net.Https`,
+    `Net.Listen`, `Env`, `Clock`, `Proc`, `FFI`.
+  - Add `Crypto.Rng` backed by OS CSPRNG (`BCryptGenRandom` / `getrandom`) and
+    `Crypto.KeyStore`; expose no predictable `rand()`.
+- [ ] **8. Misuse-resistant standard crypto API**
+  - Vendor an audited single-file C99 implementation (Monocypher or HACL*) into
+    the embedded runtime; expose high-level APIs only: `XChaCha20-Poly1305`,
+    `BLAKE2b`/`BLAKE3`, `Argon2id`, `Ed25519`, `X25519`.
+  - Every call requires a capability; key material must be
+    `secret[T]`/`bytes[N]`. RFC/NIST test vectors.
+
+## v1.7 — Modern attack defenses
+
+- [~] **11. Scoped (attenuated) capabilities**
+  - Runtime policies `allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`
+    already exist in `ur.toml` / `ur.lock`.
+  - Remaining: static target scopes in the language, e.g.
+    `Net.Https("api.service.internal")`, `FS.Read("./public/*")`, verified by
+    the checker and printed by `ur audit --diff`.
+  - Proposed code: `E221_CAPABILITY_SCOPE_EXCEEDED`.
+- [ ] **12. Hybrid Post-Quantum Cryptography**
+  - `X25519 + ML-KEM-768` (FIPS 203) and `Ed25519 + ML-DSA` (FIPS 204), backed
+    by formally verified C99 (e.g. libcrux); FIPS KAT vectors.
+- [ ] **13. Non-exportable hardware-bound keys and raw-Env guard**
+  - `Crypto.HardwareKey` (TPM/DPAPI, Secure Enclave, Kernel Keyring, PKCS#11).
+  - Reject raw `Env` reads flowing directly into key constructors.
+  - Proposed code: `E222_RAW_ENV_SECRET`.
+- [ ] **14. `untrusted[T]` taint tracking for AI/MCP inputs**
+  - Network/CLI/file/tool inputs start as `untrusted[str]`/`untrusted[bytes]`;
+    cannot reach `Proc` args, `FS.*` paths, `Net.*` URLs, or privileged sinks
+    until validated by a function with a `post` contract.
+  - Proposed code: `E223_UNTRUSTED_SINK`.
+- [ ] **15. Side-channel barriers and `--hardened` builds**
+  - Compiler fences/register wipes around secret boundaries; `--hardened`:
+    strip contract internals from error output (zero-oracle) and per-build
+    randomization of struct field order, enum tags, and internal symbols
+    (Moving Target Defense) with PIE/stack-protector/CFI flags.
+
+## v1.8 — Use-once resources, input bounds, and AI deception
+
+- [ ] **6. Linear / use-once types**
+  - `linear Nonce`, `linear Asset`: move-only, consumed exactly once, never
+    dropped silently — prevents nonce/`k` reuse and double-spend.
+  - Proposed code: `E219_USE_AFTER_MOVE`.
+- [ ] **10. Resource bounds and contract hardening**
+  - Bounded parsing and explicit size limits; `res[T, E]` for external input
+    paths; audit existing `exit(101)` contract traps for untrusted inputs.
+  - Static range/refinement checks of simple `pre`/`post`; fuzz evidence.
+- [ ] **16. First-class honeytokens (`canary[T]`)**
+  - Separate from `secret[T]`; mixing is rejected
+    (proposed `E224_CANARY_SECRET_MIX`); touching a canary fires `Deception.Alert`.
+- [ ] **17. Honey Encryption (`stdlib/deception`)**
+  - Wrong keys yield plausible fake plaintext with `canary[T]` material instead
+    of a decryption oracle.
+- [ ] **18. Adaptive PoW puzzles and low-memory tarpits**
+  - `Deception.Tarpit`: calibrated client puzzles for automated floods and
+    non-blocking byte-drip tarpits.
+- [ ] **19. Capability-isolated multi-stage breadcrumb lures**
+  - Declarative stealth lures in `stdlib/deception` ending in a `canary[T]`.
+  - Compiler-enforced golden rules: lure handlers cannot accept real `secret[T]`
+    (`E225_REAL_SECRET_IN_LURE`) and cannot declare `FS.*`, `Proc`,
+    `Crypto.KeyStore`, `Crypto.HardwareKey`, `FFI` (`E226_FORBIDDEN_LURE_CAPABILITY`).
+
+## v1.9 — General-purpose language readiness
+
+Why: beyond security and crypto primitives, everyday applications (CLIs, web
+services, parsers, daemons, and bindings to existing C ecosystems) need complete
+memory management, abstraction mechanisms, stdlib breadth, debugging, FFI, and
+dependency tooling. (Low-level numeric/byte types and bitwise operators are
+already tracked under v1.4 item 2.)
+
+- [ ] **20. Full memory management coverage**
+  - Extend Perceus RC and leak-free reclamation beyond `vec[T]` / `map[K, V]` to
+    all heap-allocated values (including dynamically constructed `str` from
+    concatenation, formatting, and file/network reads).
+  - Detect or disallow reference cycles in nested composite types so long-running
+    servers and daemons do not leak memory.
+- [ ] **21. First-class functions, closures, and interfaces (traits)**
+  - Add anonymous functions / closures and function-typed parameters to support
+    collection combinators (`map`/`filter`/`sort`), callbacks, and route handlers.
+  - Add lightweight `interface` / `trait` contracts for polymorphism without
+    reopening lifetime or macro complexity.
+- [ ] **22. Practical standard library**
+  - Text & serialization: full UTF-8 helpers, string formatting, JSON/CSV/TOML
+    parsing & encoding, and regex.
+  - Filesystem & OS: directory traversal, cross-OS path manipulation, streaming
+    stdin/stdout, CLI flag parsing, and signal handling (`SIGINT`/`SIGTERM`).
+  - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
+    helpers, datetime/timezone formatting, and async I/O (`epoll`/`kqueue`/`IOCP`)
+    so servers scale without spawning one OS thread per connection.
+- [ ] **23. Debugging, source maps, and stack traces**
+  - Emit C line directives (`#line`) mapping generated C99 back to `.ur` source
+    lines and support debug-symbol builds (`-g`).
+  - Report readable `.ur` stack traces on contract failures, arithmetic traps,
+    and bounds failures; explore DAP/GDB/LLDB integration.
+- [ ] **24. Safe C FFI (`extern fn`)**
+  - Explicit `extern fn` declarations with safe type marshaling across the C99
+    boundary (SQLite, zlib, TLS/crypto libraries, OS/GPU APIs), strictly gated
+    by `uses [FFI]`.
+  - Keep FFI boundaries visible in `ur audit` and `ur.lock` capability budgets.
+- [ ] **25. Package management and incremental builds**
+  - Git/registry dependency fetching, semver resolution, and content checksums in
+    `ur.lock` alongside existing capability budgets.
+  - Incremental module compilation / build caching and single-command
+    cross-compilation targets.
+
+## Later — tooling and execution
+
+- [ ] Cranelift fast dev backend.
+
+---
+
+## Cross-cutting rules
+
+- No feature ships without: checker diagnostics (`--ai` JSON), tests in
+  `tests/integration.rs`, `SPEC.md`/`README.md` sync, and CI coverage across
+  Linux, macOS, and Windows.
+- Proposed diagnostic codes continue at `E216` (existing codes run
+  `E201`–`E215`); document each in `SPEC.md` before release.
+- Zero external Rust crate dependencies; strict ISO C99 runtime.

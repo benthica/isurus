@@ -42,6 +42,8 @@ ur run
 - **v1.1.0 Production Systems & Sandbox:** `args_len`/`args_get` (`ur run -- <args...>`), `fs_exists`/`fs_remove`, `str_starts_with`/`str_slice`, 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `ur audit --sarif` (SARIF 2.1.0), `ur lsp` go-to-definition + formatting, and `ur build --release` (`-O3`)
 - **v1.2.0 Generics, `f64`, Static Data-Race Safety & TLS:** `f64` + math stdlib, zero-cost monomorphized generic functions (`fn id[T](x: T) -> T`), compile-time `Send` check on `spawn` (`E215_NON_SEND_SPAWN_ARG`), `https://` TLS support in `http_get`/`http_post` (enforcing `allow_hosts`), and multi-request `http_serve_n`
 - **v1.3.0–v1.3.1:** Native Windows, macOS and Linux distributions, embedded C runtime, Zig compiler detection, `ur --version` and a single-file browser checker.
+- **v1.4.0 Checked Arithmetic:** `i64` `+`/`-`/`*`/`/`/`%`/unary `-` trap on overflow or division by zero (exit `106`, no C signed-overflow UB); explicit `wrapping_add`/`wrapping_sub`/`wrapping_mul`/`wrapping_neg` builtins
+- **v1.4.0 Unsigned Integers and Bytes:** checked `u8` (`byte`), `u32`, and `u64` arithmetic, bitwise operators and rotations, and value-semantic `bytes[N]` with bounds-checked access
 - **Self-Hosted Demo:** `examples/ur_healthcheck.ur` — HTTP JSON health-checker written in Ur with built-in unit tests
 
 ## AI Self-Repair Benchmark (`ur mcp` vs `rustc`)
@@ -60,3 +62,9 @@ cargo test --release
 ./target/release/ur fuzz --iters 500 examples/buggy_contract.ur
 python3 bench/self_repair_bench.py
 ```
+
+## Roadmap
+
+The post-v1.3.1 security and crypto roadmap (checked arithmetic, unsigned/byte
+types, `secret[T]`, hardware-backed keys, audited crypto primitives, linear
+resources, and AI-deception primitives) is tracked in [ROADMAP.md](ROADMAP.md).

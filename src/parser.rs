@@ -240,10 +240,37 @@ impl<'a> Parser<'a> {
             self.advance();
             match s.as_str() {
                 "i64" => Some(Type::I64),
+                "u8" | "byte" => Some(Type::U8),
+                "u32" => Some(Type::U32),
+                "u64" => Some(Type::U64),
                 "f64" => Some(Type::F64),
                 "bool" => Some(Type::Bool),
                 "str" => Some(Type::Str),
                 "unit" => Some(Type::Unit),
+                "bytes" if self.peek().kind == TokenKind::LBracket => {
+                    self.expect(TokenKind::LBracket, "'[' after 'bytes'");
+                    let ltok = self.peek().clone();
+                    let n = match ltok.kind {
+                        TokenKind::Int(v @ 1..=1_048_576) => v as usize,
+                        TokenKind::Int(v) if v > 0 => {
+                            self.err(ltok.span, "bytes[N] length exceeds 1048576 bytes");
+                            1
+                        }
+                        TokenKind::UInt(_) => {
+                            self.err(ltok.span, "bytes[N] length exceeds 1048576 bytes");
+                            1
+                        }
+                        _ => {
+                            self.err(ltok.span, "bytes[N] requires a positive integer literal length");
+                            1
+                        }
+                    };
+                    if matches!(ltok.kind, TokenKind::Int(_) | TokenKind::UInt(_)) {
+                        self.advance();
+                    }
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Bytes(n))
+                }
                 "opt" => {
                     self.expect(TokenKind::LBracket, "'[' after 'opt'");
                     let inner = self.parse_type().unwrap_or(Type::I64);
@@ -691,14 +718,68 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_and(&mut self) -> Option<Expr> {
-        let mut left = self.parse_eq()?;
+        let mut left = self.parse_bitor()?;
         while self.peek().kind == TokenKind::AndAnd {
+            let sp = self.peek().span;
+            self.advance();
+            let right = self.parse_bitor()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op: BinOp::And,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span: sp,
+            };
+        }
+        Some(left)
+    }
+
+    fn parse_bitor(&mut self) -> Option<Expr> {
+        let mut left = self.parse_bitxor()?;
+        while self.peek().kind == TokenKind::Pipe {
+            let sp = self.peek().span;
+            self.advance();
+            let right = self.parse_bitxor()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op: BinOp::BitOr,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span: sp,
+            };
+        }
+        Some(left)
+    }
+
+    fn parse_bitxor(&mut self) -> Option<Expr> {
+        let mut left = self.parse_bitand()?;
+        while self.peek().kind == TokenKind::Caret {
+            let sp = self.peek().span;
+            self.advance();
+            let right = self.parse_bitand()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op: BinOp::BitXor,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span: sp,
+            };
+        }
+        Some(left)
+    }
+
+    fn parse_bitand(&mut self) -> Option<Expr> {
+        let mut left = self.parse_eq()?;
+        while self.peek().kind == TokenKind::Amp {
             let sp = self.peek().span;
             self.advance();
             let right = self.parse_eq()?;
             left = Expr {
                 kind: ExprKind::Binary {
-                    op: BinOp::And,
+                    op: BinOp::BitAnd,
                     left: Box::new(left),
                     right: Box::new(right),
                 },
@@ -732,13 +813,36 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_cmp(&mut self) -> Option<Expr> {
-        let mut left = self.parse_add()?;
+        let mut left = self.parse_shift()?;
         loop {
             let op = match self.peek().kind {
                 TokenKind::Lt => BinOp::Lt,
                 TokenKind::LtEq => BinOp::Le,
                 TokenKind::Gt => BinOp::Gt,
                 TokenKind::GtEq => BinOp::Ge,
+                _ => break,
+            };
+            let sp = self.peek().span;
+            self.advance();
+            let right = self.parse_shift()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span: sp,
+            };
+        }
+        Some(left)
+    }
+
+    fn parse_shift(&mut self) -> Option<Expr> {
+        let mut left = self.parse_add()?;
+        loop {
+            let op = match self.peek().kind {
+                TokenKind::Shl => BinOp::Shl,
+                TokenKind::Shr => BinOp::Shr,
                 _ => break,
             };
             let sp = self.peek().span;
@@ -828,6 +932,17 @@ impl<'a> Parser<'a> {
                     span: sp,
                 })
             }
+            TokenKind::Tilde => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Some(Expr {
+                    kind: ExprKind::Unary {
+                        op: UnaryOp::BitNot,
+                        expr: Box::new(expr),
+                    },
+                    span: sp,
+                })
+            }
             _ => self.parse_postfix(),
         }
     }
@@ -911,6 +1026,13 @@ impl<'a> Parser<'a> {
                 self.advance();
                 Some(Expr {
                     kind: ExprKind::Int(n),
+                    span: tok.span,
+                })
+            }
+            TokenKind::UInt(n) => {
+                self.advance();
+                Some(Expr {
+                    kind: ExprKind::UInt(n),
                     span: tok.span,
                 })
             }
@@ -1169,6 +1291,7 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
 pub fn expr_to_string(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::UInt(n) => n.to_string(),
         ExprKind::Float(f) => f.clone(),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("\"{}\"", escape_str(s)),
@@ -1177,6 +1300,7 @@ pub fn expr_to_string(expr: &Expr) -> String {
             let sym = match op {
                 UnaryOp::Neg => "-",
                 UnaryOp::Not => "!",
+                UnaryOp::BitNot => "~",
             };
             format!("{}{}", sym, expr_to_string(expr))
         }

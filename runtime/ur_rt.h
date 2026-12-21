@@ -81,8 +81,40 @@ static inline void ur_print_f64(double x) {
     fflush(stdout);
 }
 
+static inline void ur_print_u8(uint8_t n) {
+    printf("%u\n", (unsigned)n);
+    fflush(stdout);
+}
+
+static inline void ur_print_u32(uint32_t n) {
+    printf("%lu\n", (unsigned long)n);
+    fflush(stdout);
+}
+
+static inline void ur_print_u64(uint64_t n) {
+    printf("%llu\n", (unsigned long long)n);
+    fflush(stdout);
+}
+
 static inline double ur_i64_to_f64(int64_t n) {
     return (double)n;
+}
+
+static inline int64_t ur_u8_to_i64(uint8_t n) {
+    return (int64_t)n;
+}
+
+static inline int64_t ur_u32_to_i64(uint32_t n) {
+    return (int64_t)n;
+}
+
+static inline int64_t ur_u64_to_i64(uint64_t n) {
+    if (n <= (uint64_t)INT64_MAX) return (int64_t)n;
+    return -1 - (int64_t)(UINT64_MAX - n);
+}
+
+static inline uint64_t ur_i64_to_u64(int64_t n) {
+    return (uint64_t)n;
 }
 
 static inline int64_t ur_f64_to_i64(double x) {
@@ -91,6 +123,286 @@ static inline int64_t ur_f64_to_i64(double x) {
 
 static inline double ur_f64_abs(double x) {
     return x < 0.0 ? -x : x;
+}
+
+/* Checked i64 arithmetic: overflow or division by zero traps with exit code 106. */
+static inline void ur_arith_fail(const char* op) {
+    fprintf(stderr, "UR ARITHMETIC FAILURE: i64 overflow or division by zero in '%s'\n", op);
+    exit(106);
+}
+
+static inline int64_t ur_i64_add(int64_t a, int64_t b) {
+#if defined(__GNUC__) || defined(__clang__)
+    int64_t r;
+    if (__builtin_add_overflow(a, b, &r)) ur_arith_fail("+");
+    return r;
+#else
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) ur_arith_fail("+");
+    return a + b;
+#endif
+}
+
+static inline int64_t ur_i64_sub(int64_t a, int64_t b) {
+#if defined(__GNUC__) || defined(__clang__)
+    int64_t r;
+    if (__builtin_sub_overflow(a, b, &r)) ur_arith_fail("-");
+    return r;
+#else
+    if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) ur_arith_fail("-");
+    return a - b;
+#endif
+}
+
+static inline int64_t ur_i64_mul(int64_t a, int64_t b) {
+#if defined(__GNUC__) || defined(__clang__)
+    int64_t r;
+    if (__builtin_mul_overflow(a, b, &r)) ur_arith_fail("*");
+    return r;
+#else
+    if (a != 0) {
+        if (a > 0) {
+            if (b > 0) {
+                if (a > INT64_MAX / b) ur_arith_fail("*");
+            } else {
+                if (b < INT64_MIN / a) ur_arith_fail("*");
+            }
+        } else {
+            if (b > 0) {
+                if (a < INT64_MIN / b) ur_arith_fail("*");
+            } else {
+                if (b < INT64_MAX / a) ur_arith_fail("*");
+            }
+        }
+    }
+    return a * b;
+#endif
+}
+
+static inline int64_t ur_i64_div(int64_t a, int64_t b) {
+    if (b == 0) ur_arith_fail("/");
+    if (a == INT64_MIN && b == -1) ur_arith_fail("/");
+    return a / b;
+}
+
+static inline int64_t ur_i64_mod(int64_t a, int64_t b) {
+    if (b == 0) ur_arith_fail("%");
+    if (a == INT64_MIN && b == -1) ur_arith_fail("%");
+    return a % b;
+}
+
+static inline int64_t ur_i64_neg(int64_t a) {
+    if (a == INT64_MIN) ur_arith_fail("-");
+    return -a;
+}
+
+/* Explicit two's-complement wrapping arithmetic (never traps). */
+static inline int64_t ur_i64_wrapping_add(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a + (uint64_t)b);
+}
+
+static inline int64_t ur_i64_wrapping_sub(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a - (uint64_t)b);
+}
+
+static inline int64_t ur_i64_wrapping_mul(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a * (uint64_t)b);
+}
+
+static inline int64_t ur_i64_wrapping_neg(int64_t a) {
+    return (int64_t)(0ULL - (uint64_t)a);
+}
+
+static inline void ur_arith_fail_ty(const char* ty, const char* op) {
+    fprintf(stderr, "UR ARITHMETIC FAILURE: %s overflow or division by zero in '%s'\n", ty, op);
+    exit(106);
+}
+
+static inline void ur_shift_fail(int64_t n, int width) {
+    fprintf(stderr, "UR BOUNDS FAILURE: shift/rotate amount %lld out of range 0..%d\n",
+            (long long)n, width - 1);
+    exit(102);
+}
+
+/* Checked unsigned arithmetic (traps with exit code 106). */
+static inline uint8_t ur_u8_add(uint8_t a, uint8_t b) {
+    unsigned r = (unsigned)a + (unsigned)b;
+    if (r > 255U) ur_arith_fail_ty("u8", "+");
+    return (uint8_t)r;
+}
+
+static inline uint8_t ur_u8_sub(uint8_t a, uint8_t b) {
+    if ((unsigned)a < (unsigned)b) ur_arith_fail_ty("u8", "-");
+    return (uint8_t)((unsigned)a - (unsigned)b);
+}
+
+static inline uint8_t ur_u8_mul(uint8_t a, uint8_t b) {
+    unsigned r = (unsigned)a * (unsigned)b;
+    if (r > 255U) ur_arith_fail_ty("u8", "*");
+    return (uint8_t)r;
+}
+
+static inline uint8_t ur_u8_div(uint8_t a, uint8_t b) {
+    if (b == 0) ur_arith_fail_ty("u8", "/");
+    return (uint8_t)(a / b);
+}
+
+static inline uint8_t ur_u8_mod(uint8_t a, uint8_t b) {
+    if (b == 0) ur_arith_fail_ty("u8", "%");
+    return (uint8_t)(a % b);
+}
+
+static inline uint32_t ur_u32_add(uint32_t a, uint32_t b) {
+    uint64_t r = (uint64_t)a + (uint64_t)b;
+    if (r > UINT32_MAX) ur_arith_fail_ty("u32", "+");
+    return (uint32_t)r;
+}
+
+static inline uint32_t ur_u32_sub(uint32_t a, uint32_t b) {
+    if (a < b) ur_arith_fail_ty("u32", "-");
+    return a - b;
+}
+
+static inline uint32_t ur_u32_mul(uint32_t a, uint32_t b) {
+    uint64_t r = (uint64_t)a * (uint64_t)b;
+    if (r > UINT32_MAX) ur_arith_fail_ty("u32", "*");
+    return (uint32_t)r;
+}
+
+static inline uint32_t ur_u32_div(uint32_t a, uint32_t b) {
+    if (b == 0) ur_arith_fail_ty("u32", "/");
+    return a / b;
+}
+
+static inline uint32_t ur_u32_mod(uint32_t a, uint32_t b) {
+    if (b == 0) ur_arith_fail_ty("u32", "%");
+    return a % b;
+}
+
+static inline uint64_t ur_u64_add(uint64_t a, uint64_t b) {
+    if (a > UINT64_MAX - b) ur_arith_fail_ty("u64", "+");
+    return a + b;
+}
+
+static inline uint64_t ur_u64_sub(uint64_t a, uint64_t b) {
+    if (a < b) ur_arith_fail_ty("u64", "-");
+    return a - b;
+}
+
+static inline uint64_t ur_u64_mul(uint64_t a, uint64_t b) {
+    if (a != 0 && b > UINT64_MAX / a) ur_arith_fail_ty("u64", "*");
+    return a * b;
+}
+
+static inline uint64_t ur_u64_div(uint64_t a, uint64_t b) {
+    if (b == 0) ur_arith_fail_ty("u64", "/");
+    return a / b;
+}
+
+static inline uint64_t ur_u64_mod(uint64_t a, uint64_t b) {
+    if (b == 0) ur_arith_fail_ty("u64", "%");
+    return a % b;
+}
+
+/* Checked shifts and rotations (out-of-range amount traps with exit code 102). */
+static inline int64_t ur_i64_shl(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    return ur_u64_to_i64((uint64_t)a << (unsigned)n);
+}
+
+static inline int64_t ur_i64_shr(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    if (a < 0) return ur_u64_to_i64(~((~(uint64_t)a) >> (unsigned)n));
+    return (int64_t)((uint64_t)a >> (unsigned)n);
+}
+
+static inline uint8_t ur_u8_shl(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+    return (uint8_t)((unsigned)a << (unsigned)n);
+}
+
+static inline uint8_t ur_u8_shr(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+    return (uint8_t)((unsigned)a >> (unsigned)n);
+}
+
+static inline uint32_t ur_u32_shl(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+    return (uint32_t)((uint64_t)a << (unsigned)n);
+}
+
+static inline uint32_t ur_u32_shr(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+    return a >> (unsigned)n;
+}
+
+static inline uint64_t ur_u64_shl(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    return a << (unsigned)n;
+}
+
+static inline uint64_t ur_u64_shr(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    return a >> (unsigned)n;
+}
+
+static inline int64_t ur_i64_rotl(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    unsigned s = (unsigned)n;
+    uint64_t v = (uint64_t)a;
+    if (s == 0) return a;
+    return ur_u64_to_i64((v << s) | (v >> (64U - s)));
+}
+
+static inline int64_t ur_i64_rotr(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    unsigned s = (unsigned)n;
+    uint64_t v = (uint64_t)a;
+    if (s == 0) return a;
+    return ur_u64_to_i64((v >> s) | (v << (64U - s)));
+}
+
+static inline uint8_t ur_u8_rotl(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+    unsigned s = (unsigned)n;
+    unsigned v = (unsigned)a;
+    if (s == 0) return a;
+    return (uint8_t)(((v << s) | (v >> (8U - s))) & 0xFFU);
+}
+
+static inline uint8_t ur_u8_rotr(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+    unsigned s = (unsigned)n;
+    unsigned v = (unsigned)a;
+    if (s == 0) return a;
+    return (uint8_t)(((v >> s) | (v << (8U - s))) & 0xFFU);
+}
+
+static inline uint32_t ur_u32_rotl(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+    unsigned s = (unsigned)n;
+    if (s == 0) return a;
+    return (uint32_t)((a << s) | (a >> (32U - s)));
+}
+
+static inline uint32_t ur_u32_rotr(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+    unsigned s = (unsigned)n;
+    if (s == 0) return a;
+    return (uint32_t)((a >> s) | (a << (32U - s)));
+}
+
+static inline uint64_t ur_u64_rotl(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    unsigned s = (unsigned)n;
+    if (s == 0) return a;
+    return (a << s) | (a >> (64U - s));
+}
+
+static inline uint64_t ur_u64_rotr(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+    unsigned s = (unsigned)n;
+    if (s == 0) return a;
+    return (a >> s) | (a << (64U - s));
 }
 
 static inline int64_t ur_rc_live(void) {
@@ -416,6 +728,30 @@ static inline void ur_bounds_fail(int64_t idx, int64_t len) {
     fprintf(stderr, "UR BOUNDS FAILURE: index %lld out of bounds for vec of len %lld\n",
             (long long)idx, (long long)len);
     exit(102);
+}
+
+static inline void ur_bytes_bounds_fail(int64_t idx, int64_t len) {
+    fprintf(stderr, "UR BOUNDS FAILURE: index %lld out of bounds for bytes[%lld]\n",
+            (long long)idx, (long long)len);
+    exit(102);
+}
+
+static inline uint8_t ur_bytes_at(const uint8_t* data, int64_t len, int64_t idx) {
+    if (idx < 0 || idx >= len) ur_bytes_bounds_fail(idx, len);
+    return data[idx];
+}
+
+static inline void ur_bytes_set(uint8_t* data, int64_t len, int64_t idx, uint8_t v) {
+    if (idx < 0 || idx >= len) ur_bytes_bounds_fail(idx, len);
+    data[idx] = v;
+}
+
+static inline bool ur_bytes_eq(const uint8_t* a, const uint8_t* b, int64_t len) {
+    volatile uint8_t diff = 0;
+    for (int64_t i = 0; i < len; i++) {
+        diff = (uint8_t)(diff | (uint8_t)(a[i] ^ b[i]));
+    }
+    return diff == 0;
 }
 
 static inline void ur_oom(void) {
