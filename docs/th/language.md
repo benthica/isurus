@@ -9,12 +9,15 @@ description: คู่มือไวยากรณ์ ชนิดข้อม
 
 ## ชนิดข้อมูลและการควบคุมการทำงาน
 
-- ชนิดข้อมูลพื้นฐาน (Primitives): `i64`, `f64`, `bool`, `str`, `()`
+- ชนิดข้อมูลพื้นฐาน (Primitives): `i64`, `u8` (`byte`), `u32`, `u64`, `f64`, `bool`, `str`, `()`
 - ฟังก์ชัน Generic: `fn id[T](x: T) -> T` แปลงเป็นโค้ดเฉพาะชนิดตั้งแต่ตอนคอมไพล์แบบ zero-cost (monomorphization)
 - ข้อมูลเชิงประกอบ: `struct` พร้อมการเข้าถึงฟิลด์ และ tagged `enum` ที่แปลงเป็น C99 tagged union
 - `match` แบบครบทุกกรณี (Exhaustive): รองรับทั้งแบบ statement และ expression (`E207_NON_EXHAUSTIVE_MATCH`)
 - การจัดการ Error: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`) และตัวดำเนินการ `?` (`E208_INVALID_TRY_OP`)
 - สัญญาเงื่อนไข (Contracts): `pre <cond>` และ `post (r) => <cond>` ตรวจสอบทั้งตอนรันและผ่าน `ur fuzz`
+- เลขคณิต `i64` แบบตรวจสอบ: `+`, `-`, `*`, `/`, `%` และ `-` หนึ่งตัวจะหยุดด้วย exit code `106` เมื่อล้นหรือหารด้วยศูนย์ ใช้ `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` เมื่อต้องการ wrap แบบสองส่วนเติมเต็ม
+- เลขคณิตจำนวนเต็มไม่มีเครื่องหมายตรวจสอบช่วงค่าเช่นกัน ใช้ `&`, `|`, `^`, `~`, `<<`, `>>` สำหรับการทำงานระดับบิต และ `rotl`/`rotr` สำหรับหมุนบิตตามความกว้างของชนิดข้อมูล ถ้าจำนวนบิตที่เลื่อนหรือหมุนอยู่นอกช่วง ค่าที่เขียนตรง ๆ จะถูกปฏิเสธตอนคอมไพล์ ส่วนค่าที่คำนวณตอนรันจะหยุดด้วย exit code `102`
+- `bytes[N]` คัดลอกทั้งค่าตอนกำหนดให้ตัวแปรใหม่ เช่น `let mut buffer: bytes[4] = bytes_zero()` สร้างข้อมูล 4 ไบต์ที่เริ่มต้นด้วยศูนย์ อ่านด้วย `buffer[0]` หรือ `buffer.get(0)` เขียนด้วย `buffer.set(0, 255)` และอ่านความยาวด้วย `buffer.len()`
 
 ## ระบบโมดูลหลายไฟล์แบบ DAG
 
@@ -56,6 +59,8 @@ scope {
 | `proc_run`, `proc_status` | `(str) -> res[str, str]` / `(str) -> res[i64, str]` | `Proc` |
 | `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `str_starts_with`, `str_slice` | ฟังก์ชันจัดการสตริงแบบบริสุทธิ์ | pure |
 | `i64_to_str`, `i64_to_f64`, `f64_to_i64`, `f64_to_str`, `f64_abs` | การแปลงชนิดตัวเลขและคณิตศาสตร์ | pure |
+| `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` | `(i64, i64) -> i64` / `(i64) -> i64` เลขคณิตแบบ wrap แบบสองส่วนเติมเต็ม | pure |
+| `print_u8`, `print_u32`, `print_u64` | พิมพ์จำนวนเต็มไม่มีเครื่องหมายของชนิดที่ตรงกันเป็นเลขฐานสิบ | `IO` |
 | `json_get` | `(str, str) -> opt[str]` | pure |
 | `assert`, `assert_eq`, `assert_str_eq` | ฟังก์ชันยืนยันผลสำหรับยูนิตเทสต์ | pure |
 

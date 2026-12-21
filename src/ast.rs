@@ -8,10 +8,14 @@ pub struct Span {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     I64,
+    U8,
+    U32,
+    U64,
     F64,
     Bool,
     Str,
     Unit,
+    Bytes(usize),
     Named(String),
     Opt(Box<Type>),
     Res(Box<Type>, Box<Type>),
@@ -23,10 +27,14 @@ impl Type {
     pub fn display(&self) -> String {
         match self {
             Type::I64 => "i64".to_string(),
+            Type::U8 => "u8".to_string(),
+            Type::U32 => "u32".to_string(),
+            Type::U64 => "u64".to_string(),
             Type::F64 => "f64".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
+            Type::Bytes(n) => format!("bytes[{}]", n),
             Type::Named(n) => n.clone(),
             Type::Opt(inner) => format!("opt[{}]", inner.display()),
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
@@ -38,10 +46,14 @@ impl Type {
     pub fn c_mangled(&self) -> String {
         match self {
             Type::I64 => "i64".to_string(),
+            Type::U8 => "u8".to_string(),
+            Type::U32 => "u32".to_string(),
+            Type::U64 => "u64".to_string(),
             Type::F64 => "f64".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
+            Type::Bytes(n) => format!("bytes_{}", n),
             Type::Named(n) => n.clone(),
             Type::Opt(inner) => format!("opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
@@ -234,6 +246,11 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 impl BinOp {
@@ -252,6 +269,11 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "&&",
             BinOp::Or => "||",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
         }
     }
 }
@@ -260,6 +282,7 @@ impl BinOp {
 pub enum UnaryOp {
     Neg,
     Not,
+    BitNot,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +294,7 @@ pub struct Expr {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i64),
+    UInt(u64),
     Float(String),
     Bool(bool),
     Str(String),

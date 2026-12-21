@@ -1,6 +1,6 @@
 # AGENTS.md — Working Guide for AI Agents on `ur`
 
-`ur` is an AI-native (90/10) systems programming language (`v1.3.0`) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
+`ur` is an AI-native (90/10) systems programming language (`v1.3.1`) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
 
 ## Core Architectural Invariants (Never Violate)
 

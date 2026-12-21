@@ -79,3 +79,22 @@ The language syntax is unchanged. Native execution uses Windows threads and Wins
 - `ur emit-c` includes the runtime source. Compiling the generated C no longer requires a separate `ur_rt.h`.
 - `ur build`, `ur run`, `ur test` and `ur fuzz` use a host C compiler. Set `CC` to an executable path or name such as `zig`. Ur adds the `cc` subcommand for Zig.
 - `ur check`, `ur audit` and `ur lsp` work without a C compiler. The browser playground checks a single file without executing it.
+
+## v1.4.0 Additions (Backward-Compatible `1.x`)
+
+Existing integer literals in the `i64` range still default to `i64` without an unsigned type context. The unsigned types and bitwise operators extend the language syntax.
+
+- **Checked `i64` arithmetic (no C signed-overflow UB)**:
+  - `+`, `-`, `*`, `/`, `%`, and unary `-` on `i64` lower to runtime helpers (`ur_i64_add`, `ur_i64_sub`, `ur_i64_mul`, `ur_i64_div`, `ur_i64_mod`, `ur_i64_neg`) instead of raw C operators.
+  - Overflow, division/modulo by zero, and `INT64_MIN / -1` / `INT64_MIN % -1` / `-INT64_MIN` trap with exit code `106` and `UR ARITHMETIC FAILURE` on stderr.
+  - `f64` operators and comparisons are unchanged.
+- **Explicit wrapping builtins (pure, no capability)**:
+  - `wrapping_add(a: i64, b: i64) -> i64`, `wrapping_sub(a: i64, b: i64) -> i64`, `wrapping_mul(a: i64, b: i64) -> i64`, `wrapping_neg(a: i64) -> i64`
+  - Two's-complement wrapping; never traps. Wrong arity/types report `E205_ARITY_MISMATCH` / `E202_TYPE_MISMATCH`.
+- **Unsigned integers**: `u8` (alias `byte`), `u32`, and `u64`. Decimal literals adopt the expected unsigned type when supplied, and literals above `i64::MAX` default to `u64`. Out-of-range literals are rejected. Arithmetic (`+`, `-`, `*`, `/`, `%`) and comparisons require matching operand types; unsigned overflow, underflow, and division or remainder by zero trap with exit `106`.
+  - `print_u8`, `print_u32`, and `print_u64` take the corresponding type and require `IO`.
+  - Pure conversions `u8_to_i64` and `u32_to_i64` preserve the value. `u64_to_i64` and `i64_to_u64` reinterpret the 64-bit pattern.
+- **Bitwise operations**: `&`, `|`, `^`, and unary `~` work on `i64`, `u8`, `u32`, and `u64`; the binary operands must match. `<<`, `>>`, `rotl(value, count)`, and `rotr(value, count)` accept an integer count and return the value's type. Left shifts discard high bits; unsigned right shifts fill with zero, while signed right shifts extend the sign bit. Rotations preserve all bits. A literal count outside `0..width-1` is rejected; an out-of-range runtime count traps with exit `102`.
+  - From higher to lower precedence: unary, multiplicative, additive, shift, relational, equality, `&`, `^`, `|`, `&&`, `||`.
+- **Fixed-size bytes**: `bytes[N]`, where `N` is a decimal integer literal from `1` to `1048576`, stores `N` bytes inline and copies by value. `bytes_zero()` needs an expected `bytes[N]` type and initializes every byte to zero. `.len()` returns `i64`; `.get(i)` and `[i]` return `u8`; `.set(i, value)` requires a mutable variable and a `u8` value. Indices are zero-based `i64` values, with bounds failures exiting `102`. `==` and `!=` compare contents of arrays of the same length.
+- **Runtime exit codes**: `101` contract, `102` bounds, `103` OOM, `104` concurrency, `105` assertion, `106` arithmetic.

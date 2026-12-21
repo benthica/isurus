@@ -5,6 +5,7 @@ use crate::diag::Diagnostic;
 pub enum TokenKind {
     Ident(String),
     Int(i64),
+    UInt(u64),
     Float(String),
     Str(String),
 
@@ -64,6 +65,12 @@ pub enum TokenKind {
     Star,
     Slash,
     Percent,
+    Amp,
+    Pipe,
+    Caret,
+    Tilde,
+    Shl,
+    Shr,
     Semi,
     Eof,
 }
@@ -185,9 +192,13 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 });
                 continue;
             }
-            match num_str.parse::<i64>() {
+            match num_str.parse::<u64>() {
+                Ok(n) if n <= i64::MAX as u64 => tokens.push(Token {
+                    kind: TokenKind::Int(n as i64),
+                    span,
+                }),
                 Ok(n) => tokens.push(Token {
-                    kind: TokenKind::Int(n),
+                    kind: TokenKind::UInt(n),
                     span,
                 }),
                 Err(_) => diags.push(Diagnostic::new(
@@ -195,7 +206,7 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                     file,
                     span.line,
                     span.col,
-                    format!("integer literal out of i64 range: {}", num_str),
+                    format!("integer literal out of range: {}", num_str),
                 )),
             }
             continue;
@@ -254,6 +265,8 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 ('>', '=') => Some(TokenKind::GtEq),
                 ('&', '&') => Some(TokenKind::AndAnd),
                 ('|', '|') => Some(TokenKind::OrOr),
+                ('<', '<') => Some(TokenKind::Shl),
+                ('>', '>') => Some(TokenKind::Shr),
                 _ => None,
             };
             if let Some(kind) = two {
@@ -285,6 +298,10 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
             '*' => Some(TokenKind::Star),
             '/' => Some(TokenKind::Slash),
             '%' => Some(TokenKind::Percent),
+            '&' => Some(TokenKind::Amp),
+            '|' => Some(TokenKind::Pipe),
+            '^' => Some(TokenKind::Caret),
+            '~' => Some(TokenKind::Tilde),
             ';' => Some(TokenKind::Semi),
             _ => None,
         };

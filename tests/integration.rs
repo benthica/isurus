@@ -901,3 +901,255 @@ pub fn main() uses [IO, Net.Listen, Net.Http] {{
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v14_checked_i64_arithmetic_and_wrapping() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v14_arith_{}.ur", std::process::id()));
+    fs::write(
+        &tmp,
+        r#"mod arith
+fn main() -> i64 uses [IO] {
+    print_i64(7 + 5)
+    print_i64(7 - 12)
+    print_i64(6 * 7)
+    print_i64(-7 / 2)
+    print_i64(-7 % 2)
+    print_i64(-(-5))
+    print_i64(wrapping_add(9223372036854775807, 1))
+    print_i64(wrapping_sub(-9223372036854775807, 2))
+    print_i64(wrapping_mul(9223372036854775807, 2))
+    print_i64(wrapping_neg(wrapping_add(-9223372036854775807, -1)))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(ur_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .expect("run v14 arithmetic");
+    let _ = fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        "12\n-5\n42\n-3\n-1\n5\n-9223372036854775808\n9223372036854775807\n-2\n-9223372036854775808"
+    );
+}
+
+#[test]
+fn v14_i64_overflow_and_division_traps() {
+    use std::fs;
+    let cases = [
+        ("add", "let a: i64 = 9223372036854775807\nreturn a + 1"),
+        ("sub", "let a: i64 = -9223372036854775807\nreturn a - 2"),
+        ("mul", "let a: i64 = 9223372036854775807\nreturn a * 2"),
+        ("div0", "let a: i64 = 1\nlet b: i64 = 0\nreturn a / b"),
+        ("mod0", "let a: i64 = 1\nlet b: i64 = 0\nreturn a % b"),
+        (
+            "min_div",
+            "let a: i64 = wrapping_add(-9223372036854775807, -1)\nreturn a / -1",
+        ),
+        (
+            "min_mod",
+            "let a: i64 = wrapping_add(-9223372036854775807, -1)\nreturn a % -1",
+        ),
+        (
+            "neg_min",
+            "let a: i64 = wrapping_add(-9223372036854775807, -1)\nreturn -a",
+        ),
+    ];
+    for (name, body) in cases {
+        let tmp = std::env::temp_dir().join(format!(
+            "ur_v14_trap_{}_{}.ur",
+            name,
+            std::process::id()
+        ));
+        fs::write(
+            &tmp,
+            format!("mod trap_{name}\nfn main() -> i64 {{\n{body}\n}}\n"),
+        )
+        .unwrap();
+        let out = Command::new(ur_bin())
+            .args(["run", tmp.to_str().unwrap()])
+            .output()
+            .expect("run v14 trap");
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(
+            out.status.code(),
+            Some(106),
+            "{name}: stderr {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("UR ARITHMETIC FAILURE"),
+            "{name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn v14_wrapping_builtin_types_are_checked() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v14_badwrap_{}.ur", std::process::id()));
+    fs::write(
+        &tmp,
+        "mod badwrap\nfn main() -> i64 {\n    return wrapping_add(1)\n}\n",
+    )
+    .unwrap();
+    let out = Command::new(ur_bin())
+        .args(["check", "--ai", tmp.to_str().unwrap()])
+        .output()
+        .expect("check badwrap");
+    let _ = fs::remove_file(&tmp);
+    assert_eq!(out.status.code(), Some(1));
+    let json = stdout_norm(&out);
+    assert!(json.contains("E205_ARITY_MISMATCH"), "{json}");
+
+    let tmp = std::env::temp_dir().join(format!("ur_v14_badwrapt_{}.ur", std::process::id()));
+    fs::write(
+        &tmp,
+        "mod badwrapt\nfn main() -> i64 {\n    return wrapping_add(1, true)\n}\n",
+    )
+    .unwrap();
+    let out = Command::new(ur_bin())
+        .args(["check", "--ai", tmp.to_str().unwrap()])
+        .output()
+        .expect("check badwrapt");
+    let _ = fs::remove_file(&tmp);
+    assert_eq!(out.status.code(), Some(1));
+    let json = stdout_norm(&out);
+    assert!(json.contains("E202_TYPE_MISMATCH"), "{json}");
+}
+
+#[test]
+fn v14_unsigned_and_fixed_bytes() {
+    let tmp = std::env::temp_dir().join(format!("ur_v14_unsigned_{}.ur", std::process::id()));
+    std::fs::write(
+        &tmp,
+        r#"mod unsigned_demo
+
+fn make_bytes() -> bytes[4] uses [IO] {
+    print("receiver evaluated")
+    return bytes_zero()
+}
+
+fn main() uses [IO] {
+    let a: byte = 200
+    print_u8(a + 55)
+    print_u32(4000000000 + 294967295)
+    print_u64(18446744073709551615)
+    print_u8((240 & 60) | (5 ^ 1))
+    print_u8(~0)
+    print_u8(1 << 7)
+    print_u8(255 >> 4)
+    print_u8(rotl(129, 1))
+    print_u64(rotr(1, 1))
+    print_i64(-2 >> 1)
+    let mut buf: bytes[4] = bytes_zero()
+    let copy = buf
+    print_i64(make_bytes().len())
+    buf.set(3, 250)
+    print_u8(buf.get(0))
+    print_u8(buf[3])
+    print_bool(buf != copy)
+    print_bool(copy == make_bytes())
+    print_u8(make_bytes()[0])
+}
+"#,
+    )
+    .unwrap();
+    let format = Command::new(ur_bin()).arg("fmt").arg(&tmp).output().unwrap();
+    assert!(format.status.success(), "{}", String::from_utf8_lossy(&format.stderr));
+    let audit = Command::new(ur_bin()).arg("audit").arg(&tmp).output().unwrap();
+    assert!(audit.status.success(), "{}", String::from_utf8_lossy(&audit.stderr));
+    assert!(stdout_norm(&audit).contains("fn make_bytes() -> bytes[4]"));
+    let out = Command::new(ur_bin()).arg("run").arg(&tmp).output().unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        [
+            "255", "4294967295", "18446744073709551615", "52", "255", "128",
+            "15", "3", "9223372036854775808", "-1", "receiver evaluated", "4",
+            "0", "250", "true", "receiver evaluated", "true", "receiver evaluated", "0",
+        ].join("\n")
+    );
+}
+
+#[test]
+fn v14_unsigned_and_bytes_runtime_traps() {
+    let cases = [
+        ("overflow", "print_u8(255 + 1)", 106),
+        ("underflow", "print_u32(0 - 1)", 106),
+        ("multiply", "print_u64(18446744073709551615 * 2)", 106),
+        ("division", "print_u64(1 / 0)", 106),
+        ("modulo", "print_u8(1 % 0)", 106),
+        ("shift", "let n = 8\nprint_u8(1 << n)", 102),
+        ("rotate", "let n = 18446744073709551615\nprint_u64(rotr(1, n))", 102),
+        ("get", "let b: bytes[2] = bytes_zero()\nprint_u8(b[-1])", 102),
+        ("set", "let mut b: bytes[2] = bytes_zero()\nb.set(2, 0)", 102),
+    ];
+    for (name, body, code) in cases {
+        let tmp = std::env::temp_dir().join(format!("ur_v14_{name}_{}.ur", std::process::id()));
+        std::fs::write(&tmp, format!("mod {name}\nfn main() uses [IO] {{\n{body}\n}}\n")).unwrap();
+        let out = Command::new(ur_bin()).arg("run").arg(&tmp).output().unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(out.status.code(), Some(code), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[test]
+fn v14_unsigned_and_bytes_static_errors() {
+    let cases = [
+        ("range_u8", "let n: u8 = 256", "E202_TYPE_MISMATCH"),
+        ("range_u32", "let n: u32 = 4294967296", "E202_TYPE_MISMATCH"),
+        ("range_u64", "let n: u64 = 18446744073709551616", "E101_LEX_ERROR"),
+        ("bad_shift", "let n: u8 = 1 << 8", "E202_TYPE_MISMATCH"),
+        ("bad_rotate", "let n: u32 = rotl(1, -1)", "E202_TYPE_MISMATCH"),
+        ("bad_length", "let b: bytes[0] = bytes_zero()", "E102_PARSE_ERROR"),
+        ("immutable", "let b: bytes[1] = bytes_zero()\nb.set(0, 1)", "E203_IMMUTABLE_ASSIGN"),
+        ("missing_io", "print_u32(1)", "E204_MISSING_CAPABILITY"),
+    ];
+    for (name, body, diagnostic) in cases {
+        let tmp = std::env::temp_dir().join(format!("ur_v14_{name}_{}.ur", std::process::id()));
+        std::fs::write(&tmp, format!("mod {name}\nfn main() {{\n{body}\n}}\n")).unwrap();
+        let out = Command::new(ur_bin()).args(["check", "--ai"]).arg(&tmp).output().unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        let json = stdout_norm(&out);
+        assert_eq!(out.status.code(), Some(1), "{name}: {json}");
+        assert!(json.contains(diagnostic), "{name}: {json}");
+    }
+}
+
+#[test]
+fn v14_user_functions_can_share_unsigned_builtin_names() {
+    let tmp = std::env::temp_dir().join(format!("ur_v14_shadow_{}.ur", std::process::id()));
+    std::fs::write(
+        &tmp,
+        r#"mod shadow_builtin
+
+fn print_u8() -> i64 {
+    return 41
+}
+
+fn rotl(n: i64) -> i64 {
+    return n + 1
+}
+
+fn main() -> i64 {
+    return rotl(print_u8()) - 42
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(ur_bin()).arg("run").arg(&tmp).output().unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty());
+}

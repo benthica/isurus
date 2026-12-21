@@ -15,6 +15,32 @@ const VALID_CAPS: &[&str] = &[
     "FFI",
 ];
 
+fn is_integer_type(ty: &Type) -> bool {
+    matches!(ty, Type::I64 | Type::U8 | Type::U32 | Type::U64)
+}
+
+fn int_bit_width(ty: &Type) -> Option<u32> {
+    match ty {
+        Type::I64 | Type::U64 => Some(64),
+        Type::U32 => Some(32),
+        Type::U8 => Some(8),
+        _ => None,
+    }
+}
+
+fn literal_count_out_of_range(expr: &Expr, width: u32) -> bool {
+    match &expr.kind {
+        ExprKind::Int(n) => *n < 0 || *n >= i64::from(width),
+        ExprKind::UInt(n) => *n >= u64::from(width),
+        ExprKind::Unary { op: UnaryOp::Neg, expr } => match &expr.kind {
+            ExprKind::Int(n) => *n > 0,
+            ExprKind::UInt(_) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 struct FnSig {
     params: Vec<Type>,
@@ -101,6 +127,35 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec!["IO".to_string()],
         },
     );
+    for (name, ty) in [
+        ("print_u8", Type::U8),
+        ("print_u32", Type::U32),
+        ("print_u64", Type::U64),
+    ] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params: vec![ty],
+                ret: Type::Unit,
+                uses: vec!["IO".to_string()],
+            },
+        );
+    }
+    for (name, from, to) in [
+        ("u8_to_i64", Type::U8, Type::I64),
+        ("u32_to_i64", Type::U32, Type::I64),
+        ("u64_to_i64", Type::U64, Type::I64),
+        ("i64_to_u64", Type::I64, Type::U64),
+    ] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params: vec![from],
+                ret: to,
+                uses: vec![],
+            },
+        );
+    }
     fns.insert(
         "i64_to_f64".to_string(),
         FnSig {
@@ -349,6 +404,21 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec![],
         },
     );
+    for (name, arity) in [
+        ("wrapping_add", 2usize),
+        ("wrapping_sub", 2),
+        ("wrapping_mul", 2),
+        ("wrapping_neg", 1),
+    ] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params: vec![Type::I64; arity],
+                ret: Type::I64,
+                uses: vec![],
+            },
+        );
+    }
     fns.insert(
         "json_get".to_string(),
         FnSig {
@@ -452,7 +522,18 @@ fn validate_type(
     diags: &mut Vec<Diagnostic>,
 ) {
     match ty {
-        Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::Bytes(n) => {
+            if *n == 0 || *n > 1_048_576 {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    span.line,
+                    span.col,
+                    "bytes[N] length must be between 1 and 1048576",
+                ));
+            }
+        }
         Type::Named(name) => {
             if !structs.contains_key(name) && !enums.contains_key(name) {
                 diags.push(Diagnostic::new(
@@ -1010,7 +1091,7 @@ impl<'a> FnChecker<'a> {
 
     fn is_send_type(&self, ty: &Type) -> bool {
         match ty {
-            Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => true,
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
             Type::Opt(inner) => self.is_send_type(inner),
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
@@ -1028,7 +1109,30 @@ impl<'a> FnChecker<'a> {
 
     fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Option<Type> {
         match &expr.kind {
-            ExprKind::Int(_) => Some(Type::I64),
+            ExprKind::Int(n) if *n < 0 => Some(Type::I64),
+            ExprKind::Int(_) | ExprKind::UInt(_) => {
+                let (magnitude, default) = match expr.kind {
+                    ExprKind::Int(n) => (n as u64, Type::I64),
+                    ExprKind::UInt(n) => (n, Type::U64),
+                    _ => unreachable!(),
+                };
+                let ty = expected.filter(|ty| is_integer_type(ty)).unwrap_or(&default);
+                let max = match ty {
+                    Type::I64 => i64::MAX as u64,
+                    Type::U8 => u8::MAX as u64,
+                    Type::U32 => u32::MAX as u64,
+                    Type::U64 => u64::MAX,
+                    _ => unreachable!(),
+                };
+                if magnitude > max {
+                    self.err(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        format!("integer literal {magnitude} out of range for {}", ty.display()),
+                    );
+                }
+                Some(ty.clone())
+            }
             ExprKind::Float(_) => Some(Type::F64),
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Str(_) => Some(Type::Str),
@@ -1045,7 +1149,8 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Unary { op, expr: inner } => {
-                let t = self.check_expr(inner, None)?;
+                let operand_type = expected.filter(|ty| *op == UnaryOp::BitNot && is_integer_type(ty));
+                let t = self.check_expr(inner, operand_type)?;
                 match op {
                     UnaryOp::Neg => {
                         if t == Type::F64 {
@@ -1071,23 +1176,39 @@ impl<'a> FnChecker<'a> {
                         }
                         Some(Type::Bool)
                     }
+                    UnaryOp::BitNot => {
+                        if is_integer_type(&t) {
+                            Some(t)
+                        } else {
+                            self.err(
+                                expr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!("unary '~' requires an integer type, got {}", t.display()),
+                            );
+                            Some(Type::I64)
+                        }
+                    }
                 }
             }
             ExprKind::Binary { op, left, right } => {
-                let lt = self.check_expr(left, None)?;
-                let rt = self.check_expr(right, Some(&lt))?;
+                let propagated = expected.cloned().filter(is_integer_type);
+                let lt = self.check_expr(left, propagated.as_ref())?;
+                let rt = match op {
+                    BinOp::Shl | BinOp::Shr => self.check_expr(right, None)?,
+                    _ => self.check_expr(right, Some(&lt))?,
+                };
                 match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                         if lt == Type::F64 && rt == Type::F64 && !matches!(op, BinOp::Mod) {
                             Some(Type::F64)
-                        } else if lt == Type::I64 && rt == Type::I64 {
-                            Some(Type::I64)
+                        } else if is_integer_type(&lt) && lt == rt {
+                            Some(lt)
                         } else {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
                                 format!(
-                                    "operator '{}' requires matching numeric types (i64 or f64), got ({}, {})",
+                                    "operator '{}' requires matching numeric types (i64, u8, u32, u64, or f64), got ({}, {})",
                                     op.symbol(),
                                     lt.display(),
                                     rt.display()
@@ -1097,12 +1218,12 @@ impl<'a> FnChecker<'a> {
                         }
                     }
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if !((lt == Type::I64 && rt == Type::I64) || (lt == Type::F64 && rt == Type::F64)) {
+                        if !((is_integer_type(&lt) && lt == rt) || (lt == Type::F64 && rt == Type::F64)) {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
                                 format!(
-                                    "operator '{}' requires matching numeric types (i64 or f64), got ({}, {})",
+                                    "operator '{}' requires matching numeric types (i64, u8, u32, u64, or f64), got ({}, {})",
                                     op.symbol(),
                                     lt.display(),
                                     rt.display()
@@ -1141,9 +1262,126 @@ impl<'a> FnChecker<'a> {
                         }
                         Some(Type::Bool)
                     }
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => {
+                        if !(is_integer_type(&lt) && lt == rt) {
+                            self.err(
+                                expr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "operator '{}' requires matching integer types, got ({}, {})",
+                                    op.symbol(),
+                                    lt.display(),
+                                    rt.display()
+                                ),
+                            );
+                        }
+                        Some(lt)
+                    }
+                    BinOp::Shl | BinOp::Shr => {
+                        if !is_integer_type(&lt) {
+                            self.err(
+                                expr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "operator '{}' requires an integer left operand, got {}",
+                                    op.symbol(),
+                                    lt.display()
+                                ),
+                            );
+                        } else if !is_integer_type(&rt) {
+                            self.err(
+                                expr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "operator '{}' requires an integer shift amount, got {}",
+                                    op.symbol(),
+                                    rt.display()
+                                ),
+                            );
+                        } else {
+                            let width = int_bit_width(&lt).unwrap();
+                            if literal_count_out_of_range(right, width) {
+                                self.err(
+                                    expr.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "constant shift amount out of range for {} (must be 0..{})",
+                                        lt.display(),
+                                        width - 1
+                                    ),
+                                );
+                            }
+                        }
+                        Some(lt)
+                    }
                 }
             }
             ExprKind::Call { callee, args } => {
+                if callee == "bytes_zero" && !self.fns.contains_key(callee) {
+                    if !args.is_empty() {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            "bytes_zero() takes 0 arguments",
+                        );
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                    }
+                    if let Some(Type::Bytes(n)) = expected {
+                        return Some(Type::Bytes(*n));
+                    }
+                    self.err(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "bytes_zero() requires a bytes[N] type context",
+                    );
+                    return Some(Type::Bytes(1));
+                }
+                if matches!(callee.as_str(), "rotl" | "rotr") && !self.fns.contains_key(callee) {
+                    if args.len() != 2 {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            format!("{}() expects 2 arguments", callee),
+                        );
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(Type::U64);
+                    }
+                    let lt = self.check_expr(&args[0], expected.filter(|ty| is_integer_type(ty)))?;
+                    if !is_integer_type(&lt) {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("{}() requires an integer value, got {}", callee, lt.display()),
+                        );
+                        return Some(lt);
+                    }
+                    let rt = self.check_expr(&args[1], None)?;
+                    if !is_integer_type(&rt) {
+                        self.err(
+                            args[1].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("{}() requires an integer rotation amount, got {}", callee, rt.display()),
+                        );
+                    } else {
+                        let width = int_bit_width(&lt).unwrap();
+                        if literal_count_out_of_range(&args[1], width) {
+                            self.err(
+                                expr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "constant rotation amount out of range for {} (must be 0..{})",
+                                    lt.display(),
+                                    width - 1
+                                ),
+                            );
+                        }
+                    }
+                    return Some(lt);
+                }
                 let Some(sig) = self.fns.get(callee).cloned() else {
                     self.err(
                         expr.span,
@@ -1349,6 +1587,81 @@ impl<'a> FnChecker<'a> {
             } => {
                 let recv_ty = self.check_expr(receiver, None)?;
                 match (&recv_ty, method.as_str()) {
+                    (Type::Bytes(_), "len") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "bytes.len() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::I64)
+                    }
+                    (Type::Bytes(_), "get") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "bytes.get(index) expects 1 argument",
+                            );
+                        } else if let Some(it) = self.check_expr(&args[0], Some(&Type::I64)) {
+                            if it != Type::I64 {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("bytes.get() index must be i64, got {}", it.display()),
+                                );
+                            }
+                        }
+                        Some(Type::U8)
+                    }
+                    (Type::Bytes(_), "set") => {
+                        if let ExprKind::Ident(bname) = &receiver.kind {
+                            if let Some(info) = self.lookup_var(bname) {
+                                if !info.mutable {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E203_IMMUTABLE_ASSIGN",
+                                        format!("cannot call set() on immutable bytes '{}'", bname),
+                                        format!("declare with 'let mut {} = ...'", bname),
+                                    );
+                                }
+                            }
+                        } else {
+                            self.err(
+                                receiver.span,
+                                "E203_IMMUTABLE_ASSIGN",
+                                "bytes.set() requires a mutable variable",
+                            );
+                        }
+                        if args.len() != 2 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "bytes.set(index, value) expects 2 arguments",
+                            );
+                        } else {
+                            if let Some(it) = self.check_expr(&args[0], Some(&Type::I64)) {
+                                if it != Type::I64 {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!("bytes.set() index must be i64, got {}", it.display()),
+                                    );
+                                }
+                            }
+                            if let Some(vt) = self.check_expr(&args[1], Some(&Type::U8)) {
+                                if vt != Type::U8 {
+                                    self.err(
+                                        args[1].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!("bytes.set() value must be u8, got {}", vt.display()),
+                                    );
+                                }
+                            }
+                        }
+                        Some(Type::Unit)
+                    }
                     (Type::Str, "len") => {
                         if !args.is_empty() {
                             self.err(
@@ -1547,6 +1860,7 @@ impl<'a> FnChecker<'a> {
                 }
                 match obj_ty {
                     Type::Vec(elem) => Some(*elem),
+                    Type::Bytes(_) => Some(Type::U8),
                     other => {
                         self.err(
                             expr.span,
