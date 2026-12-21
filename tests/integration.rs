@@ -2846,3 +2846,69 @@ fn main() -> i64 uses [Crypto.HardwareKey, IO] {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_pkg_version_conflict() {
+    let dir = std::env::temp_dir().join(format!("yant_pkg_conflict_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dep_dir = dir.join("deps").join("mathlib");
+    std::fs::create_dir_all(&dep_dir).unwrap();
+
+    let dep_src = dep_dir.join("lib.yant");
+    std::fs::write(&dep_src, "mod mathlib\n\npub fn one() -> i64 {\n    return 1\n}\n").unwrap();
+    let dep_manifest = dep_dir.join("yant.toml");
+    std::fs::write(&dep_manifest, "[package]\nname = \"mathlib\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n").unwrap();
+
+    let entry = dir.join("main.yant");
+    std::fs::write(&entry, "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+    let manifest = dir.join("yant.toml");
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\nmathlib = \"deps/mathlib/lib.yant\"\n",
+    )
+    .unwrap();
+
+    // 1. Generate lockfile (records version = "1.0.0")
+    let gen = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(gen.status.success(), "lock failed: {}", String::from_utf8_lossy(&gen.stderr));
+
+    // 2. Bump dep manifest version without re-locking -> E242_PKG_VERSION_CONFLICT
+    std::fs::write(&dep_manifest, "[package]\nname = \"mathlib\"\nversion = \"2.0.0\"\nentry = \"lib.yant\"\n").unwrap();
+    let conflict = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    assert!(
+        String::from_utf8_lossy(&conflict.stderr).contains("E242_PKG_VERSION_CONFLICT"),
+        "stderr: {}",
+        String::from_utf8_lossy(&conflict.stderr)
+    );
+
+    // 3. Duplicate conflicting lockfile entries -> E242_PKG_VERSION_CONFLICT
+    let h1 = "fnv1a64:0123456789abcdef";
+    let h2 = "fnv1a64:fedcba9876543210";
+    std::fs::write(
+        dir.join("yant.lock"),
+        format!(
+            "[[dependency]]\nname = \"mathlib\"\npath = \"deps/mathlib/lib.yant\"\nversion = \"1.0.0\"\nhash = \"{}\"\n\n[[dependency]]\nname = \"mathlib\"\npath = \"deps/mathlib/lib.yant\"\nversion = \"2.0.0\"\nhash = \"{}\"\n",
+            h1, h2
+        ),
+    )
+    .unwrap();
+    let dup = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!dup.status.success());
+    assert!(
+        String::from_utf8_lossy(&dup.stderr).contains("E242_PKG_VERSION_CONFLICT"),
+        "stderr: {}",
+        String::from_utf8_lossy(&dup.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
