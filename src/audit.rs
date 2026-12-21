@@ -349,7 +349,8 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
         }
     }
     format!(
-        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"ur\",\"version\":\"1.1.0\"}}}},\"results\":[{}]}}]}}",
+        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"ur\",\"version\":\"{}\"}}}},\"results\":[{}]}}]}}",
+        env!("CARGO_PKG_VERSION"),
         results.join(",")
     )
 }
