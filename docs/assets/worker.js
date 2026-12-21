@@ -10,6 +10,6 @@ onmessage = async ({data}) => {
     const output = new Uint8Array(api.memory.buffer, start);
     postMessage(JSON.parse(new TextDecoder().decode(output.subarray(0, output.indexOf(0)))));
   } catch {
-    postMessage({error: 'Checker unavailable or input too complex. Try ur check locally.'});
+    postMessage({error: 'Checker unavailable or input too complex. Try yant check locally.'});
   }
 };

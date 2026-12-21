@@ -1,4 +1,4 @@
-mod ur_healthcheck
+mod yant_healthcheck
 
 pub fn parse_health(body: str) -> res[str, str] {
     match json_get(body, "status") {
@@ -27,7 +27,7 @@ pub fn test_health_parser() {
 pub fn check_endpoint() -> res[str, str]
     uses [Env, Net.Http]
 {
-    match env_get("UR_HEALTH_URL") {
+    match env_get("YANT_HEALTH_URL") {
         Some(url) => {
             let body = http_get(url)?
             return parse_health(body)

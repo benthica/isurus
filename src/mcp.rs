@@ -245,7 +245,7 @@ fn resolve_source(args: &JsonVal) -> Result<(String, String), String> {
         let name = args
             .get("filename")
             .and_then(|v| v.as_str())
-            .unwrap_or("<inline.ur>")
+            .unwrap_or("<inline.yant>")
             .to_string();
         return Ok((name, code.to_string()));
     }
@@ -283,25 +283,25 @@ fn tool_result(text: &str, is_error: bool) -> String {
 }
 
 fn handle_tool_call(name: &str, args: &JsonVal) -> String {
-    if name == "ur_audit_diff" {
+    if name == "yant_audit_diff" {
         let old_code = args.get("old_code").and_then(|v| v.as_str());
         let new_code = args.get("new_code").and_then(|v| v.as_str());
         let (Some(oc), Some(nc)) = (old_code, new_code) else {
             return tool_result("missing 'old_code' or 'new_code'", true);
         };
-        let old_toks = match lexer::tokenize("<old.ur>", oc) {
+        let old_toks = match lexer::tokenize("<old.yant>", oc) {
             Ok(t) => t,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
-        let old_mod = match parser::parse_module("<old.ur>", &old_toks) {
+        let old_mod = match parser::parse_module("<old.yant>", &old_toks) {
             Ok(m) => m,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
-        let new_toks = match lexer::tokenize("<new.ur>", nc) {
+        let new_toks = match lexer::tokenize("<new.yant>", nc) {
             Ok(t) => t,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
-        let new_mod = match parser::parse_module("<new.ur>", &new_toks) {
+        let new_mod = match parser::parse_module("<new.yant>", &new_toks) {
             Ok(m) => m,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
@@ -319,15 +319,15 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
     );
 
     match name {
-        "ur_check" => match check_src_with_policy(&file, &src, &pol) {
+        "yant_check" => match check_src_with_policy(&file, &src, &pol) {
             Ok(_) => tool_result(&format_json_report(&[]), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "ur_audit" => match check_src_with_policy(&file, &src, &pol) {
+        "yant_audit" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, _)) => tool_result(&audit::render_audit(&m), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "ur_fmt" => {
+        "yant_fmt" => {
             let tokens = match lexer::tokenize(&file, &src) {
                 Ok(t) => t,
                 Err(diags) => return tool_result(&format_json_report(&diags), true),
@@ -339,7 +339,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             let formatted = fmt::format_module(&module);
             tool_result(&formatted, false)
         }
-        "ur_fuzz" => {
+        "yant_fuzz" => {
             let iters = args
                 .get("iters")
                 .and_then(|v| v.as_u64())
@@ -352,23 +352,23 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
                 Err(diags) => tool_result(&format_json_report(&diags), true),
             }
         }
-        "ur_test" => match check_src_with_policy(&file, &src, &pol) {
+        "yant_test" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => match tester::run_tests(&m, &ti) {
                 Ok(report) => tool_result(&report.to_json(), !report.ok),
                 Err(e) => tool_result(&e, true),
             },
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "ur_emit_c" => match check_src_with_policy(&file, &src, &pol) {
+        "yant_emit_c" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => tool_result(&codegen_c::emit_c(&m, &ti), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "ur_run" => match check_src_with_policy(&file, &src, &pol) {
+        "yant_run" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => {
                 let c_code = codegen_c::emit_c(&m, &ti);
                 let pid = std::process::id();
-                let tmp_c = env::temp_dir().join(format!("ur_mcp_{}.c", pid));
-                let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("ur_mcp_{}", pid)));
+                let tmp_c = env::temp_dir().join(format!("yant_mcp_{}.c", pid));
+                let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("yant_mcp_{}", pid)));
                 if let Err(e) = fs::write(&tmp_c, &c_code) {
                     return tool_result(&format!("failed to write temp C: {}", e), true);
                 }
@@ -398,7 +398,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             }
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "ur_context_pack" => {
+        "yant_context_pack" => {
             let (file, src) = match resolve_source(args) {
                 Ok(v) => v,
                 Err(e) => return tool_result(&e, true),
@@ -421,15 +421,15 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
 fn tools_list_json() -> &'static str {
     concat!(
         r#"{"tools":["#,
-        r#"{"name":"ur_check","description":"Type-check, capability-check, and policy-check (--allow/--deny) Ur code, returning structured AI JSON diagnostics.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string","description":"Comma-separated capability allowlist"},"deny":{"type":"string","description":"Comma-separated denied capabilities"}}}},"#,
-        r#"{"name":"ur_audit","description":"Generate the 10% human audit summary (capabilities, structs, enums, signatures, pre/post contracts).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"ur_audit_diff","description":"Semantically diff two Ur modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
-        r#"{"name":"ur_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
-        r#"{"name":"ur_test","description":"Run built-in test_* unit tests in a Ur module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
-        r#"{"name":"ur_fmt","description":"Format Ur source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"ur_emit_c","description":"Transpile Ur source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"ur_run","description":"Compile Ur source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
-        r#"{"name":"ur_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}}"#,
+        r#"{"name":"yant_check","description":"Type-check, capability-check, and policy-check (--allow/--deny) Yant code, returning structured AI JSON diagnostics.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string","description":"Comma-separated capability allowlist"},"deny":{"type":"string","description":"Comma-separated denied capabilities"}}}},"#,
+        r#"{"name":"yant_audit","description":"Generate the 10% human audit summary (capabilities, structs, enums, signatures, pre/post contracts).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
+        r#"{"name":"yant_audit_diff","description":"Semantically diff two Yant modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
+        r#"{"name":"yant_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
+        r#"{"name":"yant_test","description":"Run built-in test_* unit tests in a Yant module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"yant_fmt","description":"Format Yant source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
+        r#"{"name":"yant_emit_c","description":"Transpile Yant source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
+        r#"{"name":"yant_run","description":"Compile Yant source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"yant_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}}"#,
         r#"]}"#
     )
 }
@@ -475,7 +475,7 @@ pub fn run_mcp_server() {
 
         let response = match method {
             "initialize" => format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"ur-mcp\",\"version\":\"{}\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"yant-mcp\",\"version\":\"{}\"}}}}}}\n",
                 id_raw,
                 env!("CARGO_PKG_VERSION")
             ),

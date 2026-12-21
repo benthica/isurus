@@ -340,7 +340,7 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
         if !f.uses.is_empty() {
             let msg = format!("function '{}' uses capabilities [{}]", f.name, f.uses.join(", "));
             results.push(format!(
-                "{{\"ruleId\":\"UR_CAPABILITY_SURFACE\",\"level\":\"note\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
+                "{{\"ruleId\":\"YANT_CAPABILITY_SURFACE\",\"level\":\"note\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
                 json_escape(&msg),
                 json_escape(file),
                 f.span.line.max(1),
@@ -349,7 +349,7 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
         }
     }
     format!(
-        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"ur\",\"version\":\"{}\"}}}},\"results\":[{}]}}]}}",
+        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"yant\",\"version\":\"{}\"}}}},\"results\":[{}]}}]}}",
         env!("CARGO_PKG_VERSION"),
         results.join(",")
     )

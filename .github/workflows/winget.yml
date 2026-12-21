@@ -27,9 +27,9 @@ jobs:
           try {
             winget install --manifest $manifest --scope user --disable-interactivity
             if ($LASTEXITCODE) { throw 'WinGet install failed' }
-            $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\ur.exe'
-            if ((& $exe --version) -ne 'ur 1.3.1') { throw 'Wrong installed version' }
-            & $exe check examples/hello.ur
+            $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\yant.exe'
+            if ((& $exe --version) -ne 'yant 1.3.1') { throw 'Wrong installed version' }
+            & $exe check examples/hello.yant
             if ($LASTEXITCODE) { throw 'Check failed' }
           } finally {
             winget settings --disable LocalManifestFiles

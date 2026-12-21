@@ -13,7 +13,7 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
         type_info,
         structs: HashMap::new(),
         enums: HashMap::new(),
-        out: format!("{}\n{}\n", include_str!("../runtime/ur_rt.h"), hook),
+        out: format!("{}\n{}\n", include_str!("../runtime/yant_rt.h"), hook),
         tmp_id: 0,
         rc_scopes: Vec::new(),
         zeroize_scopes: Vec::new(),
@@ -46,7 +46,7 @@ struct CGen<'a> {
 impl<'a> CGen<'a> {
     fn fresh_tmp(&mut self, prefix: &str) -> String {
         self.tmp_id += 1;
-        format!("__ur_{}_{}", prefix, self.tmp_id)
+        format!("__yant_{}_{}", prefix, self.tmp_id)
     }
 
     fn c_type(&self, ty: &Type) -> String {
@@ -57,24 +57,24 @@ impl<'a> CGen<'a> {
             Type::U64 => "uint64_t".to_string(),
             Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
-            Type::Str => "ur_str".to_string(),
+            Type::Str => "yant_str".to_string(),
             Type::Unit => "void".to_string(),
-            Type::Bytes(n) => format!("ur_bytes_{}", n),
-            Type::Secret(inner) => format!("ur_secret_{}", inner.c_mangled()),
-            Type::Untrusted(inner) => format!("ur_untrusted_{}", inner.c_mangled()),
-            Type::Canary(inner) => format!("ur_canary_{}", inner.c_mangled()),
+            Type::Bytes(n) => format!("yant_bytes_{}", n),
+            Type::Secret(inner) => format!("yant_secret_{}", inner.c_mangled()),
+            Type::Untrusted(inner) => format!("yant_untrusted_{}", inner.c_mangled()),
+            Type::Canary(inner) => format!("yant_canary_{}", inner.c_mangled()),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
-                    format!("ur_struct_{}", n)
+                    format!("yant_struct_{}", n)
                 } else {
-                    format!("ur_enum_{}", n)
+                    format!("yant_enum_{}", n)
                 }
             }
-            Type::Opt(inner) => format!("ur_opt_{}", inner.c_mangled()),
-            Type::Res(ok, err) => format!("ur_res_{}_{}", ok.c_mangled(), err.c_mangled()),
-            Type::Vec(inner) => format!("ur_vec_{}", inner.c_mangled()),
-            Type::Map(k, v) => format!("ur_map_{}_{}", k.c_mangled(), v.c_mangled()),
-            Type::Fn(_, _, _) => format!("ur_{}", ty.c_mangled()),
+            Type::Opt(inner) => format!("yant_opt_{}", inner.c_mangled()),
+            Type::Res(ok, err) => format!("yant_res_{}_{}", ok.c_mangled(), err.c_mangled()),
+            Type::Vec(inner) => format!("yant_vec_{}", inner.c_mangled()),
+            Type::Map(k, v) => format!("yant_map_{}_{}", k.c_mangled(), v.c_mangled()),
+            Type::Fn(_, _, _) => format!("yant_{}", ty.c_mangled()),
         }
     }
 
@@ -203,16 +203,16 @@ impl<'a> CGen<'a> {
                 let name = self.c_type(ty);
                 let inner_c = self.c_type(inner);
                 self.out
-                    .push_str(&format!("UR_DEFINE_OPT({}, {})\n", name, inner_c));
+                    .push_str(&format!("YANT_DEFINE_OPT({}, {})\n", name, inner_c));
             
-                if name == "ur_opt_str" {
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_env_get(ur_str key) { ur_str v = ur_raw_env_get(key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_args_get(int64_t idx) { ur_str v = ur_raw_args_get(idx); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_json_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_json_obj_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_obj_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_csv_parse_field(ur_str row, int64_t col) { ur_str v = ur_raw_csv_parse_field(row, col); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_toml_get(ur_str doc, ur_str section, ur_str key) { ur_str v = ur_raw_toml_get(doc, section, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
-                    self.out.push_str("static inline ur_opt_str ur_stdlib_stdin_read_line(void) { char* v = ur_raw_stdin_read_line(); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                if name == "yant_opt_str" {
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_env_get(yant_str key) { yant_str v = yant_raw_env_get(key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_args_get(int64_t idx) { yant_str v = yant_raw_args_get(idx); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_get(yant_str json, yant_str key) { yant_str v = yant_raw_json_get(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_obj_get(yant_str json, yant_str key) { yant_str v = yant_raw_json_obj_get(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_csv_parse_field(yant_str row, int64_t col) { yant_str v = yant_raw_csv_parse_field(row, col); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_toml_get(yant_str doc, yant_str section, yant_str key) { yant_str v = yant_raw_toml_get(doc, section, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_stdin_read_line(void) { char* v = yant_raw_stdin_read_line(); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                 }
             }
             Type::Res(ok, err) => {
@@ -220,19 +220,19 @@ impl<'a> CGen<'a> {
                 let ok_c = self.c_type(ok);
                 let err_c = self.c_type(err);
                 self.out
-                    .push_str(&format!("UR_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
+                    .push_str(&format!("YANT_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
             
-                if name == "ur_res_str_str" {
-                    self.out.push_str("static inline ur_res_str_str ur_stdlib_fs_read(ur_str path) { char* b = ur_raw_fs_read(path); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"fs_read failed\"); }\n");
-                    self.out.push_str("static inline ur_res_str_str ur_stdlib_proc_run(ur_str cmd) { char* b = ur_raw_proc_run(cmd); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"proc_run failed\"); }\n");
-                    self.out.push_str("static inline ur_res_str_str ur_stdlib_http_get(ur_str url) { char* b = ur_raw_http_get(url); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"http_get failed\"); }\n");
-                    self.out.push_str("static inline ur_res_str_str ur_stdlib_http_post(ur_str url, ur_str body) { char* b = ur_raw_http_post(url, body); return b ? ur_res_str_str_ok(b) : ur_res_str_str_err(\"http_post failed\"); }\n");
-                    self.out.push_str("static inline ur_res_str_str ur_stdlib_http_serve_once(int64_t port, ur_str body) { char* p = ur_raw_http_serve_once(port, body); return p ? ur_res_str_str_ok(p) : ur_res_str_str_err(\"http_serve_once failed\"); }\n");
-                } else if name == "ur_res_i64_str" {
-                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_write(ur_str path, ur_str content) { int64_t n = ur_raw_fs_write(path, content); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"fs_write failed\"); }\n");
-                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_remove(ur_str path) { int64_t r = ur_raw_fs_remove(path); return r == 0 ? ur_res_i64_str_ok(0) : ur_res_i64_str_err(\"fs_remove failed\"); }\n");
-                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_proc_status(ur_str cmd) { int64_t st = ur_raw_proc_status(cmd); return st >= 0 ? ur_res_i64_str_ok(st) : ur_res_i64_str_err(\"proc_status failed\"); }\n");
-                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_http_serve_n(int64_t port, int64_t max_reqs, ur_str body) { int64_t n = ur_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"http_serve_n failed\"); }\n");
+                if name == "yant_res_str_str" {
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_fs_read(yant_str path) { char* b = yant_raw_fs_read(path); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"fs_read failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_proc_run(yant_str cmd) { char* b = yant_raw_proc_run(cmd); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"proc_run failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_http_get(yant_str url) { char* b = yant_raw_http_get(url); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_get failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_http_post(yant_str url, yant_str body) { char* b = yant_raw_http_post(url, body); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_post failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_http_serve_once(int64_t port, yant_str body) { char* p = yant_raw_http_serve_once(port, body); return p ? yant_res_str_str_ok(p) : yant_res_str_str_err(\"http_serve_once failed\"); }\n");
+                } else if name == "yant_res_i64_str" {
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_remove(yant_str path) { int64_t r = yant_raw_fs_remove(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_remove failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_proc_status(yant_str cmd) { int64_t st = yant_raw_proc_status(cmd); return st >= 0 ? yant_res_i64_str_ok(st) : yant_res_i64_str_err(\"proc_status failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) { int64_t n = yant_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"http_serve_n failed\"); }\n");
                 }
             }
             Type::Vec(inner) => {
@@ -242,45 +242,45 @@ impl<'a> CGen<'a> {
                 let (e_inc, e_dec) = if inner.is_rc() {
                     (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
                 } else {
-                    ("UR_NOOP_RC".to_string(), "UR_NOOP_RC".to_string())
+                    ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
                 };
                 self.out.push_str(&format!(
-                    "UR_DEFINE_VEC({}, {}, {}, {}, {})\n",
+                    "YANT_DEFINE_VEC({}, {}, {}, {}, {})\n",
                     name, inner_c, opt_c, e_inc, e_dec
                 ));
-                if name == "ur_vec_f64" {
+                if name == "yant_vec_f64" {
                     self.out.push_str(
-                        "static inline ur_vec_f64 ur_stdlib_ai_embed(ur_str model, ur_str text) {\n\
-                         \tur_vec_f64 v = ur_vec_f64_new();\n\
-                         \tif (!ur_policy_ai_model_allowed(model)) return v;\n\
+                        "static inline yant_vec_f64 yant_stdlib_ai_embed(yant_str model, yant_str text) {\n\
+                         \tyant_vec_f64 v = yant_vec_f64_new();\n\
+                         \tif (!yant_policy_ai_model_allowed(model)) return v;\n\
                          \tuint8_t dig[32];\n\
                          \tconst char* t = text ? text : \"\";\n\
                          \tconst char* m = model ? model : \"\";\n\
-                         \tur_blake2b_256(dig, (const uint8_t*)t, strlen(t), (const uint8_t*)m, strlen(m));\n\
+                         \tyant_blake2b_256(dig, (const uint8_t*)t, strlen(t), (const uint8_t*)m, strlen(m));\n\
                          \tdouble raw[8];\n\
                          \tdouble norm2 = 0.0;\n\
                          \tfor (int i = 0; i < 8; i++) {\n\
-                         \t\tuint32_t w = ur_load32_le(dig + (size_t)i * 4U);\n\
+                         \t\tuint32_t w = yant_load32_le(dig + (size_t)i * 4U);\n\
                          \t\traw[i] = ((double)w / 4294967295.0) * 2.0 - 1.0;\n\
                          \t\tnorm2 += raw[i] * raw[i];\n\
                          \t}\n\
-                         \tdouble norm = ur_f64_sqrt_portable(norm2);\n\
+                         \tdouble norm = yant_f64_sqrt_portable(norm2);\n\
                          \tif (norm == 0.0) norm = 1.0;\n\
-                         \tfor (int i = 0; i < 8; i++) v = ur_vec_f64_push(v, raw[i] / norm);\n\
+                         \tfor (int i = 0; i < 8; i++) v = yant_vec_f64_push(v, raw[i] / norm);\n\
                          \treturn v;\n\
                          }\n\
-                         static inline double ur_stdlib_ml_dot(ur_vec_f64 a, ur_vec_f64 b) {\n\
-                         \tint64_t la = ur_vec_f64_len(a);\n\
-                         \tint64_t lb = ur_vec_f64_len(b);\n\
-                         \tif (la != lb) { fprintf(stderr, \"UR BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
+                         static inline double yant_stdlib_ml_dot(yant_vec_f64 a, yant_vec_f64 b) {\n\
+                         \tint64_t la = yant_vec_f64_len(a);\n\
+                         \tint64_t lb = yant_vec_f64_len(b);\n\
+                         \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
                          \tdouble sum = 0.0;\n\
                          \tfor (int64_t i = 0; i < la; i++) sum += a->data[i] * b->data[i];\n\
                          \treturn sum;\n\
                          }\n\
-                         static inline double ur_stdlib_ml_cosine_sim(ur_vec_f64 a, ur_vec_f64 b) {\n\
-                         \tdouble d = ur_stdlib_ml_dot(a, b);\n\
-                         \tdouble na = ur_f64_sqrt_portable(ur_stdlib_ml_dot(a, a));\n\
-                         \tdouble nb = ur_f64_sqrt_portable(ur_stdlib_ml_dot(b, b));\n\
+                         static inline double yant_stdlib_ml_cosine_sim(yant_vec_f64 a, yant_vec_f64 b) {\n\
+                         \tdouble d = yant_stdlib_ml_dot(a, b);\n\
+                         \tdouble na = yant_f64_sqrt_portable(yant_stdlib_ml_dot(a, a));\n\
+                         \tdouble nb = yant_f64_sqrt_portable(yant_stdlib_ml_dot(b, b));\n\
                          \tif (na == 0.0 || nb == 0.0) return 0.0;\n\
                          \treturn d / (na * nb);\n\
                          }\n"
@@ -312,8 +312,8 @@ impl<'a> CGen<'a> {
                 let name = self.c_type(ty);
                 let ic = self.c_type(inner);
                 let eq_body = match inner.as_ref() {
-                    Type::Str => "return ur_ct_eq_str(a.value, b.value);".to_string(),
-                    _ => "return ur_ct_eq_mem(&a.value, &b.value, sizeof(a.value));".to_string(),
+                    Type::Str => "return yant_ct_eq_str(a.value, b.value);".to_string(),
+                    _ => "return yant_ct_eq_mem(&a.value, &b.value, sizeof(a.value));".to_string(),
                 };
                 self.out.push_str(&format!(
                     "typedef struct {{ {ic} value; }} {name};\n\
@@ -327,10 +327,10 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "typedef struct {{ uint8_t data[{n}]; }} {name};\n\
                      static inline uint8_t {name}_at({name} value, int64_t index) {{\n\
-                         return ur_bytes_at(value.data, {n}, index);\n\
+                         return yant_bytes_at(value.data, {n}, index);\n\
                      }}\n\
                      static inline bool {name}_eq({name} a, {name} b) {{\n\
-                         return ur_bytes_eq(a.data, b.data, {n});\n\
+                         return yant_bytes_eq(a.data, b.data, {n});\n\
                      }}\n"
                 ));
             }
@@ -340,23 +340,23 @@ impl<'a> CGen<'a> {
                 let vc = self.c_type(v);
                 let opt_c = self.c_type(&Type::Opt(v.clone()));
                 let eq_fn = match k.as_ref() {
-                    Type::I64 => "ur_eq_i64",
-                    Type::Bool => "ur_eq_bool",
-                    Type::Str => "ur_eq_str",
-                    _ => "ur_eq_i64",
+                    Type::I64 => "yant_eq_i64",
+                    Type::Bool => "yant_eq_bool",
+                    Type::Str => "yant_eq_str",
+                    _ => "yant_eq_i64",
                 };
                 let (k_inc, k_dec) = if k.is_rc() {
                     (format!("{}_inc", kc), format!("{}_dec", kc))
                 } else {
-                    ("UR_NOOP_RC".to_string(), "UR_NOOP_RC".to_string())
+                    ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
                 };
                 let (v_inc, v_dec) = if v.is_rc() {
                     (format!("{}_inc", vc), format!("{}_dec", vc))
                 } else {
-                    ("UR_NOOP_RC".to_string(), "UR_NOOP_RC".to_string())
+                    ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
                 };
                 self.out.push_str(&format!(
-                    "UR_DEFINE_MAP({}, {}, {}, {}, {}, {}, {}, {}, {})\n",
+                    "YANT_DEFINE_MAP({}, {}, {}, {}, {}, {}, {}, {}, {})\n",
                     name, kc, vc, opt_c, eq_fn, k_inc, k_dec, v_inc, v_dec
                 ));
             }
@@ -383,7 +383,7 @@ impl<'a> CGen<'a> {
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
             self.out
-                .push_str(&format!("}} ur_struct_{};\n\n", s.name));
+                .push_str(&format!("}} yant_struct_{};\n\n", s.name));
         }
 
         // 3. User tagged enums
@@ -391,7 +391,7 @@ impl<'a> CGen<'a> {
             let mut has_payload = false;
             for (idx, v) in e.variants.iter().enumerate() {
                 self.out.push_str(&format!(
-                    "#define UR_TAG_{}_{} {}\n",
+                    "#define YANT_TAG_{}_{} {}\n",
                     e.name, v.name, idx
                 ));
                 if v.payload.is_some() {
@@ -412,7 +412,7 @@ impl<'a> CGen<'a> {
                 }
                 self.out.push_str("    } data;\n");
             }
-            self.out.push_str(&format!("}} ur_enum_{};\n\n", e.name));
+            self.out.push_str(&format!("}} yant_enum_{};\n\n", e.name));
         }
 
         // 4. Compound opt/res/vec templates (referencing user structs/enums)
@@ -429,7 +429,7 @@ impl<'a> CGen<'a> {
             for m in &im.methods {
                 let mut fclone = m.clone();
                 fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, m.name);
-                let sig = self.fn_sig_c(&fclone).replace(&format!("ur_fn___trait_{}_{}_{}", im.trait_name, tm, m.name), &format!("ur_trait_{}_{}_{}", im.trait_name, tm, m.name));
+                let sig = self.fn_sig_c(&fclone).replace(&format!("yant_fn___trait_{}_{}_{}", im.trait_name, tm, m.name), &format!("yant_trait_{}_{}_{}", im.trait_name, tm, m.name));
                 self.out.push_str(&sig);
                 self.out.push_str(";\n");
             }
@@ -457,13 +457,13 @@ impl<'a> CGen<'a> {
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.clear();
                 self.zeroize_scopes.push(Vec::new());
-                let cname = format!("ur_trait_{}_{}_{}", im.trait_name, tm, f.name);
+                let cname = format!("yant_trait_{}_{}_{}", im.trait_name, tm, f.name);
                 let mut fclone = f.clone();
                 fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, f.name);
-                let sig = self.fn_sig_c(&fclone).replace(&format!("ur_fn___trait_{}_{}_{}", im.trait_name, tm, f.name), &cname);
+                let sig = self.fn_sig_c(&fclone).replace(&format!("yant_fn___trait_{}_{}_{}", im.trait_name, tm, f.name), &cname);
                 self.out.push_str(&sig);
                 self.out.push_str(&format!(
-                    " {{\n    ur_frame_push(\"{}\", \"{}.ur\", {});\n",
+                    " {{\n    yant_frame_push(\"{}\", \"{}.yant\", {});\n",
                     c_escape(&cname),
                     c_escape(&self.module.name),
                     f.span.line
@@ -473,16 +473,16 @@ impl<'a> CGen<'a> {
                 }
                 let top_z = self.zeroize_scopes.pop().unwrap_or_default();
                 for vname in top_z.into_iter().rev() {
-                    self.out.push_str(&format!("    ur_zeroize(&{}, sizeof({}));\n", vname, vname));
+                    self.out.push_str(&format!("    yant_zeroize(&{}, sizeof({}));\n", vname, vname));
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
                     self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
                 }
                 if matches!(f.ret_ty, Type::Unit) {
-                    self.out.push_str("    ur_frame_pop();\n}\n\n");
+                    self.out.push_str("    yant_frame_pop();\n}\n\n");
                 } else {
-                    self.out.push_str("    ur_frame_pop();\n    return 0;\n}\n\n");
+                    self.out.push_str("    yant_frame_pop();\n    return 0;\n}\n\n");
                 }
             }
         }
@@ -496,11 +496,11 @@ impl<'a> CGen<'a> {
             self.zeroize_scopes.push(Vec::new());
 
             if f.span.line > 0 {
-                self.out.push_str(&format!("#line {} \"{}.ur\"\n", f.span.line, self.module.name));
+                self.out.push_str(&format!("#line {} \"{}.yant\"\n", f.span.line, self.module.name));
             }
             if f.name == "main" {
                 self.out.push_str(&format!(
-                    "int main(int argc, char** argv) {{\n  ur_init_args(argc, argv);\n  ur_frame_push(\"main\", \"{}.ur\", {});\n",
+                    "int main(int argc, char** argv) {{\n  yant_init_args(argc, argv);\n  yant_frame_push(\"main\", \"{}.yant\", {});\n",
                     c_escape(&self.module.name),
                     f.span.line
                 ));
@@ -508,7 +508,7 @@ impl<'a> CGen<'a> {
                 let sig = self.fn_sig_c(f);
                 self.out.push_str(&sig);
                 self.out.push_str(&format!(
-                    " {{\n    ur_frame_push(\"{}\", \"{}.ur\", {});\n",
+                    " {{\n    yant_frame_push(\"{}\", \"{}.yant\", {});\n",
                     c_escape(&f.name),
                     c_escape(&self.module.name),
                     f.span.line
@@ -521,7 +521,7 @@ impl<'a> CGen<'a> {
                 let cond_c = self.emit_expr(&pre.expr, f, 1, &mut prelude);
                 self.out.push_str(&prelude);
                 self.out.push_str(&format!(
-                    "    if (!({})) {{ ur_contract_fail(\"pre\", \"{}\", \"{}\", {}); }}\n",
+                    "    if (!({})) {{ yant_contract_fail(\"pre\", \"{}\", \"{}\", {}); }}\n",
                     cond_c,
                     c_escape(&f.name),
                     c_escape(&pre.raw),
@@ -536,7 +536,7 @@ impl<'a> CGen<'a> {
             // Emit zeroize for function-level secret/bytes locals on fallthrough
             let top_z = self.zeroize_scopes.pop().unwrap_or_default();
             for vname in top_z.into_iter().rev() {
-                self.out.push_str(&format!("    ur_zeroize(&{}, sizeof({}));\n", vname, vname));
+                self.out.push_str(&format!("    yant_zeroize(&{}, sizeof({}));\n", vname, vname));
             }
             // Emit RC dec for function-level vec locals on fallthrough
             let top_rc = self.rc_scopes.pop().unwrap_or_default();
@@ -544,7 +544,7 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
             }
 
-            self.out.push_str("    ur_frame_pop();\n");
+            self.out.push_str("    yant_frame_pop();\n");
             if f.name == "main" && f.ret_ty == Type::Unit {
                 self.out.push_str("    return 0;\n");
             }
@@ -571,7 +571,7 @@ impl<'a> CGen<'a> {
         if f.is_extern {
             format!("{} {}({})", self.c_type(&f.ret_ty), f.name, pstr)
         } else {
-            format!("{} ur_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
+            format!("{} yant_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
         }
     }
 
@@ -597,7 +597,7 @@ impl<'a> CGen<'a> {
         }
         for vname in to_zero {
             self.out
-                .push_str(&format!("{}ur_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
+                .push_str(&format!("{}yant_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
         }
         for (vname, cty) in to_dec {
             self.out
@@ -610,7 +610,7 @@ impl<'a> CGen<'a> {
         if let Some(zscope) = self.zeroize_scopes.pop() {
             for vname in zscope.into_iter().rev() {
                 self.out
-                    .push_str(&format!("{}ur_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
+                    .push_str(&format!("{}yant_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
             }
         }
         if let Some(scope) = self.rc_scopes.pop() {
@@ -803,7 +803,7 @@ impl<'a> CGen<'a> {
             Stmt::Scope { body, .. } => {
                 let sname = self.fresh_tmp("scope");
                 self.out.push_str(&format!("{}{{\n", pad));
-                self.out.push_str(&format!("{}    ur_scope {} = ur_scope_new();\n", pad, sname));
+                self.out.push_str(&format!("{}    yant_scope {} = yant_scope_new();\n", pad, sname));
                 self.scope_stack.push(sname.clone());
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
@@ -812,7 +812,7 @@ impl<'a> CGen<'a> {
                 }
                 self.emit_dec_top_scope(indent + 1);
                 self.scope_stack.pop();
-                self.out.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sname));
+                self.out.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sname));
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Spawn { callee, args, .. } => {
@@ -820,7 +820,7 @@ impl<'a> CGen<'a> {
                     .scope_stack
                     .last()
                     .cloned()
-                    .unwrap_or_else(|| "__ur_missing_scope".to_string());
+                    .unwrap_or_else(|| "__yant_missing_scope".to_string());
                 let tid = self.fresh_tmp("tramp");
                 let arg_struct = format!("{}_args", tid);
 
@@ -844,14 +844,14 @@ impl<'a> CGen<'a> {
                 tdef.push_str(&format!("    {}* __a = ({}*)__raw;\n", arg_struct, arg_struct));
                 let call_args: Vec<String> = (0..args.len()).map(|i| format!("__a->a{}", i)).collect();
                 let c_callee = match callee.as_str() {
-                    "print" => "ur_print".to_string(),
-                    "print_i64" => "ur_print_i64".to_string(),
-                    "print_bool" => "ur_print_bool".to_string(),
-                    "print_f64" => "ur_print_f64".to_string(),
-                    "i64_to_f64" => "ur_i64_to_f64".to_string(),
-                    "f64_to_i64" => "ur_f64_to_i64".to_string(),
-                    "f64_to_str" => "ur_f64_to_str".to_string(),
-                    "f64_abs" => "ur_f64_abs".to_string(),
+                    "print" => "yant_print".to_string(),
+                    "print_i64" => "yant_print_i64".to_string(),
+                    "print_bool" => "yant_print_bool".to_string(),
+                    "print_f64" => "yant_print_f64".to_string(),
+                    "i64_to_f64" => "yant_i64_to_f64".to_string(),
+                    "f64_to_i64" => "yant_f64_to_i64".to_string(),
+                    "f64_to_str" => "yant_f64_to_str".to_string(),
+                    "f64_abs" => "yant_f64_abs".to_string(),
                     other => {
                         if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
@@ -864,7 +864,7 @@ impl<'a> CGen<'a> {
                 tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
                 self.trampolines.push_str(&tdef);
 
-                // Emit heap-allocated args and ur_scope_spawn call
+                // Emit heap-allocated args and yant_scope_spawn call
                 let mut prelude = String::new();
                 let mut eval_args = Vec::new();
                 for a in args {
@@ -876,12 +876,12 @@ impl<'a> CGen<'a> {
                     "{}{}* {} = ({}*)malloc(sizeof({}));\n",
                     pad, arg_struct, ap, arg_struct, arg_struct
                 ));
-                self.out.push_str(&format!("{}if (!{}) ur_oom();\n", pad, ap));
+                self.out.push_str(&format!("{}if (!{}) yant_oom();\n", pad, ap));
                 for (i, val) in eval_args.iter().enumerate() {
                     self.out.push_str(&format!("{}{}->a{} = {};\n", pad, ap, i, val));
                 }
                 self.out.push_str(&format!(
-                    "{}ur_scope_spawn(&{}, {}, {});\n",
+                    "{}yant_scope_spawn(&{}, {}, {});\n",
                     pad, scope_var, tid, ap
                 ));
             }
@@ -901,17 +901,17 @@ impl<'a> CGen<'a> {
                     };
                     self.out.push_str(&format!("{}{{\n", pad));
                     self.out
-                        .push_str(&format!("{}    {} __ur_ret = {};\n", pad, rt, val_c));
+                        .push_str(&format!("{}    {} __yant_ret = {};\n", pad, rt, val_c));
                     for post in &f.post {
                         self.out.push_str(&format!(
-                            "{}    {} {} = __ur_ret;\n",
+                            "{}    {} {} = __yant_ret;\n",
                             pad, rt, post.result_name
                         ));
                         let mut post_pre = String::new();
                         let pcond = self.emit_expr(&post.expr, f, indent + 1, &mut post_pre);
                         self.out.push_str(&post_pre);
                         self.out.push_str(&format!(
-                            "{}    if (!({})) {{ ur_contract_fail(\"post\", \"{}\", \"{}\", {}); }}\n",
+                            "{}    if (!({})) {{ yant_contract_fail(\"post\", \"{}\", \"{}\", {}); }}\n",
                             pad,
                             pcond,
                             c_escape(&f.name),
@@ -920,19 +920,19 @@ impl<'a> CGen<'a> {
                         ));
                     }
                     for sv in self.scope_stack.clone().into_iter().rev() {
-                        self.out.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sv));
+                        self.out.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent + 1, moved_var);
-                    self.out.push_str(&format!("{}    ur_frame_pop();\n", pad));
-                    self.out.push_str(&format!("{}    return __ur_ret;\n", pad));
+                    self.out.push_str(&format!("{}    yant_frame_pop();\n", pad));
+                    self.out.push_str(&format!("{}    return __yant_ret;\n", pad));
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
                 None => {
                     for sv in self.scope_stack.clone().into_iter().rev() {
-                        self.out.push_str(&format!("{}ur_scope_join(&{});\n", pad, sv));
+                        self.out.push_str(&format!("{}yant_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent, None);
-                    self.out.push_str(&format!("{}ur_frame_pop();\n", pad));
+                    self.out.push_str(&format!("{}yant_frame_pop();\n", pad));
                     if f.name == "main" {
                         self.out.push_str(&format!("{}return 0;\n", pad));
                     } else {
@@ -1054,7 +1054,7 @@ impl<'a> CGen<'a> {
                 variant,
                 binding,
             } => {
-                let cond = format!("{}.tag == UR_TAG_{}_{}", stmp, enum_name, variant);
+                let cond = format!("{}.tag == YANT_TAG_{}_{}", stmp, enum_name, variant);
                 let bind = if let Some(bname) = binding {
                     let pty = self
                         .enums
@@ -1107,7 +1107,7 @@ impl<'a> CGen<'a> {
                     if self.module.functions.iter().any(|fun| fun.name == *s && fun.is_extern) {
                         s.clone()
                     } else {
-                        format!("ur_fn_{s}")
+                        format!("yant_fn_{s}")
                     }
                 } else {
                     s.clone()
@@ -1118,7 +1118,7 @@ impl<'a> CGen<'a> {
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
                 {
-                    return format!("ur_i64_neg({})", inner_c);
+                    return format!("yant_i64_neg({})", inner_c);
                 }
                 if *op == UnaryOp::BitNot {
                     return match self.type_info.expr_types.get(&inner.span) {
@@ -1157,11 +1157,11 @@ impl<'a> CGen<'a> {
                             _ => None,
                         };
                         if let Some(h) = helper {
-                            return format!("ur_{}_{}({}, {})", tag, h, lc, rc);
+                            return format!("yant_{}_{}({}, {})", tag, h, lc, rc);
                         }
                         if matches!(op, BinOp::Shl | BinOp::Shr) {
                             let shift = if *op == BinOp::Shl { "shl" } else { "shr" };
-                            return format!("ur_{tag}_{shift}({lc}, {})", self.emit_bit_count(right, &rc));
+                            return format!("yant_{tag}_{shift}({lc}, {})", self.emit_bit_count(right, &rc));
                         }
                     }
                 }
@@ -1218,7 +1218,7 @@ impl<'a> CGen<'a> {
                     let tmp = self.fresh_tmp("b2b");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}ur_bytes_32 {tmp}; ur_blake2b_256({tmp}.data, (const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\"), NULL, 0U);\n"
+                        "{pad}yant_bytes_32 {tmp}; yant_blake2b_256({tmp}.data, (const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\"), NULL, 0U);\n"
                     ));
                     return tmp;
                 }
@@ -1228,19 +1228,19 @@ impl<'a> CGen<'a> {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}ur_bytes_32 {tmp}; ur_blake2b_256({tmp}.data, (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), ({a0}).value.data, 32U);\n"
+                        "{pad}yant_bytes_32 {tmp}; yant_blake2b_256({tmp}.data, (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), ({a0}).value.data, 32U);\n"
                     ));
                     return tmp;
                 }
                 if is_intrinsic && callee == "crypto_bytes_to_hex" {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
-                    return format!("ur_bytes_to_hex(({a0}).data, 32U)");
+                    return format!("yant_bytes_to_hex(({a0}).data, 32U)");
                 }
                 if is_intrinsic && (callee == "crypto_aead_encrypt" || callee == "honey_encrypt") {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
-                    return format!("ur_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2})");
+                    return format!("yant_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2})");
                 }
                 if is_intrinsic && callee == "crypto_aead_decrypt" {
                     let pad = "    ".repeat(indent);
@@ -1249,10 +1249,10 @@ impl<'a> CGen<'a> {
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}char* {raw_tmp} = ur_crypto_aead_decrypt_raw(({a0}).value.data, ({a1}).data, {a2});\n"
+                        "{pad}char* {raw_tmp} = yant_crypto_aead_decrypt_raw(({a0}).value.data, ({a1}).data, {a2});\n"
                     ));
                     return format!(
-                        "({raw_tmp} ? ur_res_str_str_ok({raw_tmp}) : ur_res_str_str_err(\"authentication failed\"))"
+                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(\"authentication failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "crypto_kdf" {
@@ -1262,7 +1262,7 @@ impl<'a> CGen<'a> {
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("1");
                     prelude.push_str(&format!(
-                        "{pad}ur_secret_bytes_32 {tmp}; ur_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
+                        "{pad}yant_secret_bytes_32 {tmp}; yant_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
                     ));
                     return tmp;
                 }
@@ -1270,8 +1270,8 @@ impl<'a> CGen<'a> {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
-                    let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("\"ur_canary_\"");
-                    return format!("ur_honey_decrypt_raw(({a0}).value.data, ({a1}).data, {a2}, {a3})");
+                    let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("\"yant_canary_\"");
+                    return format!("yant_honey_decrypt_raw(({a0}).value.data, ({a1}).data, {a2}, {a3})");
                 }
                 if is_intrinsic && callee == "tcp_read_timeout" {
                     let pad = "    ".repeat(indent);
@@ -1279,9 +1279,9 @@ impl<'a> CGen<'a> {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("-1");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("0");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_tcp_read_timeout({a0}, {a1}, {a2});\n"));
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_tcp_read_timeout({a0}, {a1}, {a2});\n"));
                     return format!(
-                        "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"tcp_read_timeout failed\"))"
+                        "({raw_tmp} ? yant_res_untrusted_str_str_ok(((yant_untrusted_str){{ .value = {raw_tmp} }})) : yant_res_untrusted_str_str_err(\"tcp_read_timeout failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "json_parse_i64" {
@@ -1290,9 +1290,9 @@ impl<'a> CGen<'a> {
                     let val_tmp = self.fresh_tmp("ji_val");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!("{pad}int64_t {val_tmp} = 0;\n"));
-                    prelude.push_str(&format!("{pad}int {ok_tmp} = ur_raw_json_parse_i64({a0}, &{val_tmp});\n"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_json_parse_i64({a0}, &{val_tmp});\n"));
                     return format!(
-                        "({ok_tmp} ? ur_res_i64_str_ok({val_tmp}) : ur_res_i64_str_err(\"invalid JSON integer\"))"
+                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"invalid JSON integer\"))"
                     );
                 }
                 if is_intrinsic && callee == "time_parse_iso8601" {
@@ -1301,9 +1301,9 @@ impl<'a> CGen<'a> {
                     let val_tmp = self.fresh_tmp("tp_val");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!("{pad}int64_t {val_tmp} = 0;\n"));
-                    prelude.push_str(&format!("{pad}int {ok_tmp} = ur_raw_time_parse_iso8601({a0}, &{val_tmp});\n"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_time_parse_iso8601({a0}, &{val_tmp});\n"));
                     return format!(
-                        "({ok_tmp} ? ur_res_i64_str_ok({val_tmp}) : ur_res_i64_str_err(\"invalid ISO-8601 timestamp\"))"
+                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"invalid ISO-8601 timestamp\"))"
                     );
                 }
                 if is_intrinsic && callee == "tcp_write_all_timeout" {
@@ -1312,9 +1312,9 @@ impl<'a> CGen<'a> {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("-1");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("0");
-                    prelude.push_str(&format!("{pad}int64_t {raw_tmp} = ur_raw_tcp_write_all_timeout({a0}, {a1}, {a2});\n"));
+                    prelude.push_str(&format!("{pad}int64_t {raw_tmp} = yant_raw_tcp_write_all_timeout({a0}, {a1}, {a2});\n"));
                     return format!(
-                        "({raw_tmp} >= 0 ? ur_res_i64_str_ok({raw_tmp}) : ur_res_i64_str_err(\"tcp_write_all_timeout failed\"))"
+                        "({raw_tmp} >= 0 ? yant_res_i64_str_ok({raw_tmp}) : yant_res_i64_str_err(\"tcp_write_all_timeout failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "ai_infer" {
@@ -1322,9 +1322,9 @@ impl<'a> CGen<'a> {
                     let raw_tmp = self.fresh_tmp("ai_res");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_ai_infer({a0}, {a1});\n"));
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_ai_infer({a0}, {a1});\n"));
                     return format!(
-                        "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"ai_infer failed or denied by policy\"))"
+                        "({raw_tmp} ? yant_res_untrusted_str_str_ok(((yant_untrusted_str){{ .value = {raw_tmp} }})) : yant_res_untrusted_str_str_err(\"ai_infer failed or denied by policy\"))"
                     );
                 }
                 if is_intrinsic && callee == "ai_infer_retry" {
@@ -1334,9 +1334,9 @@ impl<'a> CGen<'a> {
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("1");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_ai_infer_retry({a0}, {a1}, {a2}, {a3});\n"));
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_ai_infer_retry({a0}, {a1}, {a2}, {a3});\n"));
                     return format!(
-                        "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"ai_infer_retry failed\"))"
+                        "({raw_tmp} ? yant_res_untrusted_str_str_ok(((yant_untrusted_str){{ .value = {raw_tmp} }})) : yant_res_untrusted_str_str_err(\"ai_infer_retry failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "canary" {
@@ -1386,14 +1386,14 @@ impl<'a> CGen<'a> {
                     let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let arg1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     return match aty {
-                        Type::Str => format!("ur_ct_eq_str({arg0}, {arg1})"),
+                        Type::Str => format!("yant_ct_eq_str({arg0}, {arg1})"),
                         Type::Bytes(_) | Type::Secret(_) => format!("{}_eq({arg0}, {arg1})", self.c_type(&aty)),
                         _ => {
                             let ct = self.c_type(&aty);
                             let t1 = self.fresh_tmp("ct");
                             let t2 = self.fresh_tmp("ct");
                             prelude.push_str(&format!("{pad}{ct} {t1} = {arg0}; {ct} {t2} = {arg1};\n"));
-                            format!("ur_ct_eq_mem(&{t1}, &{t2}, sizeof({t1}))")
+                            format!("yant_ct_eq_mem(&{t1}, &{t2}, sizeof({t1}))")
                         }
                     };
                 }
@@ -1407,7 +1407,7 @@ impl<'a> CGen<'a> {
                         .expect("checked csprng_bytes type");
                     let bct = self.c_type(&bty);
                     let tmp = self.fresh_tmp("rng");
-                    prelude.push_str(&format!("{pad}{bct} {tmp}; ur_csprng_fill({tmp}.data, sizeof({tmp}.data));\n"));
+                    prelude.push_str(&format!("{pad}{bct} {tmp}; yant_csprng_fill({tmp}.data, sizeof({tmp}.data));\n"));
                     return tmp;
                 }
                 if is_intrinsic && callee == "bytes_zero" {
@@ -1433,56 +1433,56 @@ impl<'a> CGen<'a> {
                         _ => "u64",
                     };
                     let count = self.emit_bit_count(&args[1], &ac[1]);
-                    return format!("ur_{tag}_{callee}({}, {count})", ac[0]);
+                    return format!("yant_{tag}_{callee}({}, {count})", ac[0]);
                 }
                 let c_name = match callee.as_str() {
-                    "print" => "ur_print".to_string(),
-                    "print_i64" => "ur_print_i64".to_string(),
-                    "print_bool" => "ur_print_bool".to_string(),
-                    "print_f64" => "ur_print_f64".to_string(),
-                    "i64_to_f64" => "ur_i64_to_f64".to_string(),
-                    "f64_to_i64" => "ur_f64_to_i64".to_string(),
-                    "f64_to_str" => "ur_f64_to_str".to_string(),
-                    "f64_abs" => "ur_f64_abs".to_string(),
-                    "rc_live" => "ur_rc_live".to_string(),
-                    "rc_reuses" => "ur_rc_reuses".to_string(),
-                    "fs_read" => "ur_stdlib_fs_read".to_string(),
-                    "fs_write" => "ur_stdlib_fs_write".to_string(),
-                    "fs_exists" => "ur_fs_exists".to_string(),
-                    "fs_remove" => "ur_stdlib_fs_remove".to_string(),
-                    "env_get" => "ur_stdlib_env_get".to_string(),
-                    "args_len" => "ur_args_len".to_string(),
-                    "args_get" => "ur_stdlib_args_get".to_string(),
-                    "clock_now_ms" => "ur_clock_now_ms".to_string(),
-                    "csprng_u64" => "ur_raw_csprng_u64".to_string(),
-                    "proc_run" => "ur_stdlib_proc_run".to_string(),
-                    "proc_status" => "ur_stdlib_proc_status".to_string(),
-                    "http_get" => "ur_stdlib_http_get".to_string(),
-                    "http_post" => "ur_stdlib_http_post".to_string(),
-                    "http_serve_once" => "ur_stdlib_http_serve_once".to_string(),
-                    "http_serve_n" => "ur_stdlib_http_serve_n".to_string(),
-                    "assert" => "ur_assert".to_string(),
-                    "assert_eq" => "ur_assert_eq".to_string(),
-                    "assert_str_eq" => "ur_assert_str_eq".to_string(),
-                    "str_len" => "ur_str_len".to_string(),
-                    "str_concat" => "ur_str_concat".to_string(),
-                    "str_contains" => "ur_str_contains".to_string(),
-                    "str_trim" => "ur_str_trim".to_string(),
-                    "str_eq" => "ur_str_eq".to_string(),
-                    "str_starts_with" => "ur_str_starts_with".to_string(),
-                    "str_slice" => "ur_str_slice".to_string(),
-                    "str_replace" => "ur_str_replace".to_string(),
-                    "path_join" => "ur_path_join".to_string(),
-                    "stdin_read_line" => "ur_stdlib_stdin_read_line".to_string(),
-                    "i64_to_str" => "ur_i64_to_str".to_string(),
-                    "wrapping_add" => "ur_i64_wrapping_add".to_string(),
-                    "wrapping_sub" => "ur_i64_wrapping_sub".to_string(),
-                    "wrapping_mul" => "ur_i64_wrapping_mul".to_string(),
-                    "wrapping_neg" => "ur_i64_wrapping_neg".to_string(),
-                    "json_get" => "ur_stdlib_json_get".to_string(),
-                    "json_obj_get" => "ur_stdlib_json_obj_get".to_string(),
-                    "csv_parse_field" => "ur_stdlib_csv_parse_field".to_string(),
-                    "toml_get" => "ur_stdlib_toml_get".to_string(),
+                    "print" => "yant_print".to_string(),
+                    "print_i64" => "yant_print_i64".to_string(),
+                    "print_bool" => "yant_print_bool".to_string(),
+                    "print_f64" => "yant_print_f64".to_string(),
+                    "i64_to_f64" => "yant_i64_to_f64".to_string(),
+                    "f64_to_i64" => "yant_f64_to_i64".to_string(),
+                    "f64_to_str" => "yant_f64_to_str".to_string(),
+                    "f64_abs" => "yant_f64_abs".to_string(),
+                    "rc_live" => "yant_rc_live".to_string(),
+                    "rc_reuses" => "yant_rc_reuses".to_string(),
+                    "fs_read" => "yant_stdlib_fs_read".to_string(),
+                    "fs_write" => "yant_stdlib_fs_write".to_string(),
+                    "fs_exists" => "yant_fs_exists".to_string(),
+                    "fs_remove" => "yant_stdlib_fs_remove".to_string(),
+                    "env_get" => "yant_stdlib_env_get".to_string(),
+                    "args_len" => "yant_args_len".to_string(),
+                    "args_get" => "yant_stdlib_args_get".to_string(),
+                    "clock_now_ms" => "yant_clock_now_ms".to_string(),
+                    "csprng_u64" => "yant_raw_csprng_u64".to_string(),
+                    "proc_run" => "yant_stdlib_proc_run".to_string(),
+                    "proc_status" => "yant_stdlib_proc_status".to_string(),
+                    "http_get" => "yant_stdlib_http_get".to_string(),
+                    "http_post" => "yant_stdlib_http_post".to_string(),
+                    "http_serve_once" => "yant_stdlib_http_serve_once".to_string(),
+                    "http_serve_n" => "yant_stdlib_http_serve_n".to_string(),
+                    "assert" => "yant_assert".to_string(),
+                    "assert_eq" => "yant_assert_eq".to_string(),
+                    "assert_str_eq" => "yant_assert_str_eq".to_string(),
+                    "str_len" => "yant_str_len".to_string(),
+                    "str_concat" => "yant_str_concat".to_string(),
+                    "str_contains" => "yant_str_contains".to_string(),
+                    "str_trim" => "yant_str_trim".to_string(),
+                    "str_eq" => "yant_str_eq".to_string(),
+                    "str_starts_with" => "yant_str_starts_with".to_string(),
+                    "str_slice" => "yant_str_slice".to_string(),
+                    "str_replace" => "yant_str_replace".to_string(),
+                    "path_join" => "yant_path_join".to_string(),
+                    "stdin_read_line" => "yant_stdlib_stdin_read_line".to_string(),
+                    "i64_to_str" => "yant_i64_to_str".to_string(),
+                    "wrapping_add" => "yant_i64_wrapping_add".to_string(),
+                    "wrapping_sub" => "yant_i64_wrapping_sub".to_string(),
+                    "wrapping_mul" => "yant_i64_wrapping_mul".to_string(),
+                    "wrapping_neg" => "yant_i64_wrapping_neg".to_string(),
+                    "json_get" => "yant_stdlib_json_get".to_string(),
+                    "json_obj_get" => "yant_stdlib_json_obj_get".to_string(),
+                    "csv_parse_field" => "yant_stdlib_csv_parse_field".to_string(),
+                    "toml_get" => "yant_stdlib_toml_get".to_string(),
                     other => {
                         if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
@@ -1499,7 +1499,7 @@ impl<'a> CGen<'a> {
                     let vc = self.emit_expr(fval, f, indent, prelude);
                     inits.push(format!(".{} = {}", fname, vc));
                 }
-                format!("((ur_struct_{}){{ {} }})", name, inits.join(", "))
+                format!("((yant_struct_{}){{ {} }})", name, inits.join(", "))
             }
             ExprKind::EnumLit {
                 enum_name,
@@ -1509,12 +1509,12 @@ impl<'a> CGen<'a> {
                 Some(p) => {
                     let pc = self.emit_expr(p, f, indent, prelude);
                     format!(
-                        "((ur_enum_{}){{ .tag = UR_TAG_{}_{}, .data = {{ .{} = {} }} }})",
+                        "((yant_enum_{}){{ .tag = YANT_TAG_{}_{}, .data = {{ .{} = {} }} }})",
                         enum_name, enum_name, variant, variant, pc
                     )
                 }
                 None => format!(
-                    "((ur_enum_{}){{ .tag = UR_TAG_{}_{} }})",
+                    "((yant_enum_{}){{ .tag = YANT_TAG_{}_{} }})",
                     enum_name, enum_name, variant
                 ),
             },
@@ -1543,9 +1543,9 @@ impl<'a> CGen<'a> {
                     (Type::Bytes(n), "set") => {
                         let idx_c = self.emit_expr(&args[0], f, indent, prelude);
                         let val_c = self.emit_expr(&args[1], f, indent, prelude);
-                        format!("ur_bytes_set(({}).data, {}, {}, {})", rc, n, idx_c, val_c)
+                        format!("yant_bytes_set(({}).data, {}, {}, {})", rc, n, idx_c, val_c)
                     }
-                    (Type::Str, "len") => format!("ur_str_len({})", rc),
+                    (Type::Str, "len") => format!("yant_str_len({})", rc),
                     (Type::Vec(_), "len") => format!("{}_len({})", self.c_type(&recv_ty), rc),
                     (Type::Vec(_), "get") => {
                         let idx_c = self.emit_expr(&args[0], f, indent, prelude);
@@ -1679,12 +1679,12 @@ impl<'a> CGen<'a> {
                 // Collect scope joins, zeroize, RC dec, and frame pop for early return
                 let mut dec_lines = String::new();
                 for sv in self.scope_stack.iter().rev() {
-                    dec_lines.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sv));
+                    dec_lines.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sv));
                 }
                 for scope in self.zeroize_scopes.iter().rev() {
                     for vname in scope.iter().rev() {
                         dec_lines.push_str(&format!(
-                            "{}    ur_zeroize(&{}, sizeof({}));\n",
+                            "{}    yant_zeroize(&{}, sizeof({}));\n",
                             pad, vname, vname
                         ));
                     }
@@ -1695,7 +1695,7 @@ impl<'a> CGen<'a> {
                             .push_str(&format!("{}    {}_dec({});\n", pad, cty, vname));
                     }
                 }
-                dec_lines.push_str(&format!("{}    ur_frame_pop();\n", pad));
+                dec_lines.push_str(&format!("{}    yant_frame_pop();\n", pad));
 
                 match inner_ty {
                     Type::Opt(_) => {
@@ -1760,7 +1760,7 @@ impl<'a> CGen<'a> {
 
     fn emit_bit_count(&self, expr: &Expr, value: &str) -> String {
         if self.type_info.expr_types.get(&expr.span) == Some(&Type::U64) {
-            format!("ur_u64_to_i64({value})")
+            format!("yant_u64_to_i64({value})")
         } else {
             format!("(int64_t)({value})")
         }
@@ -1773,15 +1773,15 @@ impl<'a> CGen<'a> {
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
-            format!("ur_{name}")
+            format!("yant_{name}")
         } else if matches!(name, "ai_embed" | "ml_dot" | "ml_cosine_sim")
             && !self.module.functions.iter().any(|fun| fun.name == name)
         {
-            format!("ur_stdlib_{name}")
+            format!("yant_stdlib_{name}")
         } else if self.module.functions.iter().any(|fun| fun.name == name && fun.is_extern) {
             name.to_string()
         } else {
-            format!("ur_fn_{name}")
+            format!("yant_fn_{name}")
         }
     }
 }

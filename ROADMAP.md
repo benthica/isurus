@@ -1,7 +1,7 @@
-# Ur Roadmap (post-v1.3.1)
+# Yant Roadmap (post-v1.3.1)
 
-Baseline: `ur-lang 1.3.1` (`main` @ `04f725a`). This document tracks the
-remaining work to make Ur safe for crypto, ledger, and network-facing code —
+Baseline: `yant-lang 1.3.1` (`main` @ `04f725a`). This document tracks the
+remaining work to make Yant safe for crypto, ledger, and network-facing code —
 where the compiler, not the reviewer, catches the classic footguns (overflow UB,
 key leaks, nonce reuse, timing leaks, poisoned dependencies, and AI-agent
 attack surfaces).
@@ -24,11 +24,11 @@ Legend: `[x]` shipped · `[~]` partially shipped · `[ ]` planned
 - [x] Structured concurrency: `scope { spawn fn(...) }`, non-`Send` argument
   check `E215_NON_SEND_SPAWN_ARG`.
 - [x] Generics (monomorphized generic functions), `f64` + math stdlib.
-- [x] Project manifest `ur.toml`, runtime policies `allow_hosts`, `allow_paths`,
-  `allow_cmds`, `allow_env`, and `ur.lock` dependency capability budgets
+- [x] Project manifest `yant.toml`, runtime policies `allow_hosts`, `allow_paths`,
+  `allow_cmds`, `allow_env`, and `yant.lock` dependency capability budgets
   (`E214_DEPENDENCY_CAP_EXCEEDED`).
-- [x] Tooling: `ur fmt`, `ur test`, `ur fuzz`, `ur audit --diff` / `--sarif`,
-  `ur mcp` (8 tools), `ur lsp`, `ur --version`, HTTP/HTTPS client, HTTP server.
+- [x] Tooling: `yant fmt`, `yant test`, `yant fuzz`, `yant audit --diff` / `--sarif`,
+  `yant mcp` (8 tools), `yant lsp`, `yant --version`, HTTP/HTTPS client, HTTP server.
 
 ---
 
@@ -39,7 +39,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 
 - [x] **1. Checked arithmetic by default** (shipped in v1.4.0 work)
   - `i64` `+`, `-`, `*`, `/`, `%`, and unary `-` lower to runtime helpers
-    (`ur_i64_*` in `runtime/ur_rt.h`) instead of raw C operators; traps with
+    (`yant_i64_*` in `runtime/yant_rt.h`) instead of raw C operators; traps with
     exit code `106` on overflow, division/modulo by zero, `INT64_MIN / -1`,
     `INT64_MIN % -1`, and `-INT64_MIN`.
   - Uses `__builtin_*_overflow` where available with a portable fallback.
@@ -62,11 +62,11 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
   - Reject `print(secret)`, printing builtins on secrets, implicit
     `secret -> str`, and mixing `secret[T]` with `T` without unwrapping.
   - Only explicit `declassify(x)` or a crypto boundary may reveal a secret;
-    `ur audit` lists secret values and declassify sites.
+    `yant audit` lists secret values and declassify sites.
   - Proposed codes: `E216_SECRET_LEAK`, `E220_MISSING_DECLASSIFY`.
 - [x] **4. Constant-time comparison and secret-safe control flow**
   - Equality on `secret[T]`/`bytes[N]` lowers to constant-time `ct_eq`
-    (`ur_rt.h` string equality currently uses `strcmp` and `ur_rt.h` has no
+    (`yant_rt.h` string equality currently uses `strcmp` and `yant_rt.h` has no
     constant-time helper).
   - Reject secrets in `if`/`while` conditions, `match` scrutinees, and
     array/vector indices.
@@ -95,10 +95,10 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 
 - [x] **11. Scoped (attenuated) capabilities** (shipped: static scopes + `E221_CAPABILITY_SCOPE_EXCEEDED`)
   - Runtime policies `allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`
-    already exist in `ur.toml` / `ur.lock`.
+    already exist in `yant.toml` / `yant.lock`.
   - Remaining: static target scopes in the language, e.g.
     `Net.Https("api.service.internal")`, `FS.Read("./public/*")`, verified by
-    the checker and printed by `ur audit --diff`.
+    the checker and printed by `yant audit --diff`.
   - Proposed code: `E221_CAPABILITY_SCOPE_EXCEEDED`.
 - [ ] **12. Hybrid Post-Quantum Cryptography**
   - `X25519 + ML-KEM-768` (FIPS 203) and `Ed25519 + ML-DSA` (FIPS 204), backed
@@ -170,51 +170,51 @@ already tracked under v1.4 item 2.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
     helpers, datetime/timezone formatting, and async I/O (`epoll`/`kqueue`/`IOCP`)
     so servers scale without spawning one OS thread per connection.
-- [x] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi`, `#line` source maps, and `.ur` runtime stack traces shipped)
-  - Emit C line directives (`#line`) mapping generated C99 back to `.ur` source
+- [x] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi`, `#line` source maps, and `.yant` runtime stack traces shipped)
+  - Emit C line directives (`#line`) mapping generated C99 back to `.yant` source
     lines and support debug-symbol builds (`-g`).
-  - Report readable `.ur` stack traces on contract failures, arithmetic traps,
+  - Report readable `.yant` stack traces on contract failures, arithmetic traps,
     and bounds failures; explore DAP/GDB/LLDB integration.
 - [~] **24. Safe C FFI (`extern fn`)** (`extern fn` declarations gated by `uses [FFI]` and direct C99 linking shipped)
   - Explicit `extern fn` declarations with safe type marshaling across the C99
     boundary (SQLite, zlib, TLS/crypto libraries, OS/GPU APIs), strictly gated
     by `uses [FFI]`.
-  - Keep FFI boundaries visible in `ur audit` and `ur.lock` capability budgets.
+  - Keep FFI boundaries visible in `yant audit` and `yant.lock` capability budgets.
 - [ ] **25. Package management and incremental builds**
   - Git/registry dependency fetching, semver resolution, and content checksums in
-    `ur.lock` alongside existing capability budgets.
+    `yant.lock` alongside existing capability budgets.
   - Incremental module compilation / build caching and single-command
     cross-compilation targets.
 
 ## v2.0 — AI-native, ML integration, and bounded autonomy
 
-Why: make AI and ML first-class citizens inside Ur programs while letting AI
+Why: make AI and ML first-class citizens inside Yant programs while letting AI
 operate autonomously 90–99% of the time within compiler-verified boundaries —
 reserving human attention for high-impact goals, policies, and out-of-bounds
 escalations rather than constant manual approvals.
 
 - [x] **26. Typed AI inference & contract-checked outputs (`ai_infer`)** (shipped: `ai_infer` returns `res[untrusted[str], str]`, `E223` sink guard + `E216` secret prompt guard)
-  - Invoke local or remote models with a Ur `struct`/`enum` as the target output
+  - Invoke local or remote models with a Yant `struct`/`enum` as the target output
     type; the compiler generates the structured schema and validates `post`
     contracts automatically, returning `res[T, AiError]`.
   - Model outputs enter as `untrusted[T]` by default so prompt-injected or
     hallucinated data cannot reach privileged sinks (`Proc`, `FS.Write`, `Net.*`)
     without passing a contract-verified validator; `secret[T]` values cannot flow
     into external prompts without explicit `declassify`.
-- [x] **27. AI capabilities, model allowlists, and cost/token budgets** (shipped: `AI.Infer`, `AI.Embed`, `AI.Tool`, `ur.toml` `[ai]`, `E227_AI_POLICY_EXCEEDED`)
+- [x] **27. AI capabilities, model allowlists, and cost/token budgets** (shipped: `AI.Infer`, `AI.Embed`, `AI.Tool`, `yant.toml` `[ai]`, `E227_AI_POLICY_EXCEEDED`)
   - Add `AI.Infer`, `AI.Embed`, and `AI.Tool` capabilities separate from raw
     `Net.Http`/`Net.Https`.
   - Enforce `allow_models`, `local_only`, `max_tokens`, and `max_cost` policies
-    in `ur.toml` and `ur.lock` (proposed `E227_AI_POLICY_EXCEEDED`).
+    in `yant.toml` and `yant.lock` (proposed `E227_AI_POLICY_EXCEEDED`).
 - [~] **28. Native ML tensors & local inference bridge** (`ai_embed`, `ml_dot`, `ml_cosine_sim`, and `extern fn` C99 bridge shipped; shaped `tensor[T]` planned)
   - Add numeric/tensor primitives (`f32`, shaped `tensor[T]` with static/checked
     dimensions) and safe C99 FFI bindings for local ML runtimes (e.g. ONNX
     Runtime, `llama.cpp`, SIMD/GPU kernels) without heavy Python glue.
 - [x] **29. Risk-tiered bounded autonomy (`Full Auto` → `Guarded Auto` → `Escalate`)** (shipped: `Human.Approve`, `human_approve`, `autonomy_budget_check`)
   - **Level 0 (Full Auto)**: pure logic, scoped reads, bounded `AI.Infer`, and
-    automated `ur check --ai` / `ur test` / `ur fuzz` self-repair run to
+    automated `yant check --ai` / `yant test` / `yant fuzz` self-repair run to
     completion without interrupting humans.
-  - **Level 1 (Guarded Auto)**: side-effecting actions within `ur.toml` quotas
+  - **Level 1 (Guarded Auto)**: side-effecting actions within `yant.toml` quotas
     and `pre`/`post` bounds (e.g. scoped file edits, allowlisted APIs, spend
     caps) execute autonomously with structured audit logging and automatic
     rollback on contract/runtime failure.
@@ -227,13 +227,13 @@ escalations rather than constant manual approvals.
     `timeout`, fallback to secondary/local model) when an AI call violates its
     output schema or `post` contract — keeping autonomous workflows running
     without stalling on transient model errors.
-- [x] **31. Automated verification & capability-safe auto-approval** (shipped: `ur audit --diff --autonomy-gate`)
-  - Extend `ur audit --diff` + `ur test` + `ur fuzz` with a machine-readable
+- [x] **31. Automated verification & capability-safe auto-approval** (shipped: `yant audit --diff --autonomy-gate`)
+  - Extend `yant audit --diff` + `yant test` + `yant fuzz` with a machine-readable
     autonomy gate: changes produced by AI that add zero new capabilities,
     preserve existing contracts, and pass tests/fuzzing can auto-approve and
     ship without manual line-by-line review.
-- [x] **32. Compiler-assisted context packing (`ur mcp` + minimal exact context)** (shipped: `ur context` + 9th MCP tool `ur_context_pack`)
-  - Add a context-packing endpoint in `ur mcp` and CLI that emits the minimal
+- [x] **32. Compiler-assisted context packing (`yant mcp` + minimal exact context)** (shipped: `yant context` + 9th MCP tool `yant_context_pack`)
+  - Add a context-packing endpoint in `yant mcp` and CLI that emits the minimal
     exact slice of signatures, types, contracts, and diagnostic patches needed
     for an AI agent to implement or repair a target function in one pass.
 

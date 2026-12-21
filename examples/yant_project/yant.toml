@@ -1,7 +1,7 @@
 [package]
-name = "ur_project_demo"
+name = "yant_project_demo"
 version = "0.7.0"
-entry = "src/main.ur"
+entry = "src/main.yant"
 
 [policy]
 allow = ["IO"]

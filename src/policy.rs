@@ -103,7 +103,7 @@ pub fn check_policy(file: &str, module: &Module, policy: &CapabilityPolicy) -> V
                                     policy.ai_allow_models.join(", ")
                                 ),
                             )
-                            .with_patch("use an allowed model or update [ai].allow_models in ur.toml"),
+                            .with_patch("use an allowed model or update [ai].allow_models in yant.toml"),
                         );
                     }
                 }

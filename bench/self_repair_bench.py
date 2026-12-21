@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Ur v0.7 AI Self-Repair Benchmark
+Yant v0.7 AI Self-Repair Benchmark
 --------------------------------
-Measures live machine-driven self-repair loops over `ur mcp` (JSON-RPC 2.0)
+Measures live machine-driven self-repair loops over `yant mcp` (JSON-RPC 2.0)
 against `rustc --error-format=json` across 6 realistic AI-coding tasks:
-  1. missing_capability       (Ur capability tracking vs Rust)
+  1. missing_capability       (Yant capability tracking vs Rust)
   2. non_exhaustive_match     (exhaustive enum match)
   3. invalid_try_operator     (postfix `?` return-type mismatch)
   4. spawn_outside_scope      (structured concurrency invariant)
   5. policy_violation         (compiler-enforced --deny Proc,Net.Http)
-  6. contract_postcondition   (ur_fuzz counterexample vs type-only compile)
+  6. contract_postcondition   (yant_fuzz counterexample vs type-only compile)
 """
 
 import json
@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-UR_BIN = ROOT / "target" / "release" / "ur"
+YANT_BIN = ROOT / "target" / "release" / "yant"
 
 
 class McpClient:
@@ -100,16 +100,16 @@ TASKS = [
     {
         "id": "missing_capability",
         "title": "Undeclared side-effect capability (`Net.Http`)",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t1\n"
             "pub fn fetch(url: str) -> res[str, str] {\n"
             "  return http_get(url)\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {},
-        "ur_expected_code": "E204_MISSING_CAPABILITY",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_check",
+        "yant_args": {},
+        "yant_expected_code": "E204_MISSING_CAPABILITY",
+        "yant_repair": lambda src, diag: src.replace(
             "pub fn fetch(url: str) -> res[str, str] {",
             "pub fn fetch(url: str) -> res[str, str] uses [Net.Http] {",
         ),
@@ -124,7 +124,7 @@ TASKS = [
     {
         "id": "non_exhaustive_match",
         "title": "Non-exhaustive `match` on tagged `enum`",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t2\n"
             "pub enum Status { Ok, Err(i64), Retry }\n"
             "pub fn code(s: Status) -> i64 {\n"
@@ -134,10 +134,10 @@ TASKS = [
             "  }\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {},
-        "ur_expected_code": "E207_NON_EXHAUSTIVE_MATCH",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_check",
+        "yant_args": {},
+        "yant_expected_code": "E207_NON_EXHAUSTIVE_MATCH",
+        "yant_repair": lambda src, diag: src.replace(
             "    Status.Err(c) => c\n",
             "    Status.Err(c) => c,\n    Status.Retry => 503\n",
         ),
@@ -161,7 +161,7 @@ TASKS = [
     {
         "id": "invalid_try_operator",
         "title": "Postfix `?` in incompatible return type",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t3\n"
             "pub fn parse(x: i64) -> res[i64, str] {\n"
             "  if x < 0 { return Err(\"neg\") }\n"
@@ -172,10 +172,10 @@ TASKS = [
             "  return v\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {},
-        "ur_expected_code": "E208_INVALID_TRY_OP",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_check",
+        "yant_args": {},
+        "yant_expected_code": "E208_INVALID_TRY_OP",
+        "yant_repair": lambda src, diag: src.replace(
             "pub fn bad(x: i64) -> i64 {\n  let v = parse(x)?\n  return v\n}",
             "pub fn bad(x: i64) -> res[i64, str] {\n  let v = parse(x)?\n  return Ok(v)\n}",
         ),
@@ -199,17 +199,17 @@ TASKS = [
     {
         "id": "spawn_outside_scope",
         "title": "Unstructured `spawn` outside lexical `scope`",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t4\n"
             "pub fn work() uses [IO] { print(\"w\") }\n"
             "pub fn main() uses [IO] {\n"
             "  spawn work()\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {},
-        "ur_expected_code": "E209_SPAWN_OUTSIDE_SCOPE",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_check",
+        "yant_args": {},
+        "yant_expected_code": "E209_SPAWN_OUTSIDE_SCOPE",
+        "yant_repair": lambda src, diag: src.replace(
             "  spawn work()\n",
             "  scope {\n    spawn work()\n  }\n",
         ),
@@ -223,16 +223,16 @@ TASKS = [
     {
         "id": "policy_violation",
         "title": "Compiler-enforced `--deny Proc,Net.Http` policy",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t5\n"
             "pub fn run_job() -> res[str, str] uses [Proc] {\n"
             "  return proc_run(\"echo ok\")\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {"deny": "Proc,Net.Http"},
-        "ur_expected_code": "E210_POLICY_DENIED_CAPABILITY",
-        "ur_repair": lambda src, diag: (
+        "yant_tool": "yant_check",
+        "yant_args": {"deny": "Proc,Net.Http"},
+        "yant_expected_code": "E210_POLICY_DENIED_CAPABILITY",
+        "yant_repair": lambda src, diag: (
             "mod t5\n"
             "pub fn run_job() -> res[str, str] {\n"
             "  return Ok(\"pure-fallback\")\n"
@@ -248,8 +248,8 @@ TASKS = [
     },
     {
         "id": "contract_postcondition",
-        "title": "Logical bug caught by contract auto-fuzzer (`ur_fuzz`)",
-        "ur_buggy": (
+        "title": "Logical bug caught by contract auto-fuzzer (`yant_fuzz`)",
+        "yant_buggy": (
             "mod t6\n"
             "pub fn abs_val(x: i64) -> i64\n"
             "  pre x >= -1000\n"
@@ -259,10 +259,10 @@ TASKS = [
             "  return x\n"
             "}\n"
         ),
-        "ur_tool": "ur_fuzz",
-        "ur_args": {"iters": 200},
-        "ur_expected_code": "violated_post",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_fuzz",
+        "yant_args": {"iters": 200},
+        "yant_expected_code": "violated_post",
+        "yant_repair": lambda src, diag: src.replace(
             "  return x\n}",
             "  return 0 - x\n}",
         ),
@@ -276,16 +276,16 @@ TASKS = [
     {
         "id": "missing_net_listen",
         "title": "Undeclared `Net.Listen` capability on HTTP server",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t7\n"
             "pub fn serve(p: i64) -> res[str, str] {\n"
             "  return http_serve_once(p, \"ok\")\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {},
-        "ur_expected_code": "E204_MISSING_CAPABILITY",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_check",
+        "yant_args": {},
+        "yant_expected_code": "E204_MISSING_CAPABILITY",
+        "yant_repair": lambda src, diag: src.replace(
             "pub fn serve(p: i64) -> res[str, str] {",
             "pub fn serve(p: i64) -> res[str, str] uses [Net.Listen] {",
         ),
@@ -299,16 +299,16 @@ TASKS = [
     },
     {
         "id": "unit_test_assertion_fail",
-        "title": "Failing `ur_test` assertion caught via MCP",
-        "ur_buggy": (
+        "title": "Failing `yant_test` assertion caught via MCP",
+        "yant_buggy": (
             "mod t8\n"
             "pub fn double(x: i64) -> i64 { return x + 1 }\n"
             "pub fn test_double() { assert_eq(double(4), 8) }\n"
         ),
-        "ur_tool": "ur_test",
-        "ur_args": {},
-        "ur_expected_code": "assert_eq failed",
-        "ur_repair": lambda src, diag: src.replace("return x + 1", "return x * 2"),
+        "yant_tool": "yant_test",
+        "yant_args": {},
+        "yant_expected_code": "assert_eq failed",
+        "yant_repair": lambda src, diag: src.replace("return x + 1", "return x * 2"),
         "rust_buggy": (
             "fn double(x: i64) -> i64 { x + 1 }\n"
             "fn main() { let _ = double(4); }\n"
@@ -319,7 +319,7 @@ TASKS = [
     {
         "id": "json_opt_unhandled",
         "title": "Unhandled `None` arm on `json_get` (`opt[str]`)",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t9\n"
             "pub fn get_status(j: str) -> str {\n"
             "  return match json_get(j, \"status\") {\n"
@@ -327,10 +327,10 @@ TASKS = [
             "  }\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {},
-        "ur_expected_code": "E207_NON_EXHAUSTIVE_MATCH",
-        "ur_repair": lambda src, diag: src.replace(
+        "yant_tool": "yant_check",
+        "yant_args": {},
+        "yant_expected_code": "E207_NON_EXHAUSTIVE_MATCH",
+        "yant_repair": lambda src, diag: src.replace(
             "    Some(v) => v\n",
             "    Some(v) => v,\n    None => \"unknown\"\n",
         ),
@@ -348,16 +348,16 @@ TASKS = [
     {
         "id": "policy_deny_net_listen",
         "title": "Compiler-enforced `--deny Net.Listen` policy",
-        "ur_buggy": (
+        "yant_buggy": (
             "mod t10\n"
             "pub fn open_port() -> res[str, str] uses [Net.Listen] {\n"
             "  return http_serve_once(8080, \"ok\")\n"
             "}\n"
         ),
-        "ur_tool": "ur_check",
-        "ur_args": {"deny": "Net.Listen"},
-        "ur_expected_code": "E210_POLICY_DENIED_CAPABILITY",
-        "ur_repair": lambda src, diag: (
+        "yant_tool": "yant_check",
+        "yant_args": {"deny": "Net.Listen"},
+        "yant_expected_code": "E210_POLICY_DENIED_CAPABILITY",
+        "yant_repair": lambda src, diag: (
             "mod t10\n"
             "pub fn open_port() -> res[str, str] {\n"
             "  return Err(\"listening disabled by policy\")\n"
@@ -375,41 +375,41 @@ TASKS = [
 
 
 def main():
-    if not UR_BIN.exists():
-        print(f"error: {UR_BIN} not found; run `cargo build --release` first", file=sys.stderr)
+    if not YANT_BIN.exists():
+        print(f"error: {YANT_BIN} not found; run `cargo build --release` first", file=sys.stderr)
         sys.exit(1)
 
-    client = McpClient(UR_BIN)
+    client = McpClient(YANT_BIN)
     rows = []
-    ur_total_ms = 0.0
+    yant_total_ms = 0.0
     rust_total_ms = 0.0
-    ur_caught = 0
-    ur_repaired = 0
+    yant_caught = 0
+    yant_repaired = 0
     rust_caught = 0
 
     try:
         for task in TASKS:
-            # --- Ur MCP loop ---
-            code = task["ur_buggy"]
-            args = dict(task["ur_args"])
+            # --- Yant MCP loop ---
+            code = task["yant_buggy"]
+            args = dict(task["yant_args"])
             args["code"] = code
-            is_err1, text1, ms1 = client.call_tool(task["ur_tool"], args)
-            caught = is_err1 and (task["ur_expected_code"] in text1)
+            is_err1, text1, ms1 = client.call_tool(task["yant_tool"], args)
+            caught = is_err1 and (task["yant_expected_code"] in text1)
             has_patch = ("suggested_patch" in text1) or ("counterexample" in text1) or ("\"error\":" in text1)
             if caught:
-                ur_caught += 1
+                yant_caught += 1
 
             # Apply deterministic repair from diagnostic
-            fixed_code = task["ur_repair"](code, text1)
-            args2 = dict(task["ur_args"])
+            fixed_code = task["yant_repair"](code, text1)
+            args2 = dict(task["yant_args"])
             args2["code"] = fixed_code
-            is_err2, text2, ms2 = client.call_tool(task["ur_tool"], args2)
+            is_err2, text2, ms2 = client.call_tool(task["yant_tool"], args2)
             repaired_ok = not is_err2
             if repaired_ok:
-                ur_repaired += 1
+                yant_repaired += 1
 
-            ur_latency = ms1 + ms2
-            ur_total_ms += ur_latency
+            yant_latency = ms1 + ms2
+            yant_total_ms += yant_latency
 
             # --- Rustc loop ---
             r_ok1, r_diags1, r_ms1 = run_rustc(task["rust_buggy"])
@@ -430,10 +430,10 @@ def main():
                 {
                     "id": task["id"],
                     "title": task["title"],
-                    "ur_caught": caught,
-                    "ur_patch": has_patch,
-                    "ur_rounds": 1 if repaired_ok else -1,
-                    "ur_ms": round(ur_latency, 1),
+                    "yant_caught": caught,
+                    "yant_patch": has_patch,
+                    "yant_rounds": 1 if repaired_ok else -1,
+                    "yant_ms": round(yant_latency, 1),
                     "rust_caught": r_caught,
                     "rust_rounds": r_rounds,
                     "rust_ms": round(r_latency, 1),
@@ -445,25 +445,25 @@ def main():
 
     # Render Markdown report
     lines = [
-        "# Ur v1.0.0 AI Self-Repair Benchmark Results",
+        "# Yant v1.0.0 AI Self-Repair Benchmark Results",
         "",
-        "Reproducible benchmark executed live against `ur mcp` (JSON-RPC 2.0) and `rustc --error-format=json`.",
+        "Reproducible benchmark executed live against `yant mcp` (JSON-RPC 2.0) and `rustc --error-format=json`.",
         "",
-        "| Task | Ur (`ur mcp`) Caught | Machine Actionable | Ur Repair Rounds | Ur Total (ms) | `rustc` Caught | `rustc` Outcome | `rustc` Total (ms) |",
+        "| Task | Yant (`yant mcp`) Caught | Machine Actionable | Yant Repair Rounds | Yant Total (ms) | `rustc` Caught | `rustc` Outcome | `rustc` Total (ms) |",
         "| --- | :---: | :---: | :---: | ---: | :---: | --- | ---: |",
     ]
     for r in rows:
         lines.append(
-            f"| `{r['id']}` — {r['title']} | {'Yes' if r['ur_caught'] else 'No'} | "
-            f"{'Yes' if r['ur_patch'] else 'No'} | {r['ur_rounds']} | {r['ur_ms']:.1f} | "
+            f"| `{r['id']}` — {r['title']} | {'Yes' if r['yant_caught'] else 'No'} | "
+            f"{'Yes' if r['yant_patch'] else 'No'} | {r['yant_rounds']} | {r['yant_ms']:.1f} | "
             f"{'Yes' if r['rust_caught'] else 'No'} | {r['rust_rounds']} | {r['rust_ms']:.1f} |"
         )
     lines += [
         "",
         "## Summary",
-        f"- **Invariants caught automatically**: Ur `ur mcp` **{ur_caught}/{len(TASKS)}** vs `rustc` **{rust_caught}/{len(TASKS)}**",
-        f"- **1-round deterministic self-repair rate (Ur)**: **{ur_repaired}/{len(TASKS)} ({round(100 * ur_repaired / len(TASKS))}%)**",
-        f"- **Total wall-clock check/fuzz loop time**: Ur **{ur_total_ms:.1f} ms** vs `rustc` **{rust_total_ms:.1f} ms**",
+        f"- **Invariants caught automatically**: Yant `yant mcp` **{yant_caught}/{len(TASKS)}** vs `rustc` **{rust_caught}/{len(TASKS)}**",
+        f"- **1-round deterministic self-repair rate (Yant)**: **{yant_repaired}/{len(TASKS)} ({round(100 * yant_repaired / len(TASKS))}%)**",
+        f"- **Total wall-clock check/fuzz loop time**: Yant **{yant_total_ms:.1f} ms** vs `rustc` **{rust_total_ms:.1f} ms**",
         "",
         "Run locally via:",
         "```bash",
@@ -475,7 +475,7 @@ def main():
     out_md.write_text(report)
     print(report)
 
-    if ur_caught != len(TASKS) or ur_repaired != len(TASKS):
+    if yant_caught != len(TASKS) or yant_repaired != len(TASKS):
         sys.exit(1)
 
 

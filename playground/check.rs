@@ -7,7 +7,7 @@
 #[path = "../src/mono.rs"] mod mono;
 #[path = "../src/checker.rs"] mod checker;
 
-const FILE: &str = "playground.ur";
+const FILE: &str = "playground.yant";
 const LIMIT: usize = 16384;
 
 fn check_source(src: &str) -> Result<(), Vec<diag::Diagnostic>> {
@@ -15,7 +15,7 @@ fn check_source(src: &str) -> Result<(), Vec<diag::Diagnostic>> {
     let mut module = parser::parse_module(FILE, &tokens)?;
     if let Some(import) = module.imports.first() {
         return Err(vec![diag::Diagnostic::new("PLAYGROUND_IMPORT", FILE, import.span.line,
-            import.span.col, "Check multi-file projects locally with ur check.")]);
+            import.span.col, "Check multi-file projects locally with yant check.")]);
     }
     mono::monomorphize_module(&mut module);
     let errors = checker::check_module(FILE, &module).diags;

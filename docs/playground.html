@@ -3,28 +3,28 @@ lang: en
 alt_url: /th/playground
 title: Playground
 ---
-<h1>Check a Ur program</h1>
+<h1>Check a Yant program</h1>
 <p>Edit one file and check its types and capabilities. The compiler runs locally in your browser. It does not execute your program or evaluate runtime contracts.</p>
 <div class="lab">
   <div class="lab-row">
     <label for="sample">Example</label>
     <select id="sample">
-      <option value="hello">Hello, Ur</option>
+      <option value="hello">Hello, Yant</option>
       <option value="missing">Missing IO permission</option>
       <option value="types">Wrong return type</option>
     </select>
   </div>
-  <label for="source">playground.ur</label>
+  <label for="source">playground.yant</label>
   <textarea id="source" autocomplete="off" autocapitalize="off" spellcheck="false" rows="10" maxlength="16384">mod hello
 
 pub fn main() uses [IO] {
-    print("Hello, Ur!")
+    print("Hello, Yant!")
 }</textarea>
   <div class="lab-row">
     <button id="check" type="button">Check code</button>
-    <button id="save" type="button">Save .ur</button>
+    <button id="save" type="button">Save .yant</button>
   </div>
   <pre id="report" role="status" aria-live="polite">Ready to check.</pre>
 </div>
-<p>To run your file, <a href="{{ '/download' | relative_url }}">install Ur</a> and use <code>ur run playground.ur</code>.</p>
+<p>To run your file, <a href="{{ '/download' | relative_url }}">install Yant</a> and use <code>yant run playground.yant</code>.</p>
 <script src="{{ '/assets/playground.js' | relative_url }}" defer></script>

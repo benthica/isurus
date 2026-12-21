@@ -125,7 +125,7 @@ pub fn compile_c(
                     cmd.arg("-O3").arg("-DNDEBUG");
                 }
                 OptLevel::Hardened => {
-                    cmd.arg("-O2").arg("-DUR_HARDENED=1").arg("-fstack-protector-strong");
+                    cmd.arg("-O2").arg("-DYANT_HARDENED=1").arg("-fstack-protector-strong");
                 }
                 OptLevel::Debug => {
                     cmd.arg("-O0").arg("-g");
@@ -134,7 +134,7 @@ pub fn compile_c(
             #[cfg(not(windows))]
             cmd.arg("-pthread");
 
-            if let Ok(extra) = std::env::var("UR_CC_FLAGS") {
+            if let Ok(extra) = std::env::var("YANT_CC_FLAGS") {
                 for flag in extra.split_whitespace() {
                     cmd.arg(flag);
                 }
@@ -161,7 +161,7 @@ pub fn compile_c(
                     cmd.arg("/O2").arg("/DNDEBUG");
                 }
                 OptLevel::Hardened => {
-                    cmd.arg("/O2").arg("/DUR_HARDENED=1").arg("/GS");
+                    cmd.arg("/O2").arg("/DYANT_HARDENED=1").arg("/GS");
                 }
                 OptLevel::Debug => {
                     cmd.arg("/Od").arg("/Zi");

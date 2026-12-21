@@ -1,18 +1,18 @@
 {
-  "name": "Ur",
-  "scopeName": "source.ur",
+  "name": "Yant",
+  "scopeName": "source.yant",
   "patterns": [
     {
-      "name": "comment.line.double-slash.ur",
+      "name": "comment.line.double-slash.yant",
       "match": "//.*$"
     },
     {
-      "name": "string.quoted.double.ur",
+      "name": "string.quoted.double.yant",
       "begin": "\"",
       "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.ur",
+          "name": "constant.character.escape.yant",
           "match": "\\\\."
         }
       ]
@@ -21,39 +21,39 @@
       "match": "\\b(fn|struct|enum|mod|import)\\s+([a-zA-Z_]\\w*)",
       "captures": {
         "1": {
-          "name": "storage.type.ur"
+          "name": "storage.type.yant"
         },
         "2": {
-          "name": "entity.name.function.ur"
+          "name": "entity.name.function.yant"
         }
       }
     },
     {
-      "name": "keyword.control.ur",
+      "name": "keyword.control.yant",
       "match": "\\b(if|else|while|for|in|match|return|scope|spawn|pre|post|uses)\\b"
     },
     {
-      "name": "storage.modifier.ur",
+      "name": "storage.modifier.yant",
       "match": "\\b(let|mut|pub)\\b"
     },
     {
-      "name": "storage.type.ur",
+      "name": "storage.type.yant",
       "match": "\\b(i64|f64|bool|str|unit|opt|res|vec|map)\\b"
     },
     {
-      "name": "constant.language.ur",
+      "name": "constant.language.yant",
       "match": "\\b(true|false|Some|None|Ok|Err)\\b"
     },
     {
-      "name": "support.type.ur",
+      "name": "support.type.yant",
       "match": "\\b(IO|FS\\.(Read|Write)|Net\\.(Http|Listen)|Env|Clock|Proc|FFI)\\b"
     },
     {
-      "name": "constant.numeric.ur",
+      "name": "constant.numeric.yant",
       "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
     },
     {
-      "name": "support.function.ur",
+      "name": "support.function.yant",
       "match": "\\b[a-zA-Z_]\\w*(?=\\s*\\()"
     }
   ]

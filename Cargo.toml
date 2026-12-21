@@ -1,18 +1,18 @@
 [package]
-name = "ur-lang"
+name = "yant-lang"
 version = "2.3.0"
 edition = "2021"
-description = "Ur systems language compiler with capability checks, contracts, C99 code generation, MCP and LSP"
+description = "Yant systems language compiler with capability checks, contracts, C99 code generation, MCP and LSP"
 license = "MIT"
-repository = "https://github.com/dek1billiontoken/ur"
-homepage = "https://dek1billiontoken.github.io/ur/"
+repository = "https://github.com/dek1billiontoken/yant"
+homepage = "https://dek1billiontoken.github.io/yant/"
 readme = "README.md"
 keywords = ["compiler", "language", "capabilities", "cli", "mcp"]
 categories = ["compilers", "command-line-utilities"]
-include = ["src/**", "runtime/ur_rt.h", "examples/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
+include = ["src/**", "runtime/yant_rt.h", "examples/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
 
 [[bin]]
-name = "ur"
+name = "yant"
 path = "src/main.rs"
 
 [dependencies]
