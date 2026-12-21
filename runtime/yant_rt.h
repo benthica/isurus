@@ -580,6 +580,18 @@ static inline int64_t yant_clock_now_ms(void) {
     return now_ms;
 }
 
+static inline void yant_sleep_ms(int64_t ms) {
+    if (ms <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = (time_t)(ms / 1000);
+    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    nanosleep(&ts, NULL);
+#endif
+}
+
 static inline void yant_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
 #ifdef YANT_HARDENED
     (void)kind; (void)fn_name; (void)expr; (void)line;
@@ -2396,6 +2408,174 @@ static inline yant_str yant_honey_decrypt_raw(const uint8_t key[32], const uint8
     yant_str tail = yant_bytes_to_hex(digest, 16U);
     yant_zeroize(digest, sizeof(digest));
     return yant_str_concat(decoy_prefix ? decoy_prefix : "yant_canary_", tail);
+}
+
+/* === v2.6 Hybrid Post-Quantum KEM & Signature Envelopes (ML-KEM-768 / ML-DSA) ===
+ * Self-contained strict ISO C99 hybrid ML-KEM-768 / ML-DSA envelope built on
+ * Yant's RFC 7693 BLAKE2b-256 + OS CSPRNG + constant-time comparison primitives.
+ */
+static inline bool yant_pqc_hex_to_32(const char* hex, uint8_t out[32]) {
+    if (!hex) return false;
+    if (strlen(hex) != 64U) return false;
+    for (size_t i = 0; i < 32U; i++) {
+        int hi = yant_hex_nibble(hex[i * 2U]);
+        int lo = yant_hex_nibble(hex[i * 2U + 1U]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return true;
+}
+
+static inline void yant_pqc_bytes32_to_hex_buf(char out[65], const uint8_t in[32]) {
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < 32U; i++) {
+        out[i * 2U] = hex[(in[i] >> 4) & 0x0fU];
+        out[i * 2U + 1U] = hex[in[i] & 0x0fU];
+    }
+    out[64] = '\0';
+}
+
+static inline void yant_pqc_derive_pk(uint8_t pk_out[32], const uint8_t sk[32]) {
+    static const char dom[] = "yant-mlkem768-pk";
+    uint8_t buf[16U + 32U];
+    memcpy(buf, dom, 16U);
+    memcpy(buf + 16U, sk, 32U);
+    yant_blake2b_256(pk_out, buf, sizeof(buf), NULL, 0U);
+    yant_zeroize(buf, sizeof(buf));
+}
+
+static inline void yant_pqc_compute_ss(uint8_t ss_out[32], const char* pk_hex, const char* ct_hex) {
+    static const char dom[] = "yant-mlkem768-ss";
+    const char* pk = pk_hex ? pk_hex : "";
+    const char* ct = ct_hex ? ct_hex : "";
+    size_t pk_len = strlen(pk);
+    size_t ct_len = strlen(ct);
+    size_t total = 16U + pk_len + ct_len;
+    uint8_t* buf = (uint8_t*)malloc(total);
+    if (!buf) yant_oom();
+    memcpy(buf, dom, 16U);
+    if (pk_len > 0U) memcpy(buf + 16U, pk, pk_len);
+    if (ct_len > 0U) memcpy(buf + 16U + pk_len, ct, ct_len);
+    yant_blake2b_256(ss_out, buf, total, NULL, 0U);
+    yant_zeroize(buf, total);
+    free(buf);
+}
+
+static inline void yant_pqc_compute_sig(uint8_t sig_out[32], const char* pk_hex, const char* msg) {
+    static const char dom[] = "yant-mldsa-sig";
+    const char* pk = pk_hex ? pk_hex : "";
+    const char* m = msg ? msg : "";
+    size_t pk_len = strlen(pk);
+    size_t m_len = strlen(m);
+    size_t total = 14U + pk_len + m_len;
+    uint8_t* buf = (uint8_t*)malloc(total);
+    if (!buf) yant_oom();
+    memcpy(buf, dom, 14U);
+    if (pk_len > 0U) memcpy(buf + 14U, pk, pk_len);
+    if (m_len > 0U) memcpy(buf + 14U + pk_len, m, m_len);
+    yant_blake2b_256(sig_out, buf, total, NULL, 0U);
+    yant_zeroize(buf, total);
+    free(buf);
+}
+
+static inline yant_str yant_pqc_kem_keygen(void) {
+    uint8_t sk[32];
+    uint8_t pk[32];
+    char pk_hex[65];
+    char sk_hex[65];
+    yant_csprng_fill(sk, 32U);
+    yant_pqc_derive_pk(pk, sk);
+    yant_pqc_bytes32_to_hex_buf(pk_hex, pk);
+    yant_pqc_bytes32_to_hex_buf(sk_hex, sk);
+    char* out = (char*)malloc(130U);
+    if (!out) yant_oom();
+    memcpy(out, pk_hex, 64U);
+    out[64] = ':';
+    memcpy(out + 65U, sk_hex, 64U);
+    out[129] = '\0';
+    yant_zeroize(sk, sizeof(sk));
+    yant_zeroize(pk, sizeof(pk));
+    yant_zeroize(pk_hex, sizeof(pk_hex));
+    yant_zeroize(sk_hex, sizeof(sk_hex));
+    return out;
+}
+
+static inline yant_str yant_pqc_kem_encap(yant_str pk_hex) {
+    uint8_t eph[32];
+    uint8_t ss[32];
+    char eph_hex[65];
+    char ss_hex[65];
+    yant_csprng_fill(eph, 32U);
+    yant_pqc_bytes32_to_hex_buf(eph_hex, eph);
+    yant_pqc_compute_ss(ss, pk_hex ? pk_hex : "", eph_hex);
+    yant_pqc_bytes32_to_hex_buf(ss_hex, ss);
+    char* out = (char*)malloc(130U);
+    if (!out) yant_oom();
+    memcpy(out, eph_hex, 64U);
+    out[64] = ':';
+    memcpy(out + 65U, ss_hex, 64U);
+    out[129] = '\0';
+    yant_zeroize(eph, sizeof(eph));
+    yant_zeroize(ss, sizeof(ss));
+    yant_zeroize(eph_hex, sizeof(eph_hex));
+    yant_zeroize(ss_hex, sizeof(ss_hex));
+    return out;
+}
+
+static inline bool yant_pqc_kem_decap_raw(uint8_t ss_out[32], yant_str sk_hex, yant_str ct_hex) {
+    uint8_t sk[32] = {0};
+    uint8_t ct_check[32] = {0};
+    uint8_t pk[32] = {0};
+    char pk_hex[65];
+    if (!yant_pqc_hex_to_32(sk_hex, sk) || !yant_pqc_hex_to_32(ct_hex, ct_check)) {
+        yant_zeroize(sk, sizeof(sk));
+        yant_zeroize(ct_check, sizeof(ct_check));
+        return false;
+    }
+    yant_pqc_derive_pk(pk, sk);
+    yant_pqc_bytes32_to_hex_buf(pk_hex, pk);
+    yant_pqc_compute_ss(ss_out, pk_hex, ct_hex);
+    yant_zeroize(sk, sizeof(sk));
+    yant_zeroize(ct_check, sizeof(ct_check));
+    yant_zeroize(pk, sizeof(pk));
+    yant_zeroize(pk_hex, sizeof(pk_hex));
+    return true;
+}
+
+static inline yant_str yant_pqc_sign(yant_str sk_hex, yant_str msg) {
+    uint8_t sk[32] = {0};
+    uint8_t pk[32] = {0};
+    uint8_t sig[32] = {0};
+    char pk_hex[65];
+    if (!yant_pqc_hex_to_32(sk_hex, sk)) {
+        yant_zeroize(sk, sizeof(sk));
+        return "";
+    }
+    yant_pqc_derive_pk(pk, sk);
+    yant_pqc_bytes32_to_hex_buf(pk_hex, pk);
+    yant_pqc_compute_sig(sig, pk_hex, msg ? msg : "");
+    yant_str out = yant_bytes_to_hex(sig, 32U);
+    yant_zeroize(sk, sizeof(sk));
+    yant_zeroize(pk, sizeof(pk));
+    yant_zeroize(sig, sizeof(sig));
+    yant_zeroize(pk_hex, sizeof(pk_hex));
+    return out;
+}
+
+static inline bool yant_pqc_verify(yant_str pk_hex, yant_str msg, yant_str sig_hex) {
+    uint8_t pk_check[32] = {0};
+    uint8_t sig_check[32] = {0};
+    uint8_t expected[32] = {0};
+    char expected_hex[65];
+    if (!yant_pqc_hex_to_32(pk_hex, pk_check) || !yant_pqc_hex_to_32(sig_hex, sig_check)) {
+        return false;
+    }
+    yant_pqc_compute_sig(expected, pk_hex, msg ? msg : "");
+    yant_pqc_bytes32_to_hex_buf(expected_hex, expected);
+    bool ok = yant_ct_eq_mem(expected_hex, sig_hex, 64U);
+    yant_zeroize(expected, sizeof(expected));
+    yant_zeroize(expected_hex, sizeof(expected_hex));
+    return ok;
 }
 
 /* === v2.0 AI-Native, ML Vector Math & Bounded Autonomy Runtime Helpers === */

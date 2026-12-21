@@ -3243,3 +3243,106 @@ fn v25_multi_module_span_no_collision() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v26_sleep_ms_and_pqc_hybrid_kem() {
+    let dir = std::env::temp_dir().join(format!("yant_v26_pqc_sleep_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. sleep_ms without Clock capability must fail with E204_MISSING_CAPABILITY
+    let f_no_clock = dir.join("no_clock.yant");
+    std::fs::write(
+        &f_no_clock,
+        r#"mod no_clock
+fn main() -> i64 {
+    sleep_ms(5)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out_no_clock = Command::new(yant_bin())
+        .args(["check", f_no_clock.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out_no_clock.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_no_clock.stderr).contains("E204_MISSING_CAPABILITY"),
+        "expected E204_MISSING_CAPABILITY, got:\n{}",
+        String::from_utf8_lossy(&out_no_clock.stderr)
+    );
+
+    // 2. Full runtime test: sleep_ms(5) + hybrid PQC KEM round-trip + malformed ct Err + PQC sign/verify
+    let f_ok = dir.join("v26_ok.yant");
+    std::fs::write(
+        &f_ok,
+        r#"mod v26_ok
+
+fn main() -> i64 uses [IO, Clock, Crypto.Rng] {
+    let t0: i64 = clock_now_ms()
+    sleep_ms(5)
+    let t1: i64 = clock_now_ms()
+    assert(t1 >= t0)
+
+    let kp: str = pqc_kem_keygen()
+    assert_eq(str_len(kp), 129)
+    let pk_hex: str = str_slice(kp, 0, 64)
+    let sk_hex: str = str_slice(kp, 65, 129)
+
+    let enc: str = pqc_kem_encap(pk_hex)
+    assert_eq(str_len(enc), 129)
+    let ct_hex: str = str_slice(enc, 0, 64)
+    let ss_hex: str = str_slice(enc, 65, 129)
+
+    let decap_ok: res[secret[bytes[32]], str] = pqc_kem_decap(sk_hex, ct_hex)
+    match decap_ok {
+        Ok(ss_secret) => {
+            let ss_plain: bytes[32] = declassify(ss_secret)
+            let dec_hex: str = crypto_bytes_to_hex(ss_plain)
+            assert(ct_eq(dec_hex, ss_hex))
+            print("kem_ok")
+        }
+        Err(e) => {
+            print(e)
+            return 1
+        }
+    }
+
+    let decap_bad: res[secret[bytes[32]], str] = pqc_kem_decap(sk_hex, "not-valid-hex")
+    match decap_bad {
+        Ok(_) => {
+            return 2
+        }
+        Err(e) => {
+            assert_str_eq(e, "invalid ciphertext")
+            print("kem_bad_ok")
+        }
+    }
+
+    let sig: str = pqc_sign(sk_hex, "hello post-quantum yant")
+    assert_eq(str_len(sig), 64)
+    assert(pqc_verify(pk_hex, "hello post-quantum yant", sig))
+    assert(!pqc_verify(pk_hex, "tampered message", sig))
+    print("sig_ok")
+
+    return 0
+}
+"#,
+    )
+    .unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", f_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "v26_ok failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "kem_ok\nkem_bad_ok\nsig_ok");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

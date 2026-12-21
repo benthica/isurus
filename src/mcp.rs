@@ -310,6 +310,78 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
         return tool_result(&audit::render_diff_json(&diff), false);
     }
 
+    if name == "yant_replay" {
+        let trace_path = args.get("trace_path").and_then(|v| v.as_str());
+        let file_path = args.get("file_path").and_then(|v| v.as_str());
+        let (Some(tp), Some(fp)) = (trace_path, file_path) else {
+            return tool_result("missing 'trace_path' or 'file_path'", true);
+        };
+        let exe = match env::current_exe() {
+            Ok(p) => p,
+            Err(e) => return tool_result(&format!("failed to locate yant binary: {}", e), true),
+        };
+        match Command::new(&exe).args(["replay", tp, fp]).output() {
+            Ok(out) => {
+                let code = out.status.code().unwrap_or(-1);
+                let ok = out.status.success();
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let payload = format!(
+                    "{{\"ok\":{},\"exit_code\":{},\"stdout\":\"{}\",\"stderr\":\"{}\"}}",
+                    ok,
+                    code,
+                    json_escape(&stdout),
+                    json_escape(&stderr)
+                );
+                return tool_result(&payload, !ok);
+            }
+            Err(e) => return tool_result(&format!("failed to run yant replay: {}", e), true),
+        }
+    }
+
+    if name == "yant_trace_diff" {
+        let old_trace = args.get("old_trace").and_then(|v| v.as_str());
+        let new_trace = args.get("new_trace").and_then(|v| v.as_str());
+        let (Some(ot), Some(nt)) = (old_trace, new_trace) else {
+            return tool_result("missing 'old_trace' or 'new_trace'", true);
+        };
+        let old_raw = match fs::read_to_string(ot) {
+            Ok(s) => s,
+            Err(e) => return tool_result(&format!("failed to read '{}': {}", ot, e), true),
+        };
+        let new_raw = match fs::read_to_string(nt) {
+            Ok(s) => s,
+            Err(e) => return tool_result(&format!("failed to read '{}': {}", nt, e), true),
+        };
+        let old_norm = old_raw.replace("\r\n", "\n");
+        let new_norm = new_raw.replace("\r\n", "\n");
+        let old_lines: Vec<&str> = old_norm.lines().collect();
+        let new_lines: Vec<&str> = new_norm.lines().collect();
+        let max_len = old_lines.len().max(new_lines.len());
+        let mut diffs = Vec::new();
+        for i in 0..max_len {
+            let o = old_lines.get(i).copied().unwrap_or("");
+            let n = new_lines.get(i).copied().unwrap_or("");
+            if o != n {
+                diffs.push(format!(
+                    "{{\"index\":{},\"old\":\"{}\",\"new\":\"{}\"}}",
+                    i,
+                    json_escape(o),
+                    json_escape(n)
+                ));
+            }
+        }
+        let identical = diffs.is_empty();
+        let payload = format!(
+            "{{\"identical\":{},\"old_events\":{},\"new_events\":{},\"diffs\":[{}]}}",
+            identical,
+            old_lines.len(),
+            new_lines.len(),
+            diffs.join(",")
+        );
+        return tool_result(&payload, false);
+    }
+
     let (file, src) = match resolve_source(args) {
         Ok(v) => v,
         Err(e) => return tool_result(&e, true),
@@ -459,7 +531,9 @@ fn tools_list_json() -> &'static str {
         r#"{"name":"yant_emit_c","description":"Transpile Yant source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"yant_run","description":"Compile Yant source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
         r#"{"name":"yant_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}},"#,
-        r#"{"name":"yant_prove","description":"Formally prove pure pre/post contracts via SMT-LIB2 / Z3 or emit SMT-LIB2 proof obligations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"},"emit_smt2":{"type":"boolean"}}}}"#,
+        r#"{"name":"yant_prove","description":"Formally prove pure pre/post contracts via SMT-LIB2 / Z3 or emit SMT-LIB2 proof obligations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"},"emit_smt2":{"type":"boolean"}}}},"#,
+        r#"{"name":"yant_replay","description":"Deterministically replay a recorded .ytrace capability trace against a Yant program offline.","inputSchema":{"type":"object","properties":{"trace_path":{"type":"string","description":"Path to the .ytrace recording file"},"file_path":{"type":"string","description":"Path to the .yant source file"}},"required":["trace_path","file_path"]}},"#,
+        r#"{"name":"yant_trace_diff","description":"Compare two .ytrace capability-boundary recordings line-by-line and return structured event diffs.","inputSchema":{"type":"object","properties":{"old_trace":{"type":"string","description":"Path to the baseline .ytrace file"},"new_trace":{"type":"string","description":"Path to the new .ytrace file"}},"required":["old_trace","new_trace"]}}"#,
         r#"]}"#
     )
 }
