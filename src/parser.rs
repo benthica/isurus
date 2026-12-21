@@ -249,6 +249,25 @@ impl<'a> Parser<'a> {
 
     fn parse_type(&mut self) -> Option<Type> {
         let tok = self.peek().clone();
+        if tok.kind == TokenKind::Fn {
+            self.advance();
+            self.expect(TokenKind::LParen, "'(' after 'fn'");
+            let mut params = Vec::new();
+            while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                if let Some(pt) = self.parse_type() {
+                    params.push(pt);
+                }
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen, "')'");
+            self.expect(TokenKind::Arrow, "'->'");
+            let ret = self.parse_type()?;
+            return Some(Type::Fn(params, Box::new(ret)));
+        }
         if let TokenKind::Ident(s) = tok.kind {
             self.advance();
             match s.as_str() {

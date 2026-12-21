@@ -74,6 +74,7 @@ impl<'a> CGen<'a> {
             Type::Res(ok, err) => format!("ur_res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("ur_vec_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("ur_map_{}_{}", k.c_mangled(), v.c_mangled()),
+            Type::Fn(_, _) => format!("ur_{}", ty.c_mangled()),
         }
     }
 
@@ -83,6 +84,7 @@ impl<'a> CGen<'a> {
             Type::Named(_) => true,
             Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
+            Type::Fn(ps, r) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
     }
 
@@ -112,6 +114,15 @@ impl<'a> CGen<'a> {
                 }
                 Type::Canary(inner) => {
                     visit(inner, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Fn(params, ret) => {
+                    for p in params {
+                        visit(p, seen, ordered);
+                    }
+                    visit(ret, seen, ordered);
                     if seen.insert(ty.clone()) {
                         ordered.push(ty.clone());
                     }
@@ -281,6 +292,13 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "typedef struct {{ {ic} value; }} {name};\n"
                 ));
+            }
+            Type::Fn(params, ret) => {
+                let name = self.c_type(ty);
+                let rc = self.c_type(ret);
+                let ps: Vec<String> = params.iter().map(|p| self.c_type(p)).collect();
+                let pstr = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
+                self.out.push_str(&format!("typedef {rc} (*{name})({pstr});\n"));
             }
             Type::Secret(inner) => {
                 let name = self.c_type(ty);
@@ -772,7 +790,13 @@ impl<'a> CGen<'a> {
                     "f64_to_i64" => "ur_f64_to_i64".to_string(),
                     "f64_to_str" => "ur_f64_to_str".to_string(),
                     "f64_abs" => "ur_f64_abs".to_string(),
-                    other => self.emit_integer_builtin_name(other),
+                    other => {
+                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _))) {
+                            other.to_string()
+                        } else {
+                            self.emit_integer_builtin_name(other)
+                        }
+                    }
                 };
                 tdef.push_str(&format!("    {}({});\n", c_callee, call_args.join(", ")));
                 tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
@@ -1014,7 +1038,19 @@ impl<'a> CGen<'a> {
             ExprKind::Float(f) => format!("((double){})", f),
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
-            ExprKind::Ident(s) => s.clone(),
+            ExprKind::Ident(s) => {
+                if self.module.functions.iter().any(|fun| fun.name == *s)
+                    && !f.params.iter().any(|p| p.name == *s)
+                {
+                    if self.module.functions.iter().any(|fun| fun.name == *s && fun.is_extern) {
+                        s.clone()
+                    } else {
+                        format!("ur_fn_{s}")
+                    }
+                } else {
+                    s.clone()
+                }
+            }
             ExprKind::Unary { op, expr: inner } => {
                 let inner_c = self.emit_expr(inner, f, indent, prelude);
                 if *op == UnaryOp::Neg
@@ -1334,7 +1370,13 @@ impl<'a> CGen<'a> {
                     "wrapping_mul" => "ur_i64_wrapping_mul".to_string(),
                     "wrapping_neg" => "ur_i64_wrapping_neg".to_string(),
                     "json_get" => "ur_stdlib_json_get".to_string(),
-                    other => self.emit_integer_builtin_name(other),
+                    other => {
+                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _))) {
+                            other.to_string()
+                        } else {
+                            self.emit_integer_builtin_name(other)
+                        }
+                    }
                 };
                 format!("{}({})", c_name, ac.join(", "))
             }
