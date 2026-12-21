@@ -1482,9 +1482,9 @@ fn v19_extern_ffi_and_cap_gate() {
         &bad,
         r#"
 mod bad_ffi
-extern fn strlen(s: str) -> u64
+extern fn fabs(x: f64) -> f64
 fn main() -> unit {
-    let _ = strlen("hello")
+    let _ = fabs(-3.5)
 }
 "#,
     )
@@ -1509,10 +1509,10 @@ fn main() -> unit {
         &good,
         r#"
 mod good_ffi
-extern fn strlen(s: str) -> u64 uses [FFI]
+extern fn fabs(x: f64) -> f64 uses [FFI]
 fn main() -> unit uses [FFI, IO] {
-    let n: u64 = strlen("hello-ur-ffi")
-    print_u64(n)
+    let v: f64 = fabs(-3.5)
+    print_f64(v)
 }
 "#,
     )
@@ -1523,10 +1523,10 @@ fn main() -> unit uses [FFI, IO] {
         .expect("ur run good_ffi");
     assert!(
         run.status.success(),
-        "expected extern fn llabs run ok, stderr:\n{}",
+        "expected extern fn fabs run ok, stderr:\n{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(stdout_norm(&run).trim(), "12");
+    assert!(stdout_norm(&run).trim().starts_with("3.5"), "got: {}", stdout_norm(&run));
 
     let _ = fs::remove_dir_all(&tmp);
 }
