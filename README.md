@@ -2,10 +2,6 @@
   <img src="assets/yant_banner.jpg" alt="Yant — AI-Native Systems Language" width="100%">
 </p>
 
-<p align="center">
-  <img src="assets/logo.jpg" alt="Yant Pixel Yantra Logo" width="88" height="88">
-</p>
-
 # Yant (`v2.4.0`)
 
 **Yant** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
