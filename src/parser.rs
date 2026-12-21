@@ -266,7 +266,25 @@ impl<'a> Parser<'a> {
             self.expect(TokenKind::RParen, "')'");
             self.expect(TokenKind::Arrow, "'->'");
             let ret = self.parse_type()?;
-            return Some(Type::Fn(params, Box::new(ret)));
+            let mut uses = Vec::new();
+            if self.peek().kind == TokenKind::Uses {
+                self.advance();
+                self.expect(TokenKind::LBracket, "'[' after 'uses'");
+                while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                    if let Some(cap) = self.parse_capability() {
+                        uses.push(cap);
+                    }
+                    if self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBracket, "']'");
+                uses.sort();
+                uses.dedup();
+            }
+            return Some(Type::Fn(params, Box::new(ret), uses));
         }
         if let TokenKind::Ident(s) = tok.kind {
             self.advance();

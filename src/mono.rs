@@ -7,9 +7,10 @@ fn subst_type(ty: &Type, subst: &HashMap<String, Type>) -> Type {
         Type::Secret(inner) => Type::Secret(Box::new(subst_type(inner, subst))),
         Type::Untrusted(inner) => Type::Untrusted(Box::new(subst_type(inner, subst))),
         Type::Canary(inner) => Type::Canary(Box::new(subst_type(inner, subst))),
-        Type::Fn(params, ret) => Type::Fn(
+        Type::Fn(params, ret, uses) => Type::Fn(
             params.iter().map(|p| subst_type(p, subst)).collect(),
             Box::new(subst_type(ret, subst)),
+            uses.clone(),
         ),
         Type::Opt(inner) => Type::Opt(Box::new(subst_type(inner, subst))),
         Type::Res(ok, err) => Type::Res(
@@ -33,7 +34,7 @@ fn unify_type(param_ty: &Type, arg_ty: &Type, tp_set: &HashSet<&str>, subst: &mu
         (Type::Secret(a), Type::Secret(b)) => unify_type(a, b, tp_set, subst),
         (Type::Untrusted(a), Type::Untrusted(b)) => unify_type(a, b, tp_set, subst),
         (Type::Canary(a), Type::Canary(b)) => unify_type(a, b, tp_set, subst),
-        (Type::Fn(pa, ra), Type::Fn(pb, rb)) if pa.len() == pb.len() => {
+        (Type::Fn(pa, ra, _), Type::Fn(pb, rb, _)) if pa.len() == pb.len() => {
             for (a, b) in pa.iter().zip(pb.iter()) {
                 unify_type(a, b, tp_set, subst);
             }
