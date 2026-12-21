@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v1.3.0 — AI-native (90/10) systems language");
+    eprintln!("Ur v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
     eprintln!("Usage:");
     eprintln!("  ur init [dir]");
     eprintln!("  ur mcp");
@@ -80,27 +80,6 @@ fn load_and_check(
     load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
 }
 
-fn find_runtime_dir() -> PathBuf {
-    let cwd_rt = PathBuf::from("runtime");
-    if cwd_rt.join("ur_rt.h").exists() {
-        return cwd_rt;
-    }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join("ur_rt.h").exists() {
-                return dir.to_path_buf();
-            }
-            for ancestor in dir.ancestors().take(4) {
-                let candidate = ancestor.join("runtime");
-                if candidate.join("ur_rt.h").exists() {
-                    return candidate;
-                }
-            }
-        }
-    }
-    PathBuf::from("runtime")
-}
-
 fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool) -> i32 {
     let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
         Ok(m) => m,
@@ -135,9 +114,8 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
         return 1;
     }
 
-    let rt_dir = find_runtime_dir();
     let opt = if release { cc::OptLevel::Release } else { cc::OptLevel::O2 };
-    let res = cc::compile_c(&tmp_c, out_path, &rt_dir, opt);
+    let res = cc::compile_c(&tmp_c, out_path, opt);
     let _ = fs::remove_file(&tmp_c);
 
     match res {
@@ -304,8 +282,11 @@ fn main() {
     }
 
     match args[1].as_str() {
+        "--version" | "-V" => {
+            println!("ur {}", env!("CARGO_PKG_VERSION"));
+        }
         "mcp" => {
-            mcp::run_mcp_server(find_runtime_dir());
+            mcp::run_mcp_server();
             return;
         }
         "lsp" => {
@@ -526,7 +507,7 @@ fn main() {
                 }
             };
             match load_and_check_with_policy(&path, &pol) {
-                Ok((m, ti)) => match tester::run_tests(&m, &ti, &find_runtime_dir()) {
+                Ok((m, ti)) => match tester::run_tests(&m, &ti) {
                     Ok(report) => {
                         if parsed.ai_mode {
                             println!("{}", report.to_json());
@@ -574,7 +555,7 @@ fn main() {
                 .or_else(|| manifest_opt.and_then(|m| m.fuzz_iters))
                 .unwrap_or(500);
             match load_and_check_with_policy(&path, &pol) {
-                Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters, &find_runtime_dir()) {
+                Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters) {
                     Ok(report) => {
                         if parsed.ai_mode {
                             println!("{}", report.to_json());

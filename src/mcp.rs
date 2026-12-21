@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
 use std::process::Command;
 
 #[derive(Debug, Clone)]
@@ -283,7 +282,7 @@ fn tool_result(text: &str, is_error: bool) -> String {
     )
 }
 
-fn handle_tool_call(name: &str, args: &JsonVal, rt_dir: &PathBuf) -> String {
+fn handle_tool_call(name: &str, args: &JsonVal) -> String {
     if name == "ur_audit_diff" {
         let old_code = args.get("old_code").and_then(|v| v.as_str());
         let new_code = args.get("new_code").and_then(|v| v.as_str());
@@ -346,7 +345,7 @@ fn handle_tool_call(name: &str, args: &JsonVal, rt_dir: &PathBuf) -> String {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(500) as usize;
             match check_src_with_policy(&file, &src, &pol) {
-                Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters, rt_dir) {
+                Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters) {
                     Ok(report) => tool_result(&report.to_json(), !report.ok),
                     Err(e) => tool_result(&e, true),
                 },
@@ -354,7 +353,7 @@ fn handle_tool_call(name: &str, args: &JsonVal, rt_dir: &PathBuf) -> String {
             }
         }
         "ur_test" => match check_src_with_policy(&file, &src, &pol) {
-            Ok((m, ti)) => match tester::run_tests(&m, &ti, rt_dir) {
+            Ok((m, ti)) => match tester::run_tests(&m, &ti) {
                 Ok(report) => tool_result(&report.to_json(), !report.ok),
                 Err(e) => tool_result(&e, true),
             },
@@ -373,7 +372,7 @@ fn handle_tool_call(name: &str, args: &JsonVal, rt_dir: &PathBuf) -> String {
                 if let Err(e) = fs::write(&tmp_c, &c_code) {
                     return tool_result(&format!("failed to write temp C: {}", e), true);
                 }
-                let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, rt_dir, crate::cc::OptLevel::O2);
+                let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, crate::cc::OptLevel::O2);
                 let _ = fs::remove_file(&tmp_c);
                 if let Err(err) = compile {
                     let _ = fs::remove_file(&tmp_bin);
@@ -418,7 +417,7 @@ fn tools_list_json() -> &'static str {
     )
 }
 
-pub fn run_mcp_server(rt_dir: PathBuf) {
+pub fn run_mcp_server() {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -481,7 +480,7 @@ pub fn run_mcp_server(rt_dir: PathBuf) {
                     .get("arguments")
                     .cloned()
                     .unwrap_or(JsonVal::Obj(BTreeMap::new()));
-                let res_json = handle_tool_call(tool_name, &tool_args, &rt_dir);
+                let res_json = handle_tool_call(tool_name, &tool_args);
                 format!(
                     "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}\n",
                     id_raw, res_json

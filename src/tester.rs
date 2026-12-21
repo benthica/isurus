@@ -4,7 +4,6 @@ use crate::codegen_c;
 use crate::diag::json_escape;
 use std::env;
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 #[derive(Debug, Clone)]
@@ -78,7 +77,6 @@ fn is_test_fn(f: &FnDecl) -> bool {
 pub fn run_tests(
     module: &Module,
     type_info: &TypeInfo,
-    rt_dir: &Path,
 ) -> Result<TestReport, String> {
     let tests: Vec<&FnDecl> = module.functions.iter().filter(|f| is_test_fn(f)).collect();
     if tests.is_empty() {
@@ -92,7 +90,6 @@ pub fn run_tests(
 
     let mut stripped = module.clone();
     stripped.functions.retain(|f| f.name != "main");
-    let mut base_c = codegen_c::emit_c(&stripped, type_info);
 
     let test_hook = r#"
 #include <setjmp.h>
@@ -110,11 +107,7 @@ static void ur_test_contract_fail(const char* kind, const char* fn_name, const c
 #define ur_contract_fail ur_test_contract_fail
 "#;
 
-    base_c = base_c.replacen(
-        "#include \"ur_rt.h\"\n",
-        &format!("#include \"ur_rt.h\"\n{}\n", test_hook),
-        1,
-    );
+    let mut base_c = codegen_c::emit_with_hook(&stripped, type_info, test_hook);
 
     let mut runner = String::from("\nint main(void) {\n    ur_assert_fail_hook = ur_test_assert_fail;\n");
     for t in &tests {
@@ -136,7 +129,7 @@ static void ur_test_contract_fail(const char* kind, const char* fn_name, const c
 
     fs::write(&tmp_c, &base_c).map_err(|e| format!("failed to write test harness: {}", e))?;
 
-    let cc = crate::cc::compile_c(&tmp_c, &tmp_bin, rt_dir, crate::cc::OptLevel::O1);
+    let cc = crate::cc::compile_c(&tmp_c, &tmp_bin, crate::cc::OptLevel::O1);
     let _ = fs::remove_file(&tmp_c);
     if let Err(err) = cc {
         let _ = fs::remove_file(&tmp_bin);

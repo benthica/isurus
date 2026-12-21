@@ -3,12 +3,17 @@ use crate::checker::TypeInfo;
 use std::collections::{HashMap, HashSet};
 
 pub fn emit_c(module: &Module, type_info: &TypeInfo) -> String {
+    emit_with_hook(module, type_info, "")
+}
+
+// Keep the runtime and generated code on the same version, even after cargo install.
+pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> String {
     let mut gen = CGen {
         module,
         type_info,
         structs: HashMap::new(),
         enums: HashMap::new(),
-        out: String::new(),
+        out: format!("{}\n{}\n", include_str!("../runtime/ur_rt.h"), hook),
         tmp_id: 0,
         rc_scopes: Vec::new(),
         scope_stack: Vec::new(),
@@ -213,8 +218,6 @@ impl<'a> CGen<'a> {
     }
 
     fn generate(&mut self) {
-        self.out.push_str("#include \"ur_rt.h\"\n\n");
-
         let (prim_generics, compound_generics) = self.collect_types();
 
         // 1. Primitive opt/res/vec templates

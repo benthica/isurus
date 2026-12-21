@@ -6,6 +6,20 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/dek1billiontoken/ur/releases).
 
+## v1.3.1
+- An embedded C runtime for standalone installs
+- Standalone `ur --version` and support for `zig cc`
+- [In-browser type and capability checker](./playground)
+
+## v1.3.0
+- Linux, macOS and Windows distributions
+
+## v1.2.0
+- Generic functions, floating-point math, spawn argument checks and HTTPS
+
+## v1.1.0
+- Command-line arguments, file operations, scoped policies and SARIF reports
+
 ## [v1.0.0](https://github.com/dek1billiontoken/ur/releases/tag/v1.0.0)
 - Frozen `SPEC.md` 1.0 specification and compatibility guarantee for the `1.x` series
 - Self-hosted Ur CLI demo (`examples/ur_healthcheck.ur`) with built-in unit tests and JSON HTTP health checking

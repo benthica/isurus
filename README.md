@@ -1,17 +1,37 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="Ur — AI-Native Systems Language" width="100%">
+  <img src="https://raw.githubusercontent.com/dek1billiontoken/ur/main/assets/banner.jpg" alt="Ur — AI-Native Systems Language" width="100%">
 </p>
 
-# Ur (`v1.2.0`)
+# Ur (`v1.3.1`)
 
 > Documentation: **https://dek1billiontoken.github.io/ur/**
 
-**Ur** is an AI-native (90/10) systems programming language implemented in zero-dependency Pure Rust compiling to strict ISO C99 + POSIX threads (`runtime/ur_rt.h`).
+**Ur** is an AI-native (90/10) systems programming language implemented in zero-dependency Pure Rust compiling to C99 on Windows, macOS and Linux. The runtime header is built into the compiler.
+
+[Download Ur](https://dek1billiontoken.github.io/ur/download) · [Browser playground](https://dek1billiontoken.github.io/ur/playground) · [Quick start](https://dek1billiontoken.github.io/ur/getting-started)
+
+## Install
+
+Extract an archive from [GitHub Releases](https://github.com/dek1billiontoken/ur/releases/latest) and add the executable directory to your PATH. To install from source with Cargo, use the following command.
+
+```sh
+cargo install --locked --git https://github.com/dek1billiontoken/ur.git --tag v1.3.1 ur-lang
+```
+
+Use a local C compiler (GCC, Clang or Zig) for native builds, tests and runs. Set `CC` to choose the executable. The checker runs without a C compiler.
+
+```sh
+ur --version
+ur init my_app
+cd my_app
+ur check --ai
+ur run
+```
 
 ## Implemented Features (v0.1 – v1.2.0)
 - **Type & Effect Core:** Lexer, parser, bidirectional type checker, transitive capability effects (`uses [...]`), `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]` / `res[T, E]` + `?` (`E208`), `pre`/`post` runtime contracts
 - **DAG Multi-File Modules:** `import <mod>` with topological linking, `pub`-only visibility, cycle detection (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
-- **Perceus RC & Structured Concurrency:** `vec[T]` and `map[K, V]` with unique in-place reuse (`rc == 1`) and COW (`rc > 1`); `scope { spawn fn(args...) }` on POSIX threads (`E209`)
+- **Perceus RC & Structured Concurrency:** `vec[T]` and `map[K, V]` with unique in-place reuse (`rc == 1`) and COW (`rc > 1`); `scope { spawn fn(args...) }` on native threads (`E209`)
 - **Capability-Gated Stdlib:** `IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http` (`http_get`, `http_post`), `Net.Listen` (`http_serve_once`), `Proc` (`proc_run`, `proc_status`), plus pure `str_*`, `i64_to_str`, and `json_get`
 - **Project Manifest, Scoped Policies & Supply-Chain Lockfile:** Zero-dependency `ur.toml` (`[package]`, `[policy]` with `allow`/`deny`/`allow_hosts`/`allow_paths`, `[fuzz]`, `[dependencies]`, `[dep_caps]`), `ur init`, and `ur lock` (`ur.lock` with `E214_DEPENDENCY_CAP_EXCEEDED`)
 - **AI-Native & Editor Tooling:** `ur test [--ai]`, `ur fuzz [--ai]`, `ur audit --diff [--ai]`, `ur fmt [--check]`, 8-tool `ur mcp` JSON-RPC 2.0 server, and built-in `ur lsp` Language Server
