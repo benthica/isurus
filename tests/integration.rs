@@ -2487,3 +2487,34 @@ pub fn main() uses [IO] {
     assert_eq!(lines, vec!["211", "0"]);
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn v24_async_io_reactor() {
+    let src = r#"
+mod reactor_v24
+pub fn main() uses [IO, Net.Listen] {
+    let ls: i64 = tcp_listen(0)
+    let rx: i64 = reactor_new()
+    if ls >= 0 && rx >= 0 {
+        let a: i64 = reactor_add(rx, ls, 1)
+        let p: i64 = reactor_poll(rx, 25)
+        let d: i64 = reactor_del(rx, ls)
+        reactor_close(rx)
+        tcp_close(ls)
+        print_i64(a)
+        print_i64(p)
+        print_i64(d)
+    } else {
+        print("reactor_init_err")
+    }
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("ur_v24_reactor_{}.ur", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["0", "0", "0"]);
+    let _ = std::fs::remove_file(&tmp);
+}

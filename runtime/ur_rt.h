@@ -3489,3 +3489,162 @@ static inline ur_str ur_raw_toml_get(ur_str doc, ur_str section, ur_str key) {
     }
     return NULL;
 }
+
+/* ============================================================================
+ * v2.4 Async I/O Reactor (epoll / kqueue / WSAPoll) — Strict ISO C99
+ * ============================================================================ */
+#define UR_IO_READ  1
+#define UR_IO_WRITE 2
+
+#ifdef _WIN32
+#define UR_REACTOR_MAX_FDS 1024
+typedef struct {
+    WSAPOLLFD fds[UR_REACTOR_MAX_FDS];
+    int64_t count;
+} ur_reactor_win_t;
+
+static inline int64_t ur_reactor_new(void) {
+    ur_net_init();
+    ur_reactor_win_t* r = (ur_reactor_win_t*)calloc(1, sizeof(ur_reactor_win_t));
+    if (!r) return -1;
+    return (int64_t)(uintptr_t)r;
+}
+static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
+    if (rx <= 0 || fd < 0) return -1;
+    ur_reactor_win_t* r = (ur_reactor_win_t*)(uintptr_t)rx;
+    short ev = 0;
+    if (events & UR_IO_READ) ev |= POLLIN;
+    if (events & UR_IO_WRITE) ev |= POLLOUT;
+    SOCKET s = (SOCKET)(uintptr_t)fd;
+    for (int64_t i = 0; i < r->count; i++) {
+        if (r->fds[i].fd == s) {
+            r->fds[i].events = ev;
+            r->fds[i].revents = 0;
+            return 0;
+        }
+    }
+    if (r->count >= UR_REACTOR_MAX_FDS) return -1;
+    r->fds[r->count].fd = s;
+    r->fds[r->count].events = ev;
+    r->fds[r->count].revents = 0;
+    r->count++;
+    return 0;
+}
+static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
+    if (rx <= 0 || fd < 0) return -1;
+    ur_reactor_win_t* r = (ur_reactor_win_t*)(uintptr_t)rx;
+    SOCKET s = (SOCKET)(uintptr_t)fd;
+    for (int64_t i = 0; i < r->count; i++) {
+        if (r->fds[i].fd == s) {
+            r->fds[i] = r->fds[r->count - 1];
+            r->count--;
+            return 0;
+        }
+    }
+    return -1;
+}
+static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
+    if (rx <= 0) return -1;
+    ur_reactor_win_t* r = (ur_reactor_win_t*)(uintptr_t)rx;
+    if (r->count == 0) {
+        if (timeout_ms > 0) ur_io_poll_sleep_ms(timeout_ms);
+        return 0;
+    }
+    int n = WSAPoll(r->fds, (ULONG)r->count, (INT)timeout_ms);
+    if (n <= 0) return n;
+    for (int64_t i = 0; i < r->count; i++) {
+        if (r->fds[i].revents != 0) {
+            r->fds[i].revents = 0;
+            return (int64_t)(uintptr_t)r->fds[i].fd;
+        }
+    }
+    return 0;
+}
+static inline void ur_reactor_close(int64_t rx) {
+    if (rx <= 0) return;
+    free((ur_reactor_win_t*)(uintptr_t)rx);
+}
+#elif defined(__linux__)
+#include <sys/epoll.h>
+static inline int64_t ur_reactor_new(void) {
+    int fd = epoll_create(16);
+    return fd < 0 ? -1 : (int64_t)fd;
+}
+static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
+    if (rx < 0 || fd < 0) return -1;
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    if (events & UR_IO_READ) ev.events |= EPOLLIN;
+    if (events & UR_IO_WRITE) ev.events |= EPOLLOUT;
+    ev.data.fd = (int)fd;
+    return epoll_ctl((int)rx, EPOLL_CTL_ADD, (int)fd, &ev) == 0 ? 0 : -1;
+}
+static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
+    if (rx < 0 || fd < 0) return -1;
+    return epoll_ctl((int)rx, EPOLL_CTL_DEL, (int)fd, NULL) == 0 ? 0 : -1;
+}
+static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
+    if (rx < 0) return -1;
+    struct epoll_event ev;
+    int n = epoll_wait((int)rx, &ev, 1, (int)timeout_ms);
+    if (n == 0) return 0;
+    if (n < 0) return -1;
+    return (int64_t)ev.data.fd;
+}
+static inline void ur_reactor_close(int64_t rx) {
+    if (rx >= 0) close((int)rx);
+}
+#elif defined(__APPLE__) || defined(__FreeBSD__)
+#include <sys/event.h>
+#include <sys/time.h>
+static inline int64_t ur_reactor_new(void) {
+    int fd = kqueue();
+    return fd < 0 ? -1 : (int64_t)fd;
+}
+static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
+    if (rx < 0 || fd < 0) return -1;
+    struct kevent ch[2];
+    int n = 0;
+    if (events & UR_IO_READ) {
+        EV_SET(&ch[n++], (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    }
+    if (events & UR_IO_WRITE) {
+        EV_SET(&ch[n++], (uintptr_t)fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    }
+    if (n == 0) return -1;
+    return kevent((int)rx, ch, n, NULL, 0, NULL) == 0 ? 0 : -1;
+}
+static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
+    if (rx < 0 || fd < 0) return -1;
+    struct kevent ch[2];
+    EV_SET(&ch[0], (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    EV_SET(&ch[1], (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+    (void)kevent((int)rx, &ch[0], 1, NULL, 0, NULL);
+    (void)kevent((int)rx, &ch[1], 1, NULL, 0, NULL);
+    return 0;
+}
+static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
+    if (rx < 0) return -1;
+    struct kevent ev;
+    struct timespec ts;
+    struct timespec* tsp = NULL;
+    if (timeout_ms >= 0) {
+        ts.tv_sec = (time_t)(timeout_ms / 1000);
+        ts.tv_nsec = (long)((timeout_ms % 1000) * 1000000L);
+        tsp = &ts;
+    }
+    int n = kevent((int)rx, NULL, 0, &ev, 1, tsp);
+    if (n == 0) return 0;
+    if (n < 0) return -1;
+    return (int64_t)ev.ident;
+}
+static inline void ur_reactor_close(int64_t rx) {
+    if (rx >= 0) close((int)rx);
+}
+#else
+static inline int64_t ur_reactor_new(void) { return -1; }
+static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) { (void)rx; (void)fd; (void)events; return -1; }
+static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) { (void)rx; (void)fd; return -1; }
+static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) { (void)rx; (void)timeout_ms; return -1; }
+static inline void ur_reactor_close(int64_t rx) { (void)rx; }
+#endif

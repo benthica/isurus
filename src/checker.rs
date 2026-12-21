@@ -298,6 +298,46 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "reactor_new".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_add".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_del".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_poll".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_close".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
         "utf8_char_count".to_string(),
         FnSig {
             params: vec![Type::Str],
