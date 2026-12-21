@@ -2710,4 +2710,518 @@ static inline int64_t ur_raw_tcp_write_all_timeout(int64_t fd, const char* data,
     return (int64_t)sent;
 }
 
+/* === Strict UTF-8, Linear-Time Thompson NFA Regex & ISO-8601 Time (v2.4) === */
+#define UR_MAX_UTF8_BYTES     (64u * 1024u * 1024u)
+#define UR_REGEX_MAX_PAT_LEN  512u
+#define UR_REGEX_MAX_STATES   1024u
+#define UR_REGEX_MAX_DEPTH    32u
+
+static inline int ur_utf8_decode_strict(const unsigned char* s, size_t len, uint32_t* out_cp, size_t* out_bytes) {
+    if (len == 0) return 0;
+    unsigned char b0 = s[0];
+    if (b0 < 0x80u) {
+        *out_cp = b0;
+        *out_bytes = 1u;
+        return 1;
+    }
+    if (b0 >= 0xC2u && b0 <= 0xDFu) {
+        if (len < 2u) return 0;
+        unsigned char b1 = s[1];
+        if ((b1 & 0xC0u) != 0x80u) return 0;
+        *out_cp = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(b1 & 0x3Fu);
+        *out_bytes = 2u;
+        return 1;
+    }
+    if (b0 >= 0xE0u && b0 <= 0xEFu) {
+        if (len < 3u) return 0;
+        unsigned char b1 = s[1], b2 = s[2];
+        if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return 0;
+        if (b0 == 0xE0u && b1 < 0xA0u) return 0;
+        if (b0 == 0xEDu && b1 > 0x9Fu) return 0;
+        *out_cp = ((uint32_t)(b0 & 0x0Fu) << 12) | ((uint32_t)(b1 & 0x3Fu) << 6) | (uint32_t)(b2 & 0x3Fu);
+        *out_bytes = 3u;
+        return 1;
+    }
+    if (b0 >= 0xF0u && b0 <= 0xF4u) {
+        if (len < 4u) return 0;
+        unsigned char b1 = s[1], b2 = s[2], b3 = s[3];
+        if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return 0;
+        if (b0 == 0xF0u && b1 < 0x90u) return 0;
+        if (b0 == 0xF4u && b1 > 0x8Fu) return 0;
+        *out_cp = ((uint32_t)(b0 & 0x07u) << 18) | ((uint32_t)(b1 & 0x3Fu) << 12)
+                | ((uint32_t)(b2 & 0x3Fu) << 6) | (uint32_t)(b3 & 0x3Fu);
+        *out_bytes = 4u;
+        return 1;
+    }
+    return 0;
+}
+
+static inline int64_t ur_utf8_char_count(const char* s) {
+    if (!s) return -1;
+    size_t len = strlen(s);
+    if (len > UR_MAX_UTF8_BYTES) return -1;
+    const unsigned char* p = (const unsigned char*)s;
+    size_t i = 0;
+    int64_t count = 0;
+    while (i < len) {
+        if (p[i] < 0x80u) {
+            i++;
+            count++;
+        } else {
+            uint32_t cp = 0;
+            size_t adv = 0;
+            if (!ur_utf8_decode_strict(p + i, len - i, &cp, &adv)) return -1;
+            i += adv;
+            count++;
+        }
+    }
+    return count;
+}
+
+/* ReDoS-immune O(m*n) Thompson NFA regex matcher (no backtracking, no recursion) */
+typedef enum {
+    UR_RE_LIT = 256,
+    UR_RE_ANY,
+    UR_RE_DIGIT,
+    UR_RE_WORD,
+    UR_RE_SPACE,
+    UR_RE_BOL,
+    UR_RE_EOL,
+    UR_RE_SPLIT,
+    UR_RE_MATCH,
+    UR_RE_CONCAT,
+    UR_RE_ALT,
+    UR_RE_STAR,
+    UR_RE_PLUS,
+    UR_RE_QUEST,
+    UR_RE_LPAREN
+} ur_re_op_t;
+
+typedef struct {
+    int op;
+    unsigned char lit;
+} ur_re_tok_t;
+
+typedef struct {
+    int op;
+    unsigned char lit;
+    int32_t out;
+    int32_t out1;
+    uint32_t last_list;
+} ur_re_state_t;
+
+typedef struct {
+    int32_t start;
+    int32_t patch[64];
+    int n_patch;
+} ur_re_frag_t;
+
+static inline int ur_re_prec(int op) {
+    switch (op) {
+        case UR_RE_ALT: return 1;
+        case UR_RE_CONCAT: return 2;
+        case UR_RE_STAR:
+        case UR_RE_PLUS:
+        case UR_RE_QUEST: return 3;
+        default: return 0;
+    }
+}
+
+static inline int ur_re_match_atom(const ur_re_state_t* st, unsigned char c) {
+    switch (st->op) {
+        case UR_RE_LIT:   return c == st->lit;
+        case UR_RE_ANY:   return c != '\n';
+        case UR_RE_DIGIT: return c >= '0' && c <= '9';
+        case UR_RE_WORD:  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        case UR_RE_SPACE: return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        default: return 0;
+    }
+}
+
+static inline void ur_re_add_state(
+    ur_re_state_t* states,
+    int32_t* list,
+    int* n_list,
+    int32_t s,
+    uint32_t list_id,
+    size_t pos,
+    size_t txt_len
+) {
+    int32_t stack[UR_REGEX_MAX_STATES];
+    int sp = 0;
+    if (s < 0) return;
+    stack[sp++] = s;
+    while (sp > 0) {
+        int32_t cur = stack[--sp];
+        if (cur < 0 || (uint32_t)cur >= UR_REGEX_MAX_STATES) continue;
+        if (states[cur].last_list == list_id) continue;
+        states[cur].last_list = list_id;
+        if (states[cur].op == UR_RE_SPLIT) {
+            if (sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out1;
+            if (sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
+        } else if (states[cur].op == UR_RE_BOL) {
+            if (pos == 0 && sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
+        } else if (states[cur].op == UR_RE_EOL) {
+            if (pos == txt_len && sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
+        } else {
+            list[(*n_list)++] = cur;
+        }
+    }
+}
+
+static inline bool ur_regex_match(const char* pat, const char* txt) {
+    if (!pat || !txt) return false;
+    size_t plen = strlen(pat);
+    size_t tlen = strlen(txt);
+    if (plen > UR_REGEX_MAX_PAT_LEN) return false;
+    if (plen == 0) return true;
+
+    /* 1. Tokenize + Shunting-yard infix -> postfix */
+    ur_re_tok_t post[UR_REGEX_MAX_PAT_LEN * 2u + 8u];
+    int ops[UR_REGEX_MAX_PAT_LEN * 2u + 8u];
+    int n_post = 0, n_ops = 0;
+    int depth = 0;
+    int prev_atom = 0;
+    int anchored_start = 0;
+
+    for (size_t i = 0; i < plen; i++) {
+        unsigned char c = (unsigned char)pat[i];
+        int is_atom = 0;
+        ur_re_tok_t tok;
+        tok.op = UR_RE_LIT;
+        tok.lit = c;
+
+        if (c == '\\') {
+            if (i + 1u >= plen) return false;
+            unsigned char esc = (unsigned char)pat[++i];
+            is_atom = 1;
+            if (esc == 'd') tok.op = UR_RE_DIGIT;
+            else if (esc == 'w') tok.op = UR_RE_WORD;
+            else if (esc == 's') tok.op = UR_RE_SPACE;
+            else if (esc == 'n') { tok.op = UR_RE_LIT; tok.lit = '\n'; }
+            else if (esc == 'r') { tok.op = UR_RE_LIT; tok.lit = '\r'; }
+            else if (esc == 't') { tok.op = UR_RE_LIT; tok.lit = '\t'; }
+            else { tok.op = UR_RE_LIT; tok.lit = esc; }
+        } else if (c == '.') {
+            tok.op = UR_RE_ANY;
+            is_atom = 1;
+        } else if (c == '^') {
+            if (i == 0) anchored_start = 1;
+            tok.op = UR_RE_BOL;
+            is_atom = 1;
+        } else if (c == '$') {
+            tok.op = UR_RE_EOL;
+            is_atom = 1;
+        } else if (c == '(') {
+            if (prev_atom) {
+                while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN && ur_re_prec(ops[n_ops - 1]) >= ur_re_prec(UR_RE_CONCAT)) {
+                    post[n_post].op = ops[--n_ops];
+                    post[n_post].lit = 0;
+                    n_post++;
+                }
+                ops[n_ops++] = UR_RE_CONCAT;
+            }
+            depth++;
+            if ((uint32_t)depth > UR_REGEX_MAX_DEPTH) return false;
+            ops[n_ops++] = UR_RE_LPAREN;
+            prev_atom = 0;
+            continue;
+        } else if (c == ')') {
+            if (depth <= 0) return false;
+            while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN) {
+                post[n_post].op = ops[--n_ops];
+                post[n_post].lit = 0;
+                n_post++;
+            }
+            if (n_ops == 0) return false;
+            n_ops--; /* pop '(' */
+            depth--;
+            prev_atom = 1;
+            continue;
+        } else if (c == '|') {
+            while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN && ur_re_prec(ops[n_ops - 1]) >= ur_re_prec(UR_RE_ALT)) {
+                post[n_post].op = ops[--n_ops];
+                post[n_post].lit = 0;
+                n_post++;
+            }
+            ops[n_ops++] = UR_RE_ALT;
+            prev_atom = 0;
+            continue;
+        } else if (c == '*' || c == '+' || c == '?') {
+            if (!prev_atom) return false;
+            int qop = (c == '*') ? UR_RE_STAR : (c == '+') ? UR_RE_PLUS : UR_RE_QUEST;
+            post[n_post].op = qop;
+            post[n_post].lit = 0;
+            n_post++;
+            prev_atom = 1;
+            continue;
+        } else {
+            is_atom = 1;
+        }
+
+        if (is_atom) {
+            if (prev_atom) {
+                while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN && ur_re_prec(ops[n_ops - 1]) >= ur_re_prec(UR_RE_CONCAT)) {
+                    post[n_post].op = ops[--n_ops];
+                    post[n_post].lit = 0;
+                    n_post++;
+                }
+                ops[n_ops++] = UR_RE_CONCAT;
+            }
+            post[n_post++] = tok;
+            prev_atom = 1;
+        }
+    }
+    if (depth != 0) return false;
+    while (n_ops > 0) {
+        post[n_post].op = ops[--n_ops];
+        post[n_post].lit = 0;
+        n_post++;
+    }
+
+    /* 2. Build Thompson NFA */
+    ur_re_state_t* states = (ur_re_state_t*)calloc(UR_REGEX_MAX_STATES, sizeof(ur_re_state_t));
+    if (!states) return false;
+    int32_t n_states = 0;
+    ur_re_frag_t* fstack = (ur_re_frag_t*)calloc(UR_REGEX_MAX_PAT_LEN + 8u, sizeof(ur_re_frag_t));
+    if (!fstack) { free(states); return false; }
+    int sp = 0;
+
+    for (int i = 0; i < n_post; i++) {
+        ur_re_tok_t t = post[i];
+        if (t.op == UR_RE_CONCAT) {
+            if (sp < 2) { free(fstack); free(states); return false; }
+            ur_re_frag_t e2 = fstack[--sp];
+            ur_re_frag_t e1 = fstack[--sp];
+            for (int k = 0; k < e1.n_patch; k++) {
+                int32_t idx = e1.patch[k];
+                if (idx >= 0) states[idx].out = e2.start;
+                else states[(-idx) - 1].out1 = e2.start;
+            }
+            e2.start = e1.start;
+            fstack[sp++] = e2;
+        } else if (t.op == UR_RE_ALT) {
+            if (sp < 2 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            ur_re_frag_t e2 = fstack[--sp];
+            ur_re_frag_t e1 = fstack[--sp];
+            int32_t s = n_states++;
+            states[s].op = UR_RE_SPLIT;
+            states[s].out = e1.start;
+            states[s].out1 = e2.start;
+            ur_re_frag_t f;
+            f.start = s;
+            f.n_patch = 0;
+            for (int k = 0; k < e1.n_patch && f.n_patch < 64; k++) f.patch[f.n_patch++] = e1.patch[k];
+            for (int k = 0; k < e2.n_patch && f.n_patch < 64; k++) f.patch[f.n_patch++] = e2.patch[k];
+            fstack[sp++] = f;
+        } else if (t.op == UR_RE_QUEST) {
+            if (sp < 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            ur_re_frag_t e = fstack[--sp];
+            int32_t s = n_states++;
+            states[s].op = UR_RE_SPLIT;
+            states[s].out = e.start;
+            states[s].out1 = -1;
+            ur_re_frag_t f;
+            f.start = s;
+            f.n_patch = 0;
+            for (int k = 0; k < e.n_patch && f.n_patch < 63; k++) f.patch[f.n_patch++] = e.patch[k];
+            f.patch[f.n_patch++] = -(s + 1);
+            fstack[sp++] = f;
+        } else if (t.op == UR_RE_STAR) {
+            if (sp < 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            ur_re_frag_t e = fstack[--sp];
+            int32_t s = n_states++;
+            states[s].op = UR_RE_SPLIT;
+            states[s].out = e.start;
+            states[s].out1 = -1;
+            for (int k = 0; k < e.n_patch; k++) {
+                int32_t idx = e.patch[k];
+                if (idx >= 0) states[idx].out = s;
+                else states[(-idx) - 1].out1 = s;
+            }
+            ur_re_frag_t f;
+            f.start = s;
+            f.n_patch = 1;
+            f.patch[0] = -(s + 1);
+            fstack[sp++] = f;
+        } else if (t.op == UR_RE_PLUS) {
+            if (sp < 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            ur_re_frag_t e = fstack[--sp];
+            int32_t s = n_states++;
+            states[s].op = UR_RE_SPLIT;
+            states[s].out = e.start;
+            states[s].out1 = -1;
+            for (int k = 0; k < e.n_patch; k++) {
+                int32_t idx = e.patch[k];
+                if (idx >= 0) states[idx].out = s;
+                else states[(-idx) - 1].out1 = s;
+            }
+            ur_re_frag_t f;
+            f.start = e.start;
+            f.n_patch = 1;
+            f.patch[0] = -(s + 1);
+            fstack[sp++] = f;
+        } else {
+            if ((uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            int32_t s = n_states++;
+            states[s].op = t.op;
+            states[s].lit = t.lit;
+            states[s].out = -1;
+            states[s].out1 = -1;
+            ur_re_frag_t f;
+            f.start = s;
+            f.n_patch = 1;
+            f.patch[0] = s;
+            fstack[sp++] = f;
+        }
+    }
+    if (sp != 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+    int32_t match_state = n_states++;
+    states[match_state].op = UR_RE_MATCH;
+    states[match_state].out = -1;
+    states[match_state].out1 = -1;
+    ur_re_frag_t e = fstack[0];
+    for (int k = 0; k < e.n_patch; k++) {
+        int32_t idx = e.patch[k];
+        if (idx >= 0) states[idx].out = match_state;
+        else states[(-idx) - 1].out1 = match_state;
+    }
+    int32_t start = e.start;
+    free(fstack);
+
+    /* 3. Linear-time NFA simulation */
+    int32_t clist[UR_REGEX_MAX_STATES], nlist[UR_REGEX_MAX_STATES];
+    int n_c = 0, n_n = 0;
+    uint32_t list_id = 1u;
+    bool matched = false;
+
+    for (size_t pos = 0; pos <= tlen; pos++) {
+        if (list_id == 0xFFFFFFFFu) {
+            for (int32_t k = 0; k < n_states; k++) states[k].last_list = 0u;
+            list_id = 1u;
+        }
+        if (pos == 0 || !anchored_start) {
+            ur_re_add_state(states, clist, &n_c, start, list_id, pos, tlen);
+        }
+        for (int k = 0; k < n_c; k++) {
+            if (states[clist[k]].op == UR_RE_MATCH) { matched = true; break; }
+        }
+        if (matched || pos == tlen) break;
+        unsigned char ch = (unsigned char)txt[pos];
+        list_id++;
+        n_n = 0;
+        for (int k = 0; k < n_c; k++) {
+            if (ur_re_match_atom(&states[clist[k]], ch)) {
+                ur_re_add_state(states, nlist, &n_n, states[clist[k]].out, list_id, pos + 1u, tlen);
+            }
+        }
+        memcpy(clist, nlist, (size_t)n_n * sizeof(int32_t));
+        n_c = n_n;
+    }
+    free(states);
+    return matched;
+}
+
+/* Proleptic Gregorian UTC ISO-8601 formatter/parser (Hinnant algorithm, zero libc TZ bugs) */
+static inline void ur_civil_from_days(int64_t z, int64_t* y, unsigned* m, unsigned* d) {
+    z += 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    unsigned doe = (unsigned)(z - era * 146097);
+    unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    int64_t yy = (int64_t)yoe + era * 400;
+    unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    unsigned mp = (5u * doy + 2u) / 153u;
+    *d = doy - (153u * mp + 2u) / 5u + 1u;
+    *m = (mp < 10u) ? (mp + 3u) : (mp - 9u);
+    *y = yy + ((*m <= 2u) ? 1 : 0);
+}
+
+static inline int64_t ur_days_from_civil(int64_t y, unsigned m, unsigned d) {
+    y -= (m <= 2u) ? 1 : 0;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153u * (m + ((m > 2u) ? (unsigned)-3 : 9u)) + 2u) / 5u + d - 1u;
+    unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+static inline void ur_write_2d(char* b, unsigned v) {
+    b[0] = (char)('0' + (v / 10u) % 10u);
+    b[1] = (char)('0' + (v % 10u));
+}
+
+static inline void ur_write_4d(char* b, unsigned v) {
+    b[0] = (char)('0' + (v / 1000u) % 10u);
+    b[1] = (char)('0' + (v / 100u) % 10u);
+    b[2] = (char)('0' + (v / 10u) % 10u);
+    b[3] = (char)('0' + (v % 10u));
+}
+
+static inline const char* ur_time_format_iso8601(int64_t epoch_sec) {
+    int64_t days = epoch_sec / 86400;
+    int64_t sod = epoch_sec % 86400;
+    if (sod < 0) { sod += 86400; days -= 1; }
+    int64_t y = 0; unsigned m = 0, d = 0;
+    ur_civil_from_days(days, &y, &m, &d);
+    if (y < 1 || y > 9999) return "";
+    char* out = (char*)ur_arena_track(malloc(21u));
+    if (!out) return "";
+    ur_write_4d(out, (unsigned)y);
+    out[4] = '-';
+    ur_write_2d(out + 5, m);
+    out[7] = '-';
+    ur_write_2d(out + 8, d);
+    out[10] = 'T';
+    ur_write_2d(out + 11, (unsigned)(sod / 3600));
+    out[13] = ':';
+    ur_write_2d(out + 14, (unsigned)((sod % 3600) / 60));
+    out[16] = ':';
+    ur_write_2d(out + 17, (unsigned)(sod % 60));
+    out[19] = 'Z';
+    out[20] = '\0';
+    return out;
+}
+
+static inline int ur_parse_nd(const char* s, size_t n, unsigned* out) {
+    unsigned v = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < '0' || c > '9') return 0;
+        v = v * 10u + (unsigned)(c - '0');
+    }
+    *out = v;
+    return 1;
+}
+
+static inline int ur_raw_time_parse_iso8601(const char* s, int64_t* out_epoch) {
+    if (!s || !out_epoch) return 0;
+    size_t len = strlen(s);
+    if (len != 20u && len != 25u) return 0;
+    if (s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':') return 0;
+    unsigned y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
+    if (!ur_parse_nd(s, 4u, &y) || !ur_parse_nd(s + 5, 2u, &m) || !ur_parse_nd(s + 8, 2u, &d) ||
+        !ur_parse_nd(s + 11, 2u, &hh) || !ur_parse_nd(s + 14, 2u, &mm) || !ur_parse_nd(s + 17, 2u, &ss)) {
+        return 0;
+    }
+    if (y < 1u || y > 9999u || m < 1u || m > 12u || hh > 23u || mm > 59u || ss > 59u) return 0;
+    static const unsigned mdays[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    unsigned max_d = mdays[m - 1u];
+    int leap = ((y % 4u == 0u) && (y % 100u != 0u)) || (y % 400u == 0u);
+    if (m == 2u && leap) max_d = 29u;
+    if (d < 1u || d > max_d) return 0;
+    int64_t off_sec = 0;
+    if (len == 20u) {
+        if (s[19] != 'Z') return 0;
+    } else {
+        if ((s[19] != '+' && s[19] != '-') || s[22] != ':') return 0;
+        unsigned oh = 0, om = 0;
+        if (!ur_parse_nd(s + 20, 2u, &oh) || !ur_parse_nd(s + 23, 2u, &om) || oh > 23u || om > 59u) return 0;
+        off_sec = (int64_t)(oh * 3600u + om * 60u);
+        if (s[19] == '-') off_sec = -off_sec;
+    }
+    int64_t days = ur_days_from_civil((int64_t)y, m, d);
+    *out_epoch = days * 86400 + (int64_t)(hh * 3600u + mm * 60u + ss) - off_sec;
+    return 1;
+}
+
 #endif /* UR_RT_H */

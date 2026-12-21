@@ -2220,3 +2220,45 @@ pub fn main() uses [Net.Listen, IO] {
     assert_eq!(lines, vec!["-1", "read_err", "write_err"]);
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn v24_utf8_regex_nfa_and_iso8601_time() {
+    let src = r#"
+mod stdlib_v24
+pub fn main() uses [IO] {
+    print_i64(utf8_char_count("hello"))
+    print_i64(utf8_char_count("สวัสดี"))
+    if regex_match("^a+b$", "aaab") { print("ok1") } else { print("no1") }
+    if regex_match("(a+)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaac") { print("bad") } else { print("redos_safe") }
+    if regex_match("\\d{1}", "x") { print("bad") } else { print("ok_lit") }
+    print(time_format_iso8601(0))
+    print(time_format_iso8601(-1))
+    match time_parse_iso8601("2024-02-29T12:30:00Z") {
+        Ok(ts) => print(time_format_iso8601(ts)),
+        Err(_) => print("bad_ts"),
+    }
+    match time_parse_iso8601("1900-02-29T00:00:00Z") {
+        Ok(_) => print("bad_leap"),
+        Err(_) => print("rejected_1900"),
+    }
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("ur_v24_stdlib_{}.ur", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec![
+        "5",
+        "6",
+        "ok1",
+        "redos_safe",
+        "ok_lit",
+        "1970-01-01T00:00:00Z",
+        "1969-12-31T23:59:59Z",
+        "2024-02-29T12:30:00Z",
+        "rejected_1900",
+    ]);
+    let _ = std::fs::remove_file(&tmp);
+}

@@ -1144,6 +1144,7 @@ impl<'a> CGen<'a> {
                         | "ai_infer"
                         | "tcp_read_timeout"
                         | "tcp_write_all_timeout"
+                        | "time_parse_iso8601"
                         | "ai_infer_retry"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
@@ -1216,6 +1217,17 @@ impl<'a> CGen<'a> {
                     prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_tcp_read_timeout({a0}, {a1}, {a2});\n"));
                     return format!(
                         "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"tcp_read_timeout failed\"))"
+                    );
+                }
+                if is_intrinsic && callee == "time_parse_iso8601" {
+                    let pad = "    ".repeat(indent);
+                    let ok_tmp = self.fresh_tmp("tp_ok");
+                    let val_tmp = self.fresh_tmp("tp_val");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!("{pad}int64_t {val_tmp} = 0;\n"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = ur_raw_time_parse_iso8601({a0}, &{val_tmp});\n"));
+                    return format!(
+                        "({ok_tmp} ? ur_res_i64_str_ok({val_tmp}) : ur_res_i64_str_err(\"invalid ISO-8601 timestamp\"))"
                     );
                 }
                 if is_intrinsic && callee == "tcp_write_all_timeout" {
@@ -1668,7 +1680,7 @@ impl<'a> CGen<'a> {
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "tcp_listen" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
