@@ -364,7 +364,13 @@ fn main() {
             return;
         }
         "lock" => {
-            let parsed = parse_common_args(&args[2..]);
+            let check_only = args[2..].iter().any(|a| a == "--check" || a == "--verify");
+            let filtered: Vec<String> = args[2..]
+                .iter()
+                .filter(|a| *a != "--check" && *a != "--verify")
+                .cloned()
+                .collect();
+            let parsed = parse_common_args(&filtered);
             let mp = parsed
                 .manifest_opt
                 .map(PathBuf::from)
@@ -380,10 +386,17 @@ fn main() {
                     exit(1);
                 }
             };
-            match lockfile::generate_lockfile(&mp, &m) {
+            let result = if check_only {
+                lockfile::verify_lockfile(&mp, &m)
+            } else {
+                lockfile::generate_lockfile(&mp, &m)
+            };
+            match result {
                 Ok(deps) => {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
+                    } else if check_only {
+                        println!("verified {} locked dependencies in yant.lock", deps.len());
                     } else {
                         println!("locked {} dependencies in yant.lock", deps.len());
                     }
