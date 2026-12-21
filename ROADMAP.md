@@ -156,34 +156,42 @@ memory management, abstraction mechanisms, stdlib breadth, debugging, FFI, and
 dependency tooling. (Low-level numeric/byte types and bitwise operators are
 already tracked under v1.4 item 2.)
 
-- [ ] **20. Full memory management coverage**
+- [~] **20. Full memory management coverage** (`check_type_cycles` shipped; dynamic `str` Perceus RC remaining)
   - Extend Perceus RC and leak-free reclamation beyond `vec[T]` / `map[K, V]` to
     all heap-allocated values (including dynamically constructed `str` from
-    concatenation, formatting, and file/network reads).
-  - Detect or disallow reference cycles in nested composite types so long-running
-    servers and daemons do not leak memory.
-- [ ] **21. First-class functions, closures, and interfaces (traits)**
-  - Add anonymous functions / closures and function-typed parameters to support
-    collection combinators (`map`/`filter`/`sort`), callbacks, and route handlers.
-  - Add lightweight `interface` / `trait` contracts for polymorphism without
-    reopening lifetime or macro complexity.
-- [~] **22. Practical standard library** (`str_replace`, `path_join`, `stdin_read_line`, strict JSON typed accessors/decoder/encoder, CLI flag parsing, and UTC datetime format/parse shipped)
+    concatenation, formatting, and file/network reads; `runtime/yant_rt.h` still
+    uses `malloc` for dynamic strings).
+  - Shipped: static reference cycle detection (`check_type_cycles` in
+    `src/checker.rs`) alongside DAG cycle checks in module loading
+    (`src/loader.rs`) and package resolution (`src/resolver.rs`, `src/lockfile.rs`).
+- [x] **21. First-class functions, closures, and interfaces (traits)** (shipped: `ExprKind::Closure` + `trait`/`impl` with `E229`–`E231`)
+  - Shipped: closures (`ExprKind::Closure`) with capability, linear-capture, and
+    `Send` spawn checks in `src/checker.rs`.
+  - Shipped: `trait` and `impl` declarations with signature/completeness checks
+    (`E229_MISSING_TRAIT_IMPL`, `E230_TRAIT_SIG_MISMATCH`, `E231_DUPLICATE_TRAIT_IMPL`).
+- [~] **22. Practical standard library** (`str_replace`, `path_join`, `stdin_read_line`, strict JSON, `regex_match`, `csv_parse_field`, `toml_get`, CLI flags, UTC/ISO-8601 datetime, `SIGINT`/`SIGTERM`, TCP, and `epoll`/`kqueue`/`WSAPoll` reactor shipped)
   - Text & serialization: full UTF-8 helpers, string formatting, JSON/CSV/TOML
     parsing & encoding, and regex. (Shipped: strict RFC 8259 JSON validation, typed
     accessors with full escape/surrogate decoding, array access, `json_quote`,
-    `json_encode_bool`, `json_array_build`/`json_object_build`, and control-char-safe
-    `json_escape`. Remaining: CSV/TOML encoders and broader string formatting.)
+    `json_encode_bool`, `json_array_build`/`json_object_build`, control-char-safe
+    `json_escape`, `regex_match`, `csv_parse_field`, and `toml_get`. Remaining:
+    CSV/TOML encoders and broader string formatting.)
   - Filesystem & OS: directory traversal, cross-OS path manipulation, streaming
     stdin/stdout, CLI flag parsing, and signal handling (`SIGINT`/`SIGTERM`). (Shipped:
     `cli_flag`/`cli_has_flag` for `--name=value`, `--name value`, and bare flags under
-    `Env`; `stdin_read_line`; `path_join`. Remaining: directory traversal, streaming
-    stdout, `SIGTERM` handling.)
+    `Env`; `stdin_read_line`; `path_join`; `signal_trap_int`/`signal_interrupted`
+    handling both `SIGINT` and `SIGTERM`. Remaining: directory traversal and
+    streaming stdout.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
     helpers, datetime/timezone formatting, and async I/O (`epoll`/`kqueue`/`IOCP`)
     so servers scale without spawning one OS thread per connection. (Shipped: pure
-    proleptic-Gregorian UTC `time_format_utc`/`time_parse_utc` and `Clock`-gated
-    `clock_now_s`/`clock_now_ns`; reactor/poll primitives. Remaining: timezone
-    conversion, HTTP routing, WebSocket helpers.)
+    proleptic-Gregorian UTC `time_format_utc`/`time_parse_utc`,
+    `time_format_iso8601`/`time_parse_iso8601`, `Clock`-gated `clock_now_ms`/
+    `clock_now_s`/`clock_now_ns`, `tcp_listen`/`tcp_accept_timeout`/
+    `tcp_read_timeout`/`tcp_write_all_timeout`/`tcp_close`, and
+    `reactor_new`/`reactor_add`/`reactor_del`/`reactor_poll`/`reactor_close`
+    backed by `epoll`/`kqueue`/`WSAPoll`. Remaining: timezone conversion,
+    HTTP routing, and WebSocket helpers.)
 - [x] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi`, `#line` source maps, and `.yant` runtime stack traces shipped)
   - Emit C line directives (`#line`) mapping generated C99 back to `.yant` source
     lines and support debug-symbol builds (`-g`).
@@ -208,9 +216,20 @@ already tracked under v1.4 item 2.)
       `E249_PKG_CHECKSUM_MISMATCH` (legacy lockfiles without `checksum` remain
       readable); `yant build` / `yant check` preflight-verify `yant.lock` when
       present; `[dep_caps]` budgets (`E214`) apply to fetched git deps too.
-    - Remaining: package registry client, semver range resolution / version
-      selection, transitive dependency graph resolution and automatic import
-      injection into the module loader, and signed registry provenance.
+    - Shipped (v2.7): Git-backed package registry with immutable reviewed
+      per-version records (`packages/<name>/<version>.toml`), local-directory
+      registry support for development/CI, `{ version = "<semver range>" }`
+      registry dependencies (optional `registry = "<url-or-dir>"`), SemVer 2.0
+      parsing/precedence/ranges (`^`, `~`, wildcards, comparators, AND,
+      prerelease opt-in), deterministic backtracking resolution with lock-pin
+      preference, transitive package graph persisted in `yant.lock`, verified
+      `.yant/packages/<name>/<version>` cache, offline `yant fetch` restore,
+      scoped package import injection into the loader (`E250_PKG_IMPORT_AMBIGUOUS`),
+      solver diagnostics (`E251_PKG_SOLVE_FAILED`), `[dep_caps]` enforcement on
+      every loaded package module, and seed packages (`web_health`,
+      `json_snapshot`).
+    - Remaining: signed registry provenance, package yank workflow, and
+      namespaced/multi-version package support.
   - Incremental module compilation / build caching and single-command
     cross-compilation targets.
     - Shipped: project-local `.yant/cache/` build cache keyed by SHA-256 over
