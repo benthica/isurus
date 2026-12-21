@@ -248,6 +248,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "utf8_char_count".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "regex_match".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "time_format_iso8601".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "time_parse_iso8601".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "json_escape".to_string(),
         FnSig {
             params: vec![Type::Str],
