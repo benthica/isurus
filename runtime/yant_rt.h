@@ -470,6 +470,153 @@ static inline int64_t yant_rc_reuses(void) {
     return yant_rc_in_place_reuses;
 }
 
+/* === Perceus RC Dynamic String Table (safe for C string literals & argv) === */
+typedef struct {
+    uintptr_t ptr;
+    uint64_t rc;
+    uint8_t state; /* 0 = empty, 1 = occupied, 2 = tombstone */
+} yant_str_rc_entry;
+
+static yant_str_rc_entry* yant_str_rc_tab = NULL;
+static size_t yant_str_rc_cap = 0U;
+static size_t yant_str_rc_used = 0U;
+static int64_t yant_str_rc_live_allocs = 0;
+
+#ifdef _WIN32
+static volatile LONG yant_str_rc_lock_flag = 0;
+static inline void yant_str_rc_lock(void) {
+    while (InterlockedCompareExchange(&yant_str_rc_lock_flag, 1, 0) != 0) {
+        Sleep(0);
+    }
+}
+static inline void yant_str_rc_unlock(void) {
+    InterlockedExchange(&yant_str_rc_lock_flag, 0);
+}
+#else
+static pthread_mutex_t yant_str_rc_mu = PTHREAD_MUTEX_INITIALIZER;
+static inline void yant_str_rc_lock(void) {
+    pthread_mutex_lock(&yant_str_rc_mu);
+}
+static inline void yant_str_rc_unlock(void) {
+    pthread_mutex_unlock(&yant_str_rc_mu);
+}
+#endif
+
+static inline size_t yant_str_rc_hash(uintptr_t p) {
+    uint64_t x = (uint64_t)p;
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return (size_t)x;
+}
+
+static inline void yant_str_rc_grow(void) {
+    size_t new_cap = yant_str_rc_cap == 0U ? 64U : yant_str_rc_cap * 2U;
+    yant_str_rc_entry* nt = (yant_str_rc_entry*)calloc(new_cap, sizeof(yant_str_rc_entry));
+    if (!nt) exit(103);
+    size_t mask = new_cap - 1U;
+    for (size_t i = 0U; i < yant_str_rc_cap; i++) {
+        if (yant_str_rc_tab[i].state == 1U) {
+            size_t idx = yant_str_rc_hash(yant_str_rc_tab[i].ptr) & mask;
+            while (nt[idx].state == 1U) idx = (idx + 1U) & mask;
+            nt[idx] = yant_str_rc_tab[i];
+        }
+    }
+    free(yant_str_rc_tab);
+    yant_str_rc_tab = nt;
+    yant_str_rc_cap = new_cap;
+}
+
+static inline char* yant_str_own(char* ptr) {
+    if (!ptr) return NULL;
+    yant_str_rc_lock();
+    if (yant_str_rc_cap == 0U || (yant_str_rc_used + 1U) * 10U >= yant_str_rc_cap * 7U) {
+        yant_str_rc_grow();
+    }
+    size_t mask = yant_str_rc_cap - 1U;
+    uintptr_t key = (uintptr_t)ptr;
+    size_t idx = yant_str_rc_hash(key) & mask;
+    size_t first_tomb = yant_str_rc_cap;
+    while (yant_str_rc_tab[idx].state != 0U) {
+        if (yant_str_rc_tab[idx].state == 1U && yant_str_rc_tab[idx].ptr == key) {
+            yant_str_rc_tab[idx].rc++;
+            yant_str_rc_unlock();
+            return ptr;
+        }
+        if (yant_str_rc_tab[idx].state == 2U && first_tomb == yant_str_rc_cap) {
+            first_tomb = idx;
+        }
+        idx = (idx + 1U) & mask;
+    }
+    size_t ins = (first_tomb != yant_str_rc_cap) ? first_tomb : idx;
+    if (yant_str_rc_tab[ins].state == 0U) yant_str_rc_used++;
+    yant_str_rc_tab[ins].ptr = key;
+    yant_str_rc_tab[ins].rc = 1U;
+    yant_str_rc_tab[ins].state = 1U;
+    yant_str_rc_live_allocs++;
+    yant_str_rc_unlock();
+    return ptr;
+}
+
+static inline yant_str yant_str_inc(yant_str s) {
+    if (!s) return s;
+    yant_str_rc_lock();
+    if (yant_str_rc_cap > 0U) {
+        size_t mask = yant_str_rc_cap - 1U;
+        uintptr_t key = (uintptr_t)s;
+        size_t idx = yant_str_rc_hash(key) & mask;
+        while (yant_str_rc_tab[idx].state != 0U) {
+            if (yant_str_rc_tab[idx].state == 1U && yant_str_rc_tab[idx].ptr == key) {
+                yant_str_rc_tab[idx].rc++;
+                break;
+            }
+            idx = (idx + 1U) & mask;
+        }
+    }
+    yant_str_rc_unlock();
+    return s;
+}
+
+static inline void yant_str_dec(yant_str s) {
+    if (!s) return;
+    bool should_free = false;
+    yant_str_rc_lock();
+    if (yant_str_rc_cap > 0U) {
+        size_t mask = yant_str_rc_cap - 1U;
+        uintptr_t key = (uintptr_t)s;
+        size_t idx = yant_str_rc_hash(key) & mask;
+        while (yant_str_rc_tab[idx].state != 0U) {
+            if (yant_str_rc_tab[idx].state == 1U && yant_str_rc_tab[idx].ptr == key) {
+                if (yant_str_rc_tab[idx].rc <= 1U) {
+                    yant_str_rc_tab[idx].ptr = 0U;
+                    yant_str_rc_tab[idx].rc = 0U;
+                    yant_str_rc_tab[idx].state = 2U;
+                    yant_str_rc_live_allocs--;
+                    should_free = true;
+                } else {
+                    yant_str_rc_tab[idx].rc--;
+                }
+                break;
+            }
+            idx = (idx + 1U) & mask;
+        }
+    }
+    yant_str_rc_unlock();
+    if (should_free) {
+        free((void*)s);
+    }
+}
+
+static inline int64_t yant_str_rc_live(void) {
+    int64_t v;
+    yant_str_rc_lock();
+    v = yant_str_rc_live_allocs;
+    yant_str_rc_unlock();
+    return v;
+}
+
 /* === Deterministic Capability-Boundary Record & Replay Engine (v2.5) === */
 static FILE* yant_trace_rec_fp = NULL;
 static FILE* yant_trace_rep_fp = NULL;
@@ -649,7 +796,7 @@ static inline yant_str yant_str_concat(yant_str a, yant_str b) {
     if (!out) yant_oom();
     memcpy(out, sa, la);
     memcpy(out + la, sb, lb + 1);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline bool yant_str_contains(yant_str hay, yant_str needle) {
@@ -668,7 +815,7 @@ static inline yant_str yant_str_trim(yant_str s) {
     if (!out) yant_oom();
     memcpy(out, start, n);
     out[n] = '\0';
-    return out;
+    return yant_str_own(out);
 }
 
 static inline bool yant_str_eq(yant_str a, yant_str b) {
@@ -694,7 +841,7 @@ static inline yant_str yant_str_slice(yant_str s, int64_t start, int64_t end) {
     if (!out) yant_oom();
     memcpy(out, s + start, n);
     out[n] = '\0';
-    return out;
+    return yant_str_own(out);
 }
 
 static int yant_g_argc = 0;
@@ -760,14 +907,14 @@ static inline yant_str yant_path_join(yant_str a, yant_str b) {
         char* out = (char*)malloc(lb + 1);
         if (!out) yant_oom();
         memcpy(out, sb, lb + 1);
-        return out;
+        return yant_str_own(out);
     }
     if (lb == 0) {
         char* out = (char*)malloc(la + 1);
         if (!out) yant_oom();
         memcpy(out, sa, la);
         out[la] = '\0';
-        return out;
+        return yant_str_own(out);
     }
     char sep = '/';
 #ifdef _WIN32
@@ -778,7 +925,7 @@ static inline yant_str yant_path_join(yant_str a, yant_str b) {
     memcpy(out, sa, la);
     out[la] = sep;
     memcpy(out + la + 1, sb, lb + 1);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline char* yant_raw_stdin_read_line(void) {
@@ -803,7 +950,7 @@ static inline char* yant_raw_stdin_read_line(void) {
     }
     while (len > 0 && buf[len - 1] == '\r') len--;
     buf[len] = '\0';
-    return buf;
+    return yant_str_own(buf);
 }
 
 static inline yant_str yant_raw_args_get(int64_t idx) {
@@ -815,14 +962,14 @@ static inline yant_str yant_i64_to_str(int64_t n) {
     char* buf = (char*)malloc(32);
     if (!buf) yant_oom();
     snprintf(buf, 32, "%lld", (long long)n);
-    return buf;
+    return yant_str_own(buf);
 }
 
 static inline yant_str yant_f64_to_str(double x) {
     char* buf = (char*)malloc(48);
     if (!buf) yant_oom();
     snprintf(buf, 48, "%.15g", x);
-    return buf;
+    return yant_str_own(buf);
 }
 
 static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
@@ -1407,7 +1554,7 @@ static inline char* yant_raw_fs_read(yant_str path) {
     size_t n = fread(buf, 1, (size_t)sz, fp);
     buf[n] = '\0';
     fclose(fp);
-    return buf;
+    return yant_str_own(buf);
 }
 
 static inline int64_t yant_raw_fs_write(yant_str path, yant_str content) {

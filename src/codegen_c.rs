@@ -743,8 +743,8 @@ impl<'a> CGen<'a> {
                     self.fn_locals.insert(name.clone());
                 }
                 self.out.push_str(&prelude);
-                // If aliasing an existing RC vec variable, increment refcount (Perceus RC)
-                if resolved_ty.is_rc() && matches!(value.kind, ExprKind::Ident(_)) {
+                // If aliasing an existing RC vec/map/str variable, increment refcount (Perceus RC)
+                if (resolved_ty.is_rc() || resolved_ty == Type::Str) && matches!(value.kind, ExprKind::Ident(_)) {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
                         pad, ct, name, ct, val_c
@@ -758,7 +758,7 @@ impl<'a> CGen<'a> {
                         zscope.push(name.clone());
                     }
                 }
-                if resolved_ty.is_rc() {
+                if resolved_ty.is_rc() || resolved_ty == Type::Str {
                     if let Some(scope) = self.rc_scopes.last_mut() {
                         scope.push((name.clone(), ct));
                     }
@@ -768,8 +768,28 @@ impl<'a> CGen<'a> {
                 let mut prelude = String::new();
                 let val_c = self.emit_expr(value, f, indent, &mut prelude);
                 self.out.push_str(&prelude);
-                self.out
-                    .push_str(&format!("{}{} = {};\n", pad, name, val_c));
+                let is_str_rc = self
+                    .rc_scopes
+                    .iter()
+                    .rev()
+                    .flat_map(|s| s.iter())
+                    .find(|(vn, _)| vn == name)
+                    .map(|(_, ct)| ct == "yant_str")
+                    .unwrap_or(false);
+                if is_str_rc {
+                    let rhs_c = if matches!(value.kind, ExprKind::Ident(_)) {
+                        format!("yant_str_inc({})", val_c)
+                    } else {
+                        val_c
+                    };
+                    self.out.push_str(&format!(
+                        "{}{{ yant_str _yant_next_s = {}; yant_str_dec({}); {} = _yant_next_s; }}\n",
+                        pad, rhs_c, name, name
+                    ));
+                } else {
+                    self.out
+                        .push_str(&format!("{}{} = {};\n", pad, name, val_c));
+                }
             }
             Stmt::If {
                 cond,
@@ -1673,6 +1693,7 @@ impl<'a> CGen<'a> {
                     "f64_abs" => "yant_f64_abs".to_string(),
                     "rc_live" => "yant_rc_live".to_string(),
                     "rc_reuses" => "yant_rc_reuses".to_string(),
+                    "str_rc_live" => "yant_str_rc_live".to_string(),
                     "fs_read" => "yant_stdlib_fs_read".to_string(),
                     "fs_write" => "yant_stdlib_fs_write".to_string(),
                     "fs_exists" => "yant_fs_exists".to_string(),

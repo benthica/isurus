@@ -2496,6 +2496,35 @@ pub fn main() uses [IO] {
 }
 
 #[test]
+fn v26_str_perceus_rc() {
+    let src = r#"
+mod v26_str_rc
+fn make_and_drop() -> i64 {
+    let a: str = str_concat("hello ", "yant")
+    let b: str = a
+    let mut c: str = str_trim("  world  ")
+    c = str_concat(c, "!")
+    c = c
+    let lit: str = "static literal"
+    let lit2: str = lit
+    return str_len(b) + str_len(c) + str_len(lit2)
+}
+pub fn main() uses [IO] {
+    print_i64(make_and_drop())
+    print_i64(str_rc_live())
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("yant_v26_str_rc_{}.yant", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(yant_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["30", "0"]);
+}
+
+#[test]
 fn v26_stdlib_gaps() {
     let dir = std::env::temp_dir().join(format!("yant_v26_dir_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
