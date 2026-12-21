@@ -18,6 +18,7 @@ pub enum Type {
     Bytes(usize),
     Secret(Box<Type>),
     Untrusted(Box<Type>),
+    Canary(Box<Type>),
     Named(String),
     Opt(Box<Type>),
     Res(Box<Type>, Box<Type>),
@@ -39,6 +40,7 @@ impl Type {
             Type::Bytes(n) => format!("bytes[{}]", n),
             Type::Secret(inner) => format!("secret[{}]", inner.display()),
             Type::Untrusted(inner) => format!("untrusted[{}]", inner.display()),
+            Type::Canary(inner) => format!("canary[{}]", inner.display()),
             Type::Named(n) => n.clone(),
             Type::Opt(inner) => format!("opt[{}]", inner.display()),
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
@@ -60,6 +62,7 @@ impl Type {
             Type::Bytes(n) => format!("bytes_{}", n),
             Type::Secret(inner) => format!("secret_{}", inner.c_mangled()),
             Type::Untrusted(inner) => format!("untrusted_{}", inner.c_mangled()),
+            Type::Canary(inner) => format!("canary_{}", inner.c_mangled()),
             Type::Named(n) => n.clone(),
             Type::Opt(inner) => format!("opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
@@ -98,6 +101,7 @@ pub struct FieldDecl {
 #[derive(Debug, Clone)]
 pub struct StructDecl {
     pub is_pub: bool,
+    pub is_linear: bool,
     pub name: String,
     pub fields: Vec<FieldDecl>,
     pub span: Span,

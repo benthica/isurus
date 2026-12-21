@@ -62,6 +62,7 @@ impl<'a> CGen<'a> {
             Type::Bytes(n) => format!("ur_bytes_{}", n),
             Type::Secret(inner) => format!("ur_secret_{}", inner.c_mangled()),
             Type::Untrusted(inner) => format!("ur_untrusted_{}", inner.c_mangled()),
+            Type::Canary(inner) => format!("ur_canary_{}", inner.c_mangled()),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
                     format!("ur_struct_{}", n)
@@ -80,7 +81,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => false,
             Type::Named(_) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
         }
     }
@@ -104,6 +105,12 @@ impl<'a> CGen<'a> {
                     }
                 }
                 Type::Untrusted(inner) => {
+                    visit(inner, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Canary(inner) => {
                     visit(inner, seen, ordered);
                     if seen.insert(ty.clone()) {
                         ordered.push(ty.clone());
@@ -224,6 +231,13 @@ impl<'a> CGen<'a> {
                 ));
             }
             Type::Untrusted(inner) => {
+                let name = self.c_type(ty);
+                let ic = self.c_type(inner);
+                self.out.push_str(&format!(
+                    "typedef struct {{ {ic} value; }} {name};\n"
+                ));
+            }
+            Type::Canary(inner) => {
                 let name = self.c_type(ty);
                 let ic = self.c_type(inner);
                 self.out.push_str(&format!(
@@ -1035,8 +1049,19 @@ impl<'a> CGen<'a> {
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
                 }
-                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "csprng_bytes" | "rotl" | "rotr" | "secret" | "declassify" | "untrusted" | "trust" | "ct_eq")
+                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "csprng_bytes" | "rotl" | "rotr" | "secret" | "declassify" | "untrusted" | "trust" | "canary" | "ct_eq")
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "canary" {
+                    let cty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked canary type");
+                    let cc = self.c_type(&cty);
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(({cc}){{ .value = ({arg0}) }})");
+                }
                 if is_intrinsic && callee == "untrusted" {
                     let uty = self
                         .type_info
@@ -1425,7 +1450,7 @@ impl<'a> CGen<'a> {
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {

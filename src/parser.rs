@@ -129,8 +129,14 @@ impl<'a> Parser<'a> {
             };
 
             match self.peek().kind {
+                TokenKind::Ident(ref s) if s == "linear" => {
+                    self.advance();
+                    if let Some(st) = self.parse_struct(is_pub, true, span) {
+                        structs.push(st);
+                    }
+                }
                 TokenKind::Struct => {
-                    if let Some(s) = self.parse_struct(is_pub, span) {
+                    if let Some(s) = self.parse_struct(is_pub, false, span) {
                         structs.push(s);
                     }
                 }
@@ -176,7 +182,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_struct(&mut self, is_pub: bool, span: Span) -> Option<StructDecl> {
+    fn parse_struct(&mut self, is_pub: bool, is_linear: bool, span: Span) -> Option<StructDecl> {
         self.expect(TokenKind::Struct, "'struct'");
         let (name, _) = self.expect_ident("struct name")?;
         self.expect(TokenKind::LBrace, "'{'");
@@ -199,6 +205,7 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::RBrace, "'}'");
         Some(StructDecl {
             is_pub,
+            is_linear,
             name,
             fields,
             span,
@@ -288,6 +295,12 @@ impl<'a> Parser<'a> {
                     let inner = self.parse_type().unwrap_or(Type::I64);
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Untrusted(Box::new(inner)))
+                }
+                "canary" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'canary'");
+                    let inner = self.parse_type().unwrap_or(Type::I64);
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Canary(Box::new(inner)))
                 }
                 "opt" => {
                     self.expect(TokenKind::LBracket, "'[' after 'opt'");

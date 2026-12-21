@@ -103,7 +103,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 - [ ] **12. Hybrid Post-Quantum Cryptography**
   - `X25519 + ML-KEM-768` (FIPS 203) and `Ed25519 + ML-DSA` (FIPS 204), backed
     by formally verified C99 (e.g. libcrux); FIPS KAT vectors.
-- [~] **13. Non-exportable hardware-bound keys and raw-Env guard** (raw-Env `E222_RAW_ENV_SECRET` shipped)
+- [~] **13. Non-exportable hardware-bound keys and raw-Env guard** (`Crypto.HardwareKey` cap + raw-Env `E222_RAW_ENV_SECRET` shipped)
   - `Crypto.HardwareKey` (TPM/DPAPI, Secure Enclave, Kernel Keyring, PKCS#11).
   - Reject raw `Env` reads flowing directly into key constructors.
   - Proposed code: `E222_RAW_ENV_SECRET`.
@@ -120,7 +120,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 
 ## v1.8 — Use-once resources, input bounds, and AI deception
 
-- [ ] **6. Linear / use-once types**
+- [x] **6. Linear / use-once types** (`linear struct` + `E219_USE_AFTER_MOVE` shipped)
   - `linear Nonce`, `linear Asset`: move-only, consumed exactly once, never
     dropped silently — prevents nonce/`k` reuse and double-spend.
   - Proposed code: `E219_USE_AFTER_MOVE`.
@@ -128,16 +128,16 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
   - Bounded parsing and explicit size limits; `res[T, E]` for external input
     paths; audit existing `exit(101)` contract traps for untrusted inputs.
   - Static range/refinement checks of simple `pre`/`post`; fuzz evidence.
-- [ ] **16. First-class honeytokens (`canary[T]`)**
+- [x] **16. First-class honeytokens (`canary[T]`)** (`canary[T]`, `E224_CANARY_SECRET_MIX`, `Deception.Alert` shipped)
   - Separate from `secret[T]`; mixing is rejected
     (proposed `E224_CANARY_SECRET_MIX`); touching a canary fires `Deception.Alert`.
 - [ ] **17. Honey Encryption (`stdlib/deception`)**
   - Wrong keys yield plausible fake plaintext with `canary[T]` material instead
     of a decryption oracle.
-- [ ] **18. Adaptive PoW puzzles and low-memory tarpits**
+- [~] **18. Adaptive PoW puzzles and low-memory tarpits** (`Deception.Tarpit` + `deception_pow_verify` shipped)
   - `Deception.Tarpit`: calibrated client puzzles for automated floods and
     non-blocking byte-drip tarpits.
-- [ ] **19. Capability-isolated multi-stage breadcrumb lures**
+- [x] **19. Capability-isolated multi-stage breadcrumb lures** (`E225_REAL_SECRET_IN_LURE` & `E226_FORBIDDEN_LURE_CAPABILITY` shipped)
   - Declarative stealth lures in `stdlib/deception` ending in a `canary[T]`.
   - Compiler-enforced golden rules: lure handlers cannot accept real `secret[T]`
     (`E225_REAL_SECRET_IN_LURE`) and cannot declare `FS.*`, `Proc`,

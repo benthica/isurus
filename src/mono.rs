@@ -6,6 +6,7 @@ fn subst_type(ty: &Type, subst: &HashMap<String, Type>) -> Type {
         Type::Named(n) => subst.get(n).cloned().unwrap_or_else(|| Type::Named(n.clone())),
         Type::Secret(inner) => Type::Secret(Box::new(subst_type(inner, subst))),
         Type::Untrusted(inner) => Type::Untrusted(Box::new(subst_type(inner, subst))),
+        Type::Canary(inner) => Type::Canary(Box::new(subst_type(inner, subst))),
         Type::Opt(inner) => Type::Opt(Box::new(subst_type(inner, subst))),
         Type::Res(ok, err) => Type::Res(
             Box::new(subst_type(ok, subst)),
@@ -27,6 +28,7 @@ fn unify_type(param_ty: &Type, arg_ty: &Type, tp_set: &HashSet<&str>, subst: &mu
         }
         (Type::Secret(a), Type::Secret(b)) => unify_type(a, b, tp_set, subst),
         (Type::Untrusted(a), Type::Untrusted(b)) => unify_type(a, b, tp_set, subst),
+        (Type::Canary(a), Type::Canary(b)) => unify_type(a, b, tp_set, subst),
         (Type::Opt(a), Type::Opt(b)) => unify_type(a, b, tp_set, subst),
         (Type::Res(a1, a2), Type::Res(b1, b2)) => {
             unify_type(a1, b1, tp_set, subst);

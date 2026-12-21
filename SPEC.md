@@ -132,3 +132,11 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 - `extern fn <name>(<params>) -> <ret> uses [FFI]` declares a foreign C function linked directly by symbol name. Omitting `uses [FFI]` is rejected with `E210_MISSING_CAPABILITY`.
 - Non-hardened builds maintain a lightweight thread-local `.ur` call stack (`ur_frame_push` / `ur_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.
+
+## Linear Types, Honeytokens & Deception Lures (v1.8)
+
+- `linear struct Name { ... }` enforces single-use consumption; reusing a linear binding emits `E219_USE_AFTER_MOVE`.
+- `canary[T]` marks honeytoken values constructed via `canary(x)`. Mixing `canary[T]` with `secret[T]` emits `E224_CANARY_SECRET_MIX`.
+- Capabilities `Deception.Alert`, `Deception.Tarpit`, and `Crypto.HardwareKey` are valid in `uses [...]`.
+- Functions declaring `Deception.Alert` or `Deception.Tarpit` are isolated lures: accepting `secret[T]` emits `E225_REAL_SECRET_IN_LURE`, and combining with `FS.Read`/`FS.Write`/`Proc`/`Crypto.KeyStore`/`Crypto.HardwareKey`/`FFI` emits `E226_FORBIDDEN_LURE_CAPABILITY`.
+- Builtins: `deception_alert(tag: str) -> unit` (`uses [Deception.Alert]`), `deception_pow_verify(challenge: str, nonce: u64, zero_bits: u32) -> bool` (`uses [Deception.Tarpit]`).

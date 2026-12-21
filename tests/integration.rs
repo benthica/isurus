@@ -1563,3 +1563,88 @@ fn main() -> unit {
     assert!(stderr.contains("at main (st_test.ur:"), "expected main frame, got:\n{stderr}");
     let _ = fs::remove_file(&tmp);
 }
+
+#[test]
+fn v18_linear_canary_and_deception_guards() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v18_suite");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. E219_USE_AFTER_MOVE on linear struct
+    let f_lin = tmp.join("lin.ur");
+    fs::write(
+        &f_lin,
+        r#"
+mod lin_bad
+linear struct Nonce { v: u64 }
+fn consume(n: Nonce) -> u64 { return n.v }
+fn main() -> unit {
+    let n: Nonce = Nonce { v: 7 }
+    let _ = consume(n)
+    let _ = consume(n)
+}
+"#,
+    ).unwrap();
+    let out = Command::new(ur_bin()).args(["check", f_lin.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(d.contains("E219_USE_AFTER_MOVE"), "expected E219, got:\n{d}");
+
+    // 2. E224_CANARY_SECRET_MIX
+    let f_mix = tmp.join("mix.ur");
+    fs::write(
+        &f_mix,
+        r#"
+mod mix_bad
+fn main() -> unit {
+    let s: secret[str] = secret("real")
+    let _ = canary(s)
+}
+"#,
+    ).unwrap();
+    let out = Command::new(ur_bin()).args(["check", f_mix.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(d.contains("E224_CANARY_SECRET_MIX"), "expected E224, got:\n{d}");
+
+    // 3. E225_REAL_SECRET_IN_LURE and E226_FORBIDDEN_LURE_CAPABILITY
+    let f_lure = tmp.join("lure.ur");
+    fs::write(
+        &f_lure,
+        r#"
+mod lure_bad
+fn trap(k: secret[str]) -> unit uses [Deception.Alert, FS.Read] {
+    deception_alert("hit")
+}
+fn main() -> unit {}
+"#,
+    ).unwrap();
+    let out = Command::new(ur_bin()).args(["check", f_lure.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(d.contains("E225_REAL_SECRET_IN_LURE"), "expected E225, got:\n{d}");
+    assert!(d.contains("E226_FORBIDDEN_LURE_CAPABILITY"), "expected E226, got:\n{d}");
+
+    // 4. Valid canary, deception_alert, deception_pow_verify, and Crypto.HardwareKey
+    let f_ok = tmp.join("ok.ur");
+    fs::write(
+        &f_ok,
+        r#"
+mod dec_ok
+fn hw_stub() -> unit uses [Crypto.HardwareKey] {}
+fn main() -> unit uses [Deception.Alert, Deception.Tarpit, IO] {
+    let _c: canary[str] = canary("decoy-api-key")
+    deception_alert("canary-touched")
+    let ok: bool = deception_pow_verify("challenge", 42, 0)
+    print_bool(ok)
+}
+"#,
+    ).unwrap();
+    let run = Command::new(ur_bin()).args(["run", f_ok.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(stdout_norm(&run).trim(), "true");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("UR DECEPTION ALERT: canary-touched"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
