@@ -32,7 +32,8 @@ fn print_usage() {
     eprintln!("  ur fmt [--check | --stdout] <file.ur>");
     eprintln!("  ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
     eprintln!("  ur audit [--manifest <ur.toml>] [<file.ur>]");
-    eprintln!("  ur audit --diff [--ai] <old.ur> <new.ur>");
+    eprintln!("  ur audit --diff [--ai | --autonomy-gate] <old.ur> <new.ur>");
+    eprintln!("  ur context <file.ur> [<fn_name>]");
     eprintln!("  ur test [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
     eprintln!("  ur fuzz [--ai] [--manifest <ur.toml>] [--iters N] [<file.ur>]");
     eprintln!("  ur emit-c <file.ur>");
@@ -104,6 +105,12 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     }
     if !pol.allow_env.is_empty() {
         pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_ENV \"{}\"\n", pol.allow_env.join(",")));
+    }
+    if !pol.ai_allow_models.is_empty() {
+        pol_hdr.push_str(&format!("#define UR_POLICY_AI_ALLOW_MODELS \"{}\"\n", pol.ai_allow_models.join(",")));
+    }
+    if pol.ai_local_only {
+        pol_hdr.push_str("#define UR_POLICY_AI_LOCAL_ONLY 1\n");
     }
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
@@ -297,6 +304,23 @@ fn main() {
             mcp::run_mcp_server();
             return;
         }
+        "context" => {
+            if args.len() < 3 {
+                print_usage();
+                exit(1);
+            }
+            let path = &args[2];
+            let target = args.get(3).map(|s| s.as_str());
+            match load_and_parse(path) {
+                Ok((_, m)) => print!("{}", audit::render_context_pack(&m, target)),
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
+            }
+        }
         "lsp" => {
             lsp::run_lsp_server();
             return;
@@ -420,12 +444,15 @@ fn main() {
         "audit" => {
             let mut diff_mode = false;
             let mut sarif_mode = false;
+            let mut autonomy_gate = false;
             let mut rest = Vec::new();
             for arg in &args[2..] {
                 if arg == "--diff" {
                     diff_mode = true;
                 } else if arg == "--sarif" {
                     sarif_mode = true;
+                } else if arg == "--autonomy-gate" {
+                    autonomy_gate = true;
                 } else {
                     rest.push(arg.clone());
                 }
@@ -455,7 +482,12 @@ fn main() {
                     }
                 };
                 let diff = audit::diff_modules(&old_m, &new_m);
-                if parsed.ai_mode {
+                if autonomy_gate {
+                    println!("{}", audit::render_autonomy_gate_json(&diff));
+                    if !audit::is_autonomy_safe(&diff) {
+                        exit(2);
+                    }
+                } else if parsed.ai_mode {
                     println!("{}", audit::render_diff_json(&diff));
                 } else {
                     print!("{}", audit::render_diff_human(&diff));

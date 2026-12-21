@@ -229,6 +229,44 @@ impl<'a> CGen<'a> {
                     "UR_DEFINE_VEC({}, {}, {})\n",
                     name, inner_c, opt_c
                 ));
+                if name == "ur_vec_f64" {
+                    self.out.push_str(
+                        "static inline ur_vec_f64 ur_stdlib_ai_embed(ur_str model, ur_str text) {\n\
+                         \tur_vec_f64 v = ur_vec_f64_new();\n\
+                         \tif (!ur_policy_ai_model_allowed(model)) return v;\n\
+                         \tuint8_t dig[32];\n\
+                         \tconst char* t = text ? text : \"\";\n\
+                         \tconst char* m = model ? model : \"\";\n\
+                         \tur_blake2b_256(dig, (const uint8_t*)t, strlen(t), (const uint8_t*)m, strlen(m));\n\
+                         \tdouble raw[8];\n\
+                         \tdouble norm2 = 0.0;\n\
+                         \tfor (int i = 0; i < 8; i++) {\n\
+                         \t\tuint32_t w = ur_load32_le(dig + (size_t)i * 4U);\n\
+                         \t\traw[i] = ((double)w / 4294967295.0) * 2.0 - 1.0;\n\
+                         \t\tnorm2 += raw[i] * raw[i];\n\
+                         \t}\n\
+                         \tdouble norm = ur_f64_sqrt_portable(norm2);\n\
+                         \tif (norm == 0.0) norm = 1.0;\n\
+                         \tfor (int i = 0; i < 8; i++) v = ur_vec_f64_push(v, raw[i] / norm);\n\
+                         \treturn v;\n\
+                         }\n\
+                         static inline double ur_stdlib_ml_dot(ur_vec_f64 a, ur_vec_f64 b) {\n\
+                         \tint64_t la = ur_vec_f64_len(a);\n\
+                         \tint64_t lb = ur_vec_f64_len(b);\n\
+                         \tif (la != lb) { fprintf(stderr, \"UR BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
+                         \tdouble sum = 0.0;\n\
+                         \tfor (int64_t i = 0; i < la; i++) sum += a->data[i] * b->data[i];\n\
+                         \treturn sum;\n\
+                         }\n\
+                         static inline double ur_stdlib_ml_cosine_sim(ur_vec_f64 a, ur_vec_f64 b) {\n\
+                         \tdouble d = ur_stdlib_ml_dot(a, b);\n\
+                         \tdouble na = ur_f64_sqrt_portable(ur_stdlib_ml_dot(a, a));\n\
+                         \tdouble nb = ur_f64_sqrt_portable(ur_stdlib_ml_dot(b, b));\n\
+                         \tif (na == 0.0 || nb == 0.0) return 0.0;\n\
+                         \treturn d / (na * nb);\n\
+                         }\n"
+                    );
+                }
             }
             Type::Untrusted(inner) => {
                 let name = self.c_type(ty);
@@ -1069,6 +1107,8 @@ impl<'a> CGen<'a> {
                         | "crypto_kdf"
                         | "honey_encrypt"
                         | "honey_decrypt"
+                        | "ai_infer"
+                        | "ai_infer_retry"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
                 if is_intrinsic && callee == "crypto_blake2b" {
@@ -1130,6 +1170,28 @@ impl<'a> CGen<'a> {
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("\"ur_canary_\"");
                     return format!("ur_honey_decrypt_raw(({a0}).value.data, ({a1}).data, {a2}, {a3})");
+                }
+                if is_intrinsic && callee == "ai_infer" {
+                    let pad = "    ".repeat(indent);
+                    let raw_tmp = self.fresh_tmp("ai_res");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_ai_infer({a0}, {a1});\n"));
+                    return format!(
+                        "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"ai_infer failed or denied by policy\"))"
+                    );
+                }
+                if is_intrinsic && callee == "ai_infer_retry" {
+                    let pad = "    ".repeat(indent);
+                    let raw_tmp = self.fresh_tmp("ai_res");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("1");
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_ai_infer_retry({a0}, {a1}, {a2}, {a3});\n"));
+                    return format!(
+                        "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"ai_infer_retry failed\"))"
+                    );
                 }
                 if is_intrinsic && callee == "canary" {
                     let cty = self
@@ -1531,10 +1593,14 @@ impl<'a> CGen<'a> {
         if matches!(
             name,
             "print_u8" | "print_u32" | "print_u64" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
-                | "u64_to_i64" | "i64_to_u64"
+                | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
             format!("ur_{name}")
+        } else if matches!(name, "ai_embed" | "ml_dot" | "ml_cosine_sim")
+            && !self.module.functions.iter().any(|fun| fun.name == name)
+        {
+            format!("ur_stdlib_{name}")
         } else if self.module.functions.iter().any(|fun| fun.name == name && fun.is_extern) {
             name.to_string()
         } else {

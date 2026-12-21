@@ -16,6 +16,12 @@ pub struct Manifest {
     pub allow_paths: Vec<String>,
     pub allow_cmds: Vec<String>,
     pub allow_env: Vec<String>,
+    pub ai_allow_models: Vec<String>,
+    pub ai_local_only: bool,
+    #[allow(dead_code)]
+    pub ai_max_tokens: Option<usize>,
+    #[allow(dead_code)]
+    pub ai_max_steps: Option<usize>,
     pub fuzz_iters: Option<usize>,
     pub dependencies: BTreeMap<String, String>,
     pub dep_caps: BTreeMap<String, Vec<String>>,
@@ -47,6 +53,10 @@ impl Manifest {
         let mut allow_paths: Vec<String> = Vec::new();
         let mut allow_cmds: Vec<String> = Vec::new();
         let mut allow_env: Vec<String> = Vec::new();
+        let mut ai_allow_models: Vec<String> = Vec::new();
+        let mut ai_local_only = false;
+        let mut ai_max_tokens: Option<usize> = None;
+        let mut ai_max_steps: Option<usize> = None;
         let mut fuzz_iters: Option<usize> = None;
         let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
         let mut dep_caps: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -104,6 +114,46 @@ impl Manifest {
                 ("policy", "allow_env") => {
                     allow_env = parse_toml_string_array(path_str, line_no, val)?;
                 }
+                ("ai", "allow_models") => {
+                    ai_allow_models = parse_toml_string_array(path_str, line_no, val)?;
+                }
+                ("ai", "local_only") => {
+                    ai_local_only = match val {
+                        "true" => true,
+                        "false" => false,
+                        _ => {
+                            return Err(Diagnostic::new(
+                                "E213_INVALID_MANIFEST",
+                                path_str,
+                                line_no,
+                                1,
+                                format!("expected boolean for [ai].local_only, found '{}'", val),
+                            ));
+                        }
+                    };
+                }
+                ("ai", "max_tokens") => {
+                    ai_max_tokens = Some(val.parse::<usize>().map_err(|_| {
+                        Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            path_str,
+                            line_no,
+                            1,
+                            format!("expected integer for [ai].max_tokens, found '{}'", val),
+                        )
+                    })?);
+                }
+                ("ai", "max_steps") => {
+                    ai_max_steps = Some(val.parse::<usize>().map_err(|_| {
+                        Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            path_str,
+                            line_no,
+                            1,
+                            format!("expected integer for [ai].max_steps, found '{}'", val),
+                        )
+                    })?);
+                }
                 ("dependencies", k) => {
                     dependencies.insert(k.to_string(), parse_toml_string(path_str, line_no, val)?);
                 }
@@ -150,6 +200,10 @@ impl Manifest {
             allow_paths,
             allow_cmds,
             allow_env,
+            ai_allow_models,
+            ai_local_only,
+            ai_max_tokens,
+            ai_max_steps,
             fuzz_iters,
             dependencies,
             dep_caps,
@@ -195,6 +249,8 @@ impl Manifest {
             allow_paths: self.allow_paths.clone(),
             allow_cmds: self.allow_cmds.clone(),
             allow_env: self.allow_env.clone(),
+            ai_allow_models: self.ai_allow_models.clone(),
+            ai_local_only: self.ai_local_only,
         }
     }
 

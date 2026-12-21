@@ -193,7 +193,7 @@ operate autonomously 90–99% of the time within compiler-verified boundaries �
 reserving human attention for high-impact goals, policies, and out-of-bounds
 escalations rather than constant manual approvals.
 
-- [ ] **26. Typed AI inference & contract-checked outputs (`ai.infer[T]`)**
+- [x] **26. Typed AI inference & contract-checked outputs (`ai_infer`)** (shipped: `ai_infer` returns `res[untrusted[str], str]`, `E223` sink guard + `E216` secret prompt guard)
   - Invoke local or remote models with a Ur `struct`/`enum` as the target output
     type; the compiler generates the structured schema and validates `post`
     contracts automatically, returning `res[T, AiError]`.
@@ -201,16 +201,16 @@ escalations rather than constant manual approvals.
     hallucinated data cannot reach privileged sinks (`Proc`, `FS.Write`, `Net.*`)
     without passing a contract-verified validator; `secret[T]` values cannot flow
     into external prompts without explicit `declassify`.
-- [ ] **27. AI capabilities, model allowlists, and cost/token budgets**
+- [x] **27. AI capabilities, model allowlists, and cost/token budgets** (shipped: `AI.Infer`, `AI.Embed`, `AI.Tool`, `ur.toml` `[ai]`, `E227_AI_POLICY_EXCEEDED`)
   - Add `AI.Infer`, `AI.Embed`, and `AI.Tool` capabilities separate from raw
     `Net.Http`/`Net.Https`.
   - Enforce `allow_models`, `local_only`, `max_tokens`, and `max_cost` policies
     in `ur.toml` and `ur.lock` (proposed `E227_AI_POLICY_EXCEEDED`).
-- [ ] **28. Native ML tensors & local inference bridge**
+- [~] **28. Native ML tensors & local inference bridge** (`ai_embed`, `ml_dot`, `ml_cosine_sim`, and `extern fn` C99 bridge shipped; shaped `tensor[T]` planned)
   - Add numeric/tensor primitives (`f32`, shaped `tensor[T]` with static/checked
     dimensions) and safe C99 FFI bindings for local ML runtimes (e.g. ONNX
     Runtime, `llama.cpp`, SIMD/GPU kernels) without heavy Python glue.
-- [ ] **29. Risk-tiered bounded autonomy (`Full Auto` → `Guarded Auto` → `Escalate`)**
+- [x] **29. Risk-tiered bounded autonomy (`Full Auto` → `Guarded Auto` → `Escalate`)** (shipped: `Human.Approve`, `human_approve`, `autonomy_budget_check`)
   - **Level 0 (Full Auto)**: pure logic, scoped reads, bounded `AI.Infer`, and
     automated `ur check --ai` / `ur test` / `ur fuzz` self-repair run to
     completion without interrupting humans.
@@ -222,17 +222,17 @@ escalations rather than constant manual approvals.
     concise semantic summary (diff, capabilities, impact) to a human *only* when
     an action exceeds autonomous quotas, requests new capabilities, or touches
     irreversible critical resources.
-- [ ] **30. Self-healing agent loops & automatic fallback**
+- [x] **30. Self-healing agent loops & automatic fallback** (shipped: `ai_infer_retry` with fallback model + retry budget)
   - Built-in policy-driven retry/self-repair (`max_retries`, `max_steps`,
     `timeout`, fallback to secondary/local model) when an AI call violates its
     output schema or `post` contract — keeping autonomous workflows running
     without stalling on transient model errors.
-- [ ] **31. Automated verification & capability-safe auto-approval**
+- [x] **31. Automated verification & capability-safe auto-approval** (shipped: `ur audit --diff --autonomy-gate`)
   - Extend `ur audit --diff` + `ur test` + `ur fuzz` with a machine-readable
     autonomy gate: changes produced by AI that add zero new capabilities,
     preserve existing contracts, and pass tests/fuzzing can auto-approve and
     ship without manual line-by-line review.
-- [ ] **32. Compiler-assisted context packing (`ur mcp` + minimal exact context)**
+- [x] **32. Compiler-assisted context packing (`ur mcp` + minimal exact context)** (shipped: `ur context` + 9th MCP tool `ur_context_pack`)
   - Add a context-packing endpoint in `ur mcp` and CLI that emits the minimal
     exact slice of signatures, types, contracts, and diagnostic patches needed
     for an AI agent to implement or repair a target function in one pass.

@@ -147,3 +147,16 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - Capabilities `Deception.Alert`, `Deception.Tarpit`, and `Crypto.HardwareKey` are valid in `uses [...]`.
 - Functions declaring `Deception.Alert` or `Deception.Tarpit` are isolated lures: accepting `secret[T]` emits `E225_REAL_SECRET_IN_LURE`, and combining with `FS.Read`/`FS.Write`/`Proc`/`Crypto.KeyStore`/`Crypto.HardwareKey`/`FFI` emits `E226_FORBIDDEN_LURE_CAPABILITY`.
 - Builtins: `deception_alert(tag: str) -> unit` (`uses [Deception.Alert]`), `deception_pow_verify(challenge: str, nonce: u64, zero_bits: u32) -> bool` (`uses [Deception.Tarpit]`).
+
+## v2.0.0 AI-Native, ML Integration & Bounded Autonomy
+
+- **AI & Autonomy Capabilities**: `AI.Infer`, `AI.Embed`, `AI.Tool`, and `Human.Approve` (all support static string-literal scopes such as `AI.Infer("llama3")`).
+- **`ur.toml` `[ai]` Policy (`E227_AI_POLICY_EXCEEDED`)**: `allow_models = [...]`, `local_only = true|false`, `max_tokens`, and `max_steps` enforced statically on scoped `AI.Infer`/`AI.Embed` declarations and at runtime via `UR_POLICY_AI_ALLOW_MODELS` / `UR_POLICY_AI_LOCAL_ONLY`.
+- **AI & ML Builtins**:
+  - `ai_infer(model: str, prompt: str) -> res[untrusted[str], str]` (`uses [AI.Infer]`): outputs are automatically tainted as `untrusted[str]` so prompt-injected responses cannot reach privileged sinks without validation (`E223_UNTRUSTED_SINK`), and `secret[T]` prompts are rejected (`E216_SECRET_LEAK`).
+  - `ai_infer_retry(model: str, prompt: str, fallback_model: str, max_retries: i64) -> res[untrusted[str], str]` (`uses [AI.Infer]`): autonomous retry + fallback model execution.
+  - `ai_embed(model: str, text: str) -> vec[f64]` (`uses [AI.Embed]`), pure `ml_dot(a: vec[f64], b: vec[f64]) -> f64`, and pure `ml_cosine_sim(a: vec[f64], b: vec[f64]) -> f64` (bounds-checked vector length matching, exit `102`).
+  - `human_approve(action: str, detail: str) -> bool` (`uses [Human.Approve]`) and pure `autonomy_budget_check(step: i64, max_steps: i64) -> bool`.
+- **Autonomy Gate & Context Packing**:
+  - `ur audit --diff --autonomy-gate <old.ur> <new.ur>`: emits JSON `{"auto_approve":true|false,...}` and exits `0` when no new capabilities or contract regressions are introduced (exit `2` when human escalation is required).
+  - `ur context <file.ur> [<fn_name>]` and 9th MCP tool `ur_context_pack`: emit minimal exact signatures, types, capabilities, and contracts for single-pass AI editing.

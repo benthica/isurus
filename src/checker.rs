@@ -67,6 +67,10 @@ const VALID_CAPS: &[&str] = &[
     "Crypto.HardwareKey",
     "Deception.Alert",
     "Deception.Tarpit",
+    "AI.Infer",
+    "AI.Embed",
+    "AI.Tool",
+    "Human.Approve",
 ];
 
 fn is_integer_type(ty: &Type) -> bool {
@@ -429,6 +433,68 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 Type::Str,
             ],
             ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ai_infer".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(
+                Box::new(Type::Untrusted(Box::new(Type::Str))),
+                Box::new(Type::Str),
+            ),
+            uses: vec!["AI.Infer".to_string()],
+        },
+    );
+    fns.insert(
+        "ai_infer_retry".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str, Type::I64],
+            ret: Type::Res(
+                Box::new(Type::Untrusted(Box::new(Type::Str))),
+                Box::new(Type::Str),
+            ),
+            uses: vec!["AI.Infer".to_string()],
+        },
+    );
+    fns.insert(
+        "ai_embed".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Vec(Box::new(Type::F64)),
+            uses: vec!["AI.Embed".to_string()],
+        },
+    );
+    fns.insert(
+        "ml_dot".to_string(),
+        FnSig {
+            params: vec![Type::Vec(Box::new(Type::F64)), Type::Vec(Box::new(Type::F64))],
+            ret: Type::F64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ml_cosine_sim".to_string(),
+        FnSig {
+            params: vec![Type::Vec(Box::new(Type::F64)), Type::Vec(Box::new(Type::F64))],
+            ret: Type::F64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "human_approve".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec!["Human.Approve".to_string()],
+        },
+    );
+    fns.insert(
+        "autonomy_budget_check".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Bool,
             uses: vec![],
         },
     );
@@ -1995,6 +2061,9 @@ impl<'a> FnChecker<'a> {
                             | "proc_run"
                             | "proc_status"
                             | "env_get"
+                            | "ai_infer"
+                            | "ai_infer_retry"
+                            | "ai_embed"
                     );
                     let raw_lit = args.first().and_then(|a| match &a.kind {
                         ExprKind::Str(s) => Some(s.as_str()),

@@ -1804,3 +1804,133 @@ fn main() -> unit uses [IO, Crypto.Rng] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v20_ai_native_ml_and_bounded_autonomy() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v20_ai_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+
+    // 1. AI.Infer (returns untrusted[str]), AI.Embed + ml_cosine_sim, Human.Approve, autonomy_budget_check
+    let f_ok = tmp.join("ai_ok.ur");
+    fs::write(
+        &f_ok,
+        r#"
+mod ai_ok
+fn main() -> unit uses [IO, AI.Infer("llama3"), AI.Embed("llama3"), Human.Approve] {
+    let within: bool = autonomy_budget_check(1, 10)
+    print_bool(within)
+    match ai_infer("llama3", "summarize") {
+        Ok(raw) => {
+            let safe: str = trust(raw)
+            print(safe)
+        }
+        Err(e) => { print(e) }
+    }
+    let e1: vec[f64] = ai_embed("llama3", "hello world")
+    let e2: vec[f64] = ai_embed("llama3", "hello world")
+    let sim: f64 = ml_cosine_sim(e1, e2)
+    print_bool(sim > 0.99)
+    let approved: bool = human_approve("deploy", "v2.0.0 release")
+    print_bool(approved)
+}
+"#,
+    ).unwrap();
+    let run = Command::new(ur_bin())
+        .env("UR_AI_MOCK", "summary-ok")
+        .env("UR_AUTO_APPROVE", "1")
+        .args(["run", f_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let lines: Vec<String> = stdout_norm(&run).lines().map(|s| s.to_string()).collect();
+    assert_eq!(lines, vec!["true", "summary-ok", "true", "true"]);
+
+    // 2. Prompt injection guard: ai_infer output is untrusted[str] -> cannot reach proc_run (E223)
+    let f_taint = tmp.join("ai_taint.ur");
+    fs::write(
+        &f_taint,
+        r#"
+mod ai_taint
+fn main() -> unit uses [AI.Infer, Proc] {
+    match ai_infer("llama3", "get cmd") {
+        Ok(raw) => { let _ = proc_run(raw) }
+        Err(_) => {}
+    }
+}
+"#,
+    ).unwrap();
+    let chk = Command::new(ur_bin()).args(["check", f_taint.to_str().unwrap()]).output().unwrap();
+    assert!(!chk.status.success());
+    let d = format!("{}{}", String::from_utf8_lossy(&chk.stdout), String::from_utf8_lossy(&chk.stderr));
+    assert!(d.contains("E223_UNTRUSTED_SINK"), "expected E223, got:\n{d}");
+
+    // 3. ur.toml [ai].allow_models static enforcement -> E227_AI_POLICY_EXCEEDED
+    let f_pol_src = tmp.join("ai_pol.ur");
+    let f_pol_toml = tmp.join("ur.toml");
+    fs::write(
+        &f_pol_src,
+        r#"
+mod ai_pol
+fn main() -> unit uses [AI.Infer("unapproved-cloud-llm")] {
+    let _ = ai_infer("unapproved-cloud-llm", "hi")
+}
+"#,
+    ).unwrap();
+    fs::write(
+        &f_pol_toml,
+        r#"
+[package]
+name = "ai_pol"
+version = "0.1.0"
+entry = "ai_pol.ur"
+
+[ai]
+allow_models = ["llama3", "gemma3"]
+local_only = true
+max_tokens = 2048
+max_steps = 20
+"#,
+    ).unwrap();
+    let chk_pol = Command::new(ur_bin())
+        .args(["check", "--manifest", f_pol_toml.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_pol.status.success());
+    let dp = format!("{}{}", String::from_utf8_lossy(&chk_pol.stdout), String::from_utf8_lossy(&chk_pol.stderr));
+    assert!(dp.contains("E227_AI_POLICY_EXCEEDED"), "expected E227, got:\n{dp}");
+
+    // 4. Autonomy Gate (--diff --autonomy-gate) + Context Packing (ur context)
+    let f_old = tmp.join("old.ur");
+    let f_new_safe = tmp.join("new_safe.ur");
+    let f_new_risk = tmp.join("new_risk.ur");
+    fs::write(&f_old, "mod gate\npub fn add(a: i64, b: i64) -> i64 { return a + b }\nfn main() -> unit {}\n").unwrap();
+    fs::write(&f_new_safe, "mod gate\npub fn add(a: i64, b: i64) -> i64 { return b + a }\nfn main() -> unit {}\n").unwrap();
+    fs::write(&f_new_risk, "mod gate\npub fn add(a: i64, b: i64) -> i64 uses [Proc] { return a + b }\nfn main() -> unit {}\n").unwrap();
+
+    let gate_ok = Command::new(ur_bin())
+        .args(["audit", "--diff", "--autonomy-gate", f_old.to_str().unwrap(), f_new_safe.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(gate_ok.status.success(), "expected safe auto-approve");
+    assert!(stdout_norm(&gate_ok).contains("\"auto_approve\":true"));
+
+    let gate_risk = Command::new(ur_bin())
+        .args(["audit", "--diff", "--autonomy-gate", f_old.to_str().unwrap(), f_new_risk.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(gate_risk.status.code(), Some(2));
+    assert!(stdout_norm(&gate_risk).contains("\"auto_approve\":false"));
+
+    let ctx = Command::new(ur_bin())
+        .args(["context", f_old.to_str().unwrap(), "add"])
+        .output()
+        .unwrap();
+    assert!(ctx.status.success());
+    let ctx_out = stdout_norm(&ctx);
+    assert!(ctx_out.contains("CONTEXT mod gate"));
+    assert!(ctx_out.contains("pub fn add(a: i64, b: i64) -> i64"));
+    assert!(!ctx_out.contains("fn main"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
