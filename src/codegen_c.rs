@@ -1713,7 +1713,7 @@ impl<'a> CGen<'a> {
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
