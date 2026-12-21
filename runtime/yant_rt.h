@@ -3647,4 +3647,27 @@ static inline int64_t yant_reactor_add(int64_t rx, int64_t fd, int64_t events) {
 static inline int64_t yant_reactor_del(int64_t rx, int64_t fd) { (void)rx; (void)fd; return -1; }
 static inline int64_t yant_reactor_poll(int64_t rx, int64_t timeout_ms) { (void)rx; (void)timeout_ms; return -1; }
 static inline void yant_reactor_close(int64_t rx) { (void)rx; }
+
 #endif
+
+/* HardwareKey fail-closed stubs (no silent plaintext fallback) */
+static inline int yant_raw_hwkey_open(const char* label, int64_t* out_handle) {
+    (void)label;
+    if (out_handle) *out_handle = -1;
+    return 0;
+}
+
+static inline char* yant_raw_hwkey_sign(int64_t handle, const char* msg) {
+    (void)handle;
+    (void)msg;
+    return NULL;
+}
+
+static inline char* yant_raw_hwkey_pubkey(int64_t handle) {
+    (void)handle;
+    return NULL;
+}
+
+static inline void yant_hwkey_close(int64_t handle) {
+    (void)handle;
+}

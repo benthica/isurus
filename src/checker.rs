@@ -394,6 +394,46 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "hwkey_open".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
+        "hwkey_sign".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
+        "hwkey_pubkey".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
+        "hwkey_close".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
+        "hwkey_export".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Str,
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
         "json_obj_get".to_string(),
         FnSig {
             params: vec![Type::Str, Type::Str],
@@ -2982,6 +3022,26 @@ impl<'a> FnChecker<'a> {
                     }
                 }
 
+                if callee == "hwkey_export" {
+                    self.err_patch(
+                        expr.span,
+                        "E244_HWKEY_EXPORT_FORBIDDEN",
+                        "exporting private key material from a Crypto.HardwareKey handle is forbidden",
+                        "use hwkey_sign(handle, msg) or hwkey_pubkey(handle) instead",
+                    );
+                }
+                if callee == "hwkey_open" && args.len() == 1 {
+                    if let ExprKind::Call { callee: inner_callee, .. } = &args[0].kind {
+                        if inner_callee == "env_get" {
+                            self.err_patch(
+                                args[0].span,
+                                "E246_HWKEY_RAW_ENV_ORIGIN",
+                                "raw env_get(...) value cannot be used directly as a hardware key origin",
+                                "pass a constant key identifier or validated keystore label",
+                            );
+                        }
+                    }
+                }
                 if let Some(contract) = self.fn_contracts.get(callee) {
                     if !contract.pre.is_empty() && args.len() == contract.param_names.len() {
                         let mut arg_env: HashMap<String, Interval> = HashMap::new();

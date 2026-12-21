@@ -2763,3 +2763,86 @@ fn v25_lockfile_verify_checksums() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_hardware_key_guards() {
+    let dir = std::env::temp_dir().join(format!("yant_hwkey_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // E244: hwkey_export is always statically forbidden
+    let e244 = dir.join("e244.yant");
+    std::fs::write(
+        &e244,
+        "mod e244\nfn main() -> str uses [Crypto.HardwareKey] {\n    return hwkey_export(1)\n}\n",
+    )
+    .unwrap();
+    let out = Command::new(yant_bin()).args(["check", e244.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("E244_HWKEY_EXPORT_FORBIDDEN"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // E246: raw env_get origin forbidden
+    let e246 = dir.join("e246.yant");
+    std::fs::write(
+        &e246,
+        "mod e246\nfn main() -> i64 uses [Crypto.HardwareKey, Env] {\n    let _ = hwkey_open(env_get(\"KEY_ID\"))\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out2 = Command::new(yant_bin()).args(["check", e246.to_str().unwrap()]).output().unwrap();
+    assert!(!out2.status.success());
+    assert!(
+        String::from_utf8_lossy(&out2.stderr).contains("E246_HWKEY_RAW_ENV_ORIGIN"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    // E204: missing Crypto.HardwareKey capability
+    let e204 = dir.join("e204.yant");
+    std::fs::write(
+        &e204,
+        "mod e204\nfn main() -> i64 {\n    let _ = hwkey_open(\"dev-key\")\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out3 = Command::new(yant_bin()).args(["check", e204.to_str().unwrap()]).output().unwrap();
+    assert!(!out3.status.success());
+    assert!(
+        String::from_utf8_lossy(&out3.stderr).contains("E204_MISSING_CAPABILITY"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out3.stderr)
+    );
+
+    // Runtime fail-closed E245_HWKEY_BACKEND_UNAVAILABLE
+    let rt = dir.join("rt.yant");
+    std::fs::write(
+        &rt,
+        r#"mod rt
+fn main() -> i64 uses [Crypto.HardwareKey, IO] {
+    match hwkey_open("dev-key") {
+        Ok(h) => {
+            hwkey_close(h)
+            return 0
+        }
+        Err(e) => {
+            print(e)
+            return 0
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let out4 = Command::new(yant_bin()).args(["run", rt.to_str().unwrap()]).output().unwrap();
+    assert!(out4.status.success(), "stderr: {}", String::from_utf8_lossy(&out4.stderr));
+    let stdout4 = String::from_utf8_lossy(&out4.stdout);
+    assert!(
+        stdout4.contains("E245_HWKEY_BACKEND_UNAVAILABLE"),
+        "stdout: {}",
+        stdout4
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
