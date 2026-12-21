@@ -122,11 +122,33 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     }
 
     let opt = if debug { cc::OptLevel::Debug } else if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O2 };
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in c_code.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let opt_tag: u8 = if debug { 1 } else if hardened { 2 } else if release { 3 } else { 4 };
+    hash ^= opt_tag as u64;
+    hash = hash.wrapping_mul(0x100000001b3);
+    let hash_hex = format!("{:016x}", hash);
+    let cache_path = out_path.with_extension("ur_hash");
+    if out_path.exists() {
+        if let Ok(prev) = fs::read_to_string(&cache_path) {
+            if prev.trim() == hash_hex {
+                let _ = fs::remove_file(&tmp_c);
+                return 0;
+            }
+        }
+    }
+
     let res = cc::compile_c(&tmp_c, out_path, opt);
     let _ = fs::remove_file(&tmp_c);
 
     match res {
-        Ok(_) => 0,
+        Ok(_) => {
+            let _ = fs::write(&cache_path, &hash_hex);
+            0
+        }
         Err(e) => {
             eprintln!("{}", e);
             1

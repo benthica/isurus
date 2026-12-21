@@ -2,10 +2,10 @@
 lang: en
 alt_url: /th/tutorial
 title: Tutorial
-description: Step-by-step hands-on tutorial for Ur v1.9.0 covering types, contracts, security taint tracking, FFI, and stdlib.
+description: Step-by-step hands-on tutorial for Ur v2.1.0 covering types, contracts, security taint tracking, FFI, and stdlib.
 ---
 
-# Ur Tutorial (`v1.9.0`)
+# Ur Tutorial (`v2.1.0`)
 
 Every example in this tutorial has been compiled and executed with `ur run`. If you have not installed Ur yet, see [Quick start](./getting-started) or try snippets in the [Playground](./playground).
 
