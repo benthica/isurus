@@ -8,6 +8,14 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/dek1billiontoken/yant/releases).
 
+## v2.5.0
+Completes the full `E228`–`E246` canonical error code registry (19/19 diagnostics) under `yantna/yant`.
+- First-class closures (`fn(params...) -> Ret [uses [...]] { body }`) with static capture safety (`E237_CLOSURE_CAPTURE_MOVE`, `E238_CLOSURE_NON_SEND_CAPTURE`, `E239_CLOSURE_CAP_ESCAPE`) and ISO C99 hoisting for non-capturing closures
+- Static contract prover built on interval analysis (`E234_PRECONDITION_VIOLATED`, `E235_POSTCONDITION_VIOLATED`, `E236_CONTRADICTORY_PRE`)
+- Cross-compile `--target <triple>` support in `yant build` with target-OS link flags and cache key isolation
+- Non-mutating lockfile verification (`yant lock --check` / `--verify`) with `E240_PKG_FETCH_FAILED`, `E241_PKG_CHECKSUM_MISMATCH`, `E242_PKG_VERSION_CONFLICT`, and `E243_PKG_INVALID_LOCKFILE`
+- `Crypto.HardwareKey` builtins and fail-closed guards (`E244_HWKEY_EXPORT_FORBIDDEN`, `E245_HWKEY_BACKEND_UNAVAILABLE`, `E246_HWKEY_RAW_ENV_ORIGIN`)
+
 ## v2.4.0
 First official release under the **Yant** name (renamed cleanly from Ur with zero fallback aliases: `yant-lang`, `yant` CLI, `.yant`, `yant.toml`, `yant.lock`, `runtime/yant_rt.h`, `dek1billiontoken/yant`).
 - Static traits & interfaces with zero-cost static dispatch (`E229_MISSING_TRAIT_IMPL`, `E230_TRAIT_SIG_MISMATCH`, `E231_DUPLICATE_TRAIT_IMPL`)

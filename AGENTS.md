@@ -1,6 +1,6 @@
 # AGENTS.md — Working Guide for AI Agents on `yant`
 
-`yant` is an AI-native (90/10) systems programming language (`v2.4.0`, `yant-lang` crate) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
+`yant` is an AI-native (90/10) systems programming language (`v2.5.0`, `yant-lang` crate) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
 
 ## Core Architectural Invariants (Never Violate)
 
@@ -28,7 +28,7 @@
 | --- | --- |
 | `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | Lexer, recursive-descent parser, AST definitions (`u8`/`u32`/`u64`, `bytes[N]`, `secret[T]`, `untrusted[T]`, `canary[T]`, `linear struct`, `extern fn`) |
 | `src/loader.rs`, `src/manifest.rs`, `src/lockfile.rs` | DAG module loader, `yant.toml` manifest, `yant.lock` capability budgets |
-| `src/checker.rs`, `src/policy.rs`, `src/diag.rs` | Type, capability, `Send`, taint (`secret`/`untrusted`/`canary`), linear move, lure isolation, and FFI checks; `--ai` JSON diagnostics (`E201`–`E233`) |
+| `src/checker.rs`, `src/policy.rs`, `src/diag.rs` | Type, capability, `Send`, taint (`secret`/`untrusted`/`canary`), linear move, lure isolation, and FFI checks; `--ai` JSON diagnostics (`E201`–`E246`) |
 | `src/mono.rs` | Compile-time monomorphization for generic functions |
 | `src/codegen_c.rs`, `src/cc.rs` | ISO C99 code generator (`#line` source maps, `yant_zeroize`, `yant_frame_push`/`pop`, `--debug`, `--hardened`) and cross-OS C compiler driver |
 | `src/fmt.rs`, `src/audit.rs`, `src/tester.rs`, `src/fuzz.rs` | Canonical formatter, human/diff/SARIF auditor (incl. secret boundary summary), `test_*` runner, contract fuzzer |

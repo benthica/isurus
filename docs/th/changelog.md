@@ -2,12 +2,20 @@
 title: บันทึกการเปลี่ยนแปลง
 lang: th
 alt_url: /changelog
-description: ประวัติการพัฒนาและเวอร์ชันทั้งหมดของภาษา Yant ตั้งแต่ v0.1.0 จนถึง v2.4.0
+description: ประวัติการพัฒนาและเวอร์ชันทั้งหมดของภาษา Yant ตั้งแต่ v0.1.0 จนถึง v2.5.0
 ---
 
 # บันทึกการเปลี่ยนแปลง (Changelog)
 
 สามารถดูแท็กและไฟล์ดาวน์โหลดของทุกเวอร์ชันได้ที่ [GitHub Releases](https://github.com/dek1billiontoken/yant/releases)
+
+## v2.5.0
+ปิดครบทั้ง registry `E228`–`E246` (19/19 diagnostics) ภายใต้ `yantna/yant`
+- เพิ่ม First-class Closures (`fn(params...) -> Ret [uses [...]] { body }`) พร้อมการตรวจ static capture safety (`E237_CLOSURE_CAPTURE_MOVE`, `E238_CLOSURE_NON_SEND_CAPTURE`, `E239_CLOSURE_CAP_ESCAPE`) และ hoist เป็น `static` C99 function สำหรับ non-capturing closures
+- เพิ่ม Static Contract Prover บนฐาน `Interval` analysis (`E234_PRECONDITION_VIOLATED`, `E235_POSTCONDITION_VIOLATED`, `E236_CONTRADICTORY_PRE`)
+- เพิ่ม Cross-Compile `--target <triple>` ใน `yant build` พร้อมเลือก linker flags และ cache key ตาม target OS
+- เพิ่ม `yant lock --check` / `--verify` พร้อมตรวจ `E240_PKG_FETCH_FAILED`, `E241_PKG_CHECKSUM_MISMATCH`, `E242_PKG_VERSION_CONFLICT` และ `E243_PKG_INVALID_LOCKFILE`
+- เพิ่ม `Crypto.HardwareKey` builtins และ fail-closed guards (`E244_HWKEY_EXPORT_FORBIDDEN`, `E245_HWKEY_BACKEND_UNAVAILABLE`, `E246_HWKEY_RAW_ENV_ORIGIN`)
 
 ## v2.4.0
 release แรกอย่างเป็นทางการภายใต้ชื่อ **Yant** (เปลี่ยนชื่อจาก Ur แบบเต็มรูปแบบไม่มี fallback alias: `yant-lang`, CLI `yant`, นามสกุล `.yant`, `yant.toml`, `yant.lock`, `runtime/yant_rt.h`, repo `dek1billiontoken/yant`)
