@@ -2326,3 +2326,72 @@ pub fn main() uses [IO] {
     ]);
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn v24_fn_cap_preservation() {
+    // 1. Effectful function passed to pure callback parameter must fail E202
+    let bad_src = r#"
+mod fn_cap_bad
+fn loud(x: i64) -> i64 uses [IO] {
+    print_i64(x)
+    return x
+}
+fn apply_pure(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(x)
+}
+pub fn main() uses [IO] {
+    let _r: i64 = apply_pure(loud, 7)
+}
+"#;
+    let tmp_bad = std::env::temp_dir().join(format!("ur_v24_fncap_bad_{}.ur", std::process::id()));
+    std::fs::write(&tmp_bad, bad_src).unwrap();
+    let chk_bad = Command::new(ur_bin()).args(["check", tmp_bad.to_str().unwrap()]).output().unwrap();
+    let stderr_bad = String::from_utf8_lossy(&chk_bad.stderr);
+    assert!(!chk_bad.status.success(), "expected failure for effectful fn in pure slot");
+    assert!(stderr_bad.contains("E202_TYPE_MISMATCH"), "stderr:\n{stderr_bad}");
+    let _ = std::fs::remove_file(&tmp_bad);
+
+    // 2. Indirect call through `fn(i64) -> i64 uses [IO]` inside pure caller must fail E204
+    let bad_call = r#"
+mod fn_cap_call_bad
+fn invoke_missing_cap(f: fn(i64) -> i64 uses [IO], x: i64) -> i64 {
+    return f(x)
+}
+pub fn main() {
+}
+"#;
+    let tmp_call = std::env::temp_dir().join(format!("ur_v24_fncap_call_{}.ur", std::process::id()));
+    std::fs::write(&tmp_call, bad_call).unwrap();
+    let chk_call = Command::new(ur_bin()).args(["check", tmp_call.to_str().unwrap()]).output().unwrap();
+    let stderr_call = String::from_utf8_lossy(&chk_call.stderr);
+    assert!(!chk_call.status.success(), "expected E204 for missing cap on indirect call");
+    assert!(stderr_call.contains("E204_MISSING_CAPABILITY"), "stderr:\n{stderr_call}");
+    let _ = std::fs::remove_file(&tmp_call);
+
+    // 3. Pure fn coerces cleanly into effectful callback slot, and effectful fn runs when cap is present
+    let ok_src = r#"
+mod fn_cap_ok
+fn pure_inc(x: i64) -> i64 {
+    return x + 1
+}
+fn loud(x: i64) -> i64 uses [IO] {
+    print_i64(x)
+    return x * 2
+}
+fn apply_io(f: fn(i64) -> i64 uses [IO], x: i64) -> i64 uses [IO] {
+    return f(x)
+}
+pub fn main() uses [IO] {
+    print_i64(apply_io(pure_inc, 10))
+    print_i64(apply_io(loud, 5))
+}
+"#;
+    let tmp_ok = std::env::temp_dir().join(format!("ur_v24_fncap_ok_{}.ur", std::process::id()));
+    std::fs::write(&tmp_ok, ok_src).unwrap();
+    let run_ok = Command::new(ur_bin()).args(["run", tmp_ok.to_str().unwrap()]).output().unwrap();
+    assert!(run_ok.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run_ok.stderr));
+    let out = stdout_norm(&run_ok);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["11", "5", "10"]);
+    let _ = std::fs::remove_file(&tmp_ok);
+}

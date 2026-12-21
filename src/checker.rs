@@ -73,6 +73,21 @@ const VALID_CAPS: &[&str] = &[
     "Human.Approve",
 ];
 
+fn fn_types_assignable(expected: &Type, actual: &Type) -> bool {
+    if expected == actual {
+        return true;
+    }
+    match (expected, actual) {
+        (Type::Fn(ep, er, euses), Type::Fn(ap, ar, auses)) => {
+            ep.len() == ap.len()
+                && ep.iter().zip(ap.iter()).all(|(e, a)| fn_types_assignable(a, e))
+                && fn_types_assignable(er, ar)
+                && auses.iter().all(|req| euses.iter().any(|have| cap_satisfies(have, req)))
+        }
+        _ => false,
+    }
+}
+
 fn is_integer_type(ty: &Type) -> bool {
     matches!(ty, Type::I64 | Type::U8 | Type::U32 | Type::U64)
 }
@@ -1017,7 +1032,7 @@ fn validate_type(
                 ));
             }
         }
-        Type::Fn(params, ret) => {
+        Type::Fn(params, ret, _) => {
             for p in params {
                 validate_type(file, p, span, structs, enums, diags);
             }
@@ -1644,7 +1659,7 @@ impl<'a> FnChecker<'a> {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => self.is_send_type(inner),
-            Type::Fn(_, _) => true,
+            Type::Fn(_, _, _) => true,
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
             Type::Named(name) => {
                 if let Some(sd) = self.structs.get(name) {
@@ -1652,7 +1667,7 @@ impl<'a> FnChecker<'a> {
                 } else if let Some(ed) = self.enums.get(name) {
                     ed.variants.iter().all(|vd| vd.payload.as_ref().map(|t| self.is_send_type(t)).unwrap_or(true))
                 } else {
-                    true
+                    false
                 }
             }
         }
@@ -1702,7 +1717,10 @@ impl<'a> FnChecker<'a> {
                     }
                     Some(info.ty)
                 } else if let Some(sig) = self.fns.get(name) {
-                    Some(Type::Fn(sig.params.clone(), Box::new(sig.ret.clone())))
+                    let mut uses = sig.uses.clone();
+                    uses.sort();
+                    uses.dedup();
+                    Some(Type::Fn(sig.params.clone(), Box::new(sig.ret.clone()), uses))
                 } else {
                     self.err(
                         expr.span,
@@ -1902,7 +1920,7 @@ impl<'a> FnChecker<'a> {
             }
             ExprKind::Call { callee, args } => {
                 if let Some(info) = self.lookup_var(callee) {
-                    if let Type::Fn(param_tys, ret_ty) = info.ty {
+                    if let Type::Fn(param_tys, ret_ty, req_caps) = info.ty {
                         if args.len() != param_tys.len() {
                             self.err(
                                 expr.span,
@@ -1912,11 +1930,31 @@ impl<'a> FnChecker<'a> {
                         }
                         for (arg, exp_ty) in args.iter().zip(param_tys.iter()) {
                             if let Some(act_ty) = self.check_expr(arg, Some(exp_ty)) {
-                                if act_ty != *exp_ty {
+                                if !fn_types_assignable(exp_ty, &act_ty) {
                                     self.err(
                                         arg.span,
                                         "E202_TYPE_MISMATCH",
                                         format!("expected {}, got {}", exp_ty.display(), act_ty.display()),
+                                    );
+                                }
+                            }
+                        }
+                        for req in &req_caps {
+                            if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                                let (req_base, _) = split_cap(req);
+                                if self.allowed_caps.iter().any(|a| split_cap(a).0 == req_base) {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E221_CAPABILITY_SCOPE_EXCEEDED",
+                                        format!("indirect call via '{}' requires '{}' which exceeds caller's '{}' scope", callee, req, req_base),
+                                        format!("widen caller uses [...] to include '{}'", req),
+                                    );
+                                } else {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E204_MISSING_CAPABILITY",
+                                        format!("indirect call via '{}' requires capability '{}'", callee, req),
+                                        format!("add '{}' to caller signature: uses [{}]", req, req),
                                     );
                                 }
                             }
@@ -2237,7 +2275,7 @@ impl<'a> FnChecker<'a> {
                                         "validate the value and unwrap via trust(...)",
                                     );
                                 }
-                            } else if actual != *exp {
+                            } else if !fn_types_assignable(exp, &actual) {
                                 self.err(
                                     arg.span,
                                     "E202_TYPE_MISMATCH",

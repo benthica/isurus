@@ -24,7 +24,7 @@ pub enum Type {
     Res(Box<Type>, Box<Type>),
     Vec(Box<Type>),
     Map(Box<Type>, Box<Type>),
-    Fn(Vec<Type>, Box<Type>),
+    Fn(Vec<Type>, Box<Type>, Vec<String>),
 }
 
 impl Type {
@@ -47,9 +47,13 @@ impl Type {
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
             Type::Vec(inner) => format!("vec[{}]", inner.display()),
             Type::Map(k, v) => format!("map[{}, {}]", k.display(), v.display()),
-            Type::Fn(params, ret) => {
+            Type::Fn(params, ret, uses) => {
                 let ps: Vec<String> = params.iter().map(|p| p.display()).collect();
-                format!("fn({}) -> {}", ps.join(", "), ret.display())
+                if uses.is_empty() {
+                    format!("fn({}) -> {}", ps.join(", "), ret.display())
+                } else {
+                    format!("fn({}) -> {} uses [{}]", ps.join(", "), ret.display(), uses.join(", "))
+                }
             }
         }
     }
@@ -73,7 +77,7 @@ impl Type {
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("vec_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("map_{}_{}", k.c_mangled(), v.c_mangled()),
-            Type::Fn(params, ret) => {
+            Type::Fn(params, ret, _uses) => {
                 let ps: Vec<String> = params.iter().map(|p| p.c_mangled()).collect();
                 if ps.is_empty() {
                     format!("fn_void_to_{}", ret.c_mangled())

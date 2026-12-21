@@ -74,7 +74,7 @@ impl<'a> CGen<'a> {
             Type::Res(ok, err) => format!("ur_res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("ur_vec_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("ur_map_{}_{}", k.c_mangled(), v.c_mangled()),
-            Type::Fn(_, _) => format!("ur_{}", ty.c_mangled()),
+            Type::Fn(_, _, _) => format!("ur_{}", ty.c_mangled()),
         }
     }
 
@@ -84,7 +84,7 @@ impl<'a> CGen<'a> {
             Type::Named(_) => true,
             Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
-            Type::Fn(ps, r) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
+            Type::Fn(ps, r, _) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
     }
 
@@ -118,7 +118,7 @@ impl<'a> CGen<'a> {
                         ordered.push(ty.clone());
                     }
                 }
-                Type::Fn(params, ret) => {
+                Type::Fn(params, ret, _) => {
                     for p in params {
                         visit(p, seen, ordered);
                     }
@@ -296,7 +296,7 @@ impl<'a> CGen<'a> {
                     "typedef struct {{ {ic} value; }} {name};\n"
                 ));
             }
-            Type::Fn(params, ret) => {
+            Type::Fn(params, ret, _) => {
                 let name = self.c_type(ty);
                 let rc = self.c_type(ret);
                 let ps: Vec<String> = params.iter().map(|p| self.c_type(p)).collect();
@@ -792,7 +792,7 @@ impl<'a> CGen<'a> {
                     "f64_to_str" => "ur_f64_to_str".to_string(),
                     "f64_abs" => "ur_f64_abs".to_string(),
                     other => {
-                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _))) {
+                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
                         } else {
                             self.emit_integer_builtin_name(other)
@@ -1423,7 +1423,7 @@ impl<'a> CGen<'a> {
                     "csv_parse_field" => "ur_stdlib_csv_parse_field".to_string(),
                     "toml_get" => "ur_stdlib_toml_get".to_string(),
                     other => {
-                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _))) {
+                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
                         } else {
                             self.emit_integer_builtin_name(other)
