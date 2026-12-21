@@ -48,6 +48,45 @@ fn feed_file_tree(h: &mut Sha256, tag: &str, root_file: &Path) {
     }
 }
 
+fn feed_dir_tree(h: &mut Sha256, tag: &str, root: &Path) {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            let Ok(meta) = fs::symlink_metadata(&p) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                walk(base, &p, out);
+            } else if meta.is_file() {
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, p));
+            }
+        }
+    }
+    if !root.is_dir() {
+        return;
+    }
+    let mut files = Vec::new();
+    walk(root, root, &mut files);
+    h.update(tag.as_bytes());
+    h.update(&[0]);
+    for (rel, path) in files {
+        let bytes = fs::read(&path).unwrap_or_default();
+        h.update(rel.as_bytes());
+        h.update(&[0]);
+        h.update(&(bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
+    h.update(&[0xff]);
+}
+
 /// Computes the build fingerprint. Returns `None` if the root source cannot be
 /// read (cache is bypassed and the compiler reports the error).
 #[allow(clippy::too_many_arguments)]
@@ -100,6 +139,7 @@ pub fn compute_fingerprint(
                     feed_file_tree(&mut h, "dep", &full);
                 }
             }
+            feed_dir_tree(&mut h, "registry-packages", &base_dir.join(".yant").join("packages"));
         }
     }
 

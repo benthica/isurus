@@ -28,6 +28,7 @@ impl GitReference {
 pub enum DependencySpec {
     Path { path: String },
     Git { url: String, reference: GitReference },
+    Registry { requirement: String, registry: Option<String> },
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +356,8 @@ fn parse_dependency_inline_table(
     let mut tag: Option<String> = None;
     let mut branch: Option<String> = None;
     let mut rev: Option<String> = None;
+    let mut version: Option<String> = None;
+    let mut registry: Option<String> = None;
     for item in items {
         let item = item.trim();
         if item.is_empty() {
@@ -375,6 +378,8 @@ fn parse_dependency_inline_table(
             "tag" => tag = Some(value),
             "branch" => branch = Some(value),
             "rev" => rev = Some(value),
+            "version" => version = Some(value),
+            "registry" => registry = Some(value),
             other => {
                 return Err(Diagnostic::new(
                     "E213_INVALID_MANIFEST",
@@ -383,9 +388,62 @@ fn parse_dependency_inline_table(
                     1,
                     format!("unknown dependency key '{}' in yant.toml", other),
                 )
-                .with_patch("supported git dependency keys: git, tag, branch, rev"));
+                .with_patch(
+                    "supported dependency keys: git/tag/branch/rev or version/registry",
+                ));
             }
         }
+    }
+    let has_git_fields = git.is_some()
+        || tag.is_some()
+        || branch.is_some()
+        || rev.is_some();
+    if has_git_fields && (version.is_some() || registry.is_some()) {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            "dependency table cannot mix git source keys with registry 'version'/'registry' keys",
+        )
+        .with_patch(
+            "use { git = \"<url>\", tag = \"v1.2.3\" } or { version = \"^1.2.3\" }",
+        ));
+    }
+    if let Some(req) = version {
+        if req.trim().is_empty() {
+            return Err(Diagnostic::new(
+                "E213_INVALID_MANIFEST",
+                path_str,
+                line_no,
+                1,
+                "registry dependency 'version' requirement must not be empty",
+            ));
+        }
+        if let Err(e) = req.parse::<crate::semver::VersionReq>() {
+            return Err(Diagnostic::new(
+                "E213_INVALID_MANIFEST",
+                path_str,
+                line_no,
+                1,
+                format!("invalid SemVer requirement '{}' for registry dependency: {}", req, e),
+            )
+            .with_patch("use a SemVer requirement such as \"1.2.3\", \"^1.2\", \"~1.2.3\", or \">=1.0, <2.0\""));
+        }
+        return Ok(DependencySpec::Registry {
+            requirement: req,
+            registry,
+        });
+    }
+    if registry.is_some() {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            "dependency table has 'registry' without required 'version' key",
+        )
+        .with_patch("use { version = \"^1.2.3\", registry = \"<url-or-dir>\" }"));
     }
     let Some(url) = git else {
         return Err(Diagnostic::new(
@@ -395,7 +453,7 @@ fn parse_dependency_inline_table(
             1,
             "git dependency table is missing required 'git' key",
         )
-        .with_patch("use { git = \"<url>\", tag = \"v1.2.3\" }"));
+        .with_patch("use { git = \"<url>\", tag = \"v1.2.3\" } or { version = \"^1.2.3\" }"));
     };
     let ref_count = [&tag, &branch, &rev].iter().filter(|x| x.is_some()).count();
     if ref_count > 1 {

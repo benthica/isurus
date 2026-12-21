@@ -3430,6 +3430,523 @@ fn main() -> i64 uses [IO, Clock, Crypto.Rng] {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ---- Registry / SemVer integration test helpers (v2.7) ----
+
+fn test_sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut state: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+        state[5] = state[5].wrapping_add(f);
+        state[6] = state[6].wrapping_add(g);
+        state[7] = state[7].wrapping_add(h);
+    }
+    let mut out = String::new();
+    for word in state {
+        out.push_str(&format!("{:08x}", word));
+    }
+    out
+}
+
+/// Mirrors `pkg::hash_tree(pkg::collect_dir_tree(dir))` for a Git checkout.
+fn test_dir_checksum(dir: &std::path::Path) -> String {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            if p.file_name().and_then(|s| s.to_str()) == Some(".git") {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&p).unwrap();
+            if meta.is_dir() {
+                walk(base, &p, out);
+            } else if meta.is_file() {
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut tree = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut tree);
+    let mut data = b"yant-dep-tree-v1\n".to_vec();
+    for (key, bytes) in tree {
+        data.extend_from_slice(key.as_bytes());
+        data.push(0);
+        data.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        data.extend_from_slice(&bytes);
+    }
+    format!("sha256:{}", test_sha256_hex(&data))
+}
+
+fn git_cmd(cwd: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn init_git_repo(dir: &std::path::Path, files: &[(&str, &str)]) -> String {
+    use std::fs;
+    let _ = fs::remove_dir_all(dir);
+    fs::create_dir_all(dir).unwrap();
+    git_cmd(dir, &["init", "-q"]);
+    git_cmd(dir, &["config", "user.email", "ci@example.invalid"]);
+    git_cmd(dir, &["config", "user.name", "Yant CI"]);
+    git_cmd(dir, &["config", "commit.gpgsign", "false"]);
+    git_cmd(dir, &["config", "core.autocrlf", "false"]);
+    for (rel, content) in files {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(p, content).unwrap();
+    }
+    git_cmd(dir, &["add", "."]);
+    git_cmd(dir, &["commit", "-q", "-m", "publish"]);
+    git_cmd(dir, &["rev-parse", "HEAD"])
+}
+
+fn write_registry_record(
+    registry: &std::path::Path,
+    name: &str,
+    version: &str,
+    git_url: &str,
+    rev: &str,
+    entry: &str,
+    checksum: &str,
+    deps: &[(&str, &str)],
+) {
+    use std::fs;
+    let dir = registry.join("packages").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let mut content = format!(
+        "schema = 1\nname = \"{}\"\nversion = \"{}\"\ngit = \"{}\"\nrev = \"{}\"\nentry = \"{}\"\nchecksum = \"{}\"\n",
+        name, version, git_url, rev, entry, checksum
+    );
+    if !deps.is_empty() {
+        content.push_str("\n[dependencies]\n");
+        for (dep, req) in deps {
+            content.push_str(&format!("{} = \"{}\"\n", dep, req));
+        }
+    }
+    fs::write(dir.join(format!("{}.toml", version)), content).unwrap();
+}
+
+#[test]
+fn v27_registry_transitive_import_offline_and_tamper() {
+    use std::fs;
+
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping registry test: git is not available on PATH");
+        return;
+    }
+
+    let dir = std::env::temp_dir().join(format!("yant_registry_trans_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let registry = dir.join("registry");
+    let leaf_repo = dir.join("leaf_src");
+    let mid_repo = dir.join("mid_src");
+    let project = dir.join("project");
+    fs::create_dir_all(&registry).unwrap();
+    fs::create_dir_all(&project).unwrap();
+
+    let leaf_rev = init_git_repo(
+        &leaf_repo,
+        &[
+            (
+                "yant.toml",
+                "[package]\nname = \"leaf\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n",
+            ),
+            (
+                "lib.yant",
+                "mod leaf\n\npub fn leaf_value() -> i64 {\n    return 40\n}\n",
+            ),
+        ],
+    );
+    let mid_rev = init_git_repo(
+        &mid_repo,
+        &[
+            (
+                "yant.toml",
+                "[package]\nname = \"mid\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n\n[dependencies]\nleaf = { version = \"^1.0\" }\n",
+            ),
+            (
+                "lib.yant",
+                "mod mid\n\nimport leaf\n\npub fn mid_value() -> i64 {\n    return leaf_value() + 2\n}\n",
+            ),
+        ],
+    );
+    let leaf_url = leaf_repo.to_string_lossy().replace('\\', "/");
+    let mid_url = mid_repo.to_string_lossy().replace('\\', "/");
+    write_registry_record(
+        &registry,
+        "leaf",
+        "1.0.0",
+        &leaf_url,
+        &leaf_rev,
+        "lib.yant",
+        &test_dir_checksum(&leaf_repo),
+        &[],
+    );
+    write_registry_record(
+        &registry,
+        "mid",
+        "1.0.0",
+        &mid_url,
+        &mid_rev,
+        "lib.yant",
+        &test_dir_checksum(&mid_repo),
+        &[("leaf", "^1.0")],
+    );
+
+    fs::write(
+        project.join("main.yant"),
+        "mod main\n\nimport mid\n\nfn main() uses [IO] {\n    print(i64_to_str(mid_value()))\n}\n",
+    )
+    .unwrap();
+    let manifest = project.join("yant.toml");
+    let registry_url = registry.to_string_lossy().replace('\\', "/");
+    fs::write(
+        &manifest,
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\nmid = {{ version = \"^1.0\", registry = \"{}\" }}\n",
+            registry_url
+        ),
+    )
+    .unwrap();
+
+    // 1. Resolve + fetch transitive graph.
+    let lock = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        lock.status.success(),
+        "registry lock failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&lock.stdout),
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let lock_text = fs::read_to_string(project.join("yant.lock")).unwrap();
+    assert!(lock_text.contains("name = \"mid\""), "lock: {}", lock_text);
+    assert!(lock_text.contains("name = \"leaf\""), "lock: {}", lock_text);
+    assert!(lock_text.contains("registry = \""), "lock: {}", lock_text);
+    assert!(lock_text.contains("dependencies = [\"leaf@^1.0\"]"), "lock: {}", lock_text);
+
+    // 2. Offline check and run execute the transitive package code.
+    let check = Command::new(yant_bin())
+        .args(["check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "registry check failed: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let run = Command::new(yant_bin())
+        .args(["run", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "registry run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "42");
+
+    // 3. Tampering with a cached package is detected offline.
+    let leaf_cache = project
+        .join(".yant")
+        .join("packages")
+        .join("leaf")
+        .join("1.0.0")
+        .join("lib.yant");
+    let original = fs::read_to_string(&leaf_cache).unwrap();
+    fs::write(&leaf_cache, "mod leaf\n\npub fn leaf_value() -> i64 {\n    return 99\n}\n").unwrap();
+    let tampered = Command::new(yant_bin())
+        .args(["check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!tampered.status.success());
+    assert!(
+        String::from_utf8_lossy(&tampered.stderr).contains("E249_PKG_CHECKSUM_MISMATCH"),
+        "stderr: {}",
+        String::from_utf8_lossy(&tampered.stderr)
+    );
+
+    // 4. `yant fetch` restores the verified checkout from the pinned source.
+    let fetch = Command::new(yant_bin())
+        .args(["fetch", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        fetch.status.success(),
+        "fetch failed: {}",
+        String::from_utf8_lossy(&fetch.stderr)
+    );
+    assert_eq!(fs::read_to_string(&leaf_cache).unwrap(), original);
+
+    // 5. Locked commands stay offline even when the registry and sources vanish.
+    let _ = fs::remove_dir_all(&registry);
+    let _ = fs::remove_dir_all(&leaf_repo);
+    let _ = fs::remove_dir_all(&mid_repo);
+    let run_offline = Command::new(yant_bin())
+        .args(["run", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run_offline.status.success(),
+        "offline run failed: {}",
+        String::from_utf8_lossy(&run_offline.stderr)
+    );
+    assert_eq!(stdout_norm(&run_offline).trim(), "42");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v27_registry_cycle_conflict_and_cap_budget() {
+    use std::fs;
+
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping registry test: git is not available on PATH");
+        return;
+    }
+
+    let dir = std::env::temp_dir().join(format!("yant_registry_err_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let registry = dir.join("registry");
+    fs::create_dir_all(&registry).unwrap();
+
+    // Cycle a -> b -> a.
+    let a_repo = dir.join("a_src");
+    let b_repo = dir.join("b_src");
+    let a_rev = init_git_repo(
+        &a_repo,
+        &[
+            (
+                "yant.toml",
+                "[package]\nname = \"a\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n\n[dependencies]\nb = { version = \"^1.0\" }\n",
+            ),
+            ("lib.yant", "mod a\n\npub fn a() -> i64 {\n    return 1\n}\n"),
+        ],
+    );
+    let b_rev = init_git_repo(
+        &b_repo,
+        &[
+            (
+                "yant.toml",
+                "[package]\nname = \"b\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n\n[dependencies]\na = { version = \"^1.0\" }\n",
+            ),
+            ("lib.yant", "mod b\n\npub fn b() -> i64 {\n    return 2\n}\n"),
+        ],
+    );
+    write_registry_record(
+        &registry,
+        "a",
+        "1.0.0",
+        &a_repo.to_string_lossy().replace('\\', "/"),
+        &a_rev,
+        "lib.yant",
+        &test_dir_checksum(&a_repo),
+        &[("b", "^1.0")],
+    );
+    write_registry_record(
+        &registry,
+        "b",
+        "1.0.0",
+        &b_repo.to_string_lossy().replace('\\', "/"),
+        &b_rev,
+        "lib.yant",
+        &test_dir_checksum(&b_repo),
+        &[("a", "^1.0")],
+    );
+
+    let registry_url = registry.to_string_lossy().replace('\\', "/");
+    let cycle_proj = dir.join("cycle_proj");
+    fs::create_dir_all(&cycle_proj).unwrap();
+    fs::write(cycle_proj.join("main.yant"), "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+    let cycle_manifest = cycle_proj.join("yant.toml");
+    fs::write(
+        &cycle_manifest,
+        format!(
+            "[package]\nname = \"cycle\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\na = {{ version = \"^1.0\", registry = \"{}\" }}\n",
+            registry_url
+        ),
+    )
+    .unwrap();
+    let cycle = Command::new(yant_bin())
+        .args(["lock", "--manifest", cycle_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!cycle.status.success());
+    assert!(
+        String::from_utf8_lossy(&cycle.stderr).contains("E251_PKG_SOLVE_FAILED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&cycle.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&cycle.stderr).contains("cycle"),
+        "stderr: {}",
+        String::from_utf8_lossy(&cycle.stderr)
+    );
+
+    // Capability budget on a leaf package uses E214.
+    let cap_repo = dir.join("cap_src");
+    let cap_rev = init_git_repo(
+        &cap_repo,
+        &[
+            (
+                "yant.toml",
+                "[package]\nname = \"cap_pkg\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n",
+            ),
+            (
+                "lib.yant",
+                "mod cap_pkg\n\npub fn talk() -> i64 uses [IO] {\n    print(\"noisy\")\n    return 1\n}\n",
+            ),
+        ],
+    );
+    write_registry_record(
+        &registry,
+        "cap_pkg",
+        "1.0.0",
+        &cap_repo.to_string_lossy().replace('\\', "/"),
+        &cap_rev,
+        "lib.yant",
+        &test_dir_checksum(&cap_repo),
+        &[],
+    );
+    let cap_proj = dir.join("cap_proj");
+    fs::create_dir_all(&cap_proj).unwrap();
+    fs::write(cap_proj.join("main.yant"), "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+    let cap_manifest = cap_proj.join("yant.toml");
+    fs::write(
+        &cap_manifest,
+        format!(
+            "[package]\nname = \"cap\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\ncap_pkg = {{ version = \"^1.0\", registry = \"{}\" }}\n\n[dep_caps]\ncap_pkg = [\"FS.Read\"]\n",
+            registry_url
+        ),
+    )
+    .unwrap();
+    let cap = Command::new(yant_bin())
+        .args(["lock", "--manifest", cap_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!cap.status.success());
+    assert!(
+        String::from_utf8_lossy(&cap.stderr).contains("E214_DEPENDENCY_CAP_EXCEEDED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&cap.stderr)
+    );
+
+    // Invalid SemVer requirement is rejected during manifest parsing.
+    let bad_proj = dir.join("bad_proj");
+    fs::create_dir_all(&bad_proj).unwrap();
+    fs::write(bad_proj.join("main.yant"), "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+    let bad_manifest = bad_proj.join("yant.toml");
+    fs::write(
+        &bad_manifest,
+        format!(
+            "[package]\nname = \"bad\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\na = {{ version = \"not-semver\", registry = \"{}\" }}\n",
+            registry_url
+        ),
+    )
+    .unwrap();
+    let bad = Command::new(yant_bin())
+        .args(["check", "--manifest", bad_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("E213_INVALID_MANIFEST"),
+        "stderr: {}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn v25_pkg_sha256_checksums_and_legacy_lockfile() {
     use std::fs;
@@ -4107,6 +4624,154 @@ fn main() -> unit uses [IO] {
         "pure helpers should not require capabilities:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v27_hardened_mtd_and_barriers() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_v27_mtd_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let src = tmp.join("mtd.yant");
+    fs::write(
+        &src,
+        r#"mod mtd
+
+struct Packet {
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+}
+
+enum Stage {
+    Alpha,
+    Beta,
+    Gamma,
+    Delta,
+    Epsilon,
+}
+
+fn use_secret(x: i64) -> i64 {
+    let k: secret[i64] = secret(x)
+    return declassify(k)
+}
+
+fn stage_code(s: Stage) -> i64 {
+    let code: i64 = match s {
+        Stage.Alpha => 0,
+        Stage.Beta => 1,
+        Stage.Gamma => 2,
+        Stage.Delta => 3,
+        Stage.Epsilon => 4,
+    }
+    return code
+}
+
+fn main() -> unit uses [IO] {
+    let p = Packet { a: 10, b: 20, c: 30, d: 40 }
+    print_i64(p.a)
+    print_i64(p.b)
+    print_i64(p.c)
+    print_i64(p.d)
+    print_i64(stage_code(Stage.Gamma))
+    print_i64(use_secret(7))
+}
+"#,
+    )
+    .unwrap();
+
+    let c111 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "111")
+        .args(["emit-c", "--hardened", src.to_str().unwrap()])
+        .output()
+        .expect("emit-c --hardened seed 111");
+    assert!(
+        c111.status.success(),
+        "emit-c 111 failed: {}",
+        String::from_utf8_lossy(&c111.stderr)
+    );
+    let c222 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "222")
+        .args(["emit-c", "--hardened", src.to_str().unwrap()])
+        .output()
+        .expect("emit-c --hardened seed 222");
+    assert!(
+        c222.status.success(),
+        "emit-c 222 failed: {}",
+        String::from_utf8_lossy(&c222.stderr)
+    );
+
+    let s111 = stdout_norm(&c111);
+    let s222 = stdout_norm(&c222);
+
+    // Side-channel barrier must appear right before yant_zeroize when secret[i64] leaves scope.
+    assert!(
+        s111.contains("yant_secret_barrier(&k, sizeof(k));\n    yant_zeroize(&k, sizeof(k));"),
+        "expected yant_secret_barrier before yant_zeroize for secret k"
+    );
+
+    // Extract struct Packet definition and enum Stage tag defines.
+    let extract_struct = |c: &str| -> String {
+        let end_marker = "} yant_struct_Packet;";
+        let end = c.find(end_marker).expect("struct Packet");
+        let before = &c[..end];
+        let s_start = before.rfind("typedef struct {").expect("struct start");
+        c[s_start..end + end_marker.len()].to_string()
+    };
+    let extract_tags = |c: &str| -> Vec<String> {
+        c.lines()
+            .filter(|l| l.starts_with("#define YANT_TAG_Stage_"))
+            .map(|l| l.to_string())
+            .collect()
+    };
+
+    let p111 = extract_struct(&s111);
+    let p222 = extract_struct(&s222);
+    let t111 = extract_tags(&s111);
+    let t222 = extract_tags(&s222);
+    assert!(
+        p111 != p222 || t111 != t222,
+        "expected MTD seed 111 vs 222 to vary struct field order or enum tag numbering\np111:\n{}\np222:\n{}\nt111: {:?}\nt222: {:?}",
+        p111,
+        p222,
+        t111,
+        t222
+    );
+
+    // Both hardened binaries must build and run with identical output.
+    let bin111 = tmp.join(if cfg!(windows) { "mtd111.exe" } else { "mtd111" });
+    let bin222 = tmp.join(if cfg!(windows) { "mtd222.exe" } else { "mtd222" });
+    let b111 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "111")
+        .args(["build", "--hardened", "--no-cache", src.to_str().unwrap(), "-o", bin111.to_str().unwrap()])
+        .output()
+        .expect("build hardened 111");
+    assert!(
+        b111.status.success(),
+        "build 111 failed: {}",
+        String::from_utf8_lossy(&b111.stderr)
+    );
+    let b222 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "222")
+        .args(["build", "--hardened", "--no-cache", src.to_str().unwrap(), "-o", bin222.to_str().unwrap()])
+        .output()
+        .expect("build hardened 222");
+    assert!(
+        b222.status.success(),
+        "build 222 failed: {}",
+        String::from_utf8_lossy(&b222.stderr)
+    );
+
+    let r111 = Command::new(&bin111).output().expect("run 111");
+    let r222 = Command::new(&bin222).output().expect("run 222");
+    assert!(r111.status.success(), "run 111 failed");
+    assert!(r222.status.success(), "run 222 failed");
+    assert_eq!(stdout_norm(&r111).trim(), "10\n20\n30\n40\n2\n7");
+    assert_eq!(stdout_norm(&r222).trim(), "10\n20\n30\n40\n2\n7");
 
     let _ = fs::remove_dir_all(&tmp);
 }

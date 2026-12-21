@@ -27,6 +27,7 @@
 #include <process.h>
 #include <bcrypt.h>
 #ifdef _MSC_VER
+#include <intrin.h>
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
 #endif
@@ -1204,6 +1205,23 @@ static inline void yant_zeroize(void* ptr, size_t len) {
 #if defined(__GNUC__) || defined(__clang__)
     __asm__ __volatile__("" : : "r"(ptr) : "memory");
 #endif
+#endif
+}
+
+static inline void yant_secret_barrier(void* ptr, size_t len) {
+    if (!ptr || len == 0) return;
+#ifdef _MSC_VER
+    volatile unsigned char* p = (volatile unsigned char*)ptr;
+    (void)p;
+    _ReadWriteBarrier();
+#elif defined(__GNUC__) || defined(__clang__)
+    (void)len;
+    __asm__ __volatile__("" : : "r"(ptr) : "memory");
+#else
+    volatile unsigned char* p = (volatile unsigned char*)ptr;
+    for (size_t i = 0; i < len; i++) {
+        (void)p[i];
+    }
 #endif
 }
 

@@ -4,12 +4,30 @@ use crate::pqc;
 use std::collections::{HashMap, HashSet};
 
 pub fn emit_c(module: &Module, type_info: &TypeInfo) -> String {
-    emit_with_hook(module, type_info, "")
+    emit_c_hardened(module, type_info, false)
+}
+
+pub fn emit_c_hardened(module: &Module, type_info: &TypeInfo, hardened: bool) -> String {
+    emit_with_hook_hardened(module, type_info, "", hardened)
 }
 
 // Keep the runtime and generated code on the same version, even after cargo install.
 pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> String {
+    emit_with_hook_hardened(module, type_info, hook, false)
+}
+
+pub fn emit_with_hook_hardened(
+    module: &Module,
+    type_info: &TypeInfo,
+    hook: &str,
+    hardened: bool,
+) -> String {
     let pqc_structs = pqc::structs();
+    let mtd_seed = if hardened {
+        compute_mtd_seed(&module.name)
+    } else {
+        0
+    };
     let mut gen = CGen {
         module,
         type_info,
@@ -26,6 +44,8 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
         emits_mlkem: false,
         emits_xwing: false,
         emits_mldsa: false,
+        hardened,
+        mtd_seed,
     };
     for s in module.structs.iter().chain(&pqc_structs) {
         gen.structs.insert(s.name.clone(), s);
@@ -35,6 +55,59 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
     }
     gen.generate();
     gen.out
+}
+
+fn compute_mtd_seed(module_name: &str) -> u64 {
+    if let Ok(raw) = std::env::var("YANT_MTD_SEED") {
+        let trimmed = raw.trim();
+        if let Ok(v) = trimmed.parse::<u64>() {
+            return if v == 0 { 0x9e3779b97f4a7c15 } else { v };
+        }
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in trimmed.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        return if h == 0 { 0x9e3779b97f4a7c15 } else { h };
+    }
+    let mut h: u64 = 0xcbf29ce484222325 ^ (module_name.len() as u64);
+    for b in module_name.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    if h == 0 { 0x9e3779b97f4a7c15 } else { h }
+}
+
+fn xorshift64(state: &mut u64) -> u64 {
+    let mut x = *state;
+    if x == 0 {
+        x = 0x9e3779b97f4a7c15;
+    }
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+fn mtd_shuffled_indices(len: usize, seed: u64, tag: &str) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..len).collect();
+    if len <= 1 {
+        return indices;
+    }
+    let mut state = seed;
+    for b in tag.as_bytes() {
+        state ^= *b as u64;
+        state = state.wrapping_mul(0x100000001b3);
+    }
+    if state == 0 {
+        state = 0x9e3779b97f4a7c15;
+    }
+    for i in (1..len).rev() {
+        let j = (xorshift64(&mut state) as usize) % (i + 1);
+        indices.swap(i, j);
+    }
+    indices
 }
 
 struct CGen<'a> {
@@ -53,6 +126,8 @@ struct CGen<'a> {
     emits_mlkem: bool,
     emits_xwing: bool,
     emits_mldsa: bool,
+    hardened: bool,
+    mtd_seed: u64,
 }
 
 impl<'a> CGen<'a> {
@@ -439,9 +514,24 @@ impl<'a> CGen<'a> {
         }
 
         // 2. User structs
-        for s in self.pqc_structs.iter().chain(&self.module.structs) {
+        for s in self.pqc_structs {
             self.out.push_str("typedef struct {\n");
             for f in &s.fields {
+                self.out
+                    .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
+            }
+            self.out
+                .push_str(&format!("}} yant_struct_{};\n\n", s.name));
+        }
+        for s in &self.module.structs {
+            self.out.push_str("typedef struct {\n");
+            let order = if self.hardened {
+                mtd_shuffled_indices(s.fields.len(), self.mtd_seed, &s.name)
+            } else {
+                (0..s.fields.len()).collect()
+            };
+            for &idx in &order {
+                let f = &s.fields[idx];
                 self.out
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
@@ -452,10 +542,16 @@ impl<'a> CGen<'a> {
         // 3. User tagged enums
         for e in &self.module.enums {
             let mut has_payload = false;
-            for (idx, v) in e.variants.iter().enumerate() {
+            let tag_order = if self.hardened {
+                mtd_shuffled_indices(e.variants.len(), self.mtd_seed, &e.name)
+            } else {
+                (0..e.variants.len()).collect()
+            };
+            for (tag_num, &idx) in tag_order.iter().enumerate() {
+                let v = &e.variants[idx];
                 self.out.push_str(&format!(
                     "#define YANT_TAG_{}_{} {}\n",
-                    e.name, v.name, idx
+                    e.name, v.name, tag_num
                 ));
                 if v.payload.is_some() {
                     has_payload = true;
@@ -464,7 +560,8 @@ impl<'a> CGen<'a> {
             self.out.push_str("typedef struct {\n    int tag;\n");
             if has_payload {
                 self.out.push_str("    union {\n");
-                for v in &e.variants {
+                for &idx in &tag_order {
+                    let v = &e.variants[idx];
                     if let Some(pty) = &v.payload {
                         self.out.push_str(&format!(
                             "        {} {};\n",
@@ -540,7 +637,10 @@ impl<'a> CGen<'a> {
                 }
                 let top_z = self.zeroize_scopes.pop().unwrap_or_default();
                 for vname in top_z.into_iter().rev() {
-                    self.out.push_str(&format!("    yant_zeroize(&{}, sizeof({}));\n", vname, vname));
+                    self.out.push_str(&format!(
+                        "    yant_secret_barrier(&{}, sizeof({}));\n    yant_zeroize(&{}, sizeof({}));\n",
+                        vname, vname, vname, vname
+                    ));
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
@@ -605,7 +705,10 @@ impl<'a> CGen<'a> {
             // Emit zeroize for function-level secret/bytes locals on fallthrough
             let top_z = self.zeroize_scopes.pop().unwrap_or_default();
             for vname in top_z.into_iter().rev() {
-                self.out.push_str(&format!("    yant_zeroize(&{}, sizeof({}));\n", vname, vname));
+                self.out.push_str(&format!(
+                    "    yant_secret_barrier(&{}, sizeof({}));\n    yant_zeroize(&{}, sizeof({}));\n",
+                    vname, vname, vname, vname
+                ));
             }
             // Emit RC dec for function-level vec locals on fallthrough
             let top_rc = self.rc_scopes.pop().unwrap_or_default();
@@ -719,8 +822,10 @@ impl<'a> CGen<'a> {
             }
         }
         for vname in to_zero {
-            self.out
-                .push_str(&format!("{}yant_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
+            self.out.push_str(&format!(
+                "{}yant_secret_barrier(&{}, sizeof({}));\n{}yant_zeroize(&{}, sizeof({}));\n",
+                pad, vname, vname, pad, vname, vname
+            ));
         }
         for (vname, cty) in to_dec {
             self.out
@@ -741,8 +846,10 @@ impl<'a> CGen<'a> {
         let pad = "    ".repeat(indent);
         if let Some(zscope) = self.zeroize_scopes.pop() {
             for vname in zscope.into_iter().rev() {
-                self.out
-                    .push_str(&format!("{}yant_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
+                self.out.push_str(&format!(
+                    "{}yant_secret_barrier(&{}, sizeof({}));\n{}yant_zeroize(&{}, sizeof({}));\n",
+                    pad, vname, vname, pad, vname, vname
+                ));
             }
         }
         if let Some(scope) = self.rc_scopes.pop() {
@@ -1036,14 +1143,14 @@ impl<'a> CGen<'a> {
                 if let Some(builtin) = pqc_builtin {
                     if pqc::contains_secret(&builtin.ret) {
                         tdef.push_str(&format!(
-                            "    {} result = {call};\n    yant_zeroize(&result, sizeof(result));\n",
+                            "    {} result = {call};\n    yant_secret_barrier(&result, sizeof(result));\n    yant_zeroize(&result, sizeof(result));\n",
                             self.c_type(&builtin.ret)
                         ));
                     } else {
                         tdef.push_str(&format!("    {call};\n"));
                     }
                     if builtin.params.iter().any(pqc::contains_secret) {
-                        tdef.push_str("    yant_zeroize(__a, sizeof(*__a));\n");
+                        tdef.push_str("    yant_secret_barrier(__a, sizeof(*__a));\n    yant_zeroize(__a, sizeof(*__a));\n");
                     }
                 } else {
                     tdef.push_str(&format!("    {call};\n"));
@@ -2015,8 +2122,8 @@ impl<'a> CGen<'a> {
                 for scope in self.zeroize_scopes.iter().rev() {
                     for vname in scope.iter().rev() {
                         dec_lines.push_str(&format!(
-                            "{}    yant_zeroize(&{}, sizeof({}));\n",
-                            pad, vname, vname
+                            "{}    yant_secret_barrier(&{}, sizeof({}));\n{}    yant_zeroize(&{}, sizeof({}));\n",
+                            pad, vname, vname, pad, vname, vname
                         ));
                     }
                 }
@@ -2133,12 +2240,16 @@ impl<'a> CGen<'a> {
                     prelude.push_str(&arm_pre);
                     prelude.push_str(&format!("{}    {} = {};\n", pad, rtmp, arm_val));
                     if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
-                        prelude.push_str(&format!("{pad}    yant_zeroize(&{name}, sizeof({name}));\n"));
+                        prelude.push_str(&format!(
+                            "{pad}    yant_secret_barrier(&{name}, sizeof({name}));\n{pad}    yant_zeroize(&{name}, sizeof({name}));\n"
+                        ));
                     }
                     prelude.push_str(&format!("{}}}\n", pad));
                 }
                 if pqc::contains_secret(&scrut_ty) {
-                    prelude.push_str(&format!("{pad}yant_zeroize(&{stmp}, sizeof({stmp}));\n"));
+                    prelude.push_str(&format!(
+                        "{pad}yant_secret_barrier(&{stmp}, sizeof({stmp}));\n{pad}yant_zeroize(&{stmp}, sizeof({stmp}));\n"
+                    ));
                 }
                 rtmp
             }

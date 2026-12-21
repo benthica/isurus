@@ -1,0 +1,7 @@
+[package]
+name = "web_health"
+version = "0.1.0"
+entry = "lib.yant"
+
+[policy]
+allow = ["IO", "Net.Listen"]

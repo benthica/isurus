@@ -152,6 +152,39 @@ fn walk_dir(
     Ok(())
 }
 
+/// Returns true if a directory tree contains any symlink (registry packages
+/// reject symlinks so checksum verification covers exactly the loaded files).
+pub fn tree_has_symlink(root: &Path) -> Result<bool, Diagnostic> {
+    let rd = fs::read_dir(root).map_err(|e| {
+        Diagnostic::new(
+            "E001_IO_ERROR",
+            root.to_string_lossy().as_ref(),
+            0,
+            0,
+            format!("failed to read dependency directory '{}': {}", root.display(), e),
+        )
+    })?;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|e| {
+            Diagnostic::new(
+                "E001_IO_ERROR",
+                path.to_string_lossy().as_ref(),
+                0,
+                0,
+                format!("failed to inspect dependency path '{}': {}", path.display(), e),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            return Ok(true);
+        }
+        if meta.is_dir() && tree_has_symlink(&path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Content checksum for a path dependency (entry file + imported modules).
 pub fn checksum_path_dep(entry_file: &Path) -> Result<String, Diagnostic> {
     let tree = collect_module_tree(entry_file)?;
@@ -191,7 +224,7 @@ pub fn sanitize_dep_name(name: &str) -> String {
     out
 }
 
-fn run_git(args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git(args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(args)
         .output()
@@ -208,7 +241,7 @@ fn run_git(args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn run_git_in(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git_in(dir: &Path, args: &[&str]) -> Result<String, String> {
     let dir_str = dir.to_string_lossy().to_string();
     let mut full: Vec<&str> = vec!["-C", &dir_str];
     full.extend_from_slice(args);
@@ -223,7 +256,7 @@ pub fn checkout_head_rev(cache_dir: &Path) -> Option<String> {
     run_git_in(cache_dir, &["rev-parse", "HEAD"]).ok().map(|s| s.trim().to_string())
 }
 
-fn is_full_hex_sha(s: &str) -> bool {
+pub(crate) fn is_full_hex_sha(s: &str) -> bool {
     s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -343,6 +376,9 @@ pub fn ensure_git_checkout(cache_dir: &Path, url: &str, rev: &str) -> Result<(),
         let _ = fs::remove_dir_all(&tmp);
         format!("git clone of '{}' failed: {}", url, e)
     })?;
+    // Preserve repository bytes on checkout so content checksums are stable
+    // across platforms regardless of a user's global core.autocrlf setting.
+    let _ = run_git_in(&tmp, &["config", "core.autocrlf", "false"]);
     if let Err(e) = run_git_in(
         &tmp,
         &["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", rev],

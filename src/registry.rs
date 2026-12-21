@@ -1,0 +1,597 @@
+//! Git-backed package registry index client and verified source cache.
+//!
+//! The central registry is a Git repository containing immutable records at
+//! `packages/<name>/<version>.toml`. For local development and CI fixtures a
+//! plain directory using the same layout can be supplied as the registry URL.
+
+use crate::diag::Diagnostic;
+use crate::manifest::{DependencySpec, Manifest};
+use crate::pkg;
+use crate::semver::{Version, VersionReq};
+use crate::sha256::sha256_hex;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_REGISTRY_URL: &str = "https://github.com/yantna/yant-registry.git";
+
+pub fn is_valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_str = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else if ch == '#' {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+fn parse_quoted(val: &str) -> Option<String> {
+    let t = val.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        Some(t[1..t.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\"))
+    } else {
+        None
+    }
+}
+
+fn parse_bool(val: &str) -> Option<bool> {
+    match val.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn valid_relative_entry(entry: &str) -> bool {
+    if entry.is_empty() || entry.starts_with('/') || entry.contains('\\') || entry.contains(':') {
+        return false;
+    }
+    !entry
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+}
+
+#[derive(Debug, Clone)]
+pub struct RegistryRecord {
+    pub name: String,
+    pub version: Version,
+    pub version_str: String,
+    pub git: String,
+    pub rev: String,
+    pub entry: String,
+    pub checksum: String,
+    /// Alias (== canonical package name in v1) -> raw SemVer requirement.
+    pub dependencies: BTreeMap<String, String>,
+}
+
+impl RegistryRecord {
+    pub fn cache_dir(&self, project_dir: &Path) -> PathBuf {
+        project_dir
+            .join(".yant")
+            .join("packages")
+            .join(pkg::sanitize_dep_name(&self.name))
+            .join(pkg::sanitize_dep_name(&self.version_str))
+    }
+
+    #[allow(dead_code)]
+    pub fn entry_path(&self, project_dir: &Path) -> PathBuf {
+        self.cache_dir(project_dir).join(&self.entry)
+    }
+
+    pub fn lock_rel_entry(&self) -> String {
+        format!(
+            ".yant/packages/{}/{}/{}",
+            pkg::sanitize_dep_name(&self.name),
+            pkg::sanitize_dep_name(&self.version_str),
+            self.entry
+        )
+    }
+}
+
+fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, String> {
+    let path_str = path.to_string_lossy().to_string();
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read registry record '{}': {}", path_str, e))?;
+    let mut schema: Option<u64> = None;
+    let mut name: Option<String> = None;
+    let mut version_str: Option<String> = None;
+    let mut git: Option<String> = None;
+    let mut rev: Option<String> = None;
+    let mut entry: Option<String> = None;
+    let mut checksum: Option<String> = None;
+    let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
+    let mut section = String::new();
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_toml_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let sec = line[1..line.len() - 1].trim();
+            if sec != "dependencies" {
+                return Err(format!(
+                    "{}:{}: unknown section '[{}]' in registry record",
+                    path_str, line_no, sec
+                ));
+            }
+            section = sec.to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(format!(
+                "{}:{}: expected key = value in registry record",
+                path_str, line_no
+            ));
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if section == "dependencies" {
+            if !is_valid_package_name(key) {
+                return Err(format!(
+                    "{}:{}: invalid dependency package name '{}'",
+                    path_str, line_no, key
+                ));
+            }
+            let req = parse_quoted(val).ok_or_else(|| {
+                format!(
+                    "{}:{}: dependency requirement for '{}' must be a quoted string",
+                    path_str, line_no, key
+                )
+            })?;
+            req.parse::<VersionReq>().map_err(|e| {
+                format!(
+                    "{}:{}: invalid requirement '{}' for dependency '{}': {}",
+                    path_str, line_no, req, key, e
+                )
+            })?;
+            if dependencies.insert(key.to_string(), req).is_some() {
+                return Err(format!(
+                    "{}:{}: duplicate dependency '{}' in registry record",
+                    path_str, line_no, key
+                ));
+            }
+            continue;
+        }
+        match key {
+            "schema" => {
+                schema = Some(val.parse::<u64>().map_err(|_| {
+                    format!("{}:{}: invalid schema number '{}'", path_str, line_no, val)
+                })?);
+            }
+            "name" => {
+                name = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: name must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "version" => {
+                version_str = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: version must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "git" => {
+                git = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: git must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "rev" => {
+                rev = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: rev must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "entry" => {
+                entry = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: entry must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "checksum" => {
+                checksum = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: checksum must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "yanked" => {
+                let yanked = parse_bool(val).ok_or_else(|| {
+                    format!("{}:{}: yanked must be true or false", path_str, line_no)
+                })?;
+                if yanked {
+                    return Err(format!(
+                        "{}:{}: package '{}' is yanked and cannot be selected for new resolution",
+                        path_str, line_no, expected_name
+                    ));
+                }
+            }
+            other => {
+                return Err(format!(
+                    "{}:{}: unknown field '{}' in registry record",
+                    path_str, line_no, other
+                ));
+            }
+        }
+    }
+
+    if schema != Some(1) {
+        return Err(format!(
+            "{}: registry record must declare schema = 1",
+            path_str
+        ));
+    }
+    let name = name.ok_or_else(|| format!("{}: missing name", path_str))?;
+    if name != expected_name {
+        return Err(format!(
+            "{}: record name '{}' does not match package directory '{}'",
+            path_str, name, expected_name
+        ));
+    }
+    let version_str = version_str.ok_or_else(|| format!("{}: missing version", path_str))?;
+    let version = version_str
+        .parse::<Version>()
+        .map_err(|e| format!("{}: invalid version '{}': {}", path_str, version_str, e))?;
+    let expected_stem = version_str.as_str();
+    let actual_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if actual_stem != expected_stem {
+        return Err(format!(
+            "{}: record version '{}' does not match filename '{}'",
+            path_str, version_str, actual_stem
+        ));
+    }
+    let git = git.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        format!("{}: missing or empty git source URL", path_str)
+    })?;
+    let rev = rev.ok_or_else(|| format!("{}: missing rev", path_str))?;
+    if !pkg::is_full_hex_sha(&rev) {
+        return Err(format!(
+            "{}: rev must be a full 40-hex commit SHA",
+            path_str
+        ));
+    }
+    let rev = rev.to_ascii_lowercase();
+    let entry = entry.ok_or_else(|| format!("{}: missing entry", path_str))?;
+    if !valid_relative_entry(&entry) {
+        return Err(format!(
+            "{}: entry '{}' must be a safe package-relative path",
+            path_str, entry
+        ));
+    }
+    let checksum = checksum.ok_or_else(|| format!("{}: missing checksum", path_str))?;
+    if !pkg::is_valid_sha256_checksum(&checksum) {
+        return Err(format!(
+            "{}: checksum '{}' must be sha256:<64 hex>",
+            path_str, checksum
+        ));
+    }
+    if !is_valid_package_name(&name) {
+        return Err(format!("{}: invalid package name '{}'", path_str, name));
+    }
+
+    Ok(RegistryRecord {
+        name,
+        version,
+        version_str,
+        git,
+        rev,
+        entry,
+        checksum,
+        dependencies,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct RegistryIndex {
+    pub url: String,
+    pub root: PathBuf,
+}
+
+fn registry_cache_dir(project_dir: &Path, url: &str) -> PathBuf {
+    let mut tag = String::new();
+    for ch in url.chars() {
+        if ch.is_ascii_alphanumeric() {
+            tag.push(ch.to_ascii_lowercase());
+        } else {
+            tag.push('_');
+        }
+        if tag.len() >= 28 {
+            break;
+        }
+    }
+    let digest = sha256_hex(url.as_bytes());
+    project_dir
+        .join(".yant")
+        .join("registries")
+        .join(format!("{}-{}", tag.trim_matches('_'), &digest[..12]))
+}
+
+/// Resolves the effective registry URL from an explicit dependency override,
+/// `YANT_REGISTRY`, or the built-in central registry default.
+pub fn effective_registry_url(explicit: Option<&str>) -> String {
+    if let Some(u) = explicit {
+        if !u.trim().is_empty() {
+            return u.trim().to_string();
+        }
+    }
+    if let Ok(env_url) = std::env::var("YANT_REGISTRY") {
+        if !env_url.trim().is_empty() {
+            return env_url.trim().to_string();
+        }
+    }
+    DEFAULT_REGISTRY_URL.to_string()
+}
+
+fn local_registry_path(base_dir: &Path, url: &str) -> Option<PathBuf> {
+    if url.contains("://") {
+        return None;
+    }
+    let p = Path::new(url);
+    if p.is_absolute() {
+        return p.is_dir().then(|| p.to_path_buf());
+    }
+    let candidate = base_dir.join(p);
+    if candidate.is_dir() {
+        return Some(candidate);
+    }
+    if p.is_dir() {
+        return Some(p.to_path_buf());
+    }
+    None
+}
+
+impl RegistryIndex {
+    /// Opens (and for Git-backed registries, clones or refreshes) the index.
+    /// Refreshing a cached Git index is best-effort so offline commands can use
+    /// the already fetched index snapshot.
+    pub fn open(
+        project_dir: &Path,
+        base_dir: &Path,
+        url: &str,
+    ) -> Result<Self, String> {
+        if let Some(local) = local_registry_path(base_dir, url) {
+            return Ok(Self {
+                url: url.to_string(),
+                root: local,
+            });
+        }
+        let root = registry_cache_dir(project_dir, url);
+        if root.join(".git").exists() {
+            if let Ok(_) = pkg::run_git_in(&root, &["fetch", "--quiet", "origin"]) {
+                let _ = pkg::run_git_in(&root, &["reset", "--quiet", "--hard", "FETCH_HEAD"]);
+            }
+            return Ok(Self {
+                url: url.to_string(),
+                root,
+            });
+        }
+        if root.exists() {
+            let _ = fs::remove_dir_all(&root);
+        }
+        if let Some(parent) = root.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create registry cache '{}': {}", parent.display(), e))?;
+        }
+        let root_str = root.to_string_lossy().to_string();
+        pkg::run_git(&["clone", "--quiet", "--", url, &root_str]).map_err(|e| {
+            let _ = fs::remove_dir_all(&root);
+            format!("failed to clone registry index '{}': {}", url, e)
+        })?;
+        Ok(Self {
+            url: url.to_string(),
+            root,
+        })
+    }
+
+    pub fn list_versions(&self, name: &str) -> Result<Vec<RegistryRecord>, String> {
+        if !is_valid_package_name(name) {
+            return Err(format!("invalid package name '{}'", name));
+        }
+        let dir = self.root.join("packages").join(name);
+        if !dir.is_dir() {
+            return Err(format!(
+                "package '{}' not found in registry '{}'",
+                name, self.url
+            ));
+        }
+        let rd = fs::read_dir(&dir)
+            .map_err(|e| format!("failed to read registry package '{}': {}", dir.display(), e))?;
+        let mut records = Vec::new();
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension().and_then(|s| s.to_str()) == Some("toml")
+            })
+            .collect();
+        paths.sort();
+        for path in paths {
+            records.push(parse_record(&path, name)?);
+        }
+        if records.is_empty() {
+            return Err(format!(
+                "package '{}' has no published versions in registry '{}'",
+                name, self.url
+            ));
+        }
+        records.sort_by(|a, b| b.version.cmp(&a.version).then_with(|| a.version_str.cmp(&b.version_str)));
+        Ok(records)
+    }
+}
+
+fn validate_package_manifest(
+    record: &RegistryRecord,
+    entry_path: &Path,
+) -> Result<(), String> {
+    let cache_dir = entry_path
+        .ancestors()
+        .nth(record.entry.matches('/').count() + 1)
+        .unwrap_or(entry_path)
+        .to_path_buf();
+    let manifest_path = cache_dir.join("yant.toml");
+    let manifest = Manifest::load(&manifest_path).map_err(|d| {
+        format!(
+            "registry package '{}' {} has an invalid yant.toml: {}",
+            record.name, record.version_str, d.message
+        )
+    })?;
+    if manifest.name != record.name {
+        return Err(format!(
+            "registry package manifest name '{}' does not match record name '{}'",
+            manifest.name, record.name
+        ));
+    }
+    if manifest.version != record.version_str {
+        return Err(format!(
+            "registry package '{}' manifest version '{}' does not match record version '{}'",
+            record.name, manifest.version, record.version_str
+        ));
+    }
+    let expected_entry = manifest.entry_path(&manifest_path);
+    let canonical_expected = fs::canonicalize(&expected_entry).unwrap_or(expected_entry);
+    let canonical_actual = fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
+    if canonical_expected != canonical_actual {
+        return Err(format!(
+            "registry package '{}' manifest entry '{}' does not match record entry '{}'",
+            record.name, manifest.entry, record.entry
+        ));
+    }
+    if manifest.dependencies.len() != record.dependencies.len() {
+        return Err(format!(
+            "registry package '{}' manifest dependencies do not match registry record",
+            record.name
+        ));
+    }
+    for (alias, spec) in &manifest.dependencies {
+        let Some(req) = record.dependencies.get(alias) else {
+            return Err(format!(
+                "registry package '{}' manifest dependency '{}' is missing from registry record",
+                record.name, alias
+            ));
+        };
+        match spec {
+            DependencySpec::Registry { requirement, .. } if requirement == req => {}
+            DependencySpec::Registry { requirement, .. } => {
+                return Err(format!(
+                    "registry package '{}' dependency '{}' requirement '{}' does not match registry record '{}'",
+                    record.name, alias, requirement, req
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "registry package '{}' dependency '{}' must be a registry dependency in v1",
+                    record.name, alias
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Fetches/verifies the package source into the project-local cache and returns
+/// the verified entry `.yant` path.
+pub fn ensure_package_source(
+    project_dir: &Path,
+    record: &RegistryRecord,
+) -> Result<PathBuf, Diagnostic> {
+    let cache_dir = record.cache_dir(project_dir);
+    let cache_str = cache_dir.to_string_lossy().to_string();
+    let mut last_err: Option<String> = None;
+    for attempt in 0..2 {
+        if let Err(e) = pkg::ensure_git_checkout(&cache_dir, &record.git, &record.rev) {
+            return Err(Diagnostic::new(
+                "E240_PKG_FETCH_FAILED",
+                "yant.toml",
+                1,
+                1,
+                format!(
+                    "failed to fetch registry package '{}' {} from '{}' at {}: {}",
+                    record.name, record.version_str, record.git, record.rev, e
+                ),
+            )
+            .with_patch("check network access and the registry record source URL, then re-run `yant lock`"));
+        }
+        let symlink_check = pkg::tree_has_symlink(&cache_dir);
+        let actual = pkg::checksum_git_checkout(&cache_dir);
+        match (symlink_check, actual) {
+            (Ok(true), _) => {
+                last_err = Some(format!(
+                    "registry package '{}' {} contains a symlink, which is not allowed",
+                    record.name, record.version_str
+                ));
+            }
+            (Ok(false), Ok(actual)) if actual == record.checksum => {
+                let entry = cache_dir.join(&record.entry);
+                if !entry.is_file() {
+                    return Err(Diagnostic::new(
+                        "E240_PKG_FETCH_FAILED",
+                        &cache_str,
+                        0,
+                        0,
+                        format!(
+                            "registry package '{}' {} entry '{}' not found in verified checkout",
+                            record.name, record.version_str, record.entry
+                        ),
+                    ));
+                }
+                if let Err(e) = validate_package_manifest(record, &entry) {
+                    return Err(Diagnostic::new(
+                        "E240_PKG_FETCH_FAILED",
+                        &cache_str,
+                        0,
+                        0,
+                        e,
+                    ));
+                }
+                return Ok(entry);
+            }
+            (Ok(false), Ok(actual)) => {
+                last_err = Some(format!(
+                    "content checksum mismatch for registry package '{}' {}: expected {}, got {}",
+                    record.name, record.version_str, record.checksum, actual
+                ));
+            }
+            (Err(d), _) => {
+                last_err = Some(d.message);
+            }
+            (_, Err(d)) => {
+                last_err = Some(d.message);
+            }
+        }
+        // The cached checkout may be stale/tampered. On the first attempt remove
+        // it and retry a clean fetch; on the second attempt fail hard.
+        if attempt == 0 {
+            let _ = fs::remove_dir_all(&cache_dir);
+        }
+    }
+    let detail = last_err.unwrap_or_else(|| "verification failed".to_string());
+    let is_checksum = detail.contains("checksum mismatch");
+    Err(Diagnostic::new(
+        if is_checksum {
+            "E249_PKG_CHECKSUM_MISMATCH"
+        } else {
+            "E240_PKG_FETCH_FAILED"
+        },
+        &cache_str,
+        0,
+        0,
+        detail,
+    )
+    .with_patch("verify the registry record source/rev/checksum; do not accept an unverified package tree"))
+}
