@@ -1,6 +1,6 @@
 # AGENTS.md — Working Guide for AI Agents on `yant`
 
-`yant` is an AI-native (90/10) systems programming language (`v2.3.0`, `yant-lang` crate) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
+`yant` is an AI-native (90/10) systems programming language (`v2.4.0`, `yant-lang` crate) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
 
 ## Core Architectural Invariants (Never Violate)
 
@@ -20,7 +20,7 @@
    - Checked `i64` arithmetic traps with exit code `106`; use `wrapping_add` / `wrapping_sub` / `wrapping_mul` / `wrapping_neg` only when wrapping is explicit.
    - Preserve taint and isolation checks: `secret[T]` (`E216_SECRET_LEAK`, `E217_SECRET_IN_CONTROL_FLOW`, `E220_MISSING_DECLASSIFY`, constant-time `ct_eq`, auto `yant_zeroize`), `untrusted[T]` (`E223_UNTRUSTED_SINK`), raw-Env guard (`E222_RAW_ENV_SECRET`), `linear struct` (`E219_USE_AFTER_MOVE`), `canary[T]` (`E224_CANARY_SECRET_MIX`), and lure isolation (`E225_REAL_SECRET_IN_LURE`, `E226_FORBIDDEN_LURE_CAPABILITY`).
    - `extern fn` declarations must require `uses [FFI]` (`E204_MISSING_CAPABILITY`).
-   - Under `yant build --hardened` (`-DUR_HARDENED=1`), strip contract internals and disable `.yant` runtime stack traces (zero-oracle).
+   - Under `yant build --hardened` (`-DYANT_HARDENED=1`), strip contract internals and disable `.yant` runtime stack traces (zero-oracle).
 
 ## Repository Map
 
@@ -28,11 +28,11 @@
 | --- | --- |
 | `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | Lexer, recursive-descent parser, AST definitions (`u8`/`u32`/`u64`, `bytes[N]`, `secret[T]`, `untrusted[T]`, `canary[T]`, `linear struct`, `extern fn`) |
 | `src/loader.rs`, `src/manifest.rs`, `src/lockfile.rs` | DAG module loader, `yant.toml` manifest, `yant.lock` capability budgets |
-| `src/checker.rs`, `src/policy.rs`, `src/diag.rs` | Type, capability, `Send`, taint (`secret`/`untrusted`/`canary`), linear move, lure isolation, and FFI checks; `--ai` JSON diagnostics (`E201`–`E228`) |
+| `src/checker.rs`, `src/policy.rs`, `src/diag.rs` | Type, capability, `Send`, taint (`secret`/`untrusted`/`canary`), linear move, lure isolation, and FFI checks; `--ai` JSON diagnostics (`E201`–`E233`) |
 | `src/mono.rs` | Compile-time monomorphization for generic functions |
 | `src/codegen_c.rs`, `src/cc.rs` | ISO C99 code generator (`#line` source maps, `yant_zeroize`, `yant_frame_push`/`pop`, `--debug`, `--hardened`) and cross-OS C compiler driver |
 | `src/fmt.rs`, `src/audit.rs`, `src/tester.rs`, `src/fuzz.rs` | Canonical formatter, human/diff/SARIF auditor (incl. secret boundary summary), `test_*` runner, contract fuzzer |
-| `src/lsp.rs`, `src/mcp.rs` | LSP server (`yant lsp`) and 8-tool JSON-RPC MCP server (`yant mcp`) |
+| `src/lsp.rs`, `src/mcp.rs` | LSP server (`yant lsp`) and 9-tool JSON-RPC MCP server (`yant mcp`) |
 | `runtime/yant_rt.h` | Self-contained cross-platform C99 runtime (checked ints, CSPRNG, `ct_eq`, `yant_zeroize`, stack traces, deception/PoW, `str_replace`/`path_join`/`stdin_read_line`, Perceus RC, concurrency, HTTP/TLS, policy guards) |
 | `tests/integration.rs`, `tests/installed.rs` | End-to-end integration test suite (39 tests) and standalone embedded-runtime test (1 test) |
 | `examples/`, `docs/`, `ROADMAP.md`, `SPEC.md` | Canonical `.yant` examples, EN/TH website (`docs/` + `/th/`), roadmap tracking, and language spec |
