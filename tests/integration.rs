@@ -3203,3 +3203,43 @@ fn main() -> i64 uses [AI.Infer, Proc, Human.Approve] {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_multi_module_span_no_collision() {
+    let dir = std::env::temp_dir().join(format!("yant_span_nocol_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Two imported modules with `let` expressions at the exact same (line, col)
+    // but distinct types (`f64` vs `struct Boxed`), ensuring `Span.file_id` prevents
+    // `TypeInfo.expr_types` collisions during C99 codegen.
+    std::fs::write(
+        dir.join("a.yant"),
+        "mod a\npub fn compute(x: f64) -> f64 {\n    let v: f64 = x + 1.5\n    return v\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.yant"),
+        "mod b\npub struct Boxed { n: i64 }\npub fn make_box() -> Boxed {\n    let v: Boxed = Boxed { n: 42 }\n    return v\n}\n",
+    )
+    .unwrap();
+    let main_path = dir.join("main.yant");
+    std::fs::write(
+        &main_path,
+        "mod main\nimport a\nimport b\nfn main() -> i64 uses [IO] {\n    let r: f64 = compute(2.0)\n    let bx: Boxed = make_box()\n    print(f64_to_str(r))\n    print_i64(bx.n)\n    return 0\n}\n",
+    )
+    .unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", main_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "multi-module span test failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "3.5\n42");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -81,7 +81,17 @@ pub struct Token {
     pub span: Span,
 }
 
+fn hash_file_id(file: &str) -> u32 {
+    let mut h: u32 = 2166136261;
+    for b in file.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    h
+}
+
 pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
+    let file_id = hash_file_id(file);
     let chars: Vec<char> = src.chars().collect();
     let mut tokens = Vec::new();
     let mut diags = Vec::new();
@@ -113,7 +123,7 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
             continue;
         }
 
-        let span = Span { line, col };
+        let span = Span { file_id, line, col };
 
         // String literal
         if ch == '"' {
@@ -325,7 +335,7 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
 
     tokens.push(Token {
         kind: TokenKind::Eof,
-        span: Span { line, col },
+        span: Span { file_id, line, col },
     });
 
     if diags.is_empty() {
