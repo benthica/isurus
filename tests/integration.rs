@@ -4833,3 +4833,97 @@ pub fn main() uses [IO] {
         "81026869\nhi\nHello\nmalformed_zz_ok\ntruncated_ok\nhandled:/ws/alpha?v=1\n404\nstream-ok"
     );
 }
+
+#[test]
+fn v27_hwkey_seal_roundtrip_and_cap() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_v27_hwkey_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. Missing Crypto.HardwareKey capability must fail with E204_MISSING_CAPABILITY.
+    let no_cap = tmp.join("no_cap.yant");
+    fs::write(
+        &no_cap,
+        r#"mod no_cap
+fn main() -> unit uses [IO] {
+    match hwkey_seal("yant-hw-secret") {
+        Ok(b) => print(b),
+        Err(e) => print(e),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(yant_bin())
+        .args(["check", no_cap.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("E204_MISSING_CAPABILITY"),
+        "expected E204 for hwkey_seal without Crypto.HardwareKey:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. Roundtrip seal/unseal + tamper rejection under uses [IO, Crypto.HardwareKey].
+    let ok_src = tmp.join("hwkey_rt.yant");
+    let ok_bin = tmp.join("hwkey_rt");
+    fs::write(
+        &ok_src,
+        r#"mod hwkey_rt
+fn tamper_hex(s: str) -> str {
+    let slen = str_len(s)
+    let tail = str_slice(s, slen - 2, slen)
+    let prefix = str_slice(s, 0, slen - 2)
+    if str_eq(tail, "00") {
+        return str_concat(prefix, "ff")
+    }
+    return str_concat(prefix, "00")
+}
+
+fn main() -> unit uses [IO, Crypto.HardwareKey] {
+    match hwkey_seal("yant-hw-secret") {
+        Ok(sealed) => {
+            match hwkey_unseal(sealed) {
+                Ok(p) => print(str_concat("OK:", p)),
+                Err(e) => print(str_concat("UNSEAL_ERR:", e)),
+            }
+            match hwkey_unseal(tamper_hex(sealed)) {
+                Ok(_) => print("TAMPER_UNEXPECTED_OK"),
+                Err(_) => print("TAMPER_ERR"),
+            }
+        },
+        Err(e) => print(str_concat("SEAL_ERR:", e)),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(yant_bin())
+        .args(["build", ok_src.to_str().unwrap(), "-o", ok_bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let exe = if cfg!(windows) {
+        ok_bin.with_extension("exe")
+    } else {
+        ok_bin
+    };
+    let run = Command::new(&exe).output().unwrap();
+    assert!(
+        run.status.success(),
+        "run failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    assert_eq!(stdout, "OK:yant-hw-secret\nTAMPER_ERR\n");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
