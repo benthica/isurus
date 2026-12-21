@@ -639,6 +639,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "sleep_ms".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec!["Clock".to_string()],
+        },
+    );
+    fns.insert(
         "csprng_u64".to_string(),
         FnSig {
             params: vec![],
@@ -719,6 +727,49 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 Type::U32,
             ],
             ret: Type::Secret(Box::new(Type::Bytes(32))),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "pqc_kem_keygen".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_kem_encap".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_kem_decap".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(
+                Box::new(Type::Secret(Box::new(Type::Bytes(32)))),
+                Box::new(Type::Str),
+            ),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "pqc_sign".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "pqc_verify".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Type::Bool,
             uses: vec![],
         },
     );

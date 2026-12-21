@@ -118,14 +118,14 @@ yant run
 
 ---
 
-## Feature Highlights (`v0.1 – v2.0.0`)
+## Feature Highlights (`v0.1 – v2.6`)
 
 | Area | Capabilities & Features |
 | :--- | :--- |
-| **Core Language & Memory** | `i64` (checked arithmetic, exit `106`, explicit `wrapping_*`), `u8`/`byte`, `u32`, `u64`, `f64`, `bool`, `str`, `bytes[N]`, `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]`/`res[T, E]` + `?`, monomorphized generics, Perceus RC `vec[T]`/`map[K, V]` (in-place reuse + COW), DAG modules (`import`, `pub`), structured concurrency (`scope`/`spawn` + `Send` safety `E215`), safe C FFI (`extern fn ... uses [FFI]`), `--debug` (`#line` source maps) & `.yant` stack traces |
-| **Security & Cryptography** | Transitive & static scoped capabilities (`Net.Https("...")`, `FS.Read("./public/*")`, `E221`), 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `yant.lock` dependency capability budgets (`E214`), `secret[T]` taint tracking (`E216`/`E217`/`E220`), constant-time `ct_eq`, automatic `yant_zeroize`, `untrusted[T]` (`E223`), raw-`Env` guard (`E222`), `linear struct` (`E219`), `Crypto.Rng` OS CSPRNG, `Crypto.KeyStore`/`Crypto.HardwareKey`, strict C99 RFC 7693 BLAKE2b-256, XChaCha20-Poly1305 AEAD, iterated KDF, and `--hardened` zero-oracle builds |
+| **Core Language & Memory** | `i64` (checked arithmetic, exit `106`, explicit `wrapping_*`), `u8`/`byte`, `u32`, `u64`, `f64`, `bool`, `str`, `bytes[N]`, `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]`/`res[T, E]` + `?`, monomorphized generics, Perceus RC `vec[T]`/`map[K, V]` (in-place reuse + COW), DAG modules (`import`, `pub`), structured concurrency (`scope`/`spawn` + `Send` safety `E215`), living-systems clock (`sleep_ms` via `Clock`), safe C FFI (`extern fn ... uses [FFI]`), `--debug` (`#line` source maps) & `.yant` stack traces |
+| **Security & Cryptography** | Transitive & static scoped capabilities (`Net.Https("...")`, `FS.Read("./public/*")`, `E221`), 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `yant.lock` dependency capability budgets (`E214`), `secret[T]` taint tracking (`E216`/`E217`/`E220`), constant-time `ct_eq`, automatic `yant_zeroize`, `untrusted[T]` (`E223`), raw-`Env` guard (`E222`), `linear struct` (`E219`), `Crypto.Rng` OS CSPRNG, `Crypto.KeyStore`/`Crypto.HardwareKey`, strict C99 RFC 7693 BLAKE2b-256, XChaCha20-Poly1305 AEAD, iterated KDF, hybrid PQC envelopes (`pqc_kem_keygen`, `pqc_kem_encap`, `pqc_kem_decap`, `pqc_sign`, `pqc_verify`), and `--hardened` zero-oracle builds |
 | **Active AI Deception** | `canary[T]` honeytokens (`E224_CANARY_SECRET_MIX`), Honey Encryption (`honey_encrypt`/`honey_decrypt`), `Deception.Alert` (`deception_alert`), `Deception.Tarpit` (`deception_pow_verify`), and compiler-enforced air-gapped lure isolation (`E225_REAL_SECRET_IN_LURE`, `E226_FORBIDDEN_LURE_CAPABILITY`) |
-| **AI-Native, ML & Autonomy** | `AI.Infer`, `AI.Embed`, `AI.Tool`, `Human.Approve`; `yant.toml` `[ai]` policy (`allow_models`, `local_only`, `max_tokens`, `max_steps`, `E227_AI_POLICY_EXCEEDED`); `ai_infer`/`ai_infer_retry` returning `res[untrusted[str], str]`; probabilistic `uncertain[T]` (`uncertain`/`confidence_of`/`settle`, `E248_UNCERTAIN_UNHANDLED`); Capability Ratchet (`E247_CAPABILITY_RATCHET`); deterministic capability-boundary record & replay (`yant run --record` / `yant replay`); `ai_embed` + `ml_dot`/`ml_cosine_sim`; `human_approve` & `autonomy_budget_check`; `yant audit --diff --autonomy-gate`; `yant context`; `yant prove`; 10-tool `yant mcp` server; and `yant lsp` |
+| **AI-Native, ML & Autonomy** | `AI.Infer`, `AI.Embed`, `AI.Tool`, `Human.Approve`; `yant.toml` `[ai]` policy (`allow_models`, `local_only`, `max_tokens`, `max_steps`, `E227_AI_POLICY_EXCEEDED`); `ai_infer`/`ai_infer_retry` returning `res[untrusted[str], str]`; probabilistic `uncertain[T]` (`uncertain`/`confidence_of`/`settle`, `E248_UNCERTAIN_UNHANDLED`); Capability Ratchet (`E247_CAPABILITY_RATCHET`); deterministic capability-boundary record & replay (`yant run --record` / `yant replay`); `ai_embed` + `ml_dot`/`ml_cosine_sim`; `human_approve` & `autonomy_budget_check`; `yant audit --diff --autonomy-gate`; `yant context`; `yant prove`; 12-tool `yant mcp` server (`yant_replay`, `yant_trace_diff`); and `yant lsp` |
 
 ---
 
@@ -145,11 +145,11 @@ yant build [--release | --hardened | --debug] <file.yant>     # Compile native b
 yant run [--record <trace.ytrace>] [<file.yant>] [-- <args...>] # Build and execute (optionally record capability trace)
 yant replay <trace.ytrace> [<file.yant>] [-- <args...>]         # Deterministically replay Clock/Rng/AI.Infer offline
 yant emit-c <file.yant>                                       # Print standalone C99 source (embedded runtime)
-yant mcp                                                    # Start stdio JSON-RPC 2.0 MCP server (10 tools)
+yant mcp                                                    # Start stdio JSON-RPC 2.0 MCP server (12 tools)
 yant lsp                                                    # Start Language Server (diagnostics, hover, goto-def, fmt)
 ```
 
-**Built-in `yant mcp` Tools (10):** `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`, `yant_prove`.
+**Built-in `yant mcp` Tools (12):** `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`, `yant_prove`, `yant_replay`, `yant_trace_diff`.
 
 ---
 

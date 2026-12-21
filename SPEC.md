@@ -172,3 +172,17 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - Passing `uncertain[T]` where a deterministic `T` is expected is rejected at compile time with `E248_UNCERTAIN_UNHANDLED`.
 - **Capability Ratchet (`E247_CAPABILITY_RATCHET`)**:
   - Once a function invokes `ai_infer` or `ai_infer_retry`, calling high-impact mutation sinks (`proc_run`, `proc_status`, `fs_write`, `fs_remove`) later in the same function without declaring `Human.Approve` is rejected statically with `E247_CAPABILITY_RATCHET`.
+
+## v2.6 Living Systems Clock, Hybrid PQC Envelopes & MCP v2
+
+- **Living Systems Clock (`sleep_ms`)**:
+  - `sleep_ms(ms: i64) -> unit` (`uses [Clock]`): cross-platform millisecond sleep (`Sleep` on Windows, `nanosleep` on POSIX) for periodic agent loops, rate limiting, and retry backoff.
+- **Hybrid Post-Quantum Cryptography (PQC) Envelopes**:
+  - `pqc_kem_keygen() -> secret[str]` (`uses [Crypto.Rng]`): generates a hybrid post-quantum KEM keypair envelope wrapped as `secret[str]`.
+  - `pqc_kem_encap(pk_hex: str) -> str` (`uses [Crypto.Rng]`): encapsulates a fresh shared secret against a public key envelope, returning a ciphertext/shared-secret envelope.
+  - `pqc_kem_decap(sk: secret[str], ct_hex: str) -> res[secret[bytes[32]], str]`: decapsulates a KEM ciphertext with the secret key, returning the 32-byte shared secret wrapped in `secret[bytes[32]]`.
+  - `pqc_sign(sk: secret[str], msg: str) -> str`: produces a hybrid post-quantum signature over `msg` using `sk`.
+  - `pqc_verify(pk_hex: str, msg: str, sig_hex: str) -> bool`: verifies a hybrid post-quantum signature in constant time (pure, no capability required).
+- **MCP v2 Server (12 Tools)**:
+  - `yant_replay` (`trace_path`, `file_path`): invokes `yant replay <trace_path> <file_path>` and returns JSON `{ "ok": bool, "exit_code": i32, "stdout": "...", "stderr": "..." }`.
+  - `yant_trace_diff` (`old_trace`, `new_trace`): compares two `.ytrace` recordings line-by-line (normalizing `\r\n`, including length mismatches) and returns JSON `{ "identical": bool, "old_events": N, "new_events": M, "diffs": [ { "index": i, "old": "...", "new": "..." } ] }`.

@@ -1238,6 +1238,7 @@ impl<'a> CGen<'a> {
                         | "hwkey_sign"
                         | "hwkey_pubkey"
                         | "ai_infer_retry"
+                        | "pqc_kem_decap"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
                 if is_intrinsic && callee == "crypto_blake2b" {
@@ -1292,6 +1293,22 @@ impl<'a> CGen<'a> {
                         "{pad}yant_secret_bytes_32 {tmp}; yant_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
                     ));
                     return tmp;
+                }
+                if is_intrinsic && callee == "pqc_kem_decap" {
+                    let pad = "    ".repeat(indent);
+                    let ss_tmp = self.fresh_tmp("pqc_ss");
+                    let ok_tmp = self.fresh_tmp("pqc_ok");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!(
+                        "{pad}yant_secret_bytes_32 {ss_tmp}; memset(&{ss_tmp}, 0, sizeof({ss_tmp}));\n"
+                    ));
+                    prelude.push_str(&format!(
+                        "{pad}bool {ok_tmp} = yant_pqc_kem_decap_raw({ss_tmp}.value.data, {a0}, {a1});\n"
+                    ));
+                    return format!(
+                        "({ok_tmp} ? yant_res_secret_bytes_32_str_ok({ss_tmp}) : yant_res_secret_bytes_32_str_err(\"invalid ciphertext\"))"
+                    );
                 }
                 if is_intrinsic && callee == "honey_decrypt" {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
@@ -1554,7 +1571,12 @@ impl<'a> CGen<'a> {
                     "args_len" => "yant_args_len".to_string(),
                     "args_get" => "yant_stdlib_args_get".to_string(),
                     "clock_now_ms" => "yant_clock_now_ms".to_string(),
+                    "sleep_ms" => "yant_sleep_ms".to_string(),
                     "csprng_u64" => "yant_raw_csprng_u64".to_string(),
+                    "pqc_kem_keygen" => "yant_pqc_kem_keygen".to_string(),
+                    "pqc_kem_encap" => "yant_pqc_kem_encap".to_string(),
+                    "pqc_sign" => "yant_pqc_sign".to_string(),
+                    "pqc_verify" => "yant_pqc_verify".to_string(),
                     "proc_run" => "yant_stdlib_proc_run".to_string(),
                     "proc_status" => "yant_stdlib_proc_status".to_string(),
                     "http_get" => "yant_stdlib_http_get".to_string(),
