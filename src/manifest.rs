@@ -4,6 +4,32 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum GitReference {
+    Tag(String),
+    Branch(String),
+    Rev(String),
+    Default,
+}
+
+impl GitReference {
+    /// The reference as written in `yant.toml` (used to detect lockfile drift).
+    pub fn as_manifest_str(&self) -> String {
+        match self {
+            GitReference::Tag(t) => format!("tag:{}", t),
+            GitReference::Branch(b) => format!("branch:{}", b),
+            GitReference::Rev(r) => format!("rev:{}", r),
+            GitReference::Default => "HEAD".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DependencySpec {
+    Path { path: String },
+    Git { url: String, reference: GitReference },
+}
+
 #[derive(Debug, Clone)]
 pub struct Manifest {
     pub name: String,
@@ -23,7 +49,7 @@ pub struct Manifest {
     #[allow(dead_code)]
     pub ai_max_steps: Option<usize>,
     pub fuzz_iters: Option<usize>,
-    pub dependencies: BTreeMap<String, String>,
+    pub dependencies: BTreeMap<String, DependencySpec>,
     pub dep_caps: BTreeMap<String, Vec<String>>,
 }
 
@@ -58,7 +84,7 @@ impl Manifest {
         let mut ai_max_tokens: Option<usize> = None;
         let mut ai_max_steps: Option<usize> = None;
         let mut fuzz_iters: Option<usize> = None;
-        let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
+        let mut dependencies: BTreeMap<String, DependencySpec> = BTreeMap::new();
         let mut dep_caps: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
         let mut section = String::new();
@@ -155,7 +181,14 @@ impl Manifest {
                     })?);
                 }
                 ("dependencies", k) => {
-                    dependencies.insert(k.to_string(), parse_toml_string(path_str, line_no, val)?);
+                    let spec = if val.trim_start().starts_with('{') {
+                        parse_dependency_inline_table(path_str, line_no, val)?
+                    } else {
+                        DependencySpec::Path {
+                            path: parse_toml_string(path_str, line_no, val)?,
+                        }
+                    };
+                    dependencies.insert(k.to_string(), spec);
                 }
                 ("dep_caps", k) => {
                     dep_caps.insert(k.to_string(), parse_toml_string_array(path_str, line_no, val)?);
@@ -260,6 +293,130 @@ impl Manifest {
             name
         )
     }
+}
+
+/// Parses an inline-table dependency specification:
+/// `dep = { git = "https://host/repo.git", tag = "v1.2.3" }`
+/// Supported keys: `git` (required), `tag`, `branch`, `rev` (optional, mutually exclusive).
+fn parse_dependency_inline_table(
+    path_str: &str,
+    line_no: usize,
+    val: &str,
+) -> Result<DependencySpec, Diagnostic> {
+    let trimmed = val.trim();
+    if !(trimmed.starts_with('{') && trimmed.ends_with('}')) {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            format!("malformed dependency table in yant.toml: '{}'", val),
+        )
+        .with_patch("use { git = \"<url>\", tag = \"v1.2.3\" } or a quoted path string"));
+    }
+    let inner = trimmed[1..trimmed.len() - 1].trim();
+    let mut items: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_str = false;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if in_str {
+            cur.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+            cur.push(ch);
+        } else if ch == ',' {
+            items.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    if in_str {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            format!("unterminated string in dependency table: '{}'", val),
+        ));
+    }
+    if !cur.trim().is_empty() {
+        items.push(cur);
+    }
+
+    let mut git: Option<String> = None;
+    let mut tag: Option<String> = None;
+    let mut branch: Option<String> = None;
+    let mut rev: Option<String> = None;
+    for item in items {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = item.split_once('=') else {
+            return Err(Diagnostic::new(
+                "E213_INVALID_MANIFEST",
+                path_str,
+                line_no,
+                1,
+                format!("expected key = \"value\" in dependency table, found '{}'", item),
+            ));
+        };
+        let value = parse_toml_string(path_str, line_no, v.trim())?;
+        match k.trim() {
+            "git" => git = Some(value),
+            "tag" => tag = Some(value),
+            "branch" => branch = Some(value),
+            "rev" => rev = Some(value),
+            other => {
+                return Err(Diagnostic::new(
+                    "E213_INVALID_MANIFEST",
+                    path_str,
+                    line_no,
+                    1,
+                    format!("unknown dependency key '{}' in yant.toml", other),
+                )
+                .with_patch("supported git dependency keys: git, tag, branch, rev"));
+            }
+        }
+    }
+    let Some(url) = git else {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            "git dependency table is missing required 'git' key",
+        )
+        .with_patch("use { git = \"<url>\", tag = \"v1.2.3\" }"));
+    };
+    let ref_count = [&tag, &branch, &rev].iter().filter(|x| x.is_some()).count();
+    if ref_count > 1 {
+        return Err(Diagnostic::new(
+            "E213_INVALID_MANIFEST",
+            path_str,
+            line_no,
+            1,
+            "dependency table may specify only one of 'tag', 'branch', or 'rev'",
+        ));
+    }
+    let reference = if let Some(t) = tag {
+        GitReference::Tag(t)
+    } else if let Some(b) = branch {
+        GitReference::Branch(b)
+    } else if let Some(r) = rev {
+        GitReference::Rev(r)
+    } else {
+        GitReference::Default
+    };
+    Ok(DependencySpec::Git { url, reference })
 }
 
 fn strip_comment(line: &str) -> &str {

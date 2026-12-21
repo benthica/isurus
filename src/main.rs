@@ -1,5 +1,6 @@
 mod ast;
 mod audit;
+mod cache;
 mod cc;
 mod checker;
 mod codegen_c;
@@ -14,8 +15,10 @@ mod manifest;
 mod mcp;
 mod mono;
 mod parser;
+mod pkg;
 mod policy;
 mod prove;
+mod sha256;
 mod tester;
 
 use std::env;
@@ -29,7 +32,7 @@ fn print_usage() {
     eprintln!("  yant init [dir]");
     eprintln!("  yant mcp");
     eprintln!("  yant lsp");
-    eprintln!("  yant lock [--ai] [--manifest <yant.toml>]");
+    eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
     eprintln!("  yant fmt [--check | --stdout] <file.yant>");
     eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant audit [--manifest <yant.toml>] [<file.yant>]");
@@ -39,7 +42,7 @@ fn print_usage() {
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
     eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] <file.yant>");
     eprintln!("  yant emit-c <file.yant>");
-    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [<file.yant>] [-o <out>]");
+    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [--no-cache] [<file.yant>] [-o <out>]");
     eprintln!("  yant run [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [<file.yant>]");
 }
@@ -84,18 +87,7 @@ fn load_and_check(
     load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
 }
 
-fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool, hardened: bool, debug: bool, target: Option<&str>) -> i32 {
-    let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
-        Ok(m) => m,
-        Err(diags) => {
-            for d in &diags {
-                eprintln!("{}", d.format_human());
-            }
-            return 1;
-        }
-    };
-
-    let mut c_code = codegen_c::emit_c(&module, &type_info);
+fn build_policy_header(pol: &policy::CapabilityPolicy) -> String {
     let mut pol_hdr = String::new();
     if !pol.allow_hosts.is_empty() {
         pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_HOSTS \"{}\"\n", pol.allow_hosts.join(",")));
@@ -115,6 +107,81 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     if pol.ai_local_only {
         pol_hdr.push_str("#define YANT_POLICY_AI_LOCAL_ONLY 1\n");
     }
+    pol_hdr
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_to_bin(
+    src_path: &str,
+    out_path: &Path,
+    pol: &policy::CapabilityPolicy,
+    release: bool,
+    hardened: bool,
+    debug: bool,
+    target: Option<&str>,
+    use_cache: bool,
+    manifest_ctx: Option<(&Path, &manifest::Manifest)>,
+) -> i32 {
+    let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
+        Ok(m) => m,
+        Err(diags) => {
+            for d in &diags {
+                eprintln!("{}", d.format_human());
+            }
+            return 1;
+        }
+    };
+
+    let pol_hdr = build_policy_header(pol);
+
+    // Incremental build cache: fingerprint all inputs before generating C.
+    let cache_enabled = use_cache
+        && !matches!(std::env::var("YANT_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
+    let mut flags: Vec<String> = Vec::new();
+    if release {
+        flags.push("--release".to_string());
+    }
+    if hardened {
+        flags.push("--hardened".to_string());
+    }
+    if debug {
+        flags.push("--debug".to_string());
+    }
+    let fingerprint = if cache_enabled {
+        cache::compute_fingerprint(
+            env!("CARGO_PKG_VERSION"),
+            src_path,
+            out_path,
+            manifest_ctx.map(|(p, _)| p),
+            manifest_ctx.map(|(_, m)| m),
+            &flags,
+            &pol_hdr,
+            target,
+        )
+    } else {
+        None
+    };
+    let project_root = manifest_ctx
+        .and_then(|(p, _)| p.parent().map(|d| d.to_path_buf()))
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| {
+            Path::new(src_path)
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(|d| d.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+    let cache_path = out_path.with_extension("yant_hash");
+    let final_out = cc::target_exe_path(out_path, target);
+    if let Some(fp) = &fingerprint {
+        if cache::try_hit(&project_root, fp, &final_out) {
+            let _ = fs::write(&cache_path, &fp[..16]);
+            eprintln!("yant: cached build -> {}", out_path.display());
+            return 0;
+        }
+    }
+
+    let mut c_code = codegen_c::emit_c(&module, &type_info);
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
     }
@@ -140,10 +207,13 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
         }
     }
     let hash_hex = format!("{:016x}", hash);
-    let cache_path = out_path.with_extension("yant_hash");
-    if out_path.exists() {
+    let sidecar_hex = match &fingerprint {
+        Some(fp) => fp[..16].to_string(),
+        None => hash_hex,
+    };
+    if !cache_enabled && out_path.exists() {
         if let Ok(prev) = fs::read_to_string(&cache_path) {
-            if prev.trim() == hash_hex {
+            if prev.trim() == sidecar_hex {
                 let _ = fs::remove_file(&tmp_c);
                 return 0;
             }
@@ -154,8 +224,11 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     let _ = fs::remove_file(&tmp_c);
 
     match res {
-        Ok(_) => {
-            let _ = fs::write(&cache_path, &hash_hex);
+        Ok(actual_out) => {
+            let _ = fs::write(&cache_path, &sidecar_hex);
+            if let Some(fp) = &fingerprint {
+                cache::store_artifact(&project_root, fp, &actual_out);
+            }
             0
         }
         Err(e) => {
@@ -176,6 +249,7 @@ struct ParsedArgs {
     out_opt: Option<String>,
     target_opt: Option<String>,
     iters_opt: Option<usize>,
+    no_cache: bool,
     positional: Vec<String>,
     pass_args: Vec<String>,
 }
@@ -191,6 +265,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut out_opt: Option<String> = None;
     let mut target_opt: Option<String> = None;
     let mut iters_opt: Option<usize> = None;
+    let mut no_cache = false;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
     let mut i = 0;
@@ -204,6 +279,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--release" => release = true,
             "--hardened" => hardened = true,
             "--debug" => debug = true,
+            "--no-cache" => no_cache = true,
             "--allow" if i + 1 < args.len() => {
                 allow = Some(args[i + 1].clone());
                 i += 1;
@@ -246,6 +322,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         out_opt,
         target_opt,
         iters_opt,
+        no_cache,
         positional,
         pass_args,
     }
@@ -288,6 +365,47 @@ fn resolve_target_and_policy(
             "no input file specified and no yant.toml found in current directory",
         )
         .with_patch("pass a <file.yant> argument or create a yant.toml with 'yant init'")])
+    }
+}
+
+/// Mirrors `resolve_target_and_policy` manifest discovery so build-cache keys
+/// and lockfile preflight checks can locate `yant.toml`.
+fn resolve_manifest_path(parsed: &ParsedArgs) -> Option<PathBuf> {
+    if let Some(mp) = &parsed.manifest_opt {
+        Some(PathBuf::from(mp))
+    } else if parsed.positional.is_empty() && Path::new("yant.toml").exists() {
+        Some(PathBuf::from("yant.toml"))
+    } else {
+        None
+    }
+}
+
+/// Verifies `yant.lock` (when present) before `yant build` / `yant check`.
+/// Returns false after printing diagnostics when verification fails.
+fn verify_lock_preflight(
+    manifest_path: &Path,
+    manifest: &manifest::Manifest,
+    ai_mode: bool,
+) -> bool {
+    let base = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !base.join("yant.lock").exists() {
+        return true;
+    }
+    match lockfile::verify_lockfile(manifest_path, manifest) {
+        Ok(_) => true,
+        Err(diags) => {
+            if ai_mode {
+                println!("{}", diag::format_json_report(&diags));
+            } else {
+                for d in &diags {
+                    eprintln!("{}", d.format_human());
+                }
+            }
+            false
+        }
     }
 }
 
@@ -513,7 +631,7 @@ fn main() {
         }
         "check" => {
             let parsed = parse_common_args(&args[2..]);
-            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+            let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
                     if parsed.ai_mode {
@@ -526,6 +644,11 @@ fn main() {
                     exit(1);
                 }
             };
+            if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
+                if !verify_lock_preflight(&mp, m, parsed.ai_mode) {
+                    exit(1);
+                }
+            }
             match load_and_check_with_policy(&path, &pol) {
                 Ok(_) => {
                     if parsed.ai_mode {
@@ -755,9 +878,15 @@ fn main() {
                     exit(1);
                 }
             };
+            let manifest_path = resolve_manifest_path(&parsed);
+            if let (Some(mp), Some(m)) = (manifest_path.as_deref(), manifest_opt.as_ref()) {
+                if !verify_lock_preflight(mp, m, false) {
+                    exit(1);
+                }
+            }
             let out = parsed.out_opt.map(PathBuf::from).unwrap_or_else(|| {
-                if let Some(m) = manifest_opt {
-                    PathBuf::from(m.name)
+                if let Some(ref m) = manifest_opt {
+                    PathBuf::from(&m.name)
                 } else {
                     PathBuf::from(
                         Path::new(&path)
@@ -767,7 +896,20 @@ fn main() {
                     )
                 }
             });
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.target_opt.as_deref());
+            let manifest_ctx = manifest_path
+                .as_deref()
+                .zip(manifest_opt.as_ref());
+            let code = compile_to_bin(
+                &path,
+                &out,
+                &pol,
+                parsed.release,
+                parsed.hardened,
+                parsed.debug,
+                parsed.target_opt.as_deref(),
+                !parsed.no_cache,
+                manifest_ctx,
+            );
             exit(code);
         }
         "run" => {
@@ -794,7 +936,7 @@ fn main() {
                 }
             };
             let out = cc::exe_path(&env::temp_dir().join(format!("yant_run_{}", std::process::id())));
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);
@@ -832,7 +974,7 @@ fn main() {
                 }
             };
             let out = cc::exe_path(&env::temp_dir().join(format!("yant_replay_{}", std::process::id())));
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);
