@@ -131,7 +131,7 @@ pub fn compile_c(
                 .arg(&final_out);
 
             #[cfg(windows)]
-            cmd.arg("-lws2_32");
+            cmd.arg("-lws2_32").arg("-lbcrypt");
         }
         CompilerKind::Msvc => {
             let obj = src_c.with_extension("obj");
@@ -151,7 +151,7 @@ pub fn compile_c(
                 .arg(format!("/Fo:{}", obj.display()))
                 .arg(src_c)
                 .arg("/link")
-                .arg("ws2_32.lib");
+                .arg("ws2_32.lib").arg("bcrypt.lib");
             tmp_obj = Some(obj);
         }
     }

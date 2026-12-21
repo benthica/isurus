@@ -20,8 +20,10 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <process.h>
+#include <bcrypt.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "bcrypt.lib")
 #endif
 typedef SOCKET ur_sock_t;
 typedef int ur_io_len_t;
@@ -44,6 +46,9 @@ static inline void ur_net_init(void) {
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
 typedef int ur_sock_t;
 typedef size_t ur_io_len_t;
 #define UR_INVALID_SOCK (-1)
@@ -793,6 +798,52 @@ static inline void ur_zeroize(void* ptr, size_t len) {
     __asm__ __volatile__("" : : "r"(ptr) : "memory");
 #endif
 #endif
+}
+
+/* OS CSPRNG helper (Crypto.Rng capability; never uses predictable rand()) */
+static inline void ur_csprng_fail(const char* msg) {
+    fprintf(stderr, "UR CSPRNG FAILURE: %s\n", msg ? msg : "entropy source unavailable");
+    exit(107);
+}
+
+static inline void ur_csprng_fill(uint8_t* buf, size_t len) {
+    if (!buf || len == 0) return;
+#ifdef _WIN32
+    if (BCryptGenRandom(NULL, buf, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        ur_csprng_fail("BCryptGenRandom failed");
+    }
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(buf, len);
+#elif defined(__linux__)
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = getrandom(buf + off, len - off, 0);
+        if (n > 0) {
+            off += (size_t)n;
+        } else {
+            break;
+        }
+    }
+    if (off < len) {
+        FILE* fp = fopen("/dev/urandom", "rb");
+        if (!fp) ur_csprng_fail("failed to open /dev/urandom");
+        size_t got = fread(buf + off, 1, len - off, fp);
+        fclose(fp);
+        if (got != len - off) ur_csprng_fail("short read from /dev/urandom");
+    }
+#else
+    FILE* fp = fopen("/dev/urandom", "rb");
+    if (!fp) ur_csprng_fail("failed to open /dev/urandom");
+    size_t got = fread(buf, 1, len, fp);
+    fclose(fp);
+    if (got != len) ur_csprng_fail("short read from /dev/urandom");
+#endif
+}
+
+static inline uint64_t ur_raw_csprng_u64(void) {
+    uint64_t v = 0;
+    ur_csprng_fill((uint8_t*)&v, sizeof(v));
+    return v;
 }
 
 static inline void ur_oom(void) {

@@ -108,3 +108,8 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `E216_SECRET_LEAK`: secret value passed to an I/O, formatting, network, filesystem, or process sink.
   - `E217_SECRET_IN_CONTROL_FLOW`: secret value used in `if`/`while` condition, `match` scrutinee, ordering comparison, or collection index.
   - `E220_MISSING_DECLASSIFY`: secret value mixed with non-secret `T` or returned where `T` is expected without explicit `declassify(...)`.
+
+## v1.6 Crypto Capabilities
+
+- Added capabilities `Crypto.Rng` and `Crypto.KeyStore` to `VALID_CAPS`.
+- `csprng_u64() -> u64` and `csprng_bytes() -> bytes[N]` (requires `bytes[N]` type context) backed by OS CSPRNG (`BCryptGenRandom` on Windows, `arc4random_buf` on macOS/BSD, `getrandom` with `/dev/urandom` fallback on Linux). Strictly gated by `uses [Crypto.Rng]`.

@@ -1275,3 +1275,60 @@ fn v15_secret_taint_errors_e216_e217_e220() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v16_crypto_rng_capability_and_runtime() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v16_rng_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // Missing Crypto.Rng capability must fail with E204_MISSING_CAPABILITY
+    let bad_src = tmp.join("bad_rng.ur");
+    fs::write(
+        &bad_src,
+        "mod bad_rng\npub fn main() uses [IO] {\n    let k: bytes[32] = csprng_bytes()\n    let _n: u64 = csprng_u64()\n    print_i64(k.len())\n}\n",
+    )
+    .unwrap();
+    let bad = Command::new(ur_bin())
+        .args(["check", "--ai", bad_src.to_str().unwrap()])
+        .output()
+        .expect("ur check bad_rng");
+    assert!(!bad.status.success());
+    let bad_out = String::from_utf8_lossy(&bad.stdout);
+    assert!(bad_out.contains("E204_MISSING_CAPABILITY"), "bad_out: {}", bad_out);
+    assert!(bad_out.contains("Crypto.Rng"), "bad_out: {}", bad_out);
+
+    // Valid Crypto.Rng usage produces distinct random values and composes with secret[bytes[32]]
+    let ok_src = tmp.join("ok_rng.ur");
+    fs::write(
+        &ok_src,
+        r#"mod ok_rng
+
+pub fn gen_key() -> secret[bytes[32]] uses [Crypto.Rng] {
+    let raw: bytes[32] = csprng_bytes()
+    return secret(raw)
+}
+
+pub fn main() uses [IO, Crypto.Rng] {
+    let a: u64 = csprng_u64()
+    let b: u64 = csprng_u64()
+    print_bool(a != b)
+    let k1: secret[bytes[32]] = gen_key()
+    let k2: secret[bytes[32]] = gen_key()
+    print_bool(!ct_eq(k1, k2))
+}
+"#,
+    )
+    .unwrap();
+    let ok = Command::new(ur_bin())
+        .args(["run", ok_src.to_str().unwrap()])
+        .output()
+        .expect("ur run ok_rng");
+    assert!(ok.status.success(), "stderr: {}", String::from_utf8_lossy(&ok.stderr));
+    let out_str = stdout_norm(&ok);
+    let lines: Vec<&str> = out_str.lines().collect();
+    assert_eq!(lines, vec!["true", "true"]);
+
+    let _ = fs::remove_dir_all(&tmp);
+}

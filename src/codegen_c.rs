@@ -995,7 +995,7 @@ impl<'a> CGen<'a> {
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
                 }
-                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "rotl" | "rotr" | "secret" | "declassify" | "ct_eq")
+                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "csprng_bytes" | "rotl" | "rotr" | "secret" | "declassify" | "ct_eq")
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
                 if is_intrinsic && callee == "secret" {
                     let sty = self
@@ -1028,6 +1028,19 @@ impl<'a> CGen<'a> {
                             format!("ur_ct_eq_mem(&{t1}, &{t2}, sizeof({t1}))")
                         }
                     };
+                }
+                if is_intrinsic && callee == "csprng_bytes" {
+                    let pad = "    ".repeat(indent);
+                    let bty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked csprng_bytes type");
+                    let bct = self.c_type(&bty);
+                    let tmp = self.fresh_tmp("rng");
+                    prelude.push_str(&format!("{pad}{bct} {tmp}; ur_csprng_fill({tmp}.data, sizeof({tmp}.data));\n"));
+                    return tmp;
                 }
                 if is_intrinsic && callee == "bytes_zero" {
                     let bty = self
@@ -1073,6 +1086,7 @@ impl<'a> CGen<'a> {
                     "args_len" => "ur_args_len".to_string(),
                     "args_get" => "ur_stdlib_args_get".to_string(),
                     "clock_now_ms" => "ur_clock_now_ms".to_string(),
+                    "csprng_u64" => "ur_raw_csprng_u64".to_string(),
                     "proc_run" => "ur_stdlib_proc_run".to_string(),
                     "proc_status" => "ur_stdlib_proc_status".to_string(),
                     "http_get" => "ur_stdlib_http_get".to_string(),
