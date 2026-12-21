@@ -352,7 +352,7 @@ impl<'a> Parser<'a> {
         }
         if self.peek().kind == TokenKind::LParen {
             self.advance();
-            if let TokenKind::StrLit(scope) = self.peek().kind.clone() {
+            if let TokenKind::Str(scope) = self.peek().kind.clone() {
                 self.advance();
                 self.expect(TokenKind::RParen, "')'");
                 cap.push_str("(\"");

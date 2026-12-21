@@ -1912,10 +1912,10 @@ impl<'a> FnChecker<'a> {
                             | "env_get"
                     );
                     let raw_lit = args.first().and_then(|a| match &a.kind {
-                        ExprKind::StrLit(s) => Some(s.as_str()),
+                        ExprKind::Str(s) => Some(s.as_str()),
                         ExprKind::Call { callee: c, args: ca } if c == "trust" => {
                             ca.first().and_then(|inner| match &inner.kind {
-                                ExprKind::StrLit(s) => Some(s.as_str()),
+                                ExprKind::Str(s) => Some(s.as_str()),
                                 _ => None,
                             })
                         }
