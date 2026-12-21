@@ -209,6 +209,9 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline ur_opt_str ur_stdlib_env_get(ur_str key) { ur_str v = ur_raw_env_get(key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                     self.out.push_str("static inline ur_opt_str ur_stdlib_args_get(int64_t idx) { ur_str v = ur_raw_args_get(idx); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                     self.out.push_str("static inline ur_opt_str ur_stdlib_json_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_json_obj_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_obj_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_csv_parse_field(ur_str row, int64_t col) { ur_str v = ur_raw_csv_parse_field(row, col); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_toml_get(ur_str doc, ur_str section, ur_str key) { ur_str v = ur_raw_toml_get(doc, section, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                     self.out.push_str("static inline ur_opt_str ur_stdlib_stdin_read_line(void) { char* v = ur_raw_stdin_read_line(); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                 }
             }
@@ -1145,6 +1148,7 @@ impl<'a> CGen<'a> {
                         | "tcp_read_timeout"
                         | "tcp_write_all_timeout"
                         | "time_parse_iso8601"
+                        | "json_parse_i64"
                         | "ai_infer_retry"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
@@ -1217,6 +1221,17 @@ impl<'a> CGen<'a> {
                     prelude.push_str(&format!("{pad}char* {raw_tmp} = ur_raw_tcp_read_timeout({a0}, {a1}, {a2});\n"));
                     return format!(
                         "({raw_tmp} ? ur_res_untrusted_str_str_ok(((ur_untrusted_str){{ .value = {raw_tmp} }})) : ur_res_untrusted_str_str_err(\"tcp_read_timeout failed\"))"
+                    );
+                }
+                if is_intrinsic && callee == "json_parse_i64" {
+                    let pad = "    ".repeat(indent);
+                    let ok_tmp = self.fresh_tmp("ji_ok");
+                    let val_tmp = self.fresh_tmp("ji_val");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!("{pad}int64_t {val_tmp} = 0;\n"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = ur_raw_json_parse_i64({a0}, &{val_tmp});\n"));
+                    return format!(
+                        "({ok_tmp} ? ur_res_i64_str_ok({val_tmp}) : ur_res_i64_str_err(\"invalid JSON integer\"))"
                     );
                 }
                 if is_intrinsic && callee == "time_parse_iso8601" {
@@ -1404,6 +1419,9 @@ impl<'a> CGen<'a> {
                     "wrapping_mul" => "ur_i64_wrapping_mul".to_string(),
                     "wrapping_neg" => "ur_i64_wrapping_neg".to_string(),
                     "json_get" => "ur_stdlib_json_get".to_string(),
+                    "json_obj_get" => "ur_stdlib_json_obj_get".to_string(),
+                    "csv_parse_field" => "ur_stdlib_csv_parse_field".to_string(),
+                    "toml_get" => "ur_stdlib_toml_get".to_string(),
                     other => {
                         if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _))) {
                             other.to_string()
