@@ -3346,3 +3346,371 @@ fn main() -> i64 uses [IO, Clock, Crypto.Rng] {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_pkg_sha256_checksums_and_legacy_lockfile() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("yant_pkg_sha_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let dep = dir.join("helper.yant");
+    fs::write(&dep, "mod helper\n\npub fn add1(x: i64) -> i64 {\n    return x + 1\n}\n").unwrap();
+    fs::write(dir.join("main.yant"), "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+    let manifest = dir.join("yant.toml");
+    fs::write(
+        &manifest,
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\nhelper = \"helper.yant\"\n",
+    )
+    .unwrap();
+
+    // 1. yant lock writes both the legacy fnv hash and the SHA-256 content checksum
+    let gen = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(gen.status.success(), "lock failed: {}", String::from_utf8_lossy(&gen.stderr));
+    let lock = fs::read_to_string(dir.join("yant.lock")).unwrap();
+    assert!(lock.contains("hash = \"fnv1a64:"), "lock: {}", lock);
+    assert!(lock.contains("checksum = \"sha256:"), "lock: {}", lock);
+
+    // 2. Clean verify passes
+    let ok = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "lock --check failed: {}", String::from_utf8_lossy(&ok.stderr));
+
+    // 3. Tampering with the dependency reports E249_PKG_CHECKSUM_MISMATCH
+    fs::write(&dep, "mod helper\n\npub fn add1(x: i64) -> i64 {\n    return x + 99\n}\n").unwrap();
+    let tampered = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!tampered.status.success());
+    let stderr = String::from_utf8_lossy(&tampered.stderr);
+    assert!(stderr.contains("E249_PKG_CHECKSUM_MISMATCH"), "stderr: {}", stderr);
+
+    // 4. `yant check` and `yant build` preflight also reject the tampered lockfile
+    let chk = Command::new(yant_bin())
+        .args(["check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk.stderr).contains("E249_PKG_CHECKSUM_MISMATCH"),
+        "stderr: {}",
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    let out_bin = dir.join(if cfg!(windows) { "demo.exe" } else { "demo" });
+    let bld = Command::new(yant_bin())
+        .args(["build", "--manifest", manifest.to_str().unwrap(), "-o", out_bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bld.status.success());
+    assert!(
+        String::from_utf8_lossy(&bld.stderr).contains("E249_PKG_CHECKSUM_MISMATCH"),
+        "stderr: {}",
+        String::from_utf8_lossy(&bld.stderr)
+    );
+
+    // 5. Legacy lockfiles without `checksum` remain readable/verifiable
+    fs::write(&dep, "mod helper\n\npub fn add1(x: i64) -> i64 {\n    return x + 1\n}\n").unwrap();
+    let legacy: String = lock
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("checksum ="))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(dir.join("yant.lock"), &legacy).unwrap();
+    assert!(!legacy.contains("checksum ="));
+    let legacy_ok = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        legacy_ok.status.success(),
+        "legacy lockfile should still verify: {}",
+        String::from_utf8_lossy(&legacy_ok.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v25_pkg_git_dependency_fetch_pin_offline() {
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping git dependency test: git is not available on PATH");
+        return;
+    }
+
+    let dir = std::env::temp_dir().join(format!("yant_pkg_git_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let repo = dir.join("gitlib_src");
+    let project = dir.join("project");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&project).unwrap();
+
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    // Build a local git repo with a lightweight tag and an annotated tag.
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.email", "ci@example.invalid"]);
+    git(&repo, &["config", "user.name", "Yant CI"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    fs::write(
+        repo.join("yant.toml"),
+        "[package]\nname = \"gitlib\"\nversion = \"1.0.0\"\nentry = \"lib.yant\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("lib.yant"),
+        "mod gitlib\n\npub fn greet() -> str uses [IO] {\n    print(\"gitlib-v1\")\n    return \"gitlib-v1\"\n}\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "v1.0.0"]);
+    git(&repo, &["tag", "v1.0.0"]);
+    let rev_v1 = git(&repo, &["rev-parse", "v1.0.0^{commit}"]);
+
+    fs::write(
+        repo.join("lib.yant"),
+        "mod gitlib\n\npub fn greet() -> str uses [IO] {\n    print(\"gitlib-v2\")\n    return \"gitlib-v2\"\n}\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "v1.1.0"]);
+    git(&repo, &["tag", "-a", "v1.1.0", "-m", "release v1.1.0"]);
+    let rev_v2 = git(&repo, &["rev-parse", "v1.1.0^{commit}"]);
+
+    let repo_url = repo.to_string_lossy().replace('\\', "/");
+    let manifest = project.join("yant.toml");
+    fs::write(project.join("main.yant"), "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+
+    // 1. Capability budget is enforced for fetched git deps (E214)
+    fs::write(
+        &manifest,
+        format!(
+            "[package]\nname = \"gitapp\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\ngitlib = {{ git = \"{}\", tag = \"v1.0.0\" }}\n\n[dep_caps]\ngitlib = []\n",
+            repo_url
+        ),
+    )
+    .unwrap();
+    let over_budget = Command::new(yant_bin())
+        .args(["lock", "--ai", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!over_budget.status.success(), "expected E214 for git dep");
+    assert!(
+        String::from_utf8_lossy(&over_budget.stdout).contains("E214_DEPENDENCY_CAP_EXCEEDED"),
+        "stdout: {}",
+        String::from_utf8_lossy(&over_budget.stdout)
+    );
+
+    // 2. With a sufficient budget, lightweight tag resolves + pins exact SHA + checksum
+    fs::write(
+        &manifest,
+        format!(
+            "[package]\nname = \"gitapp\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\ngitlib = {{ git = \"{}\", tag = \"v1.0.0\" }}\n\n[dep_caps]\ngitlib = [\"IO\"]\n",
+            repo_url
+        ),
+    )
+    .unwrap();
+    let lock1 = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(lock1.status.success(), "git lock failed: {}", String::from_utf8_lossy(&lock1.stderr));
+    let lock_text = fs::read_to_string(project.join("yant.lock")).unwrap();
+    assert!(lock_text.contains(&format!("rev = \"{}\"", rev_v1)), "lock: {}", lock_text);
+    assert!(lock_text.contains("checksum = \"sha256:"), "lock: {}", lock_text);
+    assert!(lock_text.contains("git = "), "lock: {}", lock_text);
+    assert!(lock_text.contains("reference = \"tag:v1.0.0\""), "lock: {}", lock_text);
+    let cached_lib = project.join(".yant").join("deps").join("gitlib").join("lib.yant");
+    assert!(cached_lib.exists(), "expected cached checkout at {}", cached_lib.display());
+
+    let check1 = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(check1.status.success(), "lock --check failed: {}", String::from_utf8_lossy(&check1.stderr));
+
+    // 3. Tampering with the cached checkout is detected (E249)
+    let orig = fs::read_to_string(&cached_lib).unwrap();
+    fs::write(&cached_lib, orig.replace("gitlib-v1", "gitlib-evil")).unwrap();
+    let tampered = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!tampered.status.success());
+    assert!(
+        String::from_utf8_lossy(&tampered.stderr).contains("E249_PKG_CHECKSUM_MISMATCH"),
+        "stderr: {}",
+        String::from_utf8_lossy(&tampered.stderr)
+    );
+    fs::write(&cached_lib, &orig).unwrap();
+    let restored = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(restored.status.success(), "restored cache should verify: {}", String::from_utf8_lossy(&restored.stderr));
+
+    // 4. Annotated tag resolves to the peeled commit
+    fs::write(
+        &manifest,
+        format!(
+            "[package]\nname = \"gitapp\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\ngitlib = {{ git = \"{}\", tag = \"v1.1.0\" }}\n\n[dep_caps]\ngitlib = [\"IO\"]\n",
+            repo_url
+        ),
+    )
+    .unwrap();
+    let lock2 = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(lock2.status.success(), "git lock v1.1.0 failed: {}", String::from_utf8_lossy(&lock2.stderr));
+    let lock_text2 = fs::read_to_string(project.join("yant.lock")).unwrap();
+    assert!(lock_text2.contains(&format!("rev = \"{}\"", rev_v2)), "lock: {}", lock_text2);
+    let cached_lib2 = fs::read_to_string(&cached_lib).unwrap();
+    assert!(cached_lib2.contains("gitlib-v2"), "expected checkout at v1.1.0: {}", cached_lib2);
+
+    // 5. Offline rebuild from cache when pinned: remove the remote repo entirely.
+    fs::remove_dir_all(&repo).unwrap();
+    let relock_offline = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        relock_offline.status.success(),
+        "offline re-lock from cache failed: {}",
+        String::from_utf8_lossy(&relock_offline.stderr)
+    );
+    let lock_text3 = fs::read_to_string(project.join("yant.lock")).unwrap();
+    assert!(lock_text3.contains(&format!("rev = \"{}\"", rev_v2)), "lock: {}", lock_text3);
+
+    // 6. Removing the pin forces network resolution, which now fails clearly (E240)
+    fs::remove_file(project.join("yant.lock")).unwrap();
+    let no_pin = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!no_pin.status.success(), "expected failure without pin and without remote");
+    assert!(
+        String::from_utf8_lossy(&no_pin.stderr).contains("E240_PKG_FETCH_FAILED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&no_pin.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v25_build_cache_hit_miss_and_invalidation() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("yant_build_cache_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let util = dir.join("util.yant");
+    let src = dir.join("app.yant");
+    fs::write(&util, "mod util\n\npub fn msg() -> str {\n    return \"v1\"\n}\n").unwrap();
+    fs::write(
+        &src,
+        "mod app\nimport util\n\nfn main() -> unit uses [IO] {\n    print(msg())\n}\n",
+    )
+    .unwrap();
+    let bin = dir.join(if cfg!(windows) { "cached_app.exe" } else { "cached_app" });
+    let build = |extra: &[&str]| {
+        let mut args: Vec<String> = vec!["build".into()];
+        for e in extra {
+            args.push((*e).into());
+        }
+        args.push(src.to_str().unwrap().into());
+        args.push("-o".into());
+        args.push(bin.to_str().unwrap().into());
+        Command::new(yant_bin()).args(&args).output().unwrap()
+    };
+    let run_bin = || {
+        let out = Command::new(&bin).output().unwrap();
+        assert!(out.status.success());
+        stdout_norm(&out).trim().to_string()
+    };
+
+    // 1. First build misses and populates .yant/cache
+    let b1 = build(&[]);
+    assert!(b1.status.success(), "stderr: {}", String::from_utf8_lossy(&b1.stderr));
+    assert!(!String::from_utf8_lossy(&b1.stderr).contains("cached build"));
+    assert_eq!(run_bin(), "v1");
+    let cache_dir = dir.join(".yant").join("cache");
+    assert!(cache_dir.is_dir(), "expected project-local .yant/cache");
+    let count_cache = || fs::read_dir(&cache_dir).map(|rd| rd.count()).unwrap_or(0);
+    let n1 = count_cache();
+    assert!(n1 >= 1, "expected at least one cache artifact");
+
+    // 2. Unchanged rebuild hits the cache
+    let b2 = build(&[]);
+    assert!(b2.status.success(), "stderr: {}", String::from_utf8_lossy(&b2.stderr));
+    assert!(
+        String::from_utf8_lossy(&b2.stderr).contains("yant: cached build ->"),
+        "stderr: {}",
+        String::from_utf8_lossy(&b2.stderr)
+    );
+    assert_eq!(run_bin(), "v1");
+
+    // 3. Editing an imported module invalidates the cache
+    fs::write(&util, "mod util\n\npub fn msg() -> str {\n    return \"v2\"\n}\n").unwrap();
+    let b3 = build(&[]);
+    assert!(b3.status.success(), "stderr: {}", String::from_utf8_lossy(&b3.stderr));
+    assert!(
+        !String::from_utf8_lossy(&b3.stderr).contains("cached build"),
+        "module edit must invalidate cache: {}",
+        String::from_utf8_lossy(&b3.stderr)
+    );
+    assert_eq!(run_bin(), "v2");
+    assert!(count_cache() > n1, "expected a new cache artifact for changed input");
+
+    // 4. Flag changes (--release) miss, then hit on repeat
+    let b4 = build(&["--release"]);
+    assert!(b4.status.success(), "stderr: {}", String::from_utf8_lossy(&b4.stderr));
+    assert!(!String::from_utf8_lossy(&b4.stderr).contains("cached build"));
+    assert_eq!(run_bin(), "v2");
+    let b5 = build(&["--release"]);
+    assert!(b5.status.success(), "stderr: {}", String::from_utf8_lossy(&b5.stderr));
+    assert!(
+        String::from_utf8_lossy(&b5.stderr).contains("yant: cached build ->"),
+        "stderr: {}",
+        String::from_utf8_lossy(&b5.stderr)
+    );
+
+    // 5. --no-cache bypasses cache hits and still produces a correct binary
+    fs::write(&util, "mod util\n\npub fn msg() -> str {\n    return \"v3\"\n}\n").unwrap();
+    let b6 = build(&["--no-cache"]);
+    assert!(b6.status.success(), "stderr: {}", String::from_utf8_lossy(&b6.stderr));
+    assert!(
+        !String::from_utf8_lossy(&b6.stderr).contains("cached build"),
+        "stderr: {}",
+        String::from_utf8_lossy(&b6.stderr)
+    );
+    assert_eq!(run_bin(), "v3");
+
+    let _ = fs::remove_dir_all(&dir);
+}
