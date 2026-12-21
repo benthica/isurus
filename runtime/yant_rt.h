@@ -2774,24 +2774,56 @@ static inline bool yant_str_ends_with(const char* s, const char* suffix) {
     return memcmp(s + (slen - xlen), suffix, xlen) == 0;
 }
 
-static inline const char* yant_json_escape(const char* s) {
-    if (!s) return "";
-    size_t len = strlen(s);
-    size_t cap = len * 2 + 1;
-    char* out = (char*)yant_arena_track(malloc(cap));
-    if (!out) return "";
+/* Strict JSON string escaping helpers (control chars -> \u00XX, quotes/backslashes escaped). */
+static inline size_t yant_jx_escape_len(const char* s) {
+    size_t n = 0;
+    if (!s) return 0;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        switch (c) {
+            case '"': case '\\': case '\b': case '\f': case '\n': case '\r': case '\t':
+                n += 2u; break;
+            default:
+                n += (c < 0x20u) ? 6u : 1u; break;
+        }
+    }
+    return n;
+}
+
+static inline size_t yant_jx_escape_into(const char* s, char* out) {
+    static const char yant_jx_hex[] = "0123456789abcdef";
     size_t j = 0;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
+    if (!s) return 0;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
         switch (c) {
             case '"':  out[j++] = '\\'; out[j++] = '"';  break;
             case '\\': out[j++] = '\\'; out[j++] = '\\'; break;
+            case '\b': out[j++] = '\\'; out[j++] = 'b';  break;
+            case '\f': out[j++] = '\\'; out[j++] = 'f';  break;
             case '\n': out[j++] = '\\'; out[j++] = 'n';  break;
             case '\r': out[j++] = '\\'; out[j++] = 'r';  break;
             case '\t': out[j++] = '\\'; out[j++] = 't';  break;
-            default:   out[j++] = (char)c; break;
+            default:
+                if (c < 0x20u) {
+                    out[j++] = '\\'; out[j++] = 'u'; out[j++] = '0'; out[j++] = '0';
+                    out[j++] = yant_jx_hex[(c >> 4) & 0x0Fu];
+                    out[j++] = yant_jx_hex[c & 0x0Fu];
+                } else {
+                    out[j++] = (char)c;
+                }
+                break;
         }
     }
+    return j;
+}
+
+static inline const char* yant_json_escape(const char* s) {
+    if (!s) return "";
+    size_t cap = yant_jx_escape_len(s) + 1u;
+    char* out = (char*)yant_arena_track(malloc(cap));
+    if (!out) return "";
+    size_t j = yant_jx_escape_into(s, out);
     out[j] = '\0';
     return out;
 }
@@ -3956,4 +3988,699 @@ static inline char* yant_raw_hwkey_pubkey(int64_t handle) {
 
 static inline void yant_hwkey_close(int64_t handle) {
     (void)handle;
+}
+
+/* ============================================================================
+ * v2.6 Practical Standard Library: JSON, CLI flags, UTC time (Strict C99)
+ * ============================================================================ */
+
+/* ---- JSON strict validation / typed access / encoder helpers ---- */
+
+typedef struct {
+    const char* p;
+    int depth;
+    int err;
+} yant_jx_cur;
+
+static inline void yant_jx_skip_ws(yant_jx_cur* c) {
+    while (*c->p == ' ' || *c->p == '\t' || *c->p == '\n' || *c->p == '\r') c->p++;
+}
+
+static inline int yant_jx_hexval(char ch) {
+    if (ch >= '0' && ch <= '9') return (int)(ch - '0');
+    if (ch >= 'a' && ch <= 'f') return (int)(ch - 'a') + 10;
+    if (ch >= 'A' && ch <= 'F') return (int)(ch - 'A') + 10;
+    return -1;
+}
+
+static inline int yant_jx_string(yant_jx_cur* c) {
+    if (*c->p != '"') { c->err = 1; return 0; }
+    c->p++;
+    for (;;) {
+        unsigned char ch = (unsigned char)*c->p;
+        if (ch == '\0') { c->err = 1; return 0; }
+        if (ch == '"') { c->p++; return 1; }
+        if (ch < 0x20u) { c->err = 1; return 0; }
+        if (ch == '\\') {
+            char e = c->p[1];
+            if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+                c->p += 2;
+            } else if (e == 'u') {
+                int k;
+                for (k = 0; k < 4; k++) {
+                    if (yant_jx_hexval(c->p[2 + k]) < 0) { c->err = 1; return 0; }
+                }
+                c->p += 6;
+            } else {
+                c->err = 1;
+                return 0;
+            }
+        } else {
+            c->p++;
+        }
+    }
+}
+
+static inline int yant_jx_number(yant_jx_cur* c) {
+    const char* p = c->p;
+    if (*p == '-') p++;
+    if (*p == '0') {
+        p++;
+    } else if (*p >= '1' && *p <= '9') {
+        while (*p >= '0' && *p <= '9') p++;
+    } else {
+        c->err = 1;
+        return 0;
+    }
+    if (*p == '.') {
+        p++;
+        if (*p < '0' || *p > '9') { c->err = 1; return 0; }
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    if (*p == 'e' || *p == 'E') {
+        p++;
+        if (*p == '+' || *p == '-') p++;
+        if (*p < '0' || *p > '9') { c->err = 1; return 0; }
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    c->p = p;
+    return 1;
+}
+
+static inline int yant_jx_lit(yant_jx_cur* c, const char* lit) {
+    size_t n = strlen(lit);
+    if (strncmp(c->p, lit, n) != 0) { c->err = 1; return 0; }
+    c->p += n;
+    return 1;
+}
+
+static inline int yant_jx_value(yant_jx_cur* c) {
+    char ch;
+    if (c->err) return 0;
+    yant_jx_skip_ws(c);
+    ch = *c->p;
+    if (ch == '"') return yant_jx_string(c);
+    if (ch == '{') {
+        if (c->depth >= 64) { c->err = 1; return 0; }
+        c->depth++;
+        c->p++;
+        yant_jx_skip_ws(c);
+        if (*c->p == '}') { c->p++; c->depth--; return 1; }
+        for (;;) {
+            yant_jx_skip_ws(c);
+            if (*c->p != '"') { c->err = 1; return 0; }
+            if (!yant_jx_string(c)) return 0;
+            yant_jx_skip_ws(c);
+            if (*c->p != ':') { c->err = 1; return 0; }
+            c->p++;
+            if (!yant_jx_value(c)) return 0;
+            yant_jx_skip_ws(c);
+            if (*c->p == ',') { c->p++; continue; }
+            if (*c->p == '}') { c->p++; c->depth--; return 1; }
+            c->err = 1;
+            return 0;
+        }
+    }
+    if (ch == '[') {
+        if (c->depth >= 64) { c->err = 1; return 0; }
+        c->depth++;
+        c->p++;
+        yant_jx_skip_ws(c);
+        if (*c->p == ']') { c->p++; c->depth--; return 1; }
+        for (;;) {
+            if (!yant_jx_value(c)) return 0;
+            yant_jx_skip_ws(c);
+            if (*c->p == ',') { c->p++; continue; }
+            if (*c->p == ']') { c->p++; c->depth--; return 1; }
+            c->err = 1;
+            return 0;
+        }
+    }
+    if (ch == 't') return yant_jx_lit(c, "true");
+    if (ch == 'f') return yant_jx_lit(c, "false");
+    if (ch == 'n') return yant_jx_lit(c, "null");
+    if (ch == '-' || (ch >= '0' && ch <= '9')) return yant_jx_number(c);
+    c->err = 1;
+    return 0;
+}
+
+static inline bool yant_raw_json_is_valid(const char* s) {
+    yant_jx_cur c;
+    if (!s) return false;
+    c.p = s; c.depth = 0; c.err = 0;
+    if (!yant_jx_value(&c)) return false;
+    yant_jx_skip_ws(&c);
+    return *c.p == '\0';
+}
+
+static inline unsigned yant_jx_hex4(const char* p) {
+    return ((unsigned)yant_jx_hexval(p[0]) << 12)
+        | ((unsigned)yant_jx_hexval(p[1]) << 8)
+        | ((unsigned)yant_jx_hexval(p[2]) << 4)
+        | (unsigned)yant_jx_hexval(p[3]);
+}
+
+static inline size_t yant_jx_put_utf8(char* out, uint32_t cp) {
+    if (cp <= 0x7Fu) {
+        out[0] = (char)cp;
+        return 1u;
+    }
+    if (cp <= 0x7FFu) {
+        out[0] = (char)(0xC0u | (cp >> 6));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2u;
+    }
+    if (cp <= 0xFFFFu) {
+        out[0] = (char)(0xE0u | (cp >> 12));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3u;
+    }
+    out[0] = (char)(0xF0u | (cp >> 18));
+    out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+    out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    out[3] = (char)(0x80u | (cp & 0x3Fu));
+    return 4u;
+}
+
+/* Decode a validated JSON string token [start, end) (both quotes included) into UTF-8. */
+static inline char* yant_jx_decode_string(const char* start, const char* end) {
+    size_t cap = (size_t)(end - start) + 1u;
+    char* out = (char*)malloc(cap);
+    size_t j = 0;
+    const char* p = start + 1;
+    const char* lim = end - 1;
+    if (!out) yant_oom();
+    while (p < lim) {
+        unsigned char ch = (unsigned char)*p;
+        if (ch != '\\') {
+            out[j++] = (char)ch;
+            p++;
+            continue;
+        }
+        p++;
+        if (p >= lim) break;
+        {
+            char e = *p++;
+            switch (e) {
+                case '"': out[j++] = '"'; break;
+                case '\\': out[j++] = '\\'; break;
+                case '/': out[j++] = '/'; break;
+                case 'b': out[j++] = '\b'; break;
+                case 'f': out[j++] = '\f'; break;
+                case 'n': out[j++] = '\n'; break;
+                case 'r': out[j++] = '\r'; break;
+                case 't': out[j++] = '\t'; break;
+                case 'u': {
+                    uint32_t cp;
+                    if (p + 4 > lim) { p = lim; out[j++] = '?'; break; }
+                    cp = (uint32_t)yant_jx_hex4(p);
+                    p += 4;
+                    if (cp >= 0xD800u && cp <= 0xDBFFu && p + 6 <= lim && p[0] == '\\' && p[1] == 'u') {
+                        uint32_t lo = (uint32_t)yant_jx_hex4(p + 2);
+                        if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                            cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+                            p += 6;
+                        }
+                    }
+                    if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
+                    j += yant_jx_put_utf8(out + j, cp);
+                    break;
+                }
+                default: out[j++] = '?'; break;
+            }
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
+/* Find a top-level object member. Assumes valid JSON; returns value token range. */
+static inline int yant_jx_obj_find(const char* json, const char* key, const char** vs_out, const char** ve_out) {
+    yant_jx_cur c;
+    if (!json || !key) return 0;
+    c.p = json; c.depth = 0; c.err = 0;
+    yant_jx_skip_ws(&c);
+    if (*c.p != '{') return 0;
+    c.p++;
+    yant_jx_skip_ws(&c);
+    if (*c.p == '}') return 0;
+    for (;;) {
+        const char* ks;
+        const char* ke;
+        const char* vs;
+        const char* ve;
+        char* kd;
+        int match;
+        yant_jx_skip_ws(&c);
+        if (*c.p != '"') return 0;
+        ks = c.p;
+        if (!yant_jx_string(&c)) return 0;
+        ke = c.p;
+        yant_jx_skip_ws(&c);
+        if (*c.p != ':') return 0;
+        c.p++;
+        yant_jx_skip_ws(&c);
+        vs = c.p;
+        if (!yant_jx_value(&c)) return 0;
+        ve = c.p;
+        kd = yant_jx_decode_string(ks, ke);
+        match = strcmp(kd, key) == 0;
+        free(kd);
+        if (match) {
+            if (vs_out) *vs_out = vs;
+            if (ve_out) *ve_out = ve;
+            return 1;
+        }
+        yant_jx_skip_ws(&c);
+        if (*c.p == ',') { c.p++; continue; }
+        return 0;
+    }
+}
+
+static inline bool yant_raw_json_has_key(const char* json, const char* key) {
+    const char *vs = NULL, *ve = NULL;
+    if (!yant_raw_json_is_valid(json)) return false;
+    return yant_jx_obj_find(json, key, &vs, &ve) != 0;
+}
+
+static inline char* yant_raw_json_get_str(const char* json, const char* key) {
+    const char *vs = NULL, *ve = NULL;
+    if (!yant_raw_json_is_valid(json)) return NULL;
+    if (!yant_jx_obj_find(json, key, &vs, &ve)) return NULL;
+    if (*vs != '"' || ve <= vs + 1 || *(ve - 1) != '"') return NULL;
+    return (char*)yant_arena_track(yant_jx_decode_string(vs, ve));
+}
+
+static inline int yant_jx_range_i64(const char* s, const char* e, int64_t* out) {
+    const char* p = s;
+    int neg = 0;
+    uint64_t acc = 0;
+    uint64_t limit;
+    if (!s || !e || !out || s >= e) return 0;
+    if (*p == '-') { neg = 1; p++; }
+    if (p >= e) return 0;
+    if (*p < '0' || *p > '9') return 0;
+    if (*p == '0' && p + 1 < e) return 0; /* leading zero, fraction, or exponent */
+    limit = neg ? ((uint64_t)INT64_MAX + 1u) : (uint64_t)INT64_MAX;
+    for (; p < e; p++) {
+        uint64_t d;
+        if (*p < '0' || *p > '9') return 0; /* non-integer JSON number */
+        d = (uint64_t)(*p - '0');
+        if (acc > (limit - d) / 10u) return 0;
+        acc = acc * 10u + d;
+    }
+    if (neg) {
+        if (acc == (uint64_t)INT64_MAX + 1u) *out = INT64_MIN;
+        else *out = -(int64_t)acc;
+    } else {
+        *out = (int64_t)acc;
+    }
+    return 1;
+}
+
+static inline bool yant_raw_json_get_i64(const char* json, const char* key, int64_t* out) {
+    const char *vs = NULL, *ve = NULL;
+    if (!out || !yant_raw_json_is_valid(json)) return false;
+    if (!yant_jx_obj_find(json, key, &vs, &ve)) return false;
+    return yant_jx_range_i64(vs, ve, out) != 0;
+}
+
+static inline bool yant_raw_json_get_bool(const char* json, const char* key, bool* out) {
+    const char *vs = NULL, *ve = NULL;
+    size_t n;
+    if (!out || !yant_raw_json_is_valid(json)) return false;
+    if (!yant_jx_obj_find(json, key, &vs, &ve)) return false;
+    n = (size_t)(ve - vs);
+    if (n == 4u && memcmp(vs, "true", 4u) == 0) { *out = true; return true; }
+    if (n == 5u && memcmp(vs, "false", 5u) == 0) { *out = false; return true; }
+    return false;
+}
+
+static inline bool yant_raw_json_array_len(const char* json, int64_t* out) {
+    yant_jx_cur c;
+    int64_t n = 0;
+    if (!out || !yant_raw_json_is_valid(json)) return false;
+    c.p = json; c.depth = 0; c.err = 0;
+    yant_jx_skip_ws(&c);
+    if (*c.p != '[') return false;
+    c.p++;
+    yant_jx_skip_ws(&c);
+    if (*c.p == ']') { *out = 0; return true; }
+    for (;;) {
+        if (!yant_jx_value(&c)) return false;
+        n++;
+        yant_jx_skip_ws(&c);
+        if (*c.p == ',') { c.p++; continue; }
+        if (*c.p == ']') { *out = n; return true; }
+        return false;
+    }
+}
+
+static inline char* yant_raw_json_array_at(const char* json, int64_t idx) {
+    yant_jx_cur c;
+    int64_t i = 0;
+    if (!json || idx < 0) return NULL;
+    if (!yant_raw_json_is_valid(json)) return NULL;
+    c.p = json; c.depth = 0; c.err = 0;
+    yant_jx_skip_ws(&c);
+    if (*c.p != '[') return NULL;
+    c.p++;
+    yant_jx_skip_ws(&c);
+    if (*c.p == ']') return NULL;
+    for (;;) {
+        const char* vs;
+        const char* ve;
+        yant_jx_skip_ws(&c);
+        vs = c.p;
+        if (!yant_jx_value(&c)) return NULL;
+        ve = c.p;
+        if (i == idx) {
+            size_t n = (size_t)(ve - vs);
+            char* out = (char*)yant_arena_track(malloc(n + 1u));
+            if (!out) yant_oom();
+            memcpy(out, vs, n);
+            out[n] = '\0';
+            return out;
+        }
+        i++;
+        yant_jx_skip_ws(&c);
+        if (*c.p == ',') { c.p++; continue; }
+        return NULL;
+    }
+}
+
+static inline char* yant_raw_json_quote(const char* s) {
+    size_t n;
+    size_t j;
+    char* out;
+    if (!s) s = "";
+    n = yant_jx_escape_len(s);
+    out = (char*)yant_arena_track(malloc(n + 3u));
+    if (!out) yant_oom();
+    out[0] = '"';
+    j = 1u + yant_jx_escape_into(s, out + 1);
+    out[j++] = '"';
+    out[j] = '\0';
+    return out;
+}
+
+static inline const char* yant_raw_json_encode_bool(bool b) {
+    return b ? "true" : "false";
+}
+
+static inline const char* yant_raw_json_array_build(const char* const* items, int64_t n) {
+    size_t total = 2u;
+    int64_t i;
+    char* out;
+    size_t j = 0;
+    if (n < 0) n = 0;
+    if (!items) n = 0;
+    for (i = 0; i < n; i++) {
+        const char* it = items[i] ? items[i] : "null";
+        total += strlen(it) + (i > 0 ? 1u : 0u);
+    }
+    out = (char*)yant_arena_track(malloc(total + 1u));
+    if (!out) yant_oom();
+    out[j++] = '[';
+    for (i = 0; i < n; i++) {
+        const char* it = items[i] ? items[i] : "null";
+        size_t il = strlen(it);
+        if (i > 0) out[j++] = ',';
+        memcpy(out + j, it, il);
+        j += il;
+    }
+    out[j++] = ']';
+    out[j] = '\0';
+    return out;
+}
+
+static inline const char* yant_raw_json_object_build(const char* const* keys, const char* const* vals, int64_t n) {
+    size_t total = 2u;
+    int64_t i;
+    char* out;
+    size_t j = 0;
+    if (n < 0) n = 0;
+    if (!keys || !vals) n = 0;
+    for (i = 0; i < n; i++) {
+        const char* k = keys[i] ? keys[i] : "";
+        const char* v = vals[i] ? vals[i] : "null";
+        total += yant_jx_escape_len(k) + 2u + 2u + strlen(v) + (i > 0 ? 1u : 0u);
+    }
+    out = (char*)yant_arena_track(malloc(total + 1u));
+    if (!out) yant_oom();
+    out[j++] = '{';
+    for (i = 0; i < n; i++) {
+        const char* k = keys[i] ? keys[i] : "";
+        const char* v = vals[i] ? vals[i] : "null";
+        size_t vl = strlen(v);
+        if (i > 0) out[j++] = ',';
+        out[j++] = '"';
+        j += yant_jx_escape_into(k, out + j);
+        out[j++] = '"';
+        out[j++] = ':';
+        memcpy(out + j, v, vl);
+        j += vl;
+    }
+    out[j++] = '}';
+    out[j] = '\0';
+    return out;
+}
+
+/* ---- CLI flag helpers (reads process argv, requires Env capability) ---- */
+
+static inline const char* yant_cli_strip_dashes(const char* name) {
+    if (!name) return NULL;
+    while (*name == '-') name++;
+    return name;
+}
+
+static inline int yant_cli_name_valid(const char* n) {
+    const char* p;
+    if (!n || !*n) return 0;
+    for (p = n; *p; p++) {
+        if (*p == '=' || *p == ' ' || *p == '\t') return 0;
+    }
+    return 1;
+}
+
+static inline char* yant_raw_cli_flag(const char* name) {
+    const char* n = yant_cli_strip_dashes(name);
+    size_t nlen;
+    int i;
+    if (!yant_cli_name_valid(n)) return NULL;
+    nlen = strlen(n);
+    for (i = 1; i < yant_g_argc; i++) {
+        const char* a = yant_g_argv[i];
+        const char* rest;
+        const char* val = NULL;
+        if (!a || strncmp(a, "--", 2) != 0) continue;
+        rest = a + 2;
+        if (strncmp(rest, n, nlen) != 0) continue;
+        if (rest[nlen] == '=') {
+            val = rest + nlen + 1;
+        } else if (rest[nlen] == '\0') {
+            if (i + 1 < yant_g_argc && yant_g_argv[i + 1] && strncmp(yant_g_argv[i + 1], "--", 2) != 0) {
+                val = yant_g_argv[i + 1];
+            } else {
+                val = "";
+            }
+        } else {
+            continue;
+        }
+        {
+            size_t vl = strlen(val);
+            char* out = (char*)yant_arena_track(malloc(vl + 1u));
+            if (!out) yant_oom();
+            memcpy(out, val, vl + 1u);
+            return out;
+        }
+    }
+    return NULL;
+}
+
+static inline bool yant_raw_cli_has_flag(const char* name) {
+    const char* n = yant_cli_strip_dashes(name);
+    size_t nlen;
+    int i;
+    if (!yant_cli_name_valid(n)) return false;
+    nlen = strlen(n);
+    for (i = 1; i < yant_g_argc; i++) {
+        const char* a = yant_g_argv[i];
+        if (!a || strncmp(a, "--", 2) != 0) continue;
+        a += 2;
+        if (strncmp(a, n, nlen) == 0 && (a[nlen] == '\0' || a[nlen] == '=')) return true;
+    }
+    return false;
+}
+
+/* ---- UTC datetime formatting/parsing (proleptic Gregorian, no OS TZ APIs) ---- */
+
+static inline int64_t yant_floor_div_i64(int64_t a, int64_t b) {
+    int64_t q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0))) q -= 1;
+    return q;
+}
+
+static inline const char* yant_raw_time_format_utc(int64_t ms, const char* fmt) {
+    int64_t days;
+    int64_t rem;
+    int64_t y = 0;
+    unsigned mo = 0, da = 0, hh, mi, ss;
+    size_t cap, j = 0;
+    char* out;
+    const char* p;
+    if (!fmt) fmt = "";
+    days = ms / 86400000LL;
+    rem = ms % 86400000LL;
+    if (rem < 0) { days -= 1; rem += 86400000LL; }
+    yant_civil_from_days(days, &y, &mo, &da);
+    hh = (unsigned)(rem / 3600000LL);
+    mi = (unsigned)((rem / 60000LL) % 60LL);
+    ss = (unsigned)((rem / 1000LL) % 60LL);
+    cap = strlen(fmt) * 24u + 32u;
+    out = (char*)yant_arena_track(malloc(cap));
+    if (!out) yant_oom();
+    for (p = fmt; *p; p++) {
+        if (*p != '%') { out[j++] = *p; continue; }
+        p++;
+        if (!*p) { out[j++] = '%'; break; }
+        switch (*p) {
+            case '%': out[j++] = '%'; break;
+            case 'Y':
+                if (y >= 0 && y <= 9999) {
+                    yant_write_4d(out + j, (unsigned)y);
+                    j += 4u;
+                } else {
+                    int w = snprintf(out + j, cap - j, "%lld", (long long)y);
+                    if (w > 0) j += (size_t)w;
+                }
+                break;
+            case 'y': {
+                int yy = (int)(((y % 100) + 100) % 100);
+                yant_write_2d(out + j, (unsigned)yy);
+                j += 2u;
+                break;
+            }
+            case 'm': yant_write_2d(out + j, mo); j += 2u; break;
+            case 'd': yant_write_2d(out + j, da); j += 2u; break;
+            case 'H': yant_write_2d(out + j, hh); j += 2u; break;
+            case 'M': yant_write_2d(out + j, mi); j += 2u; break;
+            case 'S': yant_write_2d(out + j, ss); j += 2u; break;
+            case 's': {
+                int w = snprintf(out + j, cap - j, "%lld", (long long)yant_floor_div_i64(ms, 1000LL));
+                if (w > 0) j += (size_t)w;
+                break;
+            }
+            default:
+                out[j++] = '%';
+                out[j++] = *p;
+                break;
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
+static inline bool yant_raw_time_parse_utc(const char* s, int64_t* out_ms) {
+    static const unsigned mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    size_t len, pos;
+    unsigned y = 0, mo = 0, da = 0, hh = 0, mi = 0, ss = 0, frac_ms = 0, max_d;
+    int leap;
+    int64_t off_sec = 0;
+    int64_t days, sec;
+    if (!s || !out_ms) return false;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) len--;
+    if (len < 10u) return false;
+    if (s[4] != '-' || s[7] != '-') return false;
+    if (!yant_parse_nd(s, 4u, &y) || !yant_parse_nd(s + 5, 2u, &mo) || !yant_parse_nd(s + 8, 2u, &da)) return false;
+    if (y < 1u || y > 9999u || mo < 1u || mo > 12u) return false;
+    max_d = mdays[mo - 1u];
+    leap = ((y % 4u == 0u) && (y % 100u != 0u)) || (y % 400u == 0u);
+    if (mo == 2u && leap) max_d = 29u;
+    if (da < 1u || da > max_d) return false;
+    pos = 10u;
+    if (pos < len) {
+        if (s[pos] != 'T' && s[pos] != 't' && s[pos] != ' ') return false;
+        pos++;
+        if (len - pos < 8u) return false;
+        if (s[pos + 2] != ':' || s[pos + 5] != ':') return false;
+        if (!yant_parse_nd(s + pos, 2u, &hh) || !yant_parse_nd(s + pos + 3, 2u, &mi) || !yant_parse_nd(s + pos + 6, 2u, &ss)) return false;
+        if (hh > 23u || mi > 59u || ss > 59u) return false;
+        pos += 8u;
+        if (pos < len && s[pos] == '.') {
+            size_t digits = 0;
+            pos++;
+            while (pos < len && s[pos] >= '0' && s[pos] <= '9') {
+                if (digits < 3u) frac_ms = frac_ms * 10u + (unsigned)(s[pos] - '0');
+                digits++;
+                pos++;
+            }
+            if (digits == 0u) return false;
+            if (digits == 1u) frac_ms *= 100u;
+            else if (digits == 2u) frac_ms *= 10u;
+        }
+        if (pos < len) {
+            if (s[pos] == 'Z' || s[pos] == 'z') {
+                pos++;
+            } else if (s[pos] == '+' || s[pos] == '-') {
+                unsigned oh = 0, om = 0;
+                if (len - pos != 6u || s[pos + 3] != ':') return false;
+                if (!yant_parse_nd(s + pos + 1, 2u, &oh) || !yant_parse_nd(s + pos + 4, 2u, &om)) return false;
+                if (oh > 23u || om > 59u) return false;
+                off_sec = (int64_t)(oh * 3600u + om * 60u);
+                if (s[pos] == '-') off_sec = -off_sec;
+                pos += 6u;
+            }
+        }
+    }
+    if (pos != len) return false;
+    days = yant_days_from_civil((int64_t)y, mo, da);
+    sec = days * 86400LL + (int64_t)(hh * 3600u + mi * 60u + ss) - off_sec;
+    *out_ms = sec * 1000LL + (int64_t)frac_ms;
+    return true;
+}
+
+static inline int64_t yant_clock_now_s(void) {
+    int64_t ms = yant_clock_now_ms();
+    int64_t q = ms / 1000LL;
+    if (ms % 1000LL < 0) q -= 1;
+    return q;
+}
+
+static inline int64_t yant_clock_now_ns(void) {
+    char* rep = yant_trace_replay_next("CLOCK");
+    if (rep) {
+        int64_t rv = (int64_t)strtoll(rep, NULL, 10);
+        free(rep);
+        return rv;
+    }
+    {
+        int64_t now_ns = 0;
+#ifdef _WIN32
+        FILETIME ft;
+        ULARGE_INTEGER uli;
+        uint64_t ticks;
+        GetSystemTimeAsFileTime(&ft);
+        uli.LowPart = ft.dwLowDateTime;
+        uli.HighPart = ft.dwHighDateTime;
+        ticks = (uint64_t)uli.QuadPart;
+        if (ticks >= 116444736000000000ULL) {
+            now_ns = (int64_t)((ticks - 116444736000000000ULL) * 100ULL);
+        }
+#else
+        struct timespec ts;
+        if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+            now_ns = (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+        }
+#endif
+        {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%lld", (long long)now_ns);
+            yant_trace_record_line("CLOCK", buf);
+        }
+        return now_ns;
+    }
 }

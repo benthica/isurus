@@ -162,14 +162,23 @@ already tracked under v1.4 item 2.)
     collection combinators (`map`/`filter`/`sort`), callbacks, and route handlers.
   - Add lightweight `interface` / `trait` contracts for polymorphism without
     reopening lifetime or macro complexity.
-- [~] **22. Practical standard library** (`str_replace`, `path_join`, `stdin_read_line` shipped)
+- [~] **22. Practical standard library** (`str_replace`, `path_join`, `stdin_read_line`, strict JSON typed accessors/decoder/encoder, CLI flag parsing, and UTC datetime format/parse shipped)
   - Text & serialization: full UTF-8 helpers, string formatting, JSON/CSV/TOML
-    parsing & encoding, and regex.
+    parsing & encoding, and regex. (Shipped: strict RFC 8259 JSON validation, typed
+    accessors with full escape/surrogate decoding, array access, `json_quote`,
+    `json_encode_bool`, `json_array_build`/`json_object_build`, and control-char-safe
+    `json_escape`. Remaining: CSV/TOML encoders and broader string formatting.)
   - Filesystem & OS: directory traversal, cross-OS path manipulation, streaming
-    stdin/stdout, CLI flag parsing, and signal handling (`SIGINT`/`SIGTERM`).
+    stdin/stdout, CLI flag parsing, and signal handling (`SIGINT`/`SIGTERM`). (Shipped:
+    `cli_flag`/`cli_has_flag` for `--name=value`, `--name value`, and bare flags under
+    `Env`; `stdin_read_line`; `path_join`. Remaining: directory traversal, streaming
+    stdout, `SIGTERM` handling.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
     helpers, datetime/timezone formatting, and async I/O (`epoll`/`kqueue`/`IOCP`)
-    so servers scale without spawning one OS thread per connection.
+    so servers scale without spawning one OS thread per connection. (Shipped: pure
+    proleptic-Gregorian UTC `time_format_utc`/`time_parse_utc` and `Clock`-gated
+    `clock_now_s`/`clock_now_ns`; reactor/poll primitives. Remaining: timezone
+    conversion, HTTP routing, WebSocket helpers.)
 - [x] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi`, `#line` source maps, and `.yant` runtime stack traces shipped)
   - Emit C line directives (`#line`) mapping generated C99 back to `.yant` source
     lines and support debug-symbol builds (`-g`).

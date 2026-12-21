@@ -222,6 +222,16 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline yant_opt_str yant_stdlib_csv_parse_field(yant_str row, int64_t col) { yant_str v = yant_raw_csv_parse_field(row, col); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_toml_get(yant_str doc, yant_str section, yant_str key) { yant_str v = yant_raw_toml_get(doc, section, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_stdin_read_line(void) { char* v = yant_raw_stdin_read_line(); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_cli_flag(yant_str name) { yant_str v = yant_raw_cli_flag(name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_get_str(yant_str json, yant_str key) { yant_str v = yant_raw_json_get_str(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_array_at(yant_str json, int64_t idx) { yant_str v = yant_raw_json_array_at(json, idx); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                }
+                if name == "yant_opt_i64" {
+                    self.out.push_str("static inline yant_opt_i64 yant_stdlib_json_get_i64(yant_str json, yant_str key) { int64_t v = 0; return yant_raw_json_get_i64(json, key, &v) ? yant_opt_i64_some(v) : yant_opt_i64_none(); }\n");
+                    self.out.push_str("static inline yant_opt_i64 yant_stdlib_json_array_len(yant_str json) { int64_t v = 0; return yant_raw_json_array_len(json, &v) ? yant_opt_i64_some(v) : yant_opt_i64_none(); }\n");
+                }
+                if name == "yant_opt_bool" {
+                    self.out.push_str("static inline yant_opt_bool yant_stdlib_json_get_bool(yant_str json, yant_str key) { bool v = false; return yant_raw_json_get_bool(json, key, &v) ? yant_opt_bool_some(v) : yant_opt_bool_none(); }\n");
                 }
             }
             Type::Res(ok, err) => {
@@ -242,6 +252,7 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_remove(yant_str path) { int64_t r = yant_raw_fs_remove(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_remove failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_proc_status(yant_str cmd) { int64_t st = yant_raw_proc_status(cmd); return st >= 0 ? yant_res_i64_str_ok(st) : yant_res_i64_str_err(\"proc_status failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) { int64_t n = yant_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"http_serve_n failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_time_parse_utc(yant_str s) { int64_t v = 0; return yant_raw_time_parse_utc(s, &v) ? yant_res_i64_str_ok(v) : yant_res_i64_str_err(\"invalid UTC timestamp\"); }\n");
                 }
             }
             Type::Vec(inner) => {
@@ -257,6 +268,10 @@ impl<'a> CGen<'a> {
                     "YANT_DEFINE_VEC({}, {}, {}, {}, {})\n",
                     name, inner_c, opt_c, e_inc, e_dec
                 ));
+                if name == "yant_vec_str" {
+                    self.out.push_str("static inline yant_str yant_stdlib_json_array_build(yant_vec_str items) { return yant_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n");
+                    self.out.push_str("static inline yant_str yant_stdlib_json_object_build(yant_vec_str keys, yant_vec_str vals) { int64_t n = keys ? keys->len : 0; if (vals && vals->len < n) n = vals->len; if (!keys || !vals) n = 0; return yant_raw_json_object_build((const char* const*)(keys ? keys->data : NULL), (const char* const*)(vals ? vals->data : NULL), n); }\n");
+                }
                 if name == "yant_vec_f64" {
                     self.out.push_str(
                         "static inline yant_vec_f64 yant_stdlib_ai_embed(yant_str model, yant_str text) {\n\
@@ -1603,6 +1618,23 @@ impl<'a> CGen<'a> {
                     "wrapping_neg" => "yant_i64_wrapping_neg".to_string(),
                     "json_get" => "yant_stdlib_json_get".to_string(),
                     "json_obj_get" => "yant_stdlib_json_obj_get".to_string(),
+                    "json_is_valid" => "yant_raw_json_is_valid".to_string(),
+                    "json_has_key" => "yant_raw_json_has_key".to_string(),
+                    "json_get_str" => "yant_stdlib_json_get_str".to_string(),
+                    "json_get_i64" => "yant_stdlib_json_get_i64".to_string(),
+                    "json_get_bool" => "yant_stdlib_json_get_bool".to_string(),
+                    "json_array_len" => "yant_stdlib_json_array_len".to_string(),
+                    "json_array_at" => "yant_stdlib_json_array_at".to_string(),
+                    "json_quote" => "yant_raw_json_quote".to_string(),
+                    "json_encode_bool" => "yant_raw_json_encode_bool".to_string(),
+                    "json_array_build" => "yant_stdlib_json_array_build".to_string(),
+                    "json_object_build" => "yant_stdlib_json_object_build".to_string(),
+                    "cli_flag" => "yant_stdlib_cli_flag".to_string(),
+                    "cli_has_flag" => "yant_raw_cli_has_flag".to_string(),
+                    "time_format_utc" => "yant_raw_time_format_utc".to_string(),
+                    "time_parse_utc" => "yant_stdlib_time_parse_utc".to_string(),
+                    "clock_now_s" => "yant_clock_now_s".to_string(),
+                    "clock_now_ns" => "yant_clock_now_ns".to_string(),
                     "csv_parse_field" => "yant_stdlib_csv_parse_field".to_string(),
                     "toml_get" => "yant_stdlib_toml_get".to_string(),
                     other => {

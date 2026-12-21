@@ -173,6 +173,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - **Capability Ratchet (`E247_CAPABILITY_RATCHET`)**:
   - Once a function invokes `ai_infer` or `ai_infer_retry`, calling high-impact mutation sinks (`proc_run`, `proc_status`, `fs_write`, `fs_remove`) later in the same function without declaring `Human.Approve` is rejected statically with `E247_CAPABILITY_RATCHET`.
 
+<<<<<<< HEAD
 ## v2.6 Living Systems Clock, Hybrid PQC Envelopes & MCP v2
 
 - **Living Systems Clock (`sleep_ms`)**:
@@ -198,3 +199,24 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   ```
   `tag` (annotated or lightweight), `branch`, `rev`, or default `HEAD` resolve to an exact 40-hex commit via `git ls-remote` (all git invocations use argument vectors, never a shell). `yant lock` fetches the pinned commit into `.yant/deps/<name>` and writes `path`, `git`, `rev`, `reference` (`tag:...`/`branch:...`/`rev:...`/`HEAD`), `version`, `hash`, `checksum`, and `capabilities` into `yant.lock`. When the existing lockfile pins the same URL + requested reference and the cache already holds that commit, `yant lock` reuses the pin without network access (offline re-lock). `yant lock --check` never accesses the network; a missing/moved cache or modified checkout reports `E240_PKG_FETCH_FAILED` / `E242_PKG_VERSION_CONFLICT` / `E249_PKG_CHECKSUM_MISMATCH`. `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`) apply to fetched git dependencies.
 - **Incremental Build Cache**: `yant build` caches compiled binaries in `<project>/.yant/cache/<fingerprint>.bin`, keyed by SHA-256 over compiler version, root + imported module source trees, path dependency trees, `yant.toml` and `yant.lock` content, effective policy macros, build flags (`--release`, `--hardened`, `--debug`), `--target`, and the output path. On a hit the cached binary is copied to the output path and C compilation is skipped, printing `yant: cached build -> <out>` to stderr. Any input or flag change invalidates the entry. Cache writes use temp-file-then-rename. Disable with `yant build --no-cache` or `YANT_NO_CACHE=1`. The `.yant_hash` sidecar is still written for compatibility.
+
+## v2.6 Practical Standard Library: Strict JSON, CLI Flags & UTC Time
+
+- **Pure JSON (RFC 8259) Access & Encoding** (no capability):
+  - `json_is_valid(json: str) -> bool` strictly validates a complete JSON document (objects, arrays, strings, numbers, `true`/`false`/`null`; rejects trailing data, leading zeros, trailing commas, raw control characters; nesting depth limit 64).
+  - `json_has_key(json: str, key: str) -> bool` checks top-level object membership.
+  - `json_get_str(json: str, key: str) -> opt[str]` returns a top-level string member fully decoded (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` with UTF-16 surrogate pairs; unpaired surrogates map to U+FFFD).
+  - `json_get_i64(json: str, key: str) -> opt[i64]` returns a top-level integer token only (rejects fractions/exponents, leading zeros, and out-of-range values; supports full `i64` range).
+  - `json_get_bool(json: str, key: str) -> opt[bool]` returns a top-level boolean member.
+  - `json_array_len(json: str) -> opt[i64]` and `json_array_at(json: str, idx: i64) -> opt[str]` inspect a root JSON array; `json_array_at` returns the raw JSON text of element `idx` (`None` for negative/out-of-range indices).
+  - `json_quote(s: str) -> str` encodes `s` as a quoted JSON string literal, escaping quotes, backslashes, `\b`/`\f`/`\n`/`\r`/`\t`, and all other control characters as `\u00XX`.
+  - `json_encode_bool(b: bool) -> str` returns `"true"`/`"false"`.
+  - `json_array_build(items: vec[str]) -> str` joins raw JSON value texts into an array; `json_object_build(keys: vec[str], vals: vec[str]) -> str` encodes plain keys (escaping them as JSON strings) paired with raw JSON value texts (truncated to the shorter vector).
+  - `json_escape(s: str) -> str` now escapes all control characters (`\b`, `\f`, `\u00XX`) in addition to `"`, `\`, `\n`, `\r`, `\t`.
+- **CLI Flag Parsing** (`uses [Env]`):
+  - `cli_flag(name: str) -> opt[str]` scans forwarded process arguments (after the program name) for the first `--name=value`, `--name value` (where `value` does not start with `--`), or bare `--name` (`Some("")`); leading dashes in `name` are optional, and missing flags return `None`.
+  - `cli_has_flag(name: str) -> bool` reports whether `--name` or `--name=...` is present.
+- **UTC Datetime Formatting & Parsing** (pure, proleptic Gregorian, no OS timezone APIs):
+  - `time_format_utc(ms: i64, fmt: str) -> str` formats Unix milliseconds since `1970-01-01T00:00:00Z` with `%Y` (4-digit year), `%y`, `%m`, `%d`, `%H`, `%M`, `%S`, `%s` (Unix seconds, floor), and `%%`; unknown directives are preserved; negative timestamps floor toward the prior second/day.
+  - `time_parse_utc(s: str) -> res[i64, str]` parses `YYYY-MM-DD` optionally followed by `T`/`t`/space and `HH:MM:SS`, optional fractional seconds (millisecond precision, truncated), and optional `Z`/`z` or `±HH:MM` offset (no suffix means UTC); validates real calendar dates including Gregorian leap years and returns Unix milliseconds.
+  - `clock_now_s() -> i64` and `clock_now_ns() -> i64` (`uses [Clock]`) read the wall clock at second/nanosecond precision and are trace-recorded for `yant run --record` / `yant replay` like `clock_now_ms`.
