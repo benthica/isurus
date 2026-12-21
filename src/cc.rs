@@ -234,7 +234,7 @@ pub fn compile_c_target(
             cmd.arg(src_c).arg("-o").arg(&final_out);
 
             if target_is_windows {
-                cmd.arg("-lws2_32").arg("-lbcrypt");
+                cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
             }
         }
         CompilerKind::Msvc => {
@@ -270,7 +270,8 @@ pub fn compile_c_target(
                 .arg(src_c)
                 .arg("/link")
                 .arg("ws2_32.lib")
-                .arg("bcrypt.lib");
+                .arg("bcrypt.lib")
+                .arg("crypt32.lib");
             tmp_obj = Some(obj);
         }
     }

@@ -458,6 +458,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "hwkey_seal".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
+        "hwkey_unseal".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
         "json_obj_get".to_string(),
         FnSig {
             params: vec![Type::Str, Type::Str],
@@ -527,6 +543,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             params: vec![],
             ret: Type::I64,
             uses: vec![],
+        },
+    );
+    fns.insert(
+        "ws_encode_text_frame".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ws_decode_frame".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "stdout_write".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Unit,
+            uses: vec!["IO".to_string()],
+        },
+    );
+    fns.insert(
+        "stdout_flush".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Unit,
+            uses: vec!["IO".to_string()],
         },
     );
     fns.insert(
