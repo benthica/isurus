@@ -2,6 +2,11 @@ name: Release Binaries
 
 on:
   workflow_dispatch:
+    inputs:
+      source:
+        description: Optional source tag or commit for a verification build
+        required: false
+        type: string
   push:
     tags:
       - 'v*'
@@ -27,7 +32,7 @@ jobs:
             target: aarch64-apple-darwin
             asset: ur-macos-arm64
             archive: tar.gz
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             asset: ur-macos-x86_64
             archive: tar.gz
@@ -36,8 +41,11 @@ jobs:
             asset: ur-windows-x86_64
             archive: zip
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -68,7 +76,7 @@ jobs:
           if-no-files-found: error
 
   draft:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build-release
     runs-on: ubuntu-latest
     permissions:

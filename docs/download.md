@@ -26,12 +26,12 @@ ur run hello.ur
 
 **Native builds** need a C compiler. Install GCC or Clang on Linux, Xcode Command Line Tools on macOS, or Clang or Zig on Windows. Set `CC` to select a compiler executable. The runtime is included in Ur.
 
-## Install from GitHub with Cargo
+## Install from crates.io
 
-With Rust and Git installed, run this command to build from source.
+With Rust installed, build [ur-lang](https://crates.io/crates/ur-lang) from the registry.
 
 ```sh
-cargo install --locked --git https://github.com/dek1billiontoken/ur.git --tag v1.3.1 ur-lang
+cargo install --locked ur-lang
 ```
 
 [Create your first project](./getting-started)
