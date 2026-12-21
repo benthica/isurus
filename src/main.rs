@@ -1,5 +1,6 @@
 mod ast;
 mod audit;
+mod cc;
 mod checker;
 mod codegen_c;
 mod diag;
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v1.0.0 — AI-native (90/10) systems language");
+    eprintln!("Ur v1.3.0 — AI-native (90/10) systems language");
     eprintln!("Usage:");
     eprintln!("  ur init [dir]");
     eprintln!("  ur mcp");
@@ -86,6 +87,9 @@ fn find_runtime_dir() -> PathBuf {
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
+            if dir.join("ur_rt.h").exists() {
+                return dir.to_path_buf();
+            }
             for ancestor in dir.ancestors().take(4) {
                 let candidate = ancestor.join("runtime");
                 if candidate.join("ur_rt.h").exists() {
@@ -132,29 +136,14 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     }
 
     let rt_dir = find_runtime_dir();
-    let mut cmd = Command::new("cc");
-    cmd.arg("-std=c99");
-    if release {
-        cmd.arg("-O3").arg("-DNDEBUG");
-    } else {
-        cmd.arg("-O2");
-    }
-    let status = cmd
-        .arg("-pthread")
-        .arg("-I")
-        .arg(&rt_dir)
-        .arg(&tmp_c)
-        .arg("-o")
-        .arg(out_path)
-        .status();
-
+    let opt = if release { cc::OptLevel::Release } else { cc::OptLevel::O2 };
+    let res = cc::compile_c(&tmp_c, out_path, &rt_dir, opt);
     let _ = fs::remove_file(&tmp_c);
 
-    match status {
-        Ok(s) if s.success() => 0,
-        Ok(s) => s.code().unwrap_or(1),
+    match res {
+        Ok(_) => 0,
         Err(e) => {
-            eprintln!("failed to invoke C compiler 'cc': {}", e);
+            eprintln!("{}", e);
             1
         }
     }
@@ -666,7 +655,7 @@ fn main() {
                     exit(1);
                 }
             };
-            let out = env::temp_dir().join(format!("ur_run_{}", std::process::id()));
+            let out = cc::exe_path(&env::temp_dir().join(format!("ur_run_{}", std::process::id())));
             let code = compile_to_bin(&path, &out, &pol, parsed.release);
             if code != 0 {
                 let _ = fs::remove_file(&out);

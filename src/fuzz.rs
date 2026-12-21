@@ -232,28 +232,15 @@ pub fn run_fuzz(
     let (c_code, target_count) = emit_fuzz_c(module, type_info, iters);
     let pid = std::process::id();
     let tmp_c = env::temp_dir().join(format!("ur_fuzz_{}.c", pid));
-    let tmp_bin = env::temp_dir().join(format!("ur_fuzz_{}", pid));
+    let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("ur_fuzz_{}", pid)));
 
     fs::write(&tmp_c, &c_code).map_err(|e| format!("failed to write fuzz C file: {}", e))?;
-    let compile = Command::new("cc")
-        .arg("-std=c99")
-        .arg("-O2")
-        .arg("-pthread")
-        .arg("-I")
-        .arg(rt_dir)
-        .arg(&tmp_c)
-        .arg("-o")
-        .arg(&tmp_bin)
-        .output()
-        .map_err(|e| format!("failed to invoke cc: {}", e))?;
+    let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, rt_dir, crate::cc::OptLevel::O2);
     let _ = fs::remove_file(&tmp_c);
 
-    if !compile.status.success() {
+    if let Err(err) = compile {
         let _ = fs::remove_file(&tmp_bin);
-        return Err(format!(
-            "fuzz C compile error:\n{}",
-            String::from_utf8_lossy(&compile.stderr)
-        ));
+        return Err(format!("fuzz C compile error:\n{}", err));
     }
 
     let run = Command::new(&tmp_bin)

@@ -1,7 +1,9 @@
 #ifndef UR_RT_H
 #define UR_RT_H
 
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -9,6 +11,32 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <process.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")
+#endif
+typedef SOCKET ur_sock_t;
+typedef int ur_io_len_t;
+#define UR_INVALID_SOCK INVALID_SOCKET
+#define ur_close_sock(s) closesocket(s)
+static inline void ur_net_init(void) {
+    static bool ur_wsa_inited = false;
+    if (!ur_wsa_inited) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+            ur_wsa_inited = true;
+        }
+    }
+}
+#else
 #include <pthread.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -16,6 +44,12 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+typedef int ur_sock_t;
+typedef size_t ur_io_len_t;
+#define UR_INVALID_SOCK (-1)
+#define ur_close_sock(s) close(s)
+static inline void ur_net_init(void) {}
+#endif
 
 typedef const char* ur_str;
 
@@ -44,6 +78,7 @@ static inline void ur_print_bool(bool b) {
 
 static inline void ur_print_f64(double x) {
     printf("%.15g\n", x);
+    fflush(stdout);
 }
 
 static inline double ur_i64_to_f64(int64_t n) {
@@ -67,11 +102,22 @@ static inline int64_t ur_rc_reuses(void) {
 }
 
 static inline int64_t ur_clock_now_ms(void) {
+#ifdef _WIN32
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER uli;
+    uli.LowPart = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    uint64_t ticks = (uint64_t)uli.QuadPart;
+    if (ticks < 116444736000000000ULL) return 0;
+    return (int64_t)((ticks - 116444736000000000ULL) / 10000ULL);
+#else
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
         return 0;
     }
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+#endif
 }
 
 static inline void ur_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
@@ -252,30 +298,31 @@ static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
 /* Net.Listen stdlib helper: accept one HTTP request on 127.0.0.1:port and respond 200 OK */
 static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
     if (port <= 0 || port > 65535) return NULL;
-    int sfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sfd < 0) return NULL;
+    ur_net_init();
+    ur_sock_t sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd == UR_INVALID_SOCK) return NULL;
     int opt = 1;
-    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((uint16_t)port);
     if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-        close(sfd);
+        ur_close_sock(sfd);
         return NULL;
     }
     if (listen(sfd, 4) != 0) {
-        close(sfd);
+        ur_close_sock(sfd);
         return NULL;
     }
-    int cfd = accept(sfd, NULL, NULL);
-    close(sfd);
-    if (cfd < 0) return NULL;
+    ur_sock_t cfd = accept(sfd, NULL, NULL);
+    ur_close_sock(sfd);
+    if (cfd == UR_INVALID_SOCK) return NULL;
     char req[1024];
-    ssize_t rn = recv(cfd, req, sizeof(req) - 1, 0);
+    long rn = (long)recv(cfd, req, (ur_io_len_t)(sizeof(req) - 1), 0);
     if (rn <= 0) {
-        close(cfd);
+        ur_close_sock(cfd);
         return NULL;
     }
     req[rn] = '\0';
@@ -286,81 +333,82 @@ static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
         char* sp2 = strchr(pstart, ' ');
         size_t plen = sp2 ? (size_t)(sp2 - pstart) : strlen(pstart);
         path_out = (char*)malloc(plen + 1);
-        if (!path_out) { close(cfd); ur_oom(); }
+        if (!path_out) { ur_close_sock(cfd); ur_oom(); }
         memcpy(path_out, pstart, plen);
         path_out[plen] = '\0';
     } else {
         path_out = (char*)malloc(2);
-        if (!path_out) { close(cfd); ur_oom(); }
+        if (!path_out) { ur_close_sock(cfd); ur_oom(); }
         strcpy(path_out, "/");
     }
     const char* b = body ? body : "";
     size_t blen = strlen(b);
     size_t rcap = blen + 160;
     char* resp = (char*)malloc(rcap);
-    if (!resp) { free(path_out); close(cfd); ur_oom(); }
+    if (!resp) { free(path_out); ur_close_sock(cfd); ur_oom(); }
     int n = snprintf(resp, rcap,
         "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
         blen, b);
     if (n > 0) {
         size_t sent = 0;
         while (sent < (size_t)n) {
-            ssize_t w = send(cfd, resp + sent, (size_t)n - sent, 0);
+            long w = (long)send(cfd, resp + sent, (ur_io_len_t)((size_t)n - sent), 0);
             if (w <= 0) break;
             sent += (size_t)w;
         }
     }
     free(resp);
-    close(cfd);
+    ur_close_sock(cfd);
     return path_out;
 }
 
 static inline int64_t ur_raw_http_serve_n(int64_t port, int64_t max_reqs, ur_str body) {
     if (port <= 0 || port > 65535 || max_reqs <= 0) return -1;
-    int sfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sfd < 0) return -1;
+    ur_net_init();
+    ur_sock_t sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd == UR_INVALID_SOCK) return -1;
     int opt = 1;
-    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((uint16_t)port);
     if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-        close(sfd);
+        ur_close_sock(sfd);
         return -1;
     }
     if (listen(sfd, 16) != 0) {
-        close(sfd);
+        ur_close_sock(sfd);
         return -1;
     }
     const char* b = body ? body : "";
     size_t blen = strlen(b);
     size_t rcap = blen + 160;
     char* resp = (char*)malloc(rcap);
-    if (!resp) { close(sfd); ur_oom(); }
+    if (!resp) { ur_close_sock(sfd); ur_oom(); }
     int rlen = snprintf(resp, rcap,
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
         blen, b);
     int64_t served = 0;
     while (served < max_reqs) {
-        int cfd = accept(sfd, NULL, NULL);
-        if (cfd < 0) break;
+        ur_sock_t cfd = accept(sfd, NULL, NULL);
+        if (cfd == UR_INVALID_SOCK) break;
         char req[1024];
-        ssize_t rn = recv(cfd, req, sizeof(req) - 1, 0);
+        long rn = (long)recv(cfd, req, (ur_io_len_t)(sizeof(req) - 1), 0);
         if (rn > 0 && rlen > 0) {
             size_t sent = 0;
             while (sent < (size_t)rlen) {
-                ssize_t w = send(cfd, resp + sent, (size_t)rlen - sent, 0);
+                long w = (long)send(cfd, resp + sent, (ur_io_len_t)((size_t)rlen - sent), 0);
                 if (w <= 0) break;
                 sent += (size_t)w;
             }
             served++;
         }
-        close(cfd);
+        ur_close_sock(cfd);
     }
     free(resp);
-    close(sfd);
+    ur_close_sock(sfd);
     return served;
 }
 
@@ -490,7 +538,68 @@ typedef struct {
         return v->data[idx]; \
     }
 
-/* Structured Concurrency Scope (POSIX threads, automatic lexical join) */
+/* Structured Concurrency Scope (Cross-platform: Win32 threads / POSIX pthreads) */
+#ifdef _WIN32
+typedef struct {
+    void* (*fn)(void*);
+    void* arg;
+} ur_win_thread_arg;
+
+static unsigned __stdcall ur_win_thread_trampoline(void* p) {
+    ur_win_thread_arg* ta = (ur_win_thread_arg*)p;
+    void* (*fn)(void*) = ta->fn;
+    void* arg = ta->arg;
+    free(ta);
+    fn(arg);
+    return 0;
+}
+
+typedef struct {
+    HANDLE* threads;
+    int64_t len;
+    int64_t cap;
+} ur_scope;
+
+static inline ur_scope ur_scope_new(void) {
+    ur_scope s;
+    s.threads = NULL;
+    s.len = 0;
+    s.cap = 0;
+    return s;
+}
+
+static inline void ur_scope_spawn(ur_scope* s, void* (*fn)(void*), void* arg) {
+    if (s->len >= s->cap) {
+        int64_t ncap = s->cap == 0 ? 4 : s->cap * 2;
+        HANDLE* nt = (HANDLE*)realloc(s->threads, (size_t)ncap * sizeof(HANDLE));
+        if (!nt) ur_oom();
+        s->threads = nt;
+        s->cap = ncap;
+    }
+    ur_win_thread_arg* ta = (ur_win_thread_arg*)malloc(sizeof(ur_win_thread_arg));
+    if (!ta) ur_oom();
+    ta->fn = fn;
+    ta->arg = arg;
+    uintptr_t h = _beginthreadex(NULL, 0, ur_win_thread_trampoline, ta, 0, NULL);
+    if (h == 0) {
+        free(ta);
+        fprintf(stderr, "UR CONCURRENCY FAILURE: _beginthreadex failed\n");
+        exit(104);
+    }
+    s->threads[s->len++] = (HANDLE)h;
+}
+
+static inline void ur_scope_join(ur_scope* s) {
+    for (int64_t i = 0; i < s->len; i++) {
+        WaitForSingleObject(s->threads[i], INFINITE);
+        CloseHandle(s->threads[i]);
+    }
+    free(s->threads);
+    s->threads = NULL;
+    s->len = 0;
+    s->cap = 0;
+}
+#else
 typedef struct {
     pthread_t* threads;
     int64_t len;
@@ -529,6 +638,7 @@ static inline void ur_scope_join(ur_scope* s) {
     s->len = 0;
     s->cap = 0;
 }
+#endif
 
 /* Raw stdlib helpers used by capability-gated builtins (fs_read, fs_write, env_get) */
 
@@ -553,6 +663,15 @@ static inline bool ur_policy_host_allowed(const char* host) {
 #endif
 }
 
+static inline bool ur_path_prefix_eq(const char* path, const char* prefix, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        char a = path[i] == '\\' ? '/' : path[i];
+        char b = prefix[i] == '\\' ? '/' : prefix[i];
+        if (a == '\0' || a != b) return false;
+    }
+    return true;
+}
+
 static inline bool ur_policy_path_allowed(const char* path) {
 #ifdef UR_POLICY_ALLOW_PATHS
     const char* list = UR_POLICY_ALLOW_PATHS;
@@ -563,7 +682,7 @@ static inline bool ur_policy_path_allowed(const char* path) {
     while (*p) {
         const char* comma = strchr(p, ',');
         size_t len = comma ? (size_t)(comma - p) : strlen(p);
-        if (len > 0 && strncmp(path, p, len) == 0) return true;
+        if (len > 0 && ur_path_prefix_eq(path, p, len)) return true;
         if (!comma) break;
         p = comma + 1;
     }
@@ -666,20 +785,39 @@ static inline ur_str ur_raw_env_get(ur_str key) {
     return getenv(key);
 }
 
-/* Proc stdlib helpers (requires uses [Proc]) */
+/* Proc stdlib helpers (requires uses [Proc], cross-platform POSIX + Win32) */
 static inline char* ur_raw_proc_run(ur_str cmd) {
     if (!cmd || !ur_policy_cmd_allowed(cmd)) return NULL;
+#ifdef _WIN32
+    FILE* fp = _popen(cmd, "rb");
+#else
     FILE* fp = popen(cmd, "r");
+#endif
     if (!fp) return NULL;
     size_t cap = 256;
     size_t len = 0;
     char* buf = (char*)malloc(cap);
-    if (!buf) { pclose(fp); ur_oom(); }
+    if (!buf) {
+#ifdef _WIN32
+        _pclose(fp);
+#else
+        pclose(fp);
+#endif
+        ur_oom();
+    }
     for (;;) {
         if (len + 128 >= cap) {
             cap *= 2;
             char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); pclose(fp); ur_oom(); }
+            if (!nb) {
+                free(buf);
+#ifdef _WIN32
+                _pclose(fp);
+#else
+                pclose(fp);
+#endif
+                ur_oom();
+            }
             buf = nb;
         }
         size_t n = fread(buf + len, 1, cap - len - 1, fp);
@@ -687,27 +825,62 @@ static inline char* ur_raw_proc_run(ur_str cmd) {
         if (n == 0) break;
     }
     buf[len] = '\0';
+#ifdef _WIN32
+    int st = _pclose(fp);
+    if (st != 0) {
+        free(buf);
+        return NULL;
+    }
+#else
     int st = pclose(fp);
     if (st == -1 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
         free(buf);
         return NULL;
     }
+#endif
     return buf;
 }
 
 static inline int64_t ur_raw_proc_status(ur_str cmd) {
     if (!cmd || !ur_policy_cmd_allowed(cmd)) return -1;
+#ifdef _WIN32
+    FILE* fp = _popen(cmd, "rb");
+#else
     FILE* fp = popen(cmd, "r");
+#endif
     if (!fp) return -1;
     char sink[256];
     while (fread(sink, 1, sizeof(sink), fp) > 0) {}
+#ifdef _WIN32
+    int st = _pclose(fp);
+    return (int64_t)st;
+#else
     int st = pclose(fp);
     if (st == -1) return -1;
     if (WIFEXITED(st)) return (int64_t)WEXITSTATUS(st);
     return -1;
+#endif
 }
 
-/* Net.Http stdlib helpers (pure POSIX HTTP/1.0 TCP client, requires uses [Net.Http]) */
+/* Net.Http stdlib helpers (Cross-platform HTTP/1.0 TCP + TLS curl client, requires uses [Net.Http]) */
+#ifdef _WIN32
+static inline size_t ur_win_append_quoted(char* dst, size_t pos, size_t cap, const char* s) {
+    if (pos + 2 >= cap) return pos;
+    dst[pos++] = '"';
+    for (const char* p = s; p && *p; p++) {
+        if (*p == '"' || *p == '\\') {
+            if (pos + 2 >= cap) break;
+            dst[pos++] = '\\';
+        }
+        if (pos + 2 >= cap) break;
+        dst[pos++] = *p;
+    }
+    if (pos + 1 < cap) dst[pos++] = '"';
+    dst[pos] = '\0';
+    return pos;
+}
+#endif
+
 static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
     const char* rest = url + 8;
     const char* slash = strchr(rest, '/');
@@ -722,6 +895,64 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
     memcpy(host, rest, host_len);
     host[host_len] = '\0';
     if (!ur_policy_host_allowed(host)) return NULL;
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRead = NULL, hWrite = NULL;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return NULL;
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+    size_t cmd_cap = strlen(url) * 2 + (body ? strlen(body) * 2 : 0) + 128;
+    char* cmdline = (char*)malloc(cmd_cap);
+    if (!cmdline) { CloseHandle(hRead); CloseHandle(hWrite); ur_oom(); }
+    size_t pos = 0;
+    if (body && strcmp(method, "POST") == 0) {
+        pos += (size_t)snprintf(cmdline, cmd_cap, "curl.exe -fsSL -X POST -d ");
+        pos = ur_win_append_quoted(cmdline, pos, cmd_cap, body);
+        if (pos + 1 < cmd_cap) { cmdline[pos++] = ' '; cmdline[pos] = '\0'; }
+        pos = ur_win_append_quoted(cmdline, pos, cmd_cap, url);
+    } else {
+        pos += (size_t)snprintf(cmdline, cmd_cap, "curl.exe -fsSL ");
+        pos = ur_win_append_quoted(cmdline, pos, cmd_cap, url);
+    }
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = hWrite;
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    free(cmdline);
+    CloseHandle(hWrite);
+    if (!ok) { CloseHandle(hRead); return NULL; }
+    size_t cap = 512, len = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) { CloseHandle(hRead); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); ur_oom(); }
+    for (;;) {
+        if (len + 256 >= cap) {
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (!nb) { free(buf); CloseHandle(hRead); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); ur_oom(); }
+            buf = nb;
+        }
+        DWORD nread = 0;
+        if (!ReadFile(hRead, buf + len, (DWORD)(cap - len - 1), &nread, NULL) || nread == 0) break;
+        len += (size_t)nread;
+    }
+    CloseHandle(hRead);
+    buf[len] = '\0';
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    if (exit_code != 0) { free(buf); return NULL; }
+    return buf;
+#else
     int pfd[2];
     if (pipe(pfd) != 0) return NULL;
     pid_t pid = fork();
@@ -750,7 +981,7 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
             if (!nb) { free(buf); close(pfd[0]); ur_oom(); }
             buf = nb;
         }
-        ssize_t n = read(pfd[0], buf + len, cap - len - 1);
+        long n = (long)read(pfd[0], buf + len, cap - len - 1);
         if (n <= 0) break;
         len += (size_t)n;
     }
@@ -763,12 +994,14 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
         return NULL;
     }
     return buf;
+#endif
 }
 
 static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) {
     if (!method || !url) return NULL;
     if (strncmp(url, "https://", 8) == 0) return ur_raw_https_curl(method, url, body);
     if (strncmp(url, "http://", 7) != 0) return NULL;
+    ur_net_init();
     const char* rest = url + 7;
     const char* slash = strchr(rest, '/');
     const char* host_end = slash ? slash : rest + strlen(rest);
@@ -800,21 +1033,21 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     struct addrinfo* res = NULL;
     if (getaddrinfo(host, port, &hints, &res) != 0 || !res) return NULL;
 
-    int fd = -1;
+    ur_sock_t fd = UR_INVALID_SOCK;
     for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
         fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (fd < 0) continue;
-        if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) break;
-        close(fd);
-        fd = -1;
+        if (fd == UR_INVALID_SOCK) continue;
+        if (connect(fd, rp->ai_addr, (int)rp->ai_addrlen) == 0) break;
+        ur_close_sock(fd);
+        fd = UR_INVALID_SOCK;
     }
     freeaddrinfo(res);
-    if (fd < 0) return NULL;
+    if (fd == UR_INVALID_SOCK) return NULL;
 
     size_t body_len = body ? strlen(body) : 0;
     size_t req_cap = strlen(method) + strlen(path) + strlen(host) + body_len + 256;
     char* req = (char*)malloc(req_cap);
-    if (!req) { close(fd); ur_oom(); }
+    if (!req) { ur_close_sock(fd); ur_oom(); }
     int req_n = 0;
     if (body) {
         req_n = snprintf(req, req_cap,
@@ -825,11 +1058,11 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
             "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
             method, path, host);
     }
-    if (req_n <= 0) { free(req); close(fd); return NULL; }
+    if (req_n <= 0) { free(req); ur_close_sock(fd); return NULL; }
     size_t total_sent = 0;
     while (total_sent < (size_t)req_n) {
-        ssize_t s = send(fd, req + total_sent, (size_t)req_n - total_sent, 0);
-        if (s <= 0) { free(req); close(fd); return NULL; }
+        long s = (long)send(fd, req + total_sent, (ur_io_len_t)((size_t)req_n - total_sent), 0);
+        if (s <= 0) { free(req); ur_close_sock(fd); return NULL; }
         total_sent += (size_t)s;
     }
     free(req);
@@ -837,20 +1070,20 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     size_t cap = 512;
     size_t len = 0;
     char* resp = (char*)malloc(cap);
-    if (!resp) { close(fd); ur_oom(); }
+    if (!resp) { ur_close_sock(fd); ur_oom(); }
     for (;;) {
         if (len + 256 >= cap) {
             cap *= 2;
             char* nr = (char*)realloc(resp, cap);
-            if (!nr) { free(resp); close(fd); ur_oom(); }
+            if (!nr) { free(resp); ur_close_sock(fd); ur_oom(); }
             resp = nr;
         }
-        ssize_t r = recv(fd, resp + len, cap - len - 1, 0);
-        if (r < 0) { free(resp); close(fd); return NULL; }
+        long r = (long)recv(fd, resp + len, (ur_io_len_t)(cap - len - 1), 0);
+        if (r < 0) { free(resp); ur_close_sock(fd); return NULL; }
         if (r == 0) break;
         len += (size_t)r;
     }
-    close(fd);
+    ur_close_sock(fd);
     resp[len] = '\0';
 
     if (strncmp(resp, "HTTP/", 5) != 0) { free(resp); return NULL; }

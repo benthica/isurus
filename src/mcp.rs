@@ -369,32 +369,15 @@ fn handle_tool_call(name: &str, args: &JsonVal, rt_dir: &PathBuf) -> String {
                 let c_code = codegen_c::emit_c(&m, &ti);
                 let pid = std::process::id();
                 let tmp_c = env::temp_dir().join(format!("ur_mcp_{}.c", pid));
-                let tmp_bin = env::temp_dir().join(format!("ur_mcp_{}", pid));
+                let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("ur_mcp_{}", pid)));
                 if let Err(e) = fs::write(&tmp_c, &c_code) {
                     return tool_result(&format!("failed to write temp C: {}", e), true);
                 }
-                let compile = Command::new("cc")
-                    .arg("-std=c99")
-                    .arg("-O2")
-                    .arg("-pthread")
-                    .arg("-I")
-                    .arg(rt_dir)
-                    .arg(&tmp_c)
-                    .arg("-o")
-                    .arg(&tmp_bin)
-                    .output();
+                let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, rt_dir, crate::cc::OptLevel::O2);
                 let _ = fs::remove_file(&tmp_c);
-                match compile {
-                    Ok(out) if !out.status.success() => {
-                        let _ = fs::remove_file(&tmp_bin);
-                        let err = String::from_utf8_lossy(&out.stderr);
-                        return tool_result(&format!("C compile error:\n{}", err), true);
-                    }
-                    Err(e) => {
-                        let _ = fs::remove_file(&tmp_bin);
-                        return tool_result(&format!("failed to invoke cc: {}", e), true);
-                    }
-                    _ => {}
+                if let Err(err) = compile {
+                    let _ = fs::remove_file(&tmp_bin);
+                    return tool_result(&format!("C compile error:\n{}", err), true);
                 }
                 let run = Command::new(&tmp_bin).output();
                 let _ = fs::remove_file(&tmp_bin);
