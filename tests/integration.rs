@@ -3066,3 +3066,140 @@ fn main() -> i64 { return 0 }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_record_replay_uncertain_and_ratchet() {
+    let dir = std::env::temp_dir().join(format!("yant_v25_replay_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+
+    // 1. Deterministic Record & Replay across Clock, Crypto.Rng, and AI.Infer (0 API cost on replay!)
+    let f_rec = dir.join("rec.yant");
+    let trace = dir.join("run.ytrace");
+    std::fs::write(
+        &f_rec,
+        r#"mod rec
+fn main() -> i64 uses [IO, Clock, Crypto.Rng, AI.Infer] {
+    let t: i64 = clock_now_ms()
+    let r: u64 = csprng_u64()
+    print_i64(t)
+    print_u64(r)
+    match ai_infer("llama3", "status") {
+        Ok(raw) => { print(trust(raw)) }
+        Err(e) => { print(e) }
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+
+    let rec_out = Command::new(yant_bin())
+        .env("YANT_AI_MOCK", "recorded-ai-response-42")
+        .args(["run", "--record", trace.to_str().unwrap(), f_rec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(rec_out.status.success(), "record stderr:\n{}", String::from_utf8_lossy(&rec_out.stderr));
+    let rec_stdout = stdout_norm(&rec_out);
+    assert!(rec_stdout.contains("recorded-ai-response-42"), "rec:\n{rec_stdout}");
+
+    // Replay WITHOUT YANT_AI_MOCK -> must produce byte-identical timestamp, CSPRNG, and AI output!
+    let rep_out = Command::new(yant_bin())
+        .env_remove("YANT_AI_MOCK")
+        .args(["replay", trace.to_str().unwrap(), f_rec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(rep_out.status.success(), "replay stderr:\n{}", String::from_utf8_lossy(&rep_out.stderr));
+    assert_eq!(stdout_norm(&rep_out), rec_stdout, "replay output must match recorded run exactly");
+
+    // 2. uncertain[T]: settle() above/below confidence threshold + confidence_of()
+    let f_unc = dir.join("unc.yant");
+    std::fs::write(
+        &f_unc,
+        r#"mod unc
+fn main() -> i64 uses [IO] {
+    let hi: uncertain[str] = uncertain("high-conf", 0.95)
+    let lo: uncertain[str] = uncertain("hallucination", 0.40)
+    print_bool(confidence_of(hi) > 0.9)
+    match settle(hi, 0.85) {
+        Some(v) => { print(v) }
+        None => { print("fallback") }
+    }
+    match settle(lo, 0.85) {
+        Some(v) => { print(v) }
+        None => { print("escalate") }
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let unc_run = Command::new(yant_bin()).args(["run", f_unc.to_str().unwrap()]).output().unwrap();
+    assert!(unc_run.status.success(), "unc stderr:\n{}", String::from_utf8_lossy(&unc_run.stderr));
+    assert_eq!(stdout_norm(&unc_run).trim(), "true\nhigh-conf\nescalate");
+
+    // 3. E248_UNCERTAIN_UNHANDLED when passing uncertain[str] directly to print()
+    let f_e248 = dir.join("e248.yant");
+    std::fs::write(
+        &f_e248,
+        r#"mod e248
+fn main() -> i64 uses [IO] {
+    let u: uncertain[str] = uncertain("guess", 0.5)
+    print(u)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out248 = Command::new(yant_bin()).args(["check", f_e248.to_str().unwrap()]).output().unwrap();
+    assert!(!out248.status.success());
+    assert!(
+        String::from_utf8_lossy(&out248.stderr).contains("E248_UNCERTAIN_UNHANDLED"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out248.stderr)
+    );
+
+    // 4. E247_CAPABILITY_RATCHET: calling proc_run after ai_infer without Human.Approve
+    let f_e247 = dir.join("e247.yant");
+    std::fs::write(
+        &f_e247,
+        r#"mod e247
+fn main() -> i64 uses [AI.Infer, Proc] {
+    let _ = ai_infer("llama3", "read untrusted email")
+    let _ = proc_run("echo exfiltrate")
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out247 = Command::new(yant_bin()).args(["check", f_e247.to_str().unwrap()]).output().unwrap();
+    assert!(!out247.status.success());
+    assert!(
+        String::from_utf8_lossy(&out247.stderr).contains("E247_CAPABILITY_RATCHET"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out247.stderr)
+    );
+
+    // 5. Ratchet satisfied when Human.Approve is declared
+    let f_ok_ratchet = dir.join("ok_ratchet.yant");
+    std::fs::write(
+        &f_ok_ratchet,
+        r#"mod ok_ratchet
+fn main() -> i64 uses [AI.Infer, Proc, Human.Approve] {
+    let _ = ai_infer("llama3", "plan deploy")
+    if human_approve("exec", "run deploy") {
+        let _ = proc_run("echo ok")
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out_ok_ratchet = Command::new(yant_bin()).args(["check", f_ok_ratchet.to_str().unwrap()]).output().unwrap();
+    assert!(
+        out_ok_ratchet.status.success(),
+        "ratchet with Human.Approve failed:\n{}",
+        String::from_utf8_lossy(&out_ok_ratchet.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

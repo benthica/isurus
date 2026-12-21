@@ -160,3 +160,15 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - **Autonomy Gate & Context Packing**:
   - `yant audit --diff --autonomy-gate <old.yant> <new.yant>`: emits JSON `{"auto_approve":true|false,...}` and exits `0` when no new capabilities or contract regressions are introduced (exit `2` when human escalation is required).
   - `yant context <file.yant> [<fn_name>]` and 9th MCP tool `yant_context_pack`: emit minimal exact signatures, types, capabilities, and contracts for single-pass AI editing.
+
+## v2.5 Deterministic Record & Replay, `uncertain[T]`, Capability Ratchet & Formal Prover
+
+- **Formal Contract Prover (`yant prove`)**: `yant prove [--emit-smt2 | --ai] [--fn <name>] <file.yant>` and 10th MCP tool `yant_prove` translate pure integer/boolean `pre`/`post` contracts into SMT-LIB2 (`QF_NIA`) and optionally discharge them with `z3`.
+- **Deterministic Capability-Boundary Record & Replay**:
+  - `yant run --record <trace.ytrace> <file.yant>` records every non-deterministic capability boundary (`Clock` via `clock_now_ms`, `Crypto.Rng` via `csprng_u64`, and `AI.Infer` via `ai_infer`/`ai_infer_retry`) into a line-delimited `.ytrace` file.
+  - `yant replay <trace.ytrace> <file.yant>` replays the recorded boundary responses offline at zero API cost; sequence or capability mismatches abort with exit code `107`.
+- **Probabilistic Type `uncertain[T]` (`E248_UNCERTAIN_UNHANDLED`)**:
+  - `uncertain[T]` wraps a value together with an `f64` confidence score: `uncertain(val, conf) -> uncertain[T]`, `confidence_of(u) -> f64`, and `settle(u, min_conf) -> opt[T]` (returns `Some(val)` iff `confidence >= min_conf`, else `None`).
+  - Passing `uncertain[T]` where a deterministic `T` is expected is rejected at compile time with `E248_UNCERTAIN_UNHANDLED`.
+- **Capability Ratchet (`E247_CAPABILITY_RATCHET`)**:
+  - Once a function invokes `ai_infer` or `ai_infer_retry`, calling high-impact mutation sinks (`proc_run`, `proc_status`, `fs_write`, `fs_remove`) later in the same function without declaring `Human.Approve` is rejected statically with `E247_CAPABILITY_RATCHET`.

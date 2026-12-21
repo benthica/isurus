@@ -469,7 +469,95 @@ static inline int64_t yant_rc_reuses(void) {
     return yant_rc_in_place_reuses;
 }
 
+/* === Deterministic Capability-Boundary Record & Replay Engine (v2.5) === */
+static FILE* yant_trace_rec_fp = NULL;
+static FILE* yant_trace_rep_fp = NULL;
+static bool yant_trace_rec_init = false;
+static bool yant_trace_rep_init = false;
+
+static inline void yant_trace_record_line(const char* kind, const char* val) {
+    if (!yant_trace_rec_init) {
+        yant_trace_rec_init = true;
+        const char* path = getenv("YANT_TRACE_RECORD");
+        if (path && path[0] != '\0') {
+            yant_trace_rec_fp = fopen(path, "ab");
+        }
+    }
+    if (!yant_trace_rec_fp) return;
+    fprintf(yant_trace_rec_fp, "%s|", kind);
+    for (const char* p = val ? val : ""; *p; p++) {
+        if (*p == '\\') fputs("\\\\", yant_trace_rec_fp);
+        else if (*p == '\n') fputs("\\n", yant_trace_rec_fp);
+        else if (*p == '\r') fputs("\\r", yant_trace_rec_fp);
+        else fputc(*p, yant_trace_rec_fp);
+    }
+    fputc('\n', yant_trace_rec_fp);
+    fflush(yant_trace_rec_fp);
+}
+
+static inline char* yant_trace_replay_next(const char* expected_kind) {
+    if (!yant_trace_rep_init) {
+        yant_trace_rep_init = true;
+        const char* path = getenv("YANT_TRACE_REPLAY");
+        if (path && path[0] != '\0') {
+            yant_trace_rep_fp = fopen(path, "rb");
+        }
+    }
+    if (!yant_trace_rep_fp) return NULL;
+    size_t cap = 256U;
+    size_t len = 0U;
+    char* line = (char*)malloc(cap);
+    if (!line) exit(103);
+    int ch;
+    while ((ch = fgetc(yant_trace_rep_fp)) != EOF) {
+        if (ch == '\n') break;
+        if (ch == '\r') continue;
+        if (len + 1U >= cap) {
+            cap *= 2U;
+            char* nl = (char*)realloc(line, cap);
+            if (!nl) { free(line); exit(103); }
+            line = nl;
+        }
+        line[len++] = (char)ch;
+    }
+    if (len == 0U && ch == EOF) {
+        free(line);
+        return NULL;
+    }
+    line[len] = '\0';
+    size_t klen = strlen(expected_kind);
+    if (strncmp(line, expected_kind, klen) != 0 || line[klen] != '|') {
+        fprintf(stderr, "YANT REPLAY MISMATCH: expected '%s|...' got '%s'\n", expected_kind, line);
+        free(line);
+        exit(107);
+    }
+    const char* src = line + klen + 1U;
+    char* out = (char*)malloc(strlen(src) + 1U);
+    if (!out) { free(line); exit(103); }
+    size_t oi = 0U;
+    for (size_t i = 0; src[i]; i++) {
+        if (src[i] == '\\' && src[i + 1]) {
+            i++;
+            if (src[i] == 'n') out[oi++] = '\n';
+            else if (src[i] == 'r') out[oi++] = '\r';
+            else out[oi++] = src[i];
+        } else {
+            out[oi++] = src[i];
+        }
+    }
+    out[oi] = '\0';
+    free(line);
+    return out;
+}
+
 static inline int64_t yant_clock_now_ms(void) {
+    char* rep = yant_trace_replay_next("CLOCK");
+    if (rep) {
+        int64_t rv = (int64_t)strtoll(rep, NULL, 10);
+        free(rep);
+        return rv;
+    }
+    int64_t now_ms = 0;
 #ifdef _WIN32
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
@@ -477,15 +565,19 @@ static inline int64_t yant_clock_now_ms(void) {
     uli.LowPart = ft.dwLowDateTime;
     uli.HighPart = ft.dwHighDateTime;
     uint64_t ticks = (uint64_t)uli.QuadPart;
-    if (ticks < 116444736000000000ULL) return 0;
-    return (int64_t)((ticks - 116444736000000000ULL) / 10000ULL);
+    if (ticks >= 116444736000000000ULL) {
+        now_ms = (int64_t)((ticks - 116444736000000000ULL) / 10000ULL);
+    }
 #else
     struct timespec ts;
-    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
-        return 0;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+        now_ms = (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
     }
-    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
 #endif
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%lld", (long long)now_ms);
+    yant_trace_record_line("CLOCK", buf);
+    return now_ms;
 }
 
 static inline void yant_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
@@ -996,8 +1088,17 @@ static inline void yant_csprng_fill(uint8_t* buf, size_t len) {
 }
 
 static inline uint64_t yant_raw_csprng_u64(void) {
+    char* rep = yant_trace_replay_next("RNG");
+    if (rep) {
+        uint64_t rv = (uint64_t)strtoull(rep, NULL, 10);
+        free(rep);
+        return rv;
+    }
     uint64_t v = 0;
     yant_csprng_fill((uint8_t*)&v, sizeof(v));
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)v);
+    yant_trace_record_line("RNG", buf);
     return v;
 }
 
@@ -2321,12 +2422,15 @@ static inline bool yant_policy_ai_model_allowed(const char* model) {
 
 static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
     if (!yant_policy_ai_model_allowed(model)) return NULL;
+    char* rep = yant_trace_replay_next("AI");
+    if (rep) return rep;
     const char* mock = getenv("YANT_AI_MOCK");
     if (mock) {
         size_t n = strlen(mock);
         char* out = (char*)malloc(n + 1U);
         if (!out) yant_oom();
         memcpy(out, mock, n + 1U);
+        yant_trace_record_line("AI", out);
         return out;
     }
     const char* endpoint = getenv("YANT_AI_ENDPOINT");
@@ -2345,6 +2449,7 @@ static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
         snprintf(body, body_cap, "{\"model\":\"%s\",\"prompt\":\"%s\",\"stream\":false}", m, p);
         char* resp = yant_raw_http_post(endpoint, body);
         free(body);
+        if (resp) yant_trace_record_line("AI", resp);
         return resp;
     }
     /* Deterministic offline local echo response when no external endpoint is configured */
@@ -2354,6 +2459,7 @@ static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
     char* out = (char*)malloc(cap);
     if (!out) yant_oom();
     snprintf(out, cap, "[%s] %s", m, p);
+    yant_trace_record_line("AI", out);
     return out;
 }
 

@@ -40,7 +40,8 @@ fn print_usage() {
     eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] <file.yant>");
     eprintln!("  yant emit-c <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [<file.yant>] [-o <out>]");
-    eprintln!("  yant run [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant run [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [<file.yant>]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -770,7 +771,19 @@ fn main() {
             exit(code);
         }
         "run" => {
-            let parsed = parse_common_args(&args[2..]);
+            let mut record_trace: Option<String> = None;
+            let mut filtered_args = Vec::new();
+            let mut ai = 2;
+            while ai < args.len() {
+                if args[ai] == "--record" && ai + 1 < args.len() {
+                    record_trace = Some(args[ai + 1].clone());
+                    ai += 2;
+                } else {
+                    filtered_args.push(args[ai].clone());
+                    ai += 1;
+                }
+            }
+            let parsed = parse_common_args(&filtered_args);
             let (path, pol, _) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
@@ -786,12 +799,53 @@ fn main() {
                 let _ = fs::remove_file(&out);
                 exit(code);
             }
-            let run_status = Command::new(&out).args(&parsed.pass_args).status();
+            let mut cmd = Command::new(&out);
+            cmd.args(&parsed.pass_args);
+            if let Some(ref tr) = record_trace {
+                let _ = fs::write(tr, "");
+                cmd.env("YANT_TRACE_RECORD", tr);
+            }
+            let run_status = cmd.status();
             let _ = fs::remove_file(&out);
             match run_status {
                 Ok(s) => exit(s.code().unwrap_or(0)),
                 Err(e) => {
                     eprintln!("failed to run binary: {}", e);
+                    exit(1);
+                }
+            }
+        }
+        "replay" => {
+            if args.len() < 3 {
+                print_usage();
+                exit(1);
+            }
+            let trace_path = args[2].clone();
+            let parsed = parse_common_args(&args[3..]);
+            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+                Ok(v) => v,
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
+            };
+            let out = cc::exe_path(&env::temp_dir().join(format!("yant_replay_{}", std::process::id())));
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None);
+            if code != 0 {
+                let _ = fs::remove_file(&out);
+                exit(code);
+            }
+            let run_status = Command::new(&out)
+                .args(&parsed.pass_args)
+                .env("YANT_TRACE_REPLAY", &trace_path)
+                .status();
+            let _ = fs::remove_file(&out);
+            match run_status {
+                Ok(s) => exit(s.code().unwrap_or(0)),
+                Err(e) => {
+                    eprintln!("failed to run replay binary: {}", e);
                     exit(1);
                 }
             }

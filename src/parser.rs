@@ -389,6 +389,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Canary(Box::new(inner)))
                 }
+                "uncertain" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'uncertain'");
+                    let inner = self.parse_type().unwrap_or(Type::I64);
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Uncertain(Box::new(inner)))
+                }
                 "opt" => {
                     self.expect(TokenKind::LBracket, "'[' after 'opt'");
                     let inner = self.parse_type().unwrap_or(Type::I64);
