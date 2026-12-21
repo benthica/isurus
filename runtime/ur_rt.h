@@ -2431,4 +2431,67 @@ static inline void ur_arena_reset(uint64_t mark) {
     }
 }
 
+
+/* === Cross-OS Signals & Practical Text/JSON Stdlib (v2.1) === */
+#if defined(_WIN32)
+static volatile LONG ur_sig_interrupted = 0;
+static BOOL WINAPI ur_console_ctrl_handler(DWORD ctrl_type) {
+    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+        InterlockedExchange(&ur_sig_interrupted, 1);
+        return TRUE;
+    }
+    return FALSE;
+}
+static inline void ur_signal_trap_int(void) {
+    SetConsoleCtrlHandler(ur_console_ctrl_handler, TRUE);
+}
+static inline bool ur_signal_interrupted(void) {
+    return InterlockedCompareExchange(&ur_sig_interrupted, 0, 0) != 0;
+}
+#else
+#include <signal.h>
+static volatile sig_atomic_t ur_sig_interrupted = 0;
+static void ur_posix_sig_handler(int sig) {
+    (void)sig;
+    ur_sig_interrupted = 1;
+}
+static inline void ur_signal_trap_int(void) {
+    signal(SIGINT, ur_posix_sig_handler);
+    signal(SIGTERM, ur_posix_sig_handler);
+}
+static inline bool ur_signal_interrupted(void) {
+    return ur_sig_interrupted != 0;
+}
+#endif
+
+static inline bool ur_str_ends_with(const char* s, const char* suffix) {
+    if (!s || !suffix) return false;
+    size_t slen = strlen(s);
+    size_t xlen = strlen(suffix);
+    if (xlen > slen) return false;
+    return memcmp(s + (slen - xlen), suffix, xlen) == 0;
+}
+
+static inline const char* ur_json_escape(const char* s) {
+    if (!s) return "";
+    size_t len = strlen(s);
+    size_t cap = len * 2 + 1;
+    char* out = (char*)ur_arena_track(malloc(cap));
+    if (!out) return "";
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+            case '"':  out[j++] = '\\'; out[j++] = '"';  break;
+            case '\\': out[j++] = '\\'; out[j++] = '\\'; break;
+            case '\n': out[j++] = '\\'; out[j++] = 'n';  break;
+            case '\r': out[j++] = '\\'; out[j++] = 'r';  break;
+            case '\t': out[j++] = '\\'; out[j++] = 't';  break;
+            default:   out[j++] = (char)c; break;
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
 #endif /* UR_RT_H */

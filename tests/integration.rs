@@ -1993,3 +1993,28 @@ fn main() -> unit uses [IO] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v21_signals_ends_with_and_json_escape() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v21_sig.ur");
+    fs::write(
+        &tmp,
+        r#"
+mod sig_test
+fn main() -> unit uses [IO] {
+    signal_trap_int()
+    print_bool(signal_interrupted())
+    print_bool(str_ends_with("server.ur", ".ur"))
+    print_bool(str_ends_with("server.ur", ".rs"))
+    print(json_escape("a\"b\nc"))
+}
+"#,
+    ).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["false", "true", "false", "a\\\"b\\nc"]);
+    let _ = fs::remove_file(&tmp);
+}

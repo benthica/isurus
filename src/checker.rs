@@ -165,6 +165,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "signal_trap_int".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "signal_interrupted".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_ends_with".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "json_escape".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "arena_reset".to_string(),
         FnSig {
             params: vec![Type::U64],
