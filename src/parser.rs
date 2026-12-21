@@ -240,6 +240,7 @@ impl<'a> Parser<'a> {
             self.advance();
             match s.as_str() {
                 "i64" => Some(Type::I64),
+                "f64" => Some(Type::F64),
                 "bool" => Some(Type::Bool),
                 "str" => Some(Type::Str),
                 "unit" => Some(Type::Unit),
@@ -299,6 +300,20 @@ impl<'a> Parser<'a> {
             return None;
         }
         let (name, _) = self.expect_ident("function name")?;
+        let mut type_params = Vec::new();
+        if self.peek().kind == TokenKind::LBracket {
+            self.advance();
+            while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                let (tp, _) = self.expect_ident("type parameter")?;
+                type_params.push(tp);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBracket, "']'");
+        }
         self.expect(TokenKind::LParen, "'('");
 
         let mut params = Vec::new();
@@ -395,6 +410,7 @@ impl<'a> Parser<'a> {
         Some(FnDecl {
             is_pub,
             name,
+            type_params,
             params,
             ret_ty,
             uses,
@@ -898,6 +914,13 @@ impl<'a> Parser<'a> {
                     span: tok.span,
                 })
             }
+            TokenKind::Float(f) => {
+                self.advance();
+                Some(Expr {
+                    kind: ExprKind::Float(f),
+                    span: tok.span,
+                })
+            }
             TokenKind::True => {
                 self.advance();
                 Some(Expr {
@@ -1146,6 +1169,7 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
 pub fn expr_to_string(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::Float(f) => f.clone(),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("\"{}\"", escape_str(s)),
         ExprKind::Ident(s) => s.clone(),

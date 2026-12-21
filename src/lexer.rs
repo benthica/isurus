@@ -5,6 +5,7 @@ use crate::diag::Diagnostic;
 pub enum TokenKind {
     Ident(String),
     Int(i64),
+    Float(String),
     Str(String),
 
     // Keywords
@@ -168,6 +169,21 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 num_str.push(chars[i]);
                 i += 1;
                 col += 1;
+            }
+            if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+                num_str.push('.');
+                i += 1;
+                col += 1;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    num_str.push(chars[i]);
+                    i += 1;
+                    col += 1;
+                }
+                tokens.push(Token {
+                    kind: TokenKind::Float(num_str),
+                    span,
+                });
+                continue;
             }
             match num_str.parse::<i64>() {
                 Ok(n) => tokens.push(Token {

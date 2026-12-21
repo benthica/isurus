@@ -42,6 +42,22 @@ static inline void ur_print_bool(bool b) {
     fflush(stdout);
 }
 
+static inline void ur_print_f64(double x) {
+    printf("%.15g\n", x);
+}
+
+static inline double ur_i64_to_f64(int64_t n) {
+    return (double)n;
+}
+
+static inline int64_t ur_f64_to_i64(double x) {
+    return (int64_t)x;
+}
+
+static inline double ur_f64_abs(double x) {
+    return x < 0.0 ? -x : x;
+}
+
 static inline int64_t ur_rc_live(void) {
     return ur_rc_live_allocs;
 }
@@ -180,6 +196,13 @@ static inline ur_str ur_i64_to_str(int64_t n) {
     return buf;
 }
 
+static inline ur_str ur_f64_to_str(double x) {
+    char* buf = (char*)malloc(48);
+    if (!buf) ur_oom();
+    snprintf(buf, 48, "%.15g", x);
+    return buf;
+}
+
 static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
     if (!json || !key) return NULL;
     size_t klen = strlen(key);
@@ -290,6 +313,55 @@ static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
     free(resp);
     close(cfd);
     return path_out;
+}
+
+static inline int64_t ur_raw_http_serve_n(int64_t port, int64_t max_reqs, ur_str body) {
+    if (port <= 0 || port > 65535 || max_reqs <= 0) return -1;
+    int sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd < 0) return -1;
+    int opt = 1;
+    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((uint16_t)port);
+    if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        close(sfd);
+        return -1;
+    }
+    if (listen(sfd, 16) != 0) {
+        close(sfd);
+        return -1;
+    }
+    const char* b = body ? body : "";
+    size_t blen = strlen(b);
+    size_t rcap = blen + 160;
+    char* resp = (char*)malloc(rcap);
+    if (!resp) { close(sfd); ur_oom(); }
+    int rlen = snprintf(resp, rcap,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+        blen, b);
+    int64_t served = 0;
+    while (served < max_reqs) {
+        int cfd = accept(sfd, NULL, NULL);
+        if (cfd < 0) break;
+        char req[1024];
+        ssize_t rn = recv(cfd, req, sizeof(req) - 1, 0);
+        if (rn > 0 && rlen > 0) {
+            size_t sent = 0;
+            while (sent < (size_t)rlen) {
+                ssize_t w = send(cfd, resp + sent, (size_t)rlen - sent, 0);
+                if (w <= 0) break;
+                sent += (size_t)w;
+            }
+            served++;
+        }
+        close(cfd);
+    }
+    free(resp);
+    close(sfd);
+    return served;
 }
 
 static inline void ur_bounds_fail(int64_t idx, int64_t len) {
@@ -636,8 +708,66 @@ static inline int64_t ur_raw_proc_status(ur_str cmd) {
 }
 
 /* Net.Http stdlib helpers (pure POSIX HTTP/1.0 TCP client, requires uses [Net.Http]) */
+static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
+    const char* rest = url + 8;
+    const char* slash = strchr(rest, '/');
+    const char* host_end = slash ? slash : rest + strlen(rest);
+    const char* colon = NULL;
+    for (const char* p = rest; p < host_end; p++) {
+        if (*p == ':') { colon = p; break; }
+    }
+    char host[256];
+    size_t host_len = (size_t)((colon ? colon : host_end) - rest);
+    if (host_len == 0 || host_len >= sizeof(host)) return NULL;
+    memcpy(host, rest, host_len);
+    host[host_len] = '\0';
+    if (!ur_policy_host_allowed(host)) return NULL;
+    int pfd[2];
+    if (pipe(pfd) != 0) return NULL;
+    pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); return NULL; }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], 1);
+        close(pfd[1]);
+        if (body && strcmp(method, "POST") == 0) {
+            char* argv[] = { (char*)"curl", (char*)"-fsSL", (char*)"-X", (char*)"POST", (char*)"-d", (char*)body, (char*)url, NULL };
+            execvp("curl", argv);
+        } else {
+            char* argv[] = { (char*)"curl", (char*)"-fsSL", (char*)url, NULL };
+            execvp("curl", argv);
+        }
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t cap = 512, len = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) { close(pfd[0]); ur_oom(); }
+    for (;;) {
+        if (len + 256 >= cap) {
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (!nb) { free(buf); close(pfd[0]); ur_oom(); }
+            buf = nb;
+        }
+        ssize_t n = read(pfd[0], buf + len, cap - len - 1);
+        if (n <= 0) break;
+        len += (size_t)n;
+    }
+    close(pfd[0]);
+    buf[len] = '\0';
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
 static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) {
     if (!method || !url) return NULL;
+    if (strncmp(url, "https://", 8) == 0) return ur_raw_https_curl(method, url, body);
     if (strncmp(url, "http://", 7) != 0) return NULL;
     const char* rest = url + 7;
     const char* slash = strchr(rest, '/');

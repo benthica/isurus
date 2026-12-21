@@ -45,6 +45,7 @@ impl<'a> CGen<'a> {
     fn c_type(&self, ty: &Type) -> String {
         match ty {
             Type::I64 => "int64_t".to_string(),
+            Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "ur_str".to_string(),
             Type::Unit => "void".to_string(),
@@ -64,7 +65,7 @@ impl<'a> CGen<'a> {
 
     fn uses_user_type(ty: &Type) -> bool {
         match ty {
-            Type::I64 | Type::Bool | Type::Str | Type::Unit => false,
+            Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => false,
             Type::Named(_) => true,
             Type::Opt(i) | Type::Vec(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
@@ -77,7 +78,7 @@ impl<'a> CGen<'a> {
 
         fn visit(ty: &Type, seen: &mut HashSet<Type>, ordered: &mut Vec<Type>) {
             match ty {
-                Type::I64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
+                Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
                 Type::Opt(inner) => {
                     visit(inner, seen, ordered);
                     if seen.insert(ty.clone()) {
@@ -179,6 +180,7 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_write(ur_str path, ur_str content) { int64_t n = ur_raw_fs_write(path, content); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"fs_write failed\"); }\n");
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_fs_remove(ur_str path) { int64_t r = ur_raw_fs_remove(path); return r == 0 ? ur_res_i64_str_ok(0) : ur_res_i64_str_err(\"fs_remove failed\"); }\n");
                     self.out.push_str("static inline ur_res_i64_str ur_stdlib_proc_status(ur_str cmd) { int64_t st = ur_raw_proc_status(cmd); return st >= 0 ? ur_res_i64_str_ok(st) : ur_res_i64_str_err(\"proc_status failed\"); }\n");
+                    self.out.push_str("static inline ur_res_i64_str ur_stdlib_http_serve_n(int64_t port, int64_t max_reqs, ur_str body) { int64_t n = ur_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? ur_res_i64_str_ok(n) : ur_res_i64_str_err(\"http_serve_n failed\"); }\n");
                 }
             }
             Type::Vec(inner) => {
@@ -589,6 +591,11 @@ impl<'a> CGen<'a> {
                     "print" => "ur_print".to_string(),
                     "print_i64" => "ur_print_i64".to_string(),
                     "print_bool" => "ur_print_bool".to_string(),
+                    "print_f64" => "ur_print_f64".to_string(),
+                    "i64_to_f64" => "ur_i64_to_f64".to_string(),
+                    "f64_to_i64" => "ur_f64_to_i64".to_string(),
+                    "f64_to_str" => "ur_f64_to_str".to_string(),
+                    "f64_abs" => "ur_f64_abs".to_string(),
                     other => format!("ur_fn_{}", other),
                 };
                 tdef.push_str(&format!("    {}({});\n", c_callee, call_args.join(", ")));
@@ -809,6 +816,7 @@ impl<'a> CGen<'a> {
         let pad = "    ".repeat(indent);
         match &expr.kind {
             ExprKind::Int(n) => format!("((int64_t){}LL)", n),
+            ExprKind::Float(f) => format!("((double){})", f),
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
             ExprKind::Ident(s) => s.clone(),
@@ -842,6 +850,11 @@ impl<'a> CGen<'a> {
                     "print" => "ur_print".to_string(),
                     "print_i64" => "ur_print_i64".to_string(),
                     "print_bool" => "ur_print_bool".to_string(),
+                    "print_f64" => "ur_print_f64".to_string(),
+                    "i64_to_f64" => "ur_i64_to_f64".to_string(),
+                    "f64_to_i64" => "ur_f64_to_i64".to_string(),
+                    "f64_to_str" => "ur_f64_to_str".to_string(),
+                    "f64_abs" => "ur_f64_abs".to_string(),
                     "rc_live" => "ur_rc_live".to_string(),
                     "rc_reuses" => "ur_rc_reuses".to_string(),
                     "fs_read" => "ur_stdlib_fs_read".to_string(),
@@ -857,6 +870,7 @@ impl<'a> CGen<'a> {
                     "http_get" => "ur_stdlib_http_get".to_string(),
                     "http_post" => "ur_stdlib_http_post".to_string(),
                     "http_serve_once" => "ur_stdlib_http_serve_once".to_string(),
+                    "http_serve_n" => "ur_stdlib_http_serve_n".to_string(),
                     "assert" => "ur_assert".to_string(),
                     "assert_eq" => "ur_assert_eq".to_string(),
                     "assert_str_eq" => "ur_assert_str_eq".to_string(),

@@ -8,6 +8,7 @@ pub struct Span {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
     I64,
+    F64,
     Bool,
     Str,
     Unit,
@@ -22,6 +23,7 @@ impl Type {
     pub fn display(&self) -> String {
         match self {
             Type::I64 => "i64".to_string(),
+            Type::F64 => "f64".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
@@ -36,6 +38,7 @@ impl Type {
     pub fn c_mangled(&self) -> String {
         match self {
             Type::I64 => "i64".to_string(),
+            Type::F64 => "f64".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
@@ -123,6 +126,7 @@ pub struct PreContract {
 pub struct FnDecl {
     pub is_pub: bool,
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<Param>,
     pub ret_ty: Type,
     pub uses: Vec<String>,
@@ -267,6 +271,7 @@ pub struct Expr {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i64),
+    Float(String),
     Bool(bool),
     Str(String),
     Ident(String),

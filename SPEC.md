@@ -57,3 +57,16 @@ ur run [--allow <caps>] [--deny <caps>] <file.ur>
   - `ur audit --sarif <file.ur>`: SARIF 2.1.0 JSON export for GitHub Code Scanning
   - `ur lsp`: adds `textDocument/definition` (jump to `fn`/`struct`/`enum`) and `textDocument/formatting`
   - `ur build --release`: compiles C99 output with `-O3 -DNDEBUG`
+
+
+## v1.2.0 Additions (Backward-Compatible `1.x`)
+- **Floating-Point (`f64`) & Math Stdlib**:
+  - `f64` primitive type (`double` in C99), float literals (`3.14`), unary `-`, binary `+`/`-`/`*`/`/` and comparisons (`<`/`<=`/`>`/`>=`/`==`/`!=`)
+  - `print_f64(x: f64)` (`IO`), pure `i64_to_f64`, `f64_to_i64`, `f64_to_str`, `f64_abs`
+- **User-Defined Generic Functions (`fn id[T](x: T) -> T`)**:
+  - Zero-cost compile-time monomorphization (`src/mono.rs`) inferring type arguments at call sites and emitting specialized C99 functions with full type & capability checking
+- **Compile-Time Data-Race Safety (`E215_NON_SEND_SPAWN_ARG`)**:
+  - Static `Send` check on `spawn` arguments rejects non-atomic Perceus RC handles (`vec[T]`, `map[K, V]`, or structs/enums containing them) from crossing POSIX thread boundaries
+- **Production Networking (`https://` TLS & Multi-Request Server)**:
+  - `http_get` / `http_post` support `https://` TLS via zero-shell `fork`/`execvp` (`curl`), strictly gated by `allow_hosts`
+  - `http_serve_n(port: i64, max_reqs: i64, body: str) -> res[i64, str]` (`Net.Listen`) serves `max_reqs` sequential HTTP/1.1 requests with `SO_REUSEADDR`

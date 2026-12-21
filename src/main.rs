@@ -11,6 +11,7 @@ mod lockfile;
 mod lsp;
 mod manifest;
 mod mcp;
+mod mono;
 mod parser;
 mod policy;
 mod tester;
@@ -60,7 +61,8 @@ fn load_and_check_with_policy(
     path: &str,
     pol: &policy::CapabilityPolicy,
 ) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
-    let module = loader::load_module_dag(path)?;
+    let mut module = loader::load_module_dag(path)?;
+    mono::monomorphize_module(&mut module);
     let mut res = checker::check_module(path, &module);
     let mut pol_diags = policy::check_policy(path, &module, pol);
     res.diags.append(&mut pol_diags);
