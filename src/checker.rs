@@ -482,6 +482,46 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "csv_escape_field".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "toml_encode_str".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "time_format_tz".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_route_match".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ws_accept_key".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "arena_reset".to_string(),
         FnSig {
             params: vec![Type::U64],
@@ -619,6 +659,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::Str],
             ret: Type::Bool,
+            uses: vec!["FS.Read".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_list_dir".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
             uses: vec!["FS.Read".to_string()],
         },
     );

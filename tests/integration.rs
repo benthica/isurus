@@ -2496,6 +2496,60 @@ pub fn main() uses [IO] {
 }
 
 #[test]
+fn v26_stdlib_gaps() {
+    let dir = std::env::temp_dir().join(format!("yant_v26_dir_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("beta.txt"), "b").unwrap();
+    std::fs::write(dir.join("alpha.txt"), "a").unwrap();
+    let dir_escaped = dir.to_string_lossy().replace('\\', "/");
+
+    let src = format!(
+        r#"
+mod v26_stdlib_gaps
+pub fn main() uses [IO, FS.Read] {{
+    print(csv_escape_field("plain"))
+    print(csv_escape_field("a, \"b\""))
+    print(toml_encode_str("hi\t\"yant\""))
+    print(time_format_tz(0, 0))
+    print(time_format_tz(0, 420))
+    print(time_format_tz(0, -300))
+    if http_route_match("/users/:id/posts", "/users/42/posts?sort=asc") {{ print("route_param_ok") }} else {{ print("bad") }}
+    if http_route_match("/static/*", "/static/css/app.css") {{ print("route_wild_ok") }} else {{ print("bad") }}
+    if http_route_match("/users/:id", "/users/42/extra") {{ print("bad") }} else {{ print("route_reject_ok") }}
+    print(ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="))
+    match fs_list_dir("{dir_escaped}") {{
+        Ok(listing) => print(listing),
+        Err(e) => print(e),
+    }}
+}}
+"#
+    );
+    let tmp = std::env::temp_dir().join(format!("yant_v26_stdlib_{}.yant", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(yant_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec![
+        "plain",
+        "\"a, \"\"b\"\"\"",
+        "\"hi\\t\\\"yant\\\"\"",
+        "1970-01-01T00:00:00Z",
+        "1970-01-01T07:00:00+07:00",
+        "1969-12-31T19:00:00-05:00",
+        "route_param_ok",
+        "route_wild_ok",
+        "route_reject_ok",
+        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+        "alpha.txt",
+        "beta.txt",
+    ]);
+}
+
+#[test]
 fn v24_async_io_reactor() {
     let src = r#"
 mod reactor_v24
