@@ -1,4 +1,6 @@
 ---
+lang: en
+alt_url: /th/download
 title: Download
 ---
 

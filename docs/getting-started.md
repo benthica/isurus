@@ -1,4 +1,6 @@
 ---
+lang: en
+alt_url: /th/getting-started
 title: Quick start
 ---
 
@@ -54,9 +56,9 @@ ur fuzz --ai
 | --- | --- |
 | `ur init [dir]` | Scaffold `ur.toml` and `src/main.ur` |
 | `ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]` | Check types, capabilities, and policy |
-| `ur run [--manifest <ur.toml>] [<file.ur>]` | Compile to ISO C99 native binary and execute |
-| `ur build [--manifest <ur.toml>] [<file.ur>] [-o <out>]` | Build a native binary |
-| `ur audit [--manifest <ur.toml>] [<file.ur>]` | Print the 10% human audit surface |
+| `ur run [--release] [--manifest <ur.toml>] [<file.ur>] [-- <args...>]` | Compile to ISO C99 native binary and execute with optional CLI args |
+| `ur build [--release] [--manifest <ur.toml>] [<file.ur>] [-o <out>]` | Build a native binary (`--release` enables `-O3 -DNDEBUG`) |
+| `ur audit [--sarif] [--manifest <ur.toml>] [<file.ur>]` | Print the 10% human audit surface (or SARIF 2.1.0 JSON) |
 | `ur audit --diff [--ai] <old.ur> <new.ur>` | Compare capability and contract changes between revisions |
 | `ur test [--ai] [--manifest <ur.toml>] [<file.ur>]` | Run built-in `test_*` unit tests |
 | `ur fuzz [--ai] [--iters N] [<file.ur>]` | Fuzz pure contracted functions for counterexamples |
