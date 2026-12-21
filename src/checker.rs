@@ -1194,6 +1194,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             current_post: cur_post,
             non_send_closures: HashSet::new(),
             scope_depth: 0,
+            ai_ratchet_latched: false,
         };
 
         for p in &f.params {
@@ -1269,6 +1270,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 current_post: &[],
                 non_send_closures: HashSet::new(),
                 scope_depth: 0,
+                ai_ratchet_latched: false,
             };
             for p in &f.params {
                 fc.insert_var(p.name.clone(), p.ty.clone(), false);
@@ -1319,7 +1321,7 @@ fn validate_type(
             }
             validate_type(file, ret, span, structs, enums, diags);
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -1358,6 +1360,7 @@ struct FnChecker<'a> {
     current_post: &'a [(String, Expr)],
     non_send_closures: HashSet<String>,
     scope_depth: usize,
+    ai_ratchet_latched: bool,
 }
 
 impl<'a> FnChecker<'a> {
@@ -2281,7 +2284,7 @@ impl<'a> FnChecker<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
-            Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => self.is_send_type(inner),
+            Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),
             Type::Fn(_, _, _) => true,
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
             Type::Named(name) => {
@@ -2708,6 +2711,69 @@ impl<'a> FnChecker<'a> {
                         return Some(Type::Secret(Box::new(Type::Str)));
                     }
                 }
+                if callee == "uncertain" && !self.fns.contains_key(callee) {
+                    if args.len() != 2 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "uncertain() expects 2 arguments (value, confidence: f64)");
+                        return Some(Type::Uncertain(Box::new(Type::Str)));
+                    }
+                    let exp_inner = expected.and_then(|t| if let Type::Uncertain(i) = t { Some(i.as_ref()) } else { None });
+                    let inner = self.check_expr(&args[0], exp_inner).unwrap_or(Type::Str);
+                    if let Some(conf_ty) = self.check_expr(&args[1], Some(&Type::F64)) {
+                        if conf_ty != Type::F64 {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("uncertain() confidence must be f64, got {}", conf_ty.display()),
+                            );
+                        }
+                    }
+                    if let Type::Uncertain(_) = inner {
+                        return Some(inner);
+                    }
+                    return Some(Type::Uncertain(Box::new(inner)));
+                }
+                if callee == "confidence_of" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "confidence_of() expects 1 argument");
+                        return Some(Type::F64);
+                    }
+                    let arg_ty = self.check_expr(&args[0], None)?;
+                    if !matches!(arg_ty, Type::Uncertain(_)) {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("confidence_of() expects uncertain[T], got {}", arg_ty.display()),
+                        );
+                    }
+                    return Some(Type::F64);
+                }
+                if callee == "settle" && !self.fns.contains_key(callee) {
+                    if args.len() != 2 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "settle() expects 2 arguments (value: uncertain[T], min_confidence: f64)");
+                        return Some(Type::Opt(Box::new(Type::Str)));
+                    }
+                    let arg_ty = self.check_expr(&args[0], None)?;
+                    if let Some(min_ty) = self.check_expr(&args[1], Some(&Type::F64)) {
+                        if min_ty != Type::F64 {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("settle() min_confidence must be f64, got {}", min_ty.display()),
+                            );
+                        }
+                    }
+                    return match arg_ty {
+                        Type::Uncertain(inner) => Some(Type::Opt(inner)),
+                        other => {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("settle() expects uncertain[T], got {}", other.display()),
+                            );
+                            Some(Type::Opt(Box::new(other)))
+                        }
+                    };
+                }
                 if callee == "untrusted" && !self.fns.contains_key(callee) {
                     if args.len() != 1 {
                         self.err(expr.span, "E205_ARITY_MISMATCH", "untrusted() expects 1 argument");
@@ -2923,6 +2989,19 @@ impl<'a> FnChecker<'a> {
                                         "validate the value and unwrap via trust(...)",
                                     );
                                 }
+                            } else if matches!(actual, Type::Uncertain(_)) && !matches!(exp, Type::Uncertain(_)) {
+                                self.err_patch(
+                                    arg.span,
+                                    "E248_UNCERTAIN_UNHANDLED",
+                                    format!(
+                                        "arg {} of '{}': cannot pass probabilistic {} where deterministic {} is expected",
+                                        i + 1,
+                                        callee,
+                                        actual.display(),
+                                        exp.display()
+                                    ),
+                                    "unwrap via settle(val, min_confidence) and match on Some(...)/None",
+                                );
                             } else if !fn_types_assignable(exp, &actual) {
                                 self.err(
                                     arg.span,
@@ -3095,6 +3174,26 @@ impl<'a> FnChecker<'a> {
                             }
                         }
                     }
+                }
+
+                // Capability Ratchet: after invoking AI.Infer in a function, high-impact
+                // mutation sinks (proc_run, proc_status, fs_write, fs_remove) require
+                // explicit Human.Approve in the function's capability set.
+                if matches!(callee.as_str(), "ai_infer" | "ai_infer_retry") {
+                    self.ai_ratchet_latched = true;
+                } else if self.ai_ratchet_latched
+                    && matches!(callee.as_str(), "proc_run" | "proc_status" | "fs_write" | "fs_remove")
+                    && !self.allowed_caps.iter().any(|c| split_cap(c).0 == "Human.Approve")
+                {
+                    self.err_patch(
+                        expr.span,
+                        "E247_CAPABILITY_RATCHET",
+                        format!(
+                            "capability ratchet: '{}' cannot be invoked after AI.Infer in the same function without 'Human.Approve'",
+                            callee
+                        ),
+                        "add 'Human.Approve' to uses [...] and gate the mutation with human_approve(...), or isolate the side effect in a pure/approved boundary",
+                    );
                 }
 
                 Some(sig.ret)
@@ -3857,7 +3956,7 @@ impl<'a> FnChecker<'a> {
 fn collect_named_deps(ty: &Type, out: &mut Vec<String>) {
     match ty {
         Type::Named(n) => out.push(n.clone()),
-        Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) => {
+        Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
             collect_named_deps(i, out);
         }
         Type::Res(a, b) | Type::Map(a, b) => {

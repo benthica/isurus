@@ -65,6 +65,7 @@ impl<'a> CGen<'a> {
             Type::Secret(inner) => format!("yant_secret_{}", inner.c_mangled()),
             Type::Untrusted(inner) => format!("yant_untrusted_{}", inner.c_mangled()),
             Type::Canary(inner) => format!("yant_canary_{}", inner.c_mangled()),
+            Type::Uncertain(inner) => format!("yant_uncertain_{}", inner.c_mangled()),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
                     format!("yant_struct_{}", n)
@@ -84,7 +85,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => false,
             Type::Named(_) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
             Type::Fn(ps, r, _) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
@@ -115,6 +116,12 @@ impl<'a> CGen<'a> {
                     }
                 }
                 Type::Canary(inner) => {
+                    visit(inner, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Uncertain(inner) => {
                     visit(inner, seen, ordered);
                     if seen.insert(ty.clone()) {
                         ordered.push(ty.clone());
@@ -301,6 +308,13 @@ impl<'a> CGen<'a> {
                 let ic = self.c_type(inner);
                 self.out.push_str(&format!(
                     "typedef struct {{ {ic} value; }} {name};\n"
+                ));
+            }
+            Type::Uncertain(inner) => {
+                let name = self.c_type(ty);
+                let ic = self.c_type(inner);
+                self.out.push_str(&format!(
+                    "typedef struct {{ {ic} value; double confidence; }} {name};\n"
                 ));
             }
             Type::Fn(params, ret, _) => {
@@ -1203,6 +1217,9 @@ impl<'a> CGen<'a> {
                         | "untrusted"
                         | "trust"
                         | "canary"
+                        | "uncertain"
+                        | "confidence_of"
+                        | "settle"
                         | "ct_eq"
                         | "crypto_blake2b"
                         | "crypto_blake2b_keyed"
@@ -1393,6 +1410,45 @@ impl<'a> CGen<'a> {
                     let cc = self.c_type(&cty);
                     let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     return format!("(({cc}){{ .value = ({arg0}) }})");
+                }
+                if is_intrinsic && callee == "uncertain" {
+                    let uty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked uncertain type");
+                    let uc = self.c_type(&uty);
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let arg1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0.0");
+                    return format!("(({uc}){{ .value = ({arg0}), .confidence = (double)({arg1}) }})");
+                }
+                if is_intrinsic && callee == "confidence_of" {
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(({arg0}).confidence)");
+                }
+                if is_intrinsic && callee == "settle" {
+                    let pad = "    ".repeat(indent);
+                    let opt_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked settle opt type");
+                    let opt_c = self.c_type(&opt_ty);
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let arg1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0.0");
+                    let utmp = self.fresh_tmp("unc");
+                    let uty = args
+                        .first()
+                        .and_then(|a| self.type_info.expr_types.get(&a.span))
+                        .cloned()
+                        .unwrap_or(Type::Uncertain(Box::new(Type::Str)));
+                    let uc = self.c_type(&uty);
+                    prelude.push_str(&format!("{pad}{uc} {utmp} = {arg0};\n"));
+                    return format!(
+                        "(({utmp}).confidence >= (double)({arg1}) ? {opt_c}_some(({utmp}).value) : {opt_c}_none())"
+                    );
                 }
                 if is_intrinsic && callee == "untrusted" {
                     let uty = self
