@@ -12,10 +12,10 @@
 
 ## Install
 
-Extract an archive from [GitHub Releases](https://github.com/dek1billiontoken/ur/releases/latest) and add the executable directory to your PATH. To install from source with Cargo, use the following command.
+Extract an archive from [GitHub Releases](https://github.com/dek1billiontoken/ur/releases/latest) and add the executable directory to your PATH. To install from [crates.io](https://crates.io/crates/ur-lang), run the following command.
 
 ```sh
-cargo install --locked --git https://github.com/dek1billiontoken/ur.git --tag v1.3.1 ur-lang
+cargo install --locked ur-lang
 ```
 
 Use a local C compiler (GCC, Clang or Zig) for native builds, tests and runs. Set `CC` to choose the executable. The checker runs without a C compiler.
