@@ -1401,3 +1401,71 @@ pub fn main() uses [IO] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v19_practical_stdlib_debug_and_sourcemap() {
+    use std::fs;
+    use std::io::Write;
+    use std::process::Stdio;
+    let tmp = std::env::temp_dir().join(format!("ur_v19_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let src = tmp.join("gp.ur");
+    let bin = tmp.join(if cfg!(windows) { "gp_dbg.exe" } else { "gp_dbg" });
+    fs::write(
+        &src,
+        r#"mod gp_demo
+
+pub fn main() uses [IO] {
+    print(str_replace("hello-old-world-old", "old", "new"))
+    print(path_join("dir/sub/", "/file.ur"))
+    print(path_join("dir", "file.ur"))
+    match stdin_read_line() {
+        Some(line) => print(line),
+        None => print("eof"),
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    // Build with --debug (-g / /Zi)
+    let build = Command::new(ur_bin())
+        .args(["build", "--debug", src.to_str().unwrap(), "-o", bin.to_str().unwrap()])
+        .output()
+        .expect("ur build --debug");
+    assert!(build.status.success(), "stderr: {}", String::from_utf8_lossy(&build.stderr));
+
+    // Execute with stdin piped
+    let mut child = Command::new(&bin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn gp_dbg");
+    child.stdin.as_mut().unwrap().write_all(b"from-stdin\n").unwrap();
+    let out = child.wait_with_output().expect("wait gp_dbg");
+    assert!(out.status.success());
+    let out_str = stdout_norm(&out);
+    let lines: Vec<&str> = out_str.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "hello-new-world-new",
+            "dir/sub/file.ur",
+            "dir/file.ur",
+            "from-stdin",
+        ]
+    );
+
+    // Verify #line source map emitted
+    let emitted = Command::new(ur_bin())
+        .args(["emit-c", src.to_str().unwrap()])
+        .output()
+        .expect("ur emit-c gp");
+    assert!(emitted.status.success());
+    let c_code = String::from_utf8_lossy(&emitted.stdout);
+    assert!(c_code.contains("#line "), "expected #line directive in emitted C");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

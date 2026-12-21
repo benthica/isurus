@@ -80,7 +80,7 @@ fn load_and_check(
     load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
 }
 
-fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool, hardened: bool) -> i32 {
+fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool, hardened: bool, debug: bool) -> i32 {
     let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
         Ok(m) => m,
         Err(diags) => {
@@ -114,7 +114,7 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
         return 1;
     }
 
-    let opt = if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O2 };
+    let opt = if debug { cc::OptLevel::Debug } else if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O2 };
     let res = cc::compile_c(&tmp_c, out_path, opt);
     let _ = fs::remove_file(&tmp_c);
 
@@ -134,6 +134,7 @@ struct ParsedArgs {
     ai_mode: bool,
     release: bool,
     hardened: bool,
+    debug: bool,
     out_opt: Option<String>,
     iters_opt: Option<usize>,
     positional: Vec<String>,
@@ -147,6 +148,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut ai_mode = false;
     let mut release = false;
     let mut hardened = false;
+    let mut debug = false;
     let mut out_opt: Option<String> = None;
     let mut iters_opt: Option<usize> = None;
     let mut positional = Vec::new();
@@ -161,6 +163,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--ai" => ai_mode = true,
             "--release" => release = true,
             "--hardened" => hardened = true,
+            "--debug" => debug = true,
             "--allow" if i + 1 < args.len() => {
                 allow = Some(args[i + 1].clone());
                 i += 1;
@@ -192,6 +195,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         ai_mode,
         release,
         hardened,
+        debug,
         out_opt,
         iters_opt,
         positional,
@@ -626,7 +630,7 @@ fn main() {
                     )
                 }
             });
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug);
             exit(code);
         }
         "run" => {
@@ -641,7 +645,7 @@ fn main() {
                 }
             };
             let out = cc::exe_path(&env::temp_dir().join(format!("ur_run_{}", std::process::id())));
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);

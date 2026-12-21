@@ -162,7 +162,7 @@ already tracked under v1.4 item 2.)
     collection combinators (`map`/`filter`/`sort`), callbacks, and route handlers.
   - Add lightweight `interface` / `trait` contracts for polymorphism without
     reopening lifetime or macro complexity.
-- [ ] **22. Practical standard library**
+- [~] **22. Practical standard library** (`str_replace`, `path_join`, `stdin_read_line` shipped)
   - Text & serialization: full UTF-8 helpers, string formatting, JSON/CSV/TOML
     parsing & encoding, and regex.
   - Filesystem & OS: directory traversal, cross-OS path manipulation, streaming
@@ -170,7 +170,7 @@ already tracked under v1.4 item 2.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
     helpers, datetime/timezone formatting, and async I/O (`epoll`/`kqueue`/`IOCP`)
     so servers scale without spawning one OS thread per connection.
-- [ ] **23. Debugging, source maps, and stack traces**
+- [~] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi` and `#line` source maps shipped)
   - Emit C line directives (`#line`) mapping generated C99 back to `.ur` source
     lines and support debug-symbol builds (`-g`).
   - Report readable `.ur` stack traces on contract failures, arithmetic traps,
