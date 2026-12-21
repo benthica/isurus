@@ -37,7 +37,7 @@ fn print_usage() {
     eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
     eprintln!("  yant emit-c <file.yant>");
-    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>] [-o <out>]");
+    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [<file.yant>] [-o <out>]");
     eprintln!("  yant run [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
 }
 
@@ -81,7 +81,7 @@ fn load_and_check(
     load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
 }
 
-fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool, hardened: bool, debug: bool) -> i32 {
+fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool, hardened: bool, debug: bool, target: Option<&str>) -> i32 {
     let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
         Ok(m) => m,
         Err(diags) => {
@@ -130,6 +130,12 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     let opt_tag: u8 = if debug { 1 } else if hardened { 2 } else if release { 3 } else { 4 };
     hash ^= opt_tag as u64;
     hash = hash.wrapping_mul(0x100000001b3);
+    if let Some(t) = target {
+        for b in t.as_bytes() {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
     let hash_hex = format!("{:016x}", hash);
     let cache_path = out_path.with_extension("yant_hash");
     if out_path.exists() {
@@ -141,7 +147,7 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
         }
     }
 
-    let res = cc::compile_c(&tmp_c, out_path, opt);
+    let res = cc::compile_c_target(&tmp_c, out_path, opt, target);
     let _ = fs::remove_file(&tmp_c);
 
     match res {
@@ -165,6 +171,7 @@ struct ParsedArgs {
     hardened: bool,
     debug: bool,
     out_opt: Option<String>,
+    target_opt: Option<String>,
     iters_opt: Option<usize>,
     positional: Vec<String>,
     pass_args: Vec<String>,
@@ -179,6 +186,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut hardened = false;
     let mut debug = false;
     let mut out_opt: Option<String> = None;
+    let mut target_opt: Option<String> = None;
     let mut iters_opt: Option<usize> = None;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
@@ -205,6 +213,13 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
                 manifest_opt = Some(args[i + 1].clone());
                 i += 1;
             }
+            "--target" if i + 1 < args.len() => {
+                target_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            s if s.starts_with("--target=") => {
+                target_opt = Some(s["--target=".len()..].to_string());
+            }
             "--iters" if i + 1 < args.len() => {
                 iters_opt = args[i + 1].parse().ok();
                 i += 1;
@@ -226,6 +241,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         hardened,
         debug,
         out_opt,
+        target_opt,
         iters_opt,
         positional,
         pass_args,
@@ -684,7 +700,7 @@ fn main() {
                     )
                 }
             });
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.target_opt.as_deref());
             exit(code);
         }
         "run" => {
@@ -699,7 +715,7 @@ fn main() {
                 }
             };
             let out = cc::exe_path(&env::temp_dir().join(format!("yant_run_{}", std::process::id())));
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);

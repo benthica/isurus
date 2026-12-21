@@ -2573,3 +2573,34 @@ pub fn main() uses [IO] {
         let _ = std::fs::remove_file(&tmp);
     }
 }
+
+#[test]
+fn v25_cross_compile_target_validation() {
+    let bin = env!("CARGO_BIN_EXE_yant");
+    let dir = std::env::temp_dir().join(format!("yant_cross_target_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("main.yant");
+    std::fs::write(&src, "mod hello\n\npub fn main() -> i64\n    uses [IO]\n{\n    print(\"hello from Yant v0.1\")\n    return 0\n}\n").unwrap();
+    let out = dir.join("out_bin");
+
+    // Empty target triple must be rejected
+    let res = std::process::Command::new(bin)
+        .args(["build", src.to_str().unwrap(), "--target=", "-o", out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!res.status.success(), "expected empty --target to fail");
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(stderr.contains("invalid --target value"), "unexpected stderr: {}", stderr);
+
+    // Unsafe target triple with shell/whitespace chars must be rejected
+    let res2 = std::process::Command::new(bin)
+        .args(["build", src.to_str().unwrap(), "--target", "bad target;echo", "-o", out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!res2.status.success(), "expected unsafe --target to fail");
+    let stderr2 = String::from_utf8_lossy(&res2.stderr);
+    assert!(stderr2.contains("invalid --target value"), "unexpected stderr2: {}", stderr2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
