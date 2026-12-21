@@ -168,6 +168,7 @@ pub struct TypeInfo {
     pub expr_types: HashMap<Span, Type>,
     pub let_types: HashMap<Span, Type>,
     pub for_elem_types: HashMap<Span, Type>,
+    pub resolved_methods: HashMap<Span, String>,
 }
 
 pub struct CheckResult {
@@ -978,6 +979,91 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     }
 
     // Type + capability check each function body and contracts
+    // Collect and validate static traits & impls (E229, E230, E231)
+    let mut traits_map: HashMap<String, &TraitDecl> = HashMap::new();
+    for tr in &module.traits {
+        traits_map.insert(tr.name.clone(), tr);
+    }
+    let mut seen_impls: HashSet<(String, String)> = HashSet::new();
+    let mut trait_methods: HashMap<(String, String), (String, FnSig)> = HashMap::new();
+    for im in &module.impls {
+        let key = (im.trait_name.clone(), im.target_ty.c_mangled());
+        if !seen_impls.insert(key) {
+            diags.push(Diagnostic::new(
+                "E231_DUPLICATE_TRAIT_IMPL",
+                file,
+                im.span.line,
+                im.span.col,
+                format!("duplicate impl '{}' for type '{}'", im.trait_name, im.target_ty.display()),
+            ));
+            continue;
+        }
+        let Some(tr) = traits_map.get(&im.trait_name) else {
+            diags.push(Diagnostic::new(
+                "E201_UNKNOWN_SYMBOL",
+                file,
+                im.span.line,
+                im.span.col,
+                format!("unknown trait '{}'", im.trait_name),
+            ));
+            continue;
+        };
+        let mut impl_by_name: HashMap<&str, &FnDecl> = HashMap::new();
+        for m in &im.methods {
+            impl_by_name.insert(m.name.as_str(), m);
+        }
+        for req in &tr.methods {
+            let Some(got) = impl_by_name.get(req.name.as_str()) else {
+                diags.push(Diagnostic::new(
+                    "E229_MISSING_TRAIT_IMPL",
+                    file,
+                    im.span.line,
+                    im.span.col,
+                    format!(
+                        "impl '{}' for '{}' is missing required method '{}'",
+                        im.trait_name,
+                        im.target_ty.display(),
+                        req.name
+                    ),
+                ));
+                continue;
+            };
+            let params_match = got.params.len() == req.params.len()
+                && got.params.iter().zip(req.params.iter()).all(|(g, r)| g.ty == r.ty);
+            let mut g_uses = got.uses.clone();
+            let mut r_uses = req.uses.clone();
+            g_uses.sort();
+            r_uses.sort();
+            if !params_match || got.ret_ty != req.ret_ty || g_uses != r_uses {
+                diags.push(Diagnostic::new(
+                    "E230_TRAIT_SIG_MISMATCH",
+                    file,
+                    got.span.line,
+                    got.span.col,
+                    format!(
+                        "method '{}' in impl '{}' for '{}' does not match trait signature",
+                        got.name,
+                        im.trait_name,
+                        im.target_ty.display()
+                    ),
+                ));
+                continue;
+            }
+            let mangled = format!("ur_trait_{}_{}_{}", im.trait_name, im.target_ty.c_mangled(), got.name);
+            trait_methods.insert(
+                (im.target_ty.c_mangled(), got.name.clone()),
+                (
+                    mangled,
+                    FnSig {
+                        params: got.params.iter().map(|p| p.ty.clone()).collect(),
+                        ret: got.ret_ty.clone(),
+                        uses: got.uses.clone(),
+                    },
+                ),
+            );
+        }
+    }
+
     for f in &module.functions {
         let is_lure = f.uses.iter().any(|c| {
             let (base, _) = split_cap(c);
@@ -1026,6 +1112,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         let mut checker = FnChecker {
             file,
             fns: &fns,
+            trait_methods: &trait_methods,
             structs: &structs,
             enums: &enums,
             diags: &mut diags,
@@ -1073,6 +1160,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         }
     }
 
+    for im in &module.impls {
+        for f in &im.methods {
+            let mut fc = FnChecker {
+                file,
+                fns: &fns,
+                trait_methods: &trait_methods,
+                structs: &structs,
+                enums: &enums,
+                diags: &mut diags,
+                type_info: &mut type_info,
+                scopes: vec![HashMap::new()],
+                intervals: vec![HashMap::new()],
+                allowed_caps: f.uses.iter().cloned().collect(),
+                ret_ty: f.ret_ty.clone(),
+                scope_depth: 0,
+            };
+            for p in &f.params {
+                fc.insert_var(p.name.clone(), p.ty.clone(), false);
+            }
+            for s in &f.body {
+                fc.check_stmt(s);
+            }
+        }
+    }
     CheckResult { diags, type_info }
 }
 
@@ -1140,6 +1251,7 @@ fn validate_type(
 struct FnChecker<'a> {
     file: &'a str,
     fns: &'a HashMap<String, FnSig>,
+    trait_methods: &'a HashMap<(String, String), (String, FnSig)>,
     structs: &'a HashMap<String, &'a StructDecl>,
     enums: &'a HashMap<String, &'a EnumDecl>,
     diags: &'a mut Vec<Diagnostic>,
@@ -3069,16 +3181,51 @@ impl<'a> FnChecker<'a> {
                         Some(Type::Opt(elem.clone()))
                     }
                     _ => {
-                        self.err(
-                            expr.span,
-                            "E201_UNKNOWN_SYMBOL",
-                            format!(
-                                "no method '{}' on type {}",
-                                method,
-                                recv_ty.display()
-                            ),
-                        );
-                        None
+                        let key = (recv_ty.c_mangled(), method.clone());
+                        if let Some((mangled, sig)) = self.trait_methods.get(&key) {
+                            let expected_extra = sig.params.len().saturating_sub(1);
+                            if args.len() != expected_extra {
+                                self.err(
+                                    expr.span,
+                                    "E205_ARITY_MISMATCH",
+                                    format!("method '{}' expects {} argument(s), got {}", method, expected_extra, args.len()),
+                                );
+                            }
+                            for (arg, pty) in args.iter().zip(sig.params.iter().skip(1)) {
+                                if let Some(aty) = self.check_expr(arg, Some(pty)) {
+                                    if aty != *pty {
+                                        self.err(
+                                            arg.span,
+                                            "E202_TYPE_MISMATCH",
+                                            format!("expected {}, got {}", pty.display(), aty.display()),
+                                        );
+                                    }
+                                }
+                            }
+                            for req in &sig.uses {
+                                if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E204_MISSING_CAPABILITY",
+                                        format!("call to trait method '{}' requires capability '{}'", method, req),
+                                        format!("add '{}' to caller signature: uses [{}]", req, req),
+                                    );
+                                }
+                            }
+                            self.type_info.resolved_methods.insert(expr.span, mangled.clone());
+                            Some(sig.ret.clone())
+                        } else {
+                            self.err(
+                                expr.span,
+                                "E201_UNKNOWN_SYMBOL",
+                                format!(
+                                    "no method '{}' on type {}",
+                                    method,
+                                    recv_ty.display()
+                                ),
+                            );
+                            None
+                        }
                     }
                 }
             }

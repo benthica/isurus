@@ -100,11 +100,29 @@ pub struct ImportDecl {
 }
 
 #[derive(Debug, Clone)]
+pub struct TraitDecl {
+    pub is_pub: bool,
+    pub name: String,
+    pub methods: Vec<FnDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplDecl {
+    pub trait_name: String,
+    pub target_ty: Type,
+    pub methods: Vec<FnDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub struct Module {
     pub name: String,
     pub imports: Vec<ImportDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplDecl>,
     pub functions: Vec<FnDecl>,
 }
 
