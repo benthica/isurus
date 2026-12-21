@@ -1263,6 +1263,59 @@ impl<'a> Parser<'a> {
                     span: tok.span,
                 })
             }
+            TokenKind::Fn => {
+                self.advance();
+                self.expect(TokenKind::LParen, "'('");
+                let mut params = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                    let (pname, psp) = self.expect_ident("parameter name")?;
+                    self.expect(TokenKind::Colon, "':'");
+                    let pty = self.parse_type()?;
+                    params.push(Param {
+                        name: pname,
+                        ty: pty,
+                        span: psp,
+                    });
+                    if self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen, "')'");
+                let ret_ty = if self.peek().kind == TokenKind::Arrow {
+                    self.advance();
+                    self.parse_type()?
+                } else {
+                    Type::Unit
+                };
+                let mut uses = Vec::new();
+                if self.peek().kind == TokenKind::Uses {
+                    self.advance();
+                    self.expect(TokenKind::LBracket, "'['");
+                    while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                        if let Some(cap) = self.parse_capability() {
+                            uses.push(cap);
+                        }
+                        if self.peek().kind == TokenKind::Comma {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RBracket, "']'");
+                }
+                let body = self.parse_block()?;
+                Some(Expr {
+                    kind: ExprKind::Closure {
+                        params,
+                        ret_ty,
+                        uses,
+                        body,
+                    },
+                    span: tok.span,
+                })
+            }
             TokenKind::Match => {
                 self.advance();
                 let scrutinee = self.parse_expr_no_struct()?;
@@ -1500,6 +1553,10 @@ pub fn expr_to_string(expr: &Expr) -> String {
         ExprKind::ResOk(inner) => format!("Ok({})", expr_to_string(inner)),
         ExprKind::ResErr(inner) => format!("Err({})", expr_to_string(inner)),
         ExprKind::Try(inner) => format!("{}?", expr_to_string(inner)),
+        ExprKind::Closure { params, ret_ty, .. } => {
+            let ps: Vec<String> = params.iter().map(|p| format!("{}: {}", p.name, p.ty.display())).collect();
+            format!("fn({}) -> {} {{ ... }}", ps.join(", "), ret_ty.display())
+        }
         ExprKind::MatchExpr { scrutinee, arms } => {
             let a: Vec<String> = arms
                 .iter()

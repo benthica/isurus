@@ -1192,6 +1192,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             allowed_caps: f.uses.iter().cloned().collect(),
             ret_ty: f.ret_ty.clone(),
             current_post: cur_post,
+            non_send_closures: HashSet::new(),
             scope_depth: 0,
         };
 
@@ -1266,6 +1267,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 allowed_caps: f.uses.iter().cloned().collect(),
                 ret_ty: f.ret_ty.clone(),
                 current_post: &[],
+                non_send_closures: HashSet::new(),
                 scope_depth: 0,
             };
             for p in &f.params {
@@ -1354,6 +1356,7 @@ struct FnChecker<'a> {
     allowed_caps: HashSet<String>,
     ret_ty: Type,
     current_post: &'a [(String, Expr)],
+    non_send_closures: HashSet<String>,
     scope_depth: usize,
 }
 
@@ -1681,6 +1684,21 @@ impl<'a> FnChecker<'a> {
                 };
                 let iv = self.eval_interval(value).or_else(|| Interval::top(&final_ty));
                 self.type_info.let_types.insert(*span, final_ty.clone());
+                if let ExprKind::Closure { params, body, .. } = &value.kind {
+                    let mut bound: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+                    let mut fvs = Vec::new();
+                    for st in body {
+                        collect_free_vars_stmt(st, &mut bound, &mut fvs);
+                    }
+                    let has_non_send = fvs.iter().any(|fv| {
+                        self.lookup_var(fv)
+                            .map(|info| !self.is_send_type(&info.ty))
+                            .unwrap_or(false)
+                    });
+                    if has_non_send {
+                        self.non_send_closures.insert(name.clone());
+                    }
+                }
                 self.insert_var(name.clone(), final_ty, *mutable);
                 self.set_interval(name.clone(), iv);
             }
@@ -1896,6 +1914,21 @@ impl<'a> FnChecker<'a> {
                         format!("cannot 'spawn {}' outside a structured 'scope {{ ... }}' block", callee),
                         "wrap 'spawn' inside a 'scope { ... }' block",
                     );
+                }
+                if self.non_send_closures.contains(callee) {
+                    self.err_patch(
+                        *span,
+                        "E238_CLOSURE_NON_SEND_CAPTURE",
+                        format!(
+                            "cannot spawn closure '{}' because it captures a non-Send value (vec/map)",
+                            callee
+                        ),
+                        "capture only Send value types (i64, f64, bool, str, or Send structs/enums)",
+                    );
+                    for a in args {
+                        let _ = self.check_expr(a, None);
+                    }
+                    return;
                 }
                 let Some(sig) = self.fns.get(callee).cloned() else {
                     self.err(
@@ -3709,6 +3742,67 @@ impl<'a> FnChecker<'a> {
                     }
                 }
             }
+            ExprKind::Closure {
+                params,
+                ret_ty,
+                uses,
+                body,
+            } => {
+                for req in uses {
+                    if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                        self.err_patch(
+                            expr.span,
+                            "E239_CLOSURE_CAP_ESCAPE",
+                            format!(
+                                "closure declares capability '{}' which exceeds enclosing function scope",
+                                req
+                            ),
+                            format!("add '{}' to enclosing function uses [...] or remove it from the closure", req),
+                        );
+                    }
+                }
+                let mut bound: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+                let mut free_vars: Vec<String> = Vec::new();
+                for st in body {
+                    collect_free_vars_stmt(st, &mut bound, &mut free_vars);
+                }
+                for fv in &free_vars {
+                    if let Some(info) = self.lookup_var(fv) {
+                        if let Type::Named(sname) = &info.ty {
+                            if self.structs.get(sname).is_some_and(|sd| sd.is_linear) {
+                                if info.moved {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E237_CLOSURE_CAPTURE_MOVE",
+                                        format!("closure captures already-moved linear variable '{}'", fv),
+                                        "avoid capturing a moved linear value in a closure",
+                                    );
+                                } else {
+                                    self.mark_moved(fv);
+                                }
+                            }
+                        }
+                    }
+                }
+                let saved_caps = self.allowed_caps.clone();
+                let saved_ret = self.ret_ty.clone();
+                if !uses.is_empty() {
+                    self.allowed_caps = uses.iter().cloned().collect();
+                }
+                self.ret_ty = ret_ty.clone();
+                self.scopes.push(HashMap::new());
+                for pr in params {
+                    self.insert_var(pr.name.clone(), pr.ty.clone(), false);
+                }
+                for st in body {
+                    self.check_stmt(st);
+                }
+                self.scopes.pop();
+                self.allowed_caps = saved_caps;
+                self.ret_ty = saved_ret;
+                let param_tys = params.iter().map(|p| p.ty.clone()).collect();
+                Some(Type::Fn(param_tys, Box::new(ret_ty.clone()), uses.clone()))
+            }
             ExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_ty = self.check_expr(scrutinee, None)?;
                 if matches!(scrut_ty, Type::Secret(_)) {
@@ -3840,5 +3934,133 @@ fn check_type_cycles(
         if color.get(&name).copied().unwrap_or(0) == 0 {
             dfs(&name, &edges, &spans, &mut color, file, diags);
         }
+    }
+}
+
+fn collect_free_vars_expr(expr: &Expr, bound: &HashSet<String>, out: &mut Vec<String>) {
+    match &expr.kind {
+        ExprKind::Ident(name) => {
+            if !bound.contains(name) && !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        ExprKind::Unary { expr: inner, .. }
+        | ExprKind::OptSome(inner)
+        | ExprKind::ResOk(inner)
+        | ExprKind::ResErr(inner)
+        | ExprKind::Try(inner) => collect_free_vars_expr(inner, bound, out),
+        ExprKind::Binary { left, right, .. } => {
+            collect_free_vars_expr(left, bound, out);
+            collect_free_vars_expr(right, bound, out);
+        }
+        ExprKind::Call { callee, args } => {
+            if !bound.contains(callee) && !out.contains(callee) {
+                out.push(callee.clone());
+            }
+            for a in args {
+                collect_free_vars_expr(a, bound, out);
+            }
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            collect_free_vars_expr(receiver, bound, out);
+            for a in args {
+                collect_free_vars_expr(a, bound, out);
+            }
+        }
+        ExprKind::FieldAccess { object, .. } => collect_free_vars_expr(object, bound, out),
+        ExprKind::Index { object, index } => {
+            collect_free_vars_expr(object, bound, out);
+            collect_free_vars_expr(index, bound, out);
+        }
+        ExprKind::StructLit { fields, .. } => {
+            for (_, e) in fields {
+                collect_free_vars_expr(e, bound, out);
+            }
+        }
+        ExprKind::VecLit { elems, .. } => {
+            for e in elems {
+                collect_free_vars_expr(e, bound, out);
+            }
+        }
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            collect_free_vars_expr(scrutinee, bound, out);
+            for arm in arms {
+                collect_free_vars_expr(&arm.expr, bound, out);
+            }
+        }
+        ExprKind::Closure { params, body, .. } => {
+            let mut inner_bound = bound.clone();
+            for p in params {
+                inner_bound.insert(p.name.clone());
+            }
+            for st in body {
+                collect_free_vars_stmt(st, &mut inner_bound, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Vec<String>) {
+    match stmt {
+        Stmt::Let { name, value, .. } => {
+            collect_free_vars_expr(value, bound, out);
+            bound.insert(name.clone());
+        }
+        Stmt::Assign { name, value, .. } => {
+            if !bound.contains(name) && !out.contains(name) {
+                out.push(name.clone());
+            }
+            collect_free_vars_expr(value, bound, out);
+        }
+        Stmt::If { cond, then_body, else_body, .. } => {
+            collect_free_vars_expr(cond, bound, out);
+            let mut b1 = bound.clone();
+            for s in then_body {
+                collect_free_vars_stmt(s, &mut b1, out);
+            }
+            let mut b2 = bound.clone();
+            for s in else_body {
+                collect_free_vars_stmt(s, &mut b2, out);
+            }
+        }
+        Stmt::While { cond, body, .. } => {
+            collect_free_vars_expr(cond, bound, out);
+            let mut b = bound.clone();
+            for s in body {
+                collect_free_vars_stmt(s, &mut b, out);
+            }
+        }
+        Stmt::For { var, iter, body, .. } => {
+            collect_free_vars_expr(iter, bound, out);
+            let mut b = bound.clone();
+            b.insert(var.clone());
+            for s in body {
+                collect_free_vars_stmt(s, &mut b, out);
+            }
+        }
+        Stmt::Match { scrutinee, arms, .. } => {
+            collect_free_vars_expr(scrutinee, bound, out);
+            for arm in arms {
+                let mut b = bound.clone();
+                if let Pattern::OptSome(Some(n))
+                | Pattern::ResOk(Some(n))
+                | Pattern::ResErr(Some(n))
+                | Pattern::EnumVariant { binding: Some(n), .. } = &arm.pattern
+                {
+                    b.insert(n.clone());
+                }
+                for s in &arm.body {
+                    collect_free_vars_stmt(s, &mut b, out);
+                }
+            }
+        }
+        Stmt::Return { value, .. } => {
+            if let Some(e) = value {
+                collect_free_vars_expr(e, bound, out);
+            }
+        }
+        Stmt::Expr { expr, .. } => collect_free_vars_expr(expr, bound, out),
+        _ => {}
     }
 }

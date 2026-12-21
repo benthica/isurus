@@ -397,4 +397,10 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<MatchExprArm>,
     },
+    Closure {
+        params: Vec<Param>,
+        ret_ty: Type,
+        uses: Vec<String>,
+        body: Vec<Stmt>,
+    },
 }

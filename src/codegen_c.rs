@@ -19,6 +19,7 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
         zeroize_scopes: Vec::new(),
         scope_stack: Vec::new(),
         trampolines: String::new(),
+        fn_locals: HashSet::new(),
     };
     for s in &module.structs {
         gen.structs.insert(s.name.clone(), s);
@@ -41,6 +42,7 @@ struct CGen<'a> {
     zeroize_scopes: Vec<Vec<String>>,
     scope_stack: Vec<String>,
     trampolines: String,
+    fn_locals: HashSet<String>,
 }
 
 impl<'a> CGen<'a> {
@@ -456,6 +458,7 @@ impl<'a> CGen<'a> {
                 self.rc_scopes.clear();
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.clear();
+            self.fn_locals.clear();
                 self.zeroize_scopes.push(Vec::new());
                 let cname = format!("yant_trait_{}_{}_{}", im.trait_name, tm, f.name);
                 let mut fclone = f.clone();
@@ -493,6 +496,7 @@ impl<'a> CGen<'a> {
             self.rc_scopes.clear();
             self.rc_scopes.push(Vec::new());
             self.zeroize_scopes.clear();
+            self.fn_locals.clear();
             self.zeroize_scopes.push(Vec::new());
 
             if f.span.line > 0 {
@@ -631,6 +635,9 @@ impl<'a> CGen<'a> {
                 span,
                 ..
             } => {
+                if matches!(ty, Some(Type::Fn(_, _, _))) || matches!(value.kind, ExprKind::Closure { .. }) {
+                    self.fn_locals.insert(name.clone());
+                }
                 let resolved_ty = self
                     .type_info
                     .let_types
@@ -853,7 +860,7 @@ impl<'a> CGen<'a> {
                     "f64_to_str" => "yant_f64_to_str".to_string(),
                     "f64_abs" => "yant_f64_abs".to_string(),
                     other => {
-                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
+                        if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
                         } else {
                             self.emit_integer_builtin_name(other)
@@ -1521,7 +1528,7 @@ impl<'a> CGen<'a> {
                     "csv_parse_field" => "yant_stdlib_csv_parse_field".to_string(),
                     "toml_get" => "yant_stdlib_toml_get".to_string(),
                     other => {
-                        if f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
+                        if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
                         } else {
                             self.emit_integer_builtin_name(other)
@@ -1751,6 +1758,56 @@ impl<'a> CGen<'a> {
                     }
                     _ => ttmp,
                 }
+            }
+            ExprKind::Closure {
+                params,
+                ret_ty,
+                body,
+                ..
+            } => {
+                let cname = self.fresh_tmp("closure");
+                let c_ret = self.c_type(ret_ty);
+                let c_params: Vec<String> = params
+                    .iter()
+                    .map(|pr| format!("{} {}", self.c_type(&pr.ty), pr.name))
+                    .collect();
+                let saved_out = std::mem::take(&mut self.out);
+                let saved_rc = std::mem::take(&mut self.rc_scopes);
+                let saved_z = std::mem::take(&mut self.zeroize_scopes);
+                self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
+                self.out.push_str(&format!(
+                    "static {} {}({}) {{\n",
+                    c_ret,
+                    cname,
+                    if c_params.is_empty() {
+                        "void".to_string()
+                    } else {
+                        c_params.join(", ")
+                    }
+                ));
+                for st in body {
+                    let closure_fn = FnDecl {
+                        is_pub: false,
+                        is_extern: false,
+                        name: cname.clone(),
+                        type_params: Vec::new(),
+                        params: params.clone(),
+                        ret_ty: ret_ty.clone(),
+                        uses: Vec::new(),
+                        pre: Vec::new(),
+                        post: Vec::new(),
+                        body: body.clone(),
+                        span: expr.span,
+                    };
+                    self.emit_stmt(st, &closure_fn, 1);
+                }
+                self.out.push_str("}\n\n");
+                let fn_def = std::mem::replace(&mut self.out, saved_out);
+                self.rc_scopes = saved_rc;
+                self.zeroize_scopes = saved_z;
+                self.trampolines.push_str(&fn_def);
+                cname
             }
             ExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_ty = self

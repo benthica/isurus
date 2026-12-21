@@ -102,6 +102,15 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
         ExprKind::OptSome(inner) | ExprKind::ResOk(inner) | ExprKind::ResErr(inner) | ExprKind::Try(inner) => {
             subst_expr(inner, subst);
         }
+        ExprKind::Closure { params, ret_ty, body, .. } => {
+            for pr in params {
+                subst_type(&mut pr.ty, subst);
+            }
+            subst_type(ret_ty, subst);
+            for st in body {
+                subst_stmt(st, subst);
+            }
+        }
         ExprKind::MatchExpr { scrutinee, arms } => {
             subst_expr(scrutinee, subst);
             for arm in arms {
@@ -287,6 +296,12 @@ impl MonoCtx {
             ExprKind::MapLit { .. } => {}
             ExprKind::OptSome(inner) | ExprKind::ResOk(inner) | ExprKind::ResErr(inner) | ExprKind::Try(inner) => {
                 self.rewrite_expr(inner, env);
+            }
+            ExprKind::Closure { body, .. } => {
+                let mut inner_env = env.clone();
+                for st in body {
+                    self.rewrite_stmt(st, &mut inner_env);
+                }
             }
             ExprKind::MatchExpr { scrutinee, arms } => {
                 self.rewrite_expr(scrutinee, env);

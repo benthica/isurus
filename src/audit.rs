@@ -367,6 +367,7 @@ fn count_declassify_expr(expr: &crate::ast::Expr) -> usize {
         ExprKind::Index { object, index } => count_declassify_expr(object) + count_declassify_expr(index),
         ExprKind::VecLit { elems, .. } => elems.iter().map(count_declassify_expr).sum(),
         ExprKind::StructLit { fields, .. } => fields.iter().map(|(_, e)| count_declassify_expr(e)).sum(),
+        ExprKind::Closure { body, .. } => body.iter().map(count_declassify_stmt).sum(),
         ExprKind::MatchExpr { scrutinee, arms } => {
             count_declassify_expr(scrutinee) + arms.iter().map(|a| count_declassify_expr(&a.expr)).sum::<usize>()
         }
