@@ -50,11 +50,12 @@ pub fn check_policy(file: &str, module: &Module, policy: &CapabilityPolicy) -> V
     let mut diags = Vec::new();
     for f in &module.functions {
         for cap in &f.uses {
-            let denied_explicit = policy.deny.contains(cap);
+            let (base, _) = crate::checker::split_cap(cap);
+            let denied_explicit = policy.deny.contains(cap) || policy.deny.contains(base);
             let denied_by_allowlist = policy
                 .allow
                 .as_ref()
-                .map(|set| !set.contains(cap))
+                .map(|set| !set.contains(cap) && !set.contains(base))
                 .unwrap_or(false);
             if denied_explicit || denied_by_allowlist {
                 let reason = if denied_explicit {
