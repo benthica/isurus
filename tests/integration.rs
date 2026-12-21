@@ -2450,3 +2450,40 @@ pub fn main() uses [IO] {
     assert_eq!(stdout_norm(&run).trim(), "5");
     let _ = std::fs::remove_file(&tmp_ok);
 }
+
+#[test]
+fn v24_deep_container_rc_hygiene() {
+    let src = r#"
+mod deep_rc_v24
+fn run_nested() -> i64 {
+    let mut inner: vec[i64] = [10, 20]
+    inner.push(30)
+    let mut outer: vec[vec[i64]] = [inner]
+    let outer_copy = outer
+    let extra: vec[i64] = [40, 50]
+    outer.push(extra)
+    let a = outer.len()
+    let b = outer_copy.len()
+
+    let mut m = map[i64, vec[i64]]()
+    let v1: vec[i64] = [1, 2]
+    let v2: vec[i64] = [3, 4]
+    m.set(1, v1)
+    m.set(1, v2)
+    let c = m.len()
+    return a * 100 + b * 10 + c
+}
+pub fn main() uses [IO] {
+    print_i64(run_nested())
+    print_i64(rc_live())
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("ur_v24_deeprc_{}.ur", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["211", "0"]);
+    let _ = std::fs::remove_file(&tmp);
+}

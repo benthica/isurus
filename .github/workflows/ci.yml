@@ -43,3 +43,22 @@ jobs:
         run: |
           node playground/test.cjs
           cargo publish --locked --dry-run
+
+  asan-lsan:
+    runs-on: ubuntu-latest
+    env:
+      UR_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
+      ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:allocator_may_return_null=1"
+      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build ur compiler
+        run: cargo build --release --locked
+      - name: Run container & RC tests under ASan/UBSan/LSan
+        timeout-minutes: 5
+        run: |
+          cargo test --release --locked --test integration v24_deep_container_rc_hygiene -- --nocapture
+          cargo test --release --locked --test integration v23_codegen_hygiene_and_error_code_uniqueness -- --nocapture
+          cargo test --release --locked --test integration run_v03_opt_res_vec_and_perceus_rc -- --nocapture
+          cargo test --release --locked --test integration run_v06_dag_import_and_perceus_map -- --nocapture
