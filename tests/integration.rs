@@ -391,7 +391,8 @@ fn run_v08_test_runner_str_json_and_net_listen() {
         .expect("spawn v08_http_server");
 
     let mut resp = String::new();
-    for _ in 0..40 {
+    // First-time C compiler setup can exceed two seconds on a cold runner.
+    for _ in 0..600 {
         if let Ok(mut stream) = TcpStream::connect("127.0.0.1:18088") {
             let _ = stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
             let _ = stream.read_to_string(&mut resp);
@@ -871,7 +872,7 @@ pub fn main() uses [IO, Net.Listen, Net.Http] {{
         let mut replies = Vec::new();
         for _ in 0..2 {
             let mut connected = None;
-            for _ in 0..40 {
+            for _ in 0..600 {
                 if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
                     connected = Some(s);
                     break;
