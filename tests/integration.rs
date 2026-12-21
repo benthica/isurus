@@ -2193,3 +2193,30 @@ pub fn main() uses [IO] {
     assert_eq!(stdout_norm(&run_out).trim(), "boom");
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn v23_socket_io_timeout_helpers() {
+    let src = r#"
+mod sock_helpers
+pub fn main() uses [Net.Listen, IO] {
+    let bad_t: i64 = http_set_sock_timeouts(-1, 100, 100)
+    print_i64(bad_t)
+    match tcp_read_timeout(-1, 64, 100) {
+        Ok(_) => print("bad_ok"),
+        Err(_) => print("read_err"),
+    }
+    match tcp_write_all_timeout(-1, "hi", 100) {
+        Ok(_) => print("bad_ok"),
+        Err(_) => print("write_err"),
+    }
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("ur_v23_sock_{}.ur", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["-1", "read_err", "write_err"]);
+    let _ = std::fs::remove_file(&tmp);
+}

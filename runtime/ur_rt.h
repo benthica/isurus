@@ -2456,8 +2456,13 @@ static void ur_posix_sig_handler(int sig) {
     ur_sig_interrupted = 1;
 }
 static inline void ur_signal_trap_int(void) {
-    signal(SIGINT, ur_posix_sig_handler);
-    signal(SIGTERM, ur_posix_sig_handler);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = ur_posix_sig_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; /* Clear SA_RESTART for instant shutdown wakeup */
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
 }
 static inline bool ur_signal_interrupted(void) {
     return ur_sig_interrupted != 0;
@@ -2559,6 +2564,7 @@ static inline int64_t ur_tcp_accept_timeout(int64_t listener, int64_t timeout_ms
     return cs == INVALID_SOCKET ? -1 : (int64_t)cs;
 #else
     int ls = (int)listener;
+    if (ls >= FD_SETSIZE) return -1;
     FD_SET(ls, &rfds);
     struct timeval tv;
     tv.tv_sec = (time_t)(timeout_ms / 1000);
@@ -2589,6 +2595,119 @@ static inline void ur_io_poll_sleep_ms(int64_t ms) {
     ts.tv_nsec = (long)((ms % 1000) * 1000000L);
     nanosleep(&ts, NULL);
 #endif
+}
+
+static inline int64_t ur_http_set_sock_timeouts(int64_t fd, int64_t read_ms, int64_t write_ms) {
+    if (fd < 0 || read_ms < 0 || write_ms < 0) return -1;
+    if (read_ms > 300000) read_ms = 300000;
+    if (write_ms > 300000) write_ms = 300000;
+#ifdef _WIN32
+    SOCKET sock = (SOCKET)fd;
+    DWORD r = (DWORD)read_ms;
+    DWORD w = (DWORD)write_ms;
+    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&r, (int)sizeof(r)) != 0) return -1;
+    if (setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&w, (int)sizeof(w)) != 0) return -1;
+#else
+    int sock = (int)fd;
+    struct timeval tv;
+    tv.tv_sec = (time_t)(read_ms / 1000);
+    tv.tv_usec = (suseconds_t)((read_ms % 1000) * 1000);
+    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, (socklen_t)sizeof(tv)) != 0) return -1;
+    tv.tv_sec = (time_t)(write_ms / 1000);
+    tv.tv_usec = (suseconds_t)((write_ms % 1000) * 1000);
+    if (setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, (socklen_t)sizeof(tv)) != 0) return -1;
+#ifdef SO_NOSIGPIPE
+    {
+        int one = 1;
+        (void)setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof(one));
+    }
+#endif
+#endif
+    return 0;
+}
+
+static inline char* ur_raw_tcp_read_timeout(int64_t fd, int64_t max_bytes, int64_t timeout_ms) {
+    if (fd < 0 || max_bytes < 0 || timeout_ms < 0) return NULL;
+    if (max_bytes > 16777216) return NULL; /* 16 MiB OOM cap */
+    if (timeout_ms > 300000) timeout_ms = 300000;
+    if (max_bytes == 0) {
+        char* empty = (char*)ur_arena_track(malloc(1));
+        if (empty) empty[0] = '\0';
+        return empty;
+    }
+    if (ur_signal_interrupted()) return NULL;
+    fd_set rfds;
+    FD_ZERO(&rfds);
+#ifdef _WIN32
+    SOCKET sock = (SOCKET)fd;
+    FD_SET(sock, &rfds);
+    struct timeval tv;
+    tv.tv_sec = (long)(timeout_ms / 1000);
+    tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
+    int r = select(0, &rfds, NULL, NULL, &tv);
+#else
+    int sock = (int)fd;
+    if (sock >= FD_SETSIZE) return NULL;
+    FD_SET(sock, &rfds);
+    struct timeval tv;
+    tv.tv_sec = (time_t)(timeout_ms / 1000);
+    tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+    int r = select(sock + 1, &rfds, NULL, NULL, &tv);
+#endif
+    if (r <= 0 || !FD_ISSET(sock, &rfds)) return NULL;
+    size_t want = (size_t)max_bytes;
+    char* buf = (char*)malloc(want + 1);
+    if (!buf) return NULL;
+#ifdef _WIN32
+    int n = recv(sock, buf, (int)want, 0);
+#else
+    ssize_t n = recv(sock, buf, want, 0);
+#endif
+    if (n < 0) {
+        free(buf);
+        return NULL;
+    }
+    buf[(size_t)n] = '\0';
+    return (char*)ur_arena_track(buf);
+}
+
+static inline int64_t ur_raw_tcp_write_all_timeout(int64_t fd, const char* data, int64_t timeout_ms) {
+    if (fd < 0 || !data || timeout_ms < 0) return -1;
+    if (timeout_ms > 300000) timeout_ms = 300000;
+    size_t len = strlen(data);
+    size_t sent = 0;
+    while (sent < len) {
+        if (ur_signal_interrupted()) return -1;
+        fd_set wfds;
+        FD_ZERO(&wfds);
+#ifdef _WIN32
+        SOCKET sock = (SOCKET)fd;
+        FD_SET(sock, &wfds);
+        struct timeval tv;
+        tv.tv_sec = (long)(timeout_ms / 1000);
+        tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
+        int r = select(0, NULL, &wfds, NULL, &tv);
+#else
+        int sock = (int)fd;
+        if (sock >= FD_SETSIZE) return -1;
+        FD_SET(sock, &wfds);
+        struct timeval tv;
+        tv.tv_sec = (time_t)(timeout_ms / 1000);
+        tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+        int r = select(sock + 1, NULL, &wfds, NULL, &tv);
+#endif
+        if (r <= 0 || !FD_ISSET(sock, &wfds)) return -1;
+#ifdef _WIN32
+        int n = send(sock, data + sent, (int)(len - sent), 0);
+#elif defined(MSG_NOSIGNAL)
+        ssize_t n = send(sock, data + sent, len - sent, MSG_NOSIGNAL);
+#else
+        ssize_t n = send(sock, data + sent, len - sent, 0);
+#endif
+        if (n <= 0) return -1;
+        sent += (size_t)n;
+    }
+    return (int64_t)sent;
 }
 
 #endif /* UR_RT_H */
