@@ -408,3 +408,72 @@ fn has_secret_ty(ty: &crate::ast::Type) -> bool {
         _ => false,
     }
 }
+
+pub fn is_autonomy_safe(diff: &AuditDiff) -> bool {
+    diff.caps_added.is_empty() && !diff.changes.iter().any(|c| c.severity == "RISK")
+}
+
+pub fn render_autonomy_gate_json(diff: &AuditDiff) -> String {
+    let safe = is_autonomy_safe(diff);
+    let risk_count = diff.changes.iter().filter(|c| c.severity == "RISK").count();
+    let caps: Vec<String> = diff
+        .caps_added
+        .iter()
+        .map(|c| format!("\"{}\"", json_escape(c)))
+        .collect();
+    let reason = if safe {
+        "no capability escalations or removed contracts; safe for autonomous merge"
+    } else {
+        "detected capability escalation or contract regression; escalate to human review"
+    };
+    format!(
+        "{{\"auto_approve\":{},\"risk_count\":{},\"caps_added\":[{}],\"reason\":\"{}\"}}",
+        safe,
+        risk_count,
+        caps.join(","),
+        json_escape(reason)
+    )
+}
+
+pub fn render_context_pack(module: &Module, target_fn: Option<&str>) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("CONTEXT mod {}\n", module.name));
+    for s in &module.structs {
+        let fields: Vec<String> = s
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.name, f.ty.display()))
+            .collect();
+        let lin = if s.is_linear { "linear " } else { "" };
+        out.push_str(&format!("{}struct {} {{ {} }}\n", lin, s.name, fields.join(", ")));
+    }
+    for e in &module.enums {
+        let variants: Vec<String> = e
+            .variants
+            .iter()
+            .map(|v| match &v.payload {
+                Some(t) => format!("{}({})", v.name, t.display()),
+                None => v.name.clone(),
+            })
+            .collect();
+        out.push_str(&format!("enum {} {{ {} }}\n", e.name, variants.join(", ")));
+    }
+    for f in &module.functions {
+        if let Some(target) = target_fn {
+            if f.name != target && !f.is_pub {
+                continue;
+            }
+        }
+        out.push_str(&format!("{}\n", fn_sig_string(f)));
+        if !f.uses.is_empty() {
+            out.push_str(&format!("  uses [{}]\n", f.uses.join(", ")));
+        }
+        for pre in &f.pre {
+            out.push_str(&format!("  pre {}\n", pre.raw));
+        }
+        for post in &f.post {
+            out.push_str(&format!("  post ({}) => {}\n", post.result_name, post.raw));
+        }
+    }
+    out
+}

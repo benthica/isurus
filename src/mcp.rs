@@ -398,6 +398,22 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             }
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
+        "ur_context_pack" => {
+            let (file, src) = match resolve_source(args) {
+                Ok(v) => v,
+                Err(e) => return tool_result(&e, true),
+            };
+            let target = args.get("fn_name").and_then(|v| v.as_str());
+            let toks = match lexer::tokenize(&file, &src) {
+                Ok(t) => t,
+                Err(d) => return tool_result(&format_json_report(&d), true),
+            };
+            let m = match parser::parse_module(&file, &toks) {
+                Ok(m) => m,
+                Err(d) => return tool_result(&format_json_report(&d), true),
+            };
+            tool_result(&audit::render_context_pack(&m, target), false)
+        }
         other => tool_result(&format!("unknown tool '{}'", other), true),
     }
 }
@@ -412,7 +428,8 @@ fn tools_list_json() -> &'static str {
         r#"{"name":"ur_test","description":"Run built-in test_* unit tests in a Ur module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
         r#"{"name":"ur_fmt","description":"Format Ur source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"ur_emit_c","description":"Transpile Ur source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"ur_run","description":"Compile Ur source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}}"#,
+        r#"{"name":"ur_run","description":"Compile Ur source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"ur_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}}"#,
         r#"]}"#
     )
 }
@@ -458,7 +475,7 @@ pub fn run_mcp_server() {
 
         let response = match method {
             "initialize" => format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"ur-mcp\",\"version\":\"0.5.0\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"ur-mcp\",\"version\":\"2.0.0\"}}}}}}\n",
                 id_raw
             ),
             "ping" => format!(

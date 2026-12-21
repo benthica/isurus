@@ -63,6 +63,13 @@ scope {
 | `print_u8`, `print_u32`, `print_u64` | พิมพ์จำนวนเต็มไม่มีเครื่องหมายของชนิดที่ตรงกันเป็นเลขฐานสิบ | `IO` |
 | `json_get` | `(str, str) -> opt[str]` | pure |
 | `assert`, `assert_eq`, `assert_str_eq` | ฟังก์ชันยืนยันผลสำหรับยูนิตเทสต์ | pure |
+| `str_replace`, `path_join`, `stdin_read_line` | แทนที่สตริง, รวม path ข้าม OS, อ่าน stdin ทีละบรรทัด | pure / `IO` |
+| `csprng_u64`, `csprng_bytes` | สุ่มเลขความมั่นคงสูงจาก OS CSPRNG | `Crypto.Rng` |
+| `crypto_blake2b`, `crypto_blake2b_keyed`, `crypto_aead_encrypt`, `crypto_aead_decrypt`, `crypto_kdf` | เข้ารหัสมาตรฐาน C99 (RFC 7693 BLAKE2b, XChaCha20-Poly1305 AEAD, KDF) | pure (`secret[bytes[32]]`) |
+| `honey_encrypt`, `honey_decrypt`, `deception_alert`, `deception_pow_verify` | Honey Encryption, สัญญาณเหยื่อล่อ, และตรวจ PoW ถ่วงเวลา | pure / `Deception.Alert` / `Deception.Tarpit` |
+| `ai_infer`, `ai_infer_retry` | เรียกโมเดล AI คืนค่า `res[untrusted[str], str]` พร้อม retry/fallback อัตโนมัติ | `AI.Infer` |
+| `ai_embed`, `ml_dot`, `ml_cosine_sim` | สร้าง embedding และคำนวณ ML cosine similarity | `AI.Embed` / pure |
+| `human_approve`, `autonomy_budget_check` | ขอการอนุมัติจากมนุษย์เมื่อเกินกรอบ และตรวจโควต้าขั้นตอนอัตโนมัติ | `Human.Approve` / pure |
 
 ## รหัส Diagnostic
 
@@ -79,3 +86,14 @@ scope {
 | `E213_INVALID_MANIFEST` | ไม่พบหรือรูปแบบไฟล์ `ur.toml` ไม่ถูกต้อง |
 | `E214_DEPENDENCY_CAP_EXCEEDED` | Dependency ใช้ Capability เกินโควต้าที่กำหนดใน `[dep_caps]` |
 | `E215_NON_SEND_SPAWN_ARG` | ส่ง Perceus RC handle ที่ไม่ `Send` (`vec`/`map`) เข้า `spawn` |
+| `E216_SECRET_LEAK` | ส่ง `secret[T]` เข้าฟังก์ชันพิมพ์, เครือข่าย, ไฟล์, โปรเซส หรือ prompt AI |
+| `E217_SECRET_IN_CONTROL_FLOW` | ใช้ `secret[T]` ในเงื่อนไข `if`/`while`, การเรียงลำดับ หรือ index |
+| `E219_USE_AFTER_MOVE` | ใช้ค่า `linear struct` ซ้ำหลังถูกใช้ไปแล้ว |
+| `E220_MISSING_DECLASSIFY` | ผสม `secret[T]` กับ `T` โดยไม่ผ่าน `declassify(...)` |
+| `E221_CAPABILITY_SCOPE_EXCEEDED` | เป้าหมายหรือฟังก์ชันที่เรียกเกินขอบเขต scoped capability ใน `uses [...]` |
+| `E222_RAW_ENV_SECRET` | ส่งค่าจาก `env_get(...)` เข้า `secret(...)` โดยตรง |
+| `E223_UNTRUSTED_SINK` | ส่ง `untrusted[T]` เข้า sink สำคัญโดยไม่ผ่าน `trust(...)` |
+| `E224_CANARY_SECRET_MIX` | ผสม `canary[T]` เหยื่อล่อกับ `secret[T]` จริง |
+| `E225_REAL_SECRET_IN_LURE` | ฟังก์ชันห้องกับดักรับพารามิเตอร์ `secret[T]` จริง |
+| `E226_FORBIDDEN_LURE_CAPABILITY` | ฟังก์ชันห้องกับดักขอสิทธิ์อันตราย (`FS.*`/`Proc`/`KeyStore`/`FFI`) |
+| `E227_AI_POLICY_EXCEEDED` | โมเดล AI ใน `AI.Infer`/`AI.Embed` ไม่อยู่ใน `[ai].allow_models` ของ `ur.toml` |

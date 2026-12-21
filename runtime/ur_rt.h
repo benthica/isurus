@@ -2286,4 +2286,106 @@ static inline ur_str ur_honey_decrypt_raw(const uint8_t key[32], const uint8_t n
     return ur_str_concat(decoy_prefix ? decoy_prefix : "ur_canary_", tail);
 }
 
+/* === v2.0 AI-Native, ML Vector Math & Bounded Autonomy Runtime Helpers === */
+
+static inline bool ur_policy_ai_model_allowed(const char* model) {
+#ifdef UR_POLICY_AI_ALLOW_MODELS
+    const char* list = UR_POLICY_AI_ALLOW_MODELS;
+    if (!list || list[0] == '\0') return true;
+    if (!model || model[0] == '\0') return false;
+    const char* p = list;
+    while (*p) {
+        const char* comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (strlen(model) == len && strncmp(model, p, len) == 0) return true;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return false;
+#else
+    (void)model;
+    return true;
+#endif
+}
+
+static inline char* ur_raw_ai_infer(ur_str model, ur_str prompt) {
+    if (!ur_policy_ai_model_allowed(model)) return NULL;
+    const char* mock = getenv("UR_AI_MOCK");
+    if (mock) {
+        size_t n = strlen(mock);
+        char* out = (char*)malloc(n + 1U);
+        if (!out) ur_oom();
+        memcpy(out, mock, n + 1U);
+        return out;
+    }
+    const char* endpoint = getenv("UR_AI_ENDPOINT");
+    if (endpoint && endpoint[0] != '\0') {
+#ifdef UR_POLICY_AI_LOCAL_ONLY
+        if (strncmp(endpoint, "http://127.0.0.1", 16) != 0 &&
+            strncmp(endpoint, "http://localhost", 16) != 0) {
+            return NULL;
+        }
+#endif
+        const char* m = model ? model : "default";
+        const char* p = prompt ? prompt : "";
+        size_t body_cap = strlen(m) + strlen(p) + 64U;
+        char* body = (char*)malloc(body_cap);
+        if (!body) ur_oom();
+        snprintf(body, body_cap, "{\"model\":\"%s\",\"prompt\":\"%s\",\"stream\":false}", m, p);
+        char* resp = ur_raw_http_post(endpoint, body);
+        free(body);
+        return resp;
+    }
+    /* Deterministic offline local echo response when no external endpoint is configured */
+    const char* m = model ? model : "local";
+    const char* p = prompt ? prompt : "";
+    size_t cap = strlen(m) + strlen(p) + 16U;
+    char* out = (char*)malloc(cap);
+    if (!out) ur_oom();
+    snprintf(out, cap, "[%s] %s", m, p);
+    return out;
+}
+
+static inline char* ur_raw_ai_infer_retry(ur_str model, ur_str prompt, ur_str fallback_model, int64_t max_retries) {
+    int64_t tries = max_retries < 1 ? 1 : max_retries;
+    for (int64_t i = 0; i < tries; i++) {
+        char* r = ur_raw_ai_infer(model, prompt);
+        if (r) return r;
+    }
+    if (fallback_model && fallback_model[0] != '\0') {
+        return ur_raw_ai_infer(fallback_model, prompt);
+    }
+    return NULL;
+}
+
+static inline double ur_f64_sqrt_portable(double x) {
+    if (x <= 0.0) return 0.0;
+    double g = x > 1.0 ? x : 1.0;
+    for (int i = 0; i < 40; i++) {
+        double next = 0.5 * (g + x / g);
+        if (next == g) break;
+        g = next;
+    }
+    return g;
+}
+
+static inline bool ur_human_approve(ur_str action, ur_str detail) {
+    fprintf(stderr, "UR HUMAN APPROVAL REQUEST [%s]: %s\n",
+            action ? action : "action", detail ? detail : "");
+    const char* auto_env = getenv("UR_AUTO_APPROVE");
+    if (auto_env && (strcmp(auto_env, "1") == 0 || strcmp(auto_env, "true") == 0)) {
+        return true;
+    }
+    if (auto_env && (strcmp(auto_env, "0") == 0 || strcmp(auto_env, "false") == 0)) {
+        return false;
+    }
+    char buf[32];
+    if (!fgets(buf, (int)sizeof(buf), stdin)) return false;
+    return buf[0] == 'y' || buf[0] == 'Y';
+}
+
+static inline bool ur_autonomy_budget_check(int64_t step, int64_t max_steps) {
+    return step >= 0 && max_steps > 0 && step < max_steps;
+}
+
 #endif /* UR_RT_H */

@@ -10,6 +10,8 @@ pub struct CapabilityPolicy {
     pub allow_paths: Vec<String>,
     pub allow_cmds: Vec<String>,
     pub allow_env: Vec<String>,
+    pub ai_allow_models: Vec<String>,
+    pub ai_local_only: bool,
 }
 
 impl CapabilityPolicy {
@@ -35,11 +37,13 @@ impl CapabilityPolicy {
             allow_paths: Vec::new(),
             allow_cmds: Vec::new(),
             allow_env: Vec::new(),
+            ai_allow_models: Vec::new(),
+            ai_local_only: false,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.allow.is_none() && self.deny.is_empty()
+        self.allow.is_none() && self.deny.is_empty() && self.ai_allow_models.is_empty()
     }
 }
 
@@ -82,6 +86,27 @@ pub fn check_policy(file: &str, module: &Module, policy: &CapabilityPolicy) -> V
                         cap, f.name
                     )),
                 );
+            }
+            if !policy.ai_allow_models.is_empty() && matches!(base, "AI.Infer" | "AI.Embed") {
+                if let Some(model) = crate::checker::split_cap(cap).1 {
+                    if !policy.ai_allow_models.iter().any(|m| crate::checker::scope_matches(m, model)) {
+                        diags.push(
+                            Diagnostic::new(
+                                "E227_AI_POLICY_EXCEEDED",
+                                file,
+                                f.span.line,
+                                f.span.col,
+                                format!(
+                                    "AI model '{}' in '{}' is not permitted by [ai].allow_models ({})",
+                                    model,
+                                    f.name,
+                                    policy.ai_allow_models.join(", ")
+                                ),
+                            )
+                            .with_patch("use an allowed model or update [ai].allow_models in ur.toml"),
+                        );
+                    }
+                }
             }
         }
     }

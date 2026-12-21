@@ -65,6 +65,13 @@ scope {
 | `print_u8`, `print_u32`, `print_u64` | Print the corresponding unsigned type in decimal | `IO` |
 | `json_get` | `(str, str) -> opt[str]` | pure |
 | `assert`, `assert_eq`, `assert_str_eq` | unit test assertions | pure |
+| `str_replace`, `path_join`, `stdin_read_line` | string replace, cross-OS path join, stdin line read | pure / `IO` |
+| `csprng_u64`, `csprng_bytes` | OS CSPRNG random `u64` / `bytes[N]` | `Crypto.Rng` |
+| `crypto_blake2b`, `crypto_blake2b_keyed`, `crypto_aead_encrypt`, `crypto_aead_decrypt`, `crypto_kdf` | RFC 7693 BLAKE2b-256, XChaCha20-Poly1305 AEAD, iterated KDF | pure (`secret[bytes[32]]`) |
+| `honey_encrypt`, `honey_decrypt`, `deception_alert`, `deception_pow_verify` | Honey Encryption, canary alerts, adaptive PoW verification | pure / `Deception.Alert` / `Deception.Tarpit` |
+| `ai_infer`, `ai_infer_retry` | AI inference returning `res[untrusted[str], str]` with retry/fallback | `AI.Infer` |
+| `ai_embed`, `ml_dot`, `ml_cosine_sim` | Normalized embeddings and native ML vector similarity | `AI.Embed` / pure |
+| `human_approve`, `autonomy_budget_check` | Risk-tiered human escalation and autonomous step budget check | `Human.Approve` / pure |
 
 ## Diagnostic codes
 
@@ -80,3 +87,15 @@ scope {
 | `E212_IMPORT_NOT_FOUND` | Referenced module file does not exist |
 | `E213_INVALID_MANIFEST` | Missing or malformed `ur.toml` |
 | `E214_DEPENDENCY_CAP_EXCEEDED` | Dependency declares a capability outside its `[dep_caps]` budget |
+| `E215_NON_SEND_SPAWN_ARG` | Non-`Send` Perceus RC handle (`vec`/`map`) passed to `spawn` |
+| `E216_SECRET_LEAK` | `secret[T]` passed to an I/O, network, filesystem, process, or AI prompt sink |
+| `E217_SECRET_IN_CONTROL_FLOW` | `secret[T]` used in branch, loop, ordering comparison, or index |
+| `E219_USE_AFTER_MOVE` | Reusing a consumed `linear struct` value |
+| `E220_MISSING_DECLASSIFY` | Mixing `secret[T]` with `T` without explicit `declassify(...)` |
+| `E221_CAPABILITY_SCOPE_EXCEEDED` | Call target or callee exceeds static scoped capability in `uses [...]` |
+| `E222_RAW_ENV_SECRET` | Raw `env_get(...)` passed directly into `secret(...)` |
+| `E223_UNTRUSTED_SINK` | `untrusted[T]` passed to privileged sink without `trust(...)` |
+| `E224_CANARY_SECRET_MIX` | Mixing `canary[T]` honeytoken with real `secret[T]` |
+| `E225_REAL_SECRET_IN_LURE` | Deception lure function accepts real `secret[T]` parameter |
+| `E226_FORBIDDEN_LURE_CAPABILITY` | Deception lure declares privileged capability (`FS.*`/`Proc`/`KeyStore`/`FFI`) |
+| `E227_AI_POLICY_EXCEEDED` | AI model in scoped `AI.Infer`/`AI.Embed` disallowed by `ur.toml` `[ai].allow_models` |

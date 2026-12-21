@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/dek1billiontoken/ur/main/assets/banner.jpg" alt="Ur — AI-Native Systems Language" width="100%">
 </p>
 
-# Ur (`v1.9.0`)
+# Ur (`v2.0.0`)
 
 > Documentation: **https://dek1billiontoken.github.io/ur/**
 
@@ -32,7 +32,7 @@ ur check --ai
 ur run
 ```
 
-## Implemented Features (v0.1 – v1.9.0)
+## Implemented Features (v0.1 – v2.0.0)
 - **Type & Effect Core:** Lexer, parser, bidirectional type checker, transitive capability effects (`uses [...]`), `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]` / `res[T, E]` + `?` (`E208`), `pre`/`post` runtime contracts
 - **DAG Multi-File Modules:** `import <mod>` with topological linking, `pub`-only visibility, cycle detection (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
 - **Perceus RC & Structured Concurrency:** `vec[T]` and `map[K, V]` with unique in-place reuse (`rc == 1`) and COW (`rc > 1`); `scope { spawn fn(args...) }` on native threads (`E209`)
@@ -45,10 +45,11 @@ ur run
 - **v1.4.0 Checked Arithmetic:** `i64` `+`/`-`/`*`/`/`/`%`/unary `-` trap on overflow or division by zero (exit `106`, no C signed-overflow UB); explicit `wrapping_add`/`wrapping_sub`/`wrapping_mul`/`wrapping_neg` builtins
 - **v1.4.0 Unsigned Integers and Bytes:** checked `u8` (`byte`), `u32`, and `u64` arithmetic, bitwise operators and rotations, and value-semantic `bytes[N]` with bounds-checked access
 - **v1.5.0 Secrets & Memory Hygiene:** `secret[T]` compile-time taint tracking (`E216_SECRET_LEAK`, `E217_SECRET_IN_CONTROL_FLOW`, `E220_MISSING_DECLASSIFY`), constant-time `ct_eq`, and automatic zeroize-on-drop (`ur_zeroize`)
-- **v1.6.0 Crypto Capabilities:** `Crypto.Rng` OS CSPRNG (`csprng_u64`, `csprng_bytes`) and `Crypto.KeyStore` capabilities
-- **v1.7.0 Modern Attack Defenses:** `untrusted[T]` taint tracking (`E223_UNTRUSTED_SINK`), raw-`Env` secret guard (`E222_RAW_ENV_SECRET`), and `ur build --hardened` zero-oracle / stack-protector builds
-- **v1.8.0 Linear Resources & AI Deception:** `linear struct` single-use enforcement (`E219_USE_AFTER_MOVE`), `canary[T]` honeytokens (`E224_CANARY_SECRET_MIX`), `Crypto.HardwareKey`, `Deception.Alert` / `Deception.Tarpit`, and capability-isolated lure guards (`E225`, `E226`)
+- **v1.6.0 Crypto Capabilities & Audited Primitives:** `Crypto.Rng` OS CSPRNG (`csprng_u64`, `csprng_bytes`), `Crypto.KeyStore`, and strict ISO C99 crypto (`crypto_blake2b` RFC 7693, `crypto_blake2b_keyed`, `crypto_aead_encrypt`/`crypto_aead_decrypt` XChaCha20-Poly1305, `crypto_kdf`)
+- **v1.7.0 Modern Attack Defenses:** static scoped capabilities (`Net.Https("...")`, `FS.Read("./public/*")`, `E221_CAPABILITY_SCOPE_EXCEEDED`), `untrusted[T]` taint tracking (`E223_UNTRUSTED_SINK`), raw-`Env` secret guard (`E222_RAW_ENV_SECRET`), and `ur build --hardened` zero-oracle / stack-protector builds
+- **v1.8.0 Linear Resources & AI Deception:** `linear struct` single-use enforcement (`E219_USE_AFTER_MOVE`), `canary[T]` honeytokens (`E224_CANARY_SECRET_MIX`), Honey Encryption (`honey_encrypt`/`honey_decrypt`), `Crypto.HardwareKey`, `Deception.Alert` / `Deception.Tarpit`, and capability-isolated lure guards (`E225`, `E226`)
 - **v1.9.0 General-Purpose Readiness:** `str_replace`, `path_join`, `stdin_read_line`, `ur build --debug` with `#line` source maps, safe C FFI (`extern fn ... uses [FFI]`), and thread-local `.ur` runtime stack traces
+- **v2.0.0 AI-Native, ML Integration & Bounded Autonomy:** `AI.Infer`, `AI.Embed`, `AI.Tool`, and `Human.Approve` capabilities; `ur.toml` `[ai]` policy (`allow_models`, `local_only`, `max_tokens`, `max_steps`, `E227_AI_POLICY_EXCEEDED`); `ai_infer` / `ai_infer_retry` returning `res[untrusted[str], str]` (prompt-injection safe by default); `ai_embed` + native `ml_dot`/`ml_cosine_sim`; `human_approve` & `autonomy_budget_check`; `ur audit --diff --autonomy-gate` (auto-approve safe AI changes); and `ur context` / 9th MCP tool `ur_context_pack`
 - **Self-Hosted Demo:** `examples/ur_healthcheck.ur` — HTTP JSON health-checker written in Ur with built-in unit tests
 
 ## AI Self-Repair Benchmark (`ur mcp` vs `rustc`)
@@ -70,4 +71,4 @@ python3 bench/self_repair_bench.py
 
 ## Roadmap
 
-The post-v1.9.0 roadmap (vendored Monocypher & Post-Quantum crypto, static scoped capabilities `E221`, full `str` Perceus RC, closures/traits, package manager, and **`v2.0` AI-native, ML integration & bounded autonomy**) is tracked in [ROADMAP.md](ROADMAP.md).
+The post-v2.0.0 roadmap (hybrid Post-Quantum crypto `ML-KEM`/`ML-DSA`, full `str` Perceus RC, closures/traits, Git/registry package manager, and Cranelift backend) is tracked in [ROADMAP.md](ROADMAP.md).
