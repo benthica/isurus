@@ -189,12 +189,28 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     let mut structs: HashMap<String, &StructDecl> = HashMap::new();
     let mut enums: HashMap<String, &EnumDecl> = HashMap::new();
+    let pqc_structs = crate::pqc::structs();
 
     for s in &module.structs {
         structs.insert(s.name.clone(), s);
     }
     for e in &module.enums {
         enums.insert(e.name.clone(), e);
+    }
+    for s in &pqc_structs {
+        if let Some(span) = structs.get(&s.name).map(|decl| decl.span)
+            .or_else(|| enums.get(&s.name).map(|decl| decl.span))
+        {
+            diags.push(Diagnostic::new(
+                "E202_TYPE_MISMATCH",
+                file,
+                span.line,
+                span.col,
+                format!("'{}' is a built-in type", s.name),
+            ));
+        } else {
+            structs.insert(s.name.clone(), s);
+        }
     }
 
     // Validate struct field types and enum variant payload types
@@ -214,6 +230,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     check_type_cycles(file, module, &mut diags);
 
     // Builtins
+    for name in crate::pqc::BUILTINS {
+        let builtin = crate::pqc::builtin(name).expect("registered PQC builtin");
+        fns.insert(name.into(), FnSig {
+            params: builtin.params,
+            ret: builtin.ret,
+            uses: if builtin.rng { vec!["Crypto.Rng".into()] } else { vec![] },
+        });
+    }
     fns.insert(
         "arena_mark".to_string(),
         FnSig {

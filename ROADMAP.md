@@ -100,9 +100,14 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
     `Net.Https("api.service.internal")`, `FS.Read("./public/*")`, verified by
     the checker and printed by `yant audit --diff`.
   - Proposed code: `E221_CAPABILITY_SCOPE_EXCEEDED`.
-- [ ] **12. Hybrid Post-Quantum Cryptography**
-  - `X25519 + ML-KEM-768` (FIPS 203) and `Ed25519 + ML-DSA` (FIPS 204), backed
-    by formally verified C99 (e.g. libcrux); FIPS KAT vectors.
+- [~] **12. Hybrid Post-Quantum Cryptography**
+  - ML-KEM-768 (FIPS 203) key generation, encapsulation, and decapsulation
+    use the pinned portable `mlkem-native` backend with NIST ACVP known-answer
+    tests.
+  - `X25519 + ML-KEM-768` uses X-Wing as specified in the pinned CFRG
+    Internet-Draft `draft-connolly-cfrg-xwing-kem-11`, with its published
+    known-answer vector.
+  - Remaining: ML-DSA (FIPS 204) and a standards-based `Ed25519 + ML-DSA` hybrid.
 - [~] **13. Non-exportable hardware-bound keys and raw-Env guard** (`Crypto.HardwareKey` cap + raw-Env `E222_RAW_ENV_SECRET` shipped)
   - `Crypto.HardwareKey` (TPM/DPAPI, Secure Enclave, Kernel Keyring, PKCS#11).
   - Reject raw `Env` reads flowing directly into key constructors.
