@@ -4598,3 +4598,151 @@ fn main() -> unit uses [IO] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v27_hardened_mtd_and_barriers() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_v27_mtd_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let src = tmp.join("mtd.yant");
+    fs::write(
+        &src,
+        r#"mod mtd
+
+struct Packet {
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+}
+
+enum Stage {
+    Alpha,
+    Beta,
+    Gamma,
+    Delta,
+    Epsilon,
+}
+
+fn use_secret(x: i64) -> i64 {
+    let k: secret[i64] = secret(x)
+    return declassify(k)
+}
+
+fn stage_code(s: Stage) -> i64 {
+    let code: i64 = match s {
+        Stage.Alpha => 0,
+        Stage.Beta => 1,
+        Stage.Gamma => 2,
+        Stage.Delta => 3,
+        Stage.Epsilon => 4,
+    }
+    return code
+}
+
+fn main() -> unit uses [IO] {
+    let p = Packet { a: 10, b: 20, c: 30, d: 40 }
+    print_i64(p.a)
+    print_i64(p.b)
+    print_i64(p.c)
+    print_i64(p.d)
+    print_i64(stage_code(Stage.Gamma))
+    print_i64(use_secret(7))
+}
+"#,
+    )
+    .unwrap();
+
+    let c111 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "111")
+        .args(["emit-c", "--hardened", src.to_str().unwrap()])
+        .output()
+        .expect("emit-c --hardened seed 111");
+    assert!(
+        c111.status.success(),
+        "emit-c 111 failed: {}",
+        String::from_utf8_lossy(&c111.stderr)
+    );
+    let c222 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "222")
+        .args(["emit-c", "--hardened", src.to_str().unwrap()])
+        .output()
+        .expect("emit-c --hardened seed 222");
+    assert!(
+        c222.status.success(),
+        "emit-c 222 failed: {}",
+        String::from_utf8_lossy(&c222.stderr)
+    );
+
+    let s111 = stdout_norm(&c111);
+    let s222 = stdout_norm(&c222);
+
+    // Side-channel barrier must appear right before yant_zeroize when secret[i64] leaves scope.
+    assert!(
+        s111.contains("yant_secret_barrier(&k, sizeof(k));\n    yant_zeroize(&k, sizeof(k));"),
+        "expected yant_secret_barrier before yant_zeroize for secret k"
+    );
+
+    // Extract struct Packet definition and enum Stage tag defines.
+    let extract_struct = |c: &str| -> String {
+        let end_marker = "} yant_struct_Packet;";
+        let end = c.find(end_marker).expect("struct Packet");
+        let before = &c[..end];
+        let s_start = before.rfind("typedef struct {").expect("struct start");
+        c[s_start..end + end_marker.len()].to_string()
+    };
+    let extract_tags = |c: &str| -> Vec<String> {
+        c.lines()
+            .filter(|l| l.starts_with("#define YANT_TAG_Stage_"))
+            .map(|l| l.to_string())
+            .collect()
+    };
+
+    let p111 = extract_struct(&s111);
+    let p222 = extract_struct(&s222);
+    let t111 = extract_tags(&s111);
+    let t222 = extract_tags(&s222);
+    assert!(
+        p111 != p222 || t111 != t222,
+        "expected MTD seed 111 vs 222 to vary struct field order or enum tag numbering\np111:\n{}\np222:\n{}\nt111: {:?}\nt222: {:?}",
+        p111,
+        p222,
+        t111,
+        t222
+    );
+
+    // Both hardened binaries must build and run with identical output.
+    let bin111 = tmp.join(if cfg!(windows) { "mtd111.exe" } else { "mtd111" });
+    let bin222 = tmp.join(if cfg!(windows) { "mtd222.exe" } else { "mtd222" });
+    let b111 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "111")
+        .args(["build", "--hardened", "--no-cache", src.to_str().unwrap(), "-o", bin111.to_str().unwrap()])
+        .output()
+        .expect("build hardened 111");
+    assert!(
+        b111.status.success(),
+        "build 111 failed: {}",
+        String::from_utf8_lossy(&b111.stderr)
+    );
+    let b222 = Command::new(yant_bin())
+        .env("YANT_MTD_SEED", "222")
+        .args(["build", "--hardened", "--no-cache", src.to_str().unwrap(), "-o", bin222.to_str().unwrap()])
+        .output()
+        .expect("build hardened 222");
+    assert!(
+        b222.status.success(),
+        "build 222 failed: {}",
+        String::from_utf8_lossy(&b222.stderr)
+    );
+
+    let r111 = Command::new(&bin111).output().expect("run 111");
+    let r222 = Command::new(&bin222).output().expect("run 222");
+    assert!(r111.status.success(), "run 111 failed");
+    assert!(r222.status.success(), "run 222 failed");
+    assert_eq!(stdout_norm(&r111).trim(), "10\n20\n30\n40\n2\n7");
+    assert_eq!(stdout_norm(&r222).trim(), "10\n20\n30\n40\n2\n7");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
