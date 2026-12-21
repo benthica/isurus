@@ -2,6 +2,7 @@ mod ast;
 mod audit;
 mod cache;
 mod cc;
+mod mlkem;
 mod checker;
 mod codegen_c;
 mod diag;

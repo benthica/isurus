@@ -49,6 +49,11 @@ pub fn clamp_port(port: i64) -> i64
 ```
 
 ### 2. Secret Hygiene, Audited C99 Crypto & Honey Encryption
+
+Yant also includes [ML-KEM-768](SPEC.md#v16-crypto-capabilities) key encapsulation
+with OS entropy, secret-typed private keys and shared secrets, and NIST
+known-answer tests. The portable backend is embedded in the compiler; generated C
+that uses it has no external crypto library dependency.
 ```yant
 mod vault
 

@@ -120,6 +120,12 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `crypto_aead_encrypt(key: secret[bytes[32]], nonce: bytes[24], plaintext: str) -> str` and `crypto_aead_decrypt(key: secret[bytes[32]], nonce: bytes[24], ciphertext_hex: str) -> res[str, str]` (RFC 8439 + HChaCha20 XChaCha20-Poly1305 with constant-time tag verification)
   - `honey_encrypt(key: secret[bytes[32]], nonce: bytes[24], plaintext: str) -> str` and `honey_decrypt(key: secret[bytes[32]], nonce: bytes[24], ciphertext_hex: str, decoy_prefix: str) -> str` (returns plausible deterministic decoy on wrong key instead of a decryption oracle)
 
+- **FIPS 203 ML-KEM-768**:
+  - `crypto_mlkem768_keygen() -> MlKem768KeyPair` requires `Crypto.Rng`. The result has `public_key: bytes[1184]` and `private_key: secret[bytes[2400]]`.
+  - `crypto_mlkem768_encapsulate(public_key: bytes[1184]) -> res[MlKem768Encapsulation, str]` requires `Crypto.Rng`. The success value has `ciphertext: bytes[1088]` and `shared_secret: secret[bytes[32]]`. An invalid encapsulation key returns `Err`.
+  - `crypto_mlkem768_decapsulate(private_key: secret[bytes[2400]], ciphertext: bytes[1088]) -> res[secret[bytes[32]], str]` is deterministic and requires no capability. An invalid decapsulation key returns `Err`. For a valid key, an invalid ciphertext produces an implicit-rejection secret in `Ok`; the API does not expose ciphertext validity.
+  - Keys and ciphertexts use the FIPS 203 binary encodings. Key generation and encapsulation draw fresh OS entropy without writing it to record/replay traces. Secret fields remain tainted; generated C wipes backend work buffers and tracked secret locals at scope exit. ML-KEM alone does not authenticate the peer.
+
 ## v1.7 Untrusted Taint, Raw-Env Guard, and Hardened Builds
 
 - `untrusted[T]`: wraps external/AI/MCP values (`untrusted(x)` to wrap, `trust(x)` to unwrap after validation).

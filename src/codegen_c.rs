@@ -1,5 +1,6 @@
 use crate::ast::*;
 use crate::checker::TypeInfo;
+use crate::mlkem;
 use std::collections::{HashMap, HashSet};
 
 pub fn emit_c(module: &Module, type_info: &TypeInfo) -> String {
@@ -8,6 +9,7 @@ pub fn emit_c(module: &Module, type_info: &TypeInfo) -> String {
 
 // Keep the runtime and generated code on the same version, even after cargo install.
 pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> String {
+    let mlkem_structs = mlkem::structs();
     let mut gen = CGen {
         module,
         type_info,
@@ -20,8 +22,10 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
         scope_stack: Vec::new(),
         trampolines: String::new(),
         fn_locals: HashSet::new(),
+        mlkem_structs: &mlkem_structs,
+        emits_mlkem: false,
     };
-    for s in &module.structs {
+    for s in module.structs.iter().chain(&mlkem_structs) {
         gen.structs.insert(s.name.clone(), s);
     }
     for e in &module.enums {
@@ -43,9 +47,24 @@ struct CGen<'a> {
     scope_stack: Vec<String>,
     trampolines: String,
     fn_locals: HashSet<String>,
+    mlkem_structs: &'a [StructDecl],
+    emits_mlkem: bool,
 }
 
 impl<'a> CGen<'a> {
+    fn mlkem_builtin(&mut self, name: &str, f: &FnDecl) -> Option<String> {
+        if matches!(name, mlkem::KEYGEN | mlkem::ENCAPS | mlkem::DECAPS)
+            && !self.module.functions.iter().any(|fun| fun.name == name)
+            && !f.params.iter().any(|param| param.name == name)
+            && !self.fn_locals.contains(name)
+        {
+            self.emits_mlkem = true;
+            Some(format!("yant_{name}"))
+        } else {
+            None
+        }
+    }
+
     fn fresh_tmp(&mut self, prefix: &str) -> String {
         self.tmp_id += 1;
         format!("__yant_{}_{}", prefix, self.tmp_id)
@@ -169,7 +188,7 @@ impl<'a> CGen<'a> {
             }
         }
 
-        for s in &self.module.structs {
+        for s in self.mlkem_structs.iter().chain(&self.module.structs) {
             for f in &s.fields {
                 visit(&f.ty, &mut seen, &mut ordered);
             }
@@ -192,6 +211,9 @@ impl<'a> CGen<'a> {
         }
         for t in self.type_info.let_types.values() {
             visit(t, &mut seen, &mut ordered);
+        }
+        for ok in [Type::Named(mlkem::ENCAPSULATION.into()), mlkem::shared_secret()] {
+            visit(&Type::Res(Box::new(ok), Box::new(Type::Str)), &mut seen, &mut ordered);
         }
 
         let mut prim = Vec::new();
@@ -407,7 +429,7 @@ impl<'a> CGen<'a> {
         }
 
         // 2. User structs
-        for s in &self.module.structs {
+        for s in self.mlkem_structs.iter().chain(&self.module.structs) {
             self.out.push_str("typedef struct {\n");
             for f in &s.fields {
                 self.out
@@ -454,6 +476,8 @@ impl<'a> CGen<'a> {
             self.out.push('\n');
         }
 
+        let mlkem_insert_pos = self.out.len();
+
         // 5. Forward declarations
         for im in &self.module.impls {
             let tm = im.target_ty.c_mangled();
@@ -489,6 +513,7 @@ impl<'a> CGen<'a> {
                 self.zeroize_scopes.clear();
             self.fn_locals.clear();
                 self.zeroize_scopes.push(Vec::new());
+                self.track_secret_parameters(&f.params);
                 let cname = format!("yant_trait_{}_{}_{}", im.trait_name, tm, f.name);
                 let mut fclone = f.clone();
                 fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, f.name);
@@ -527,6 +552,7 @@ impl<'a> CGen<'a> {
             self.zeroize_scopes.clear();
             self.fn_locals.clear();
             self.zeroize_scopes.push(Vec::new());
+            self.track_secret_parameters(&f.params);
 
             if f.span.line > 0 {
                 self.out.push_str(&format!("#line {} \"{}.yant\"\n", f.span.line, self.module.name));
@@ -588,6 +614,10 @@ impl<'a> CGen<'a> {
             let tramps = std::mem::take(&mut self.trampolines);
             self.out.insert_str(tramp_insert_pos, &tramps);
         }
+        if self.emits_mlkem {
+            self.out.insert_str(mlkem_insert_pos, include_str!("../runtime/yant_mlkem.h"));
+            self.out.insert_str(mlkem_insert_pos, include_str!("../runtime/vendor/mlkem_native.h"));
+        }
     }
 
     fn fn_sig_c(&self, f: &FnDecl) -> String {
@@ -638,6 +668,15 @@ impl<'a> CGen<'a> {
         }
     }
 
+    fn track_secret_parameters(&mut self, params: &[Param]) {
+        let scope = self.zeroize_scopes.last_mut().expect("function cleanup scope");
+        for param in params {
+            if mlkem::contains_secret(&param.ty) {
+                scope.push(param.name.clone());
+            }
+        }
+    }
+
     fn emit_dec_top_scope(&mut self, indent: usize) {
         let pad = "    ".repeat(indent);
         if let Some(zscope) = self.zeroize_scopes.pop() {
@@ -664,9 +703,6 @@ impl<'a> CGen<'a> {
                 span,
                 ..
             } => {
-                if matches!(ty, Some(Type::Fn(_, _, _))) || matches!(value.kind, ExprKind::Closure { .. }) {
-                    self.fn_locals.insert(name.clone());
-                }
                 let resolved_ty = self
                     .type_info
                     .let_types
@@ -678,6 +714,9 @@ impl<'a> CGen<'a> {
                 let ct = self.c_type(&resolved_ty);
                 let mut prelude = String::new();
                 let val_c = self.emit_expr(value, f, indent, &mut prelude);
+                if matches!(resolved_ty, Type::Fn(_, _, _)) {
+                    self.fn_locals.insert(name.clone());
+                }
                 self.out.push_str(&prelude);
                 // If aliasing an existing RC vec variable, increment refcount (Perceus RC)
                 if resolved_ty.is_rc() && matches!(value.kind, ExprKind::Ident(_)) {
@@ -689,7 +728,7 @@ impl<'a> CGen<'a> {
                     self.out
                         .push_str(&format!("{}{} {} = {};\n", pad, ct, name, val_c));
                 }
-                if matches!(resolved_ty, Type::Secret(_) | Type::Bytes(_)) {
+                if mlkem::contains_secret(&resolved_ty) || matches!(resolved_ty, Type::Bytes(_)) {
                     if let Some(zscope) = self.zeroize_scopes.last_mut() {
                         zscope.push(name.clone());
                     }
@@ -814,6 +853,11 @@ impl<'a> CGen<'a> {
                     "{}    {} {} = {};\n",
                     pad, scrut_ct, stmp, scrut_c
                 ));
+                self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
+                if mlkem::contains_secret(&scrut_ty) {
+                    self.zeroize_scopes.last_mut().unwrap().push(stmp.clone());
+                }
                 for (i, arm) in arms.iter().enumerate() {
                     let kw = if i == 0 { "if" } else { "else if" };
                     let (cond, bind_stmt) = self.emit_pattern_match(&arm.pattern, &scrut_ty, &stmp);
@@ -828,12 +872,16 @@ impl<'a> CGen<'a> {
                     }
                     self.rc_scopes.push(Vec::new());
                     self.zeroize_scopes.push(Vec::new());
+                    if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
+                        self.zeroize_scopes.last_mut().unwrap().push(name.to_owned());
+                    }
                     for s in &arm.body {
                         self.emit_stmt(s, f, indent + 2);
                     }
                     self.emit_dec_top_scope(indent + 2);
                     self.out.push_str(&format!("{}    }}\n", pad));
                 }
+                self.emit_dec_top_scope(indent + 1);
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Scope { body, .. } => {
@@ -879,7 +927,9 @@ impl<'a> CGen<'a> {
                 tdef.push_str(&format!("static void* {}(void* __raw) {{\n", tid));
                 tdef.push_str(&format!("    {}* __a = ({}*)__raw;\n", arg_struct, arg_struct));
                 let call_args: Vec<String> = (0..args.len()).map(|i| format!("__a->a{}", i)).collect();
+                let mlkem_builtin = self.mlkem_builtin(callee, f);
                 let c_callee = match callee.as_str() {
+                    _ if mlkem_builtin.is_some() => mlkem_builtin.unwrap(),
                     "print" => "yant_print".to_string(),
                     "print_i64" => "yant_print_i64".to_string(),
                     "print_bool" => "yant_print_bool".to_string(),
@@ -896,7 +946,19 @@ impl<'a> CGen<'a> {
                         }
                     }
                 };
-                tdef.push_str(&format!("    {}({});\n", c_callee, call_args.join(", ")));
+                let call = format!("{c_callee}({})", call_args.join(", "));
+                match c_callee.as_str() {
+                    "yant_crypto_mlkem768_keygen" => tdef.push_str(&format!(
+                        "    yant_struct_MlKem768KeyPair result = {call};\n    yant_zeroize(&result, sizeof(result));\n"
+                    )),
+                    "yant_crypto_mlkem768_encapsulate" => tdef.push_str(&format!(
+                        "    yant_res_MlKem768Encapsulation_str result = {call};\n    yant_zeroize(&result, sizeof(result));\n"
+                    )),
+                    "yant_crypto_mlkem768_decapsulate" => tdef.push_str(&format!(
+                        "    yant_res_secret_bytes_32_str result = {call};\n    yant_zeroize(&result, sizeof(result));\n    yant_zeroize(__a, sizeof(*__a));\n"
+                    )),
+                    _ => tdef.push_str(&format!("    {call};\n")),
+                }
                 tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
                 self.trampolines.push_str(&tdef);
 
@@ -1137,7 +1199,9 @@ impl<'a> CGen<'a> {
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
             ExprKind::Ident(s) => {
-                if self.module.functions.iter().any(|fun| fun.name == *s)
+                if let Some(name) = self.mlkem_builtin(s, f) {
+                    name
+                } else if self.module.functions.iter().any(|fun| fun.name == *s)
                     && !f.params.iter().any(|p| p.name == *s)
                 {
                     if self.module.functions.iter().any(|fun| fun.name == *s && fun.is_extern) {
@@ -1220,6 +1284,9 @@ impl<'a> CGen<'a> {
                 let mut ac = Vec::new();
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
+                }
+                if let Some(name) = self.mlkem_builtin(callee, f) {
+                    return format!("{name}({})", ac.join(", "));
                 }
                 let is_intrinsic = matches!(
                     callee.as_str(),
@@ -1955,7 +2022,13 @@ impl<'a> CGen<'a> {
                     let arm_val = self.emit_expr(&arm.expr, f, indent + 1, &mut arm_pre);
                     prelude.push_str(&arm_pre);
                     prelude.push_str(&format!("{}    {} = {};\n", pad, rtmp, arm_val));
+                    if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
+                        prelude.push_str(&format!("{pad}    yant_zeroize(&{name}, sizeof({name}));\n"));
+                    }
                     prelude.push_str(&format!("{}}}\n", pad));
+                }
+                if mlkem::contains_secret(&scrut_ty) {
+                    prelude.push_str(&format!("{pad}yant_zeroize(&{stmp}, sizeof({stmp}));\n"));
                 }
                 rtmp
             }
@@ -1988,6 +2061,16 @@ impl<'a> CGen<'a> {
             format!("yant_fn_{name}")
         }
     }
+}
+
+fn secret_pattern_binding<'a>(pattern: &'a Pattern, ty: &Type) -> Option<&'a str> {
+    let (binding, payload) = match (pattern, ty) {
+        (Pattern::ResOk(name), Type::Res(ok, _)) => (name, ok),
+        (Pattern::ResErr(name), Type::Res(_, err)) => (name, err),
+        (Pattern::OptSome(name), Type::Opt(inner)) => (name, inner),
+        _ => return None,
+    };
+    binding.as_deref().filter(|_| mlkem::contains_secret(payload))
 }
 
 fn c_escape(s: &str) -> String {
