@@ -1,22 +1,113 @@
 use crate::ast::Module;
 use crate::diag::Diagnostic;
 use crate::lexer;
+use crate::lockfile::LockedDep;
+use crate::manifest::{DependencySpec, Manifest};
 use crate::parser;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Alias bindings available to modules inside one package directory.
+#[derive(Debug, Clone)]
+pub struct PackageBinding {
+    #[allow(dead_code)]
+    pub root: PathBuf,
+    pub canonical_root: PathBuf,
+    pub aliases: BTreeMap<String, PathBuf>,
+}
+
+/// Verified package/import context derived from `yant.lock`.
+#[derive(Debug, Clone, Default)]
+pub struct LoadContext {
+    pub bindings: Vec<PackageBinding>,
+}
+
+impl LoadContext {
+    pub fn from_locked(base_dir: &Path, manifest: &Manifest, locked: &[LockedDep]) -> Self {
+        let mut bindings: Vec<PackageBinding> = Vec::new();
+        let mut root_aliases: BTreeMap<String, PathBuf> = BTreeMap::new();
+        for (alias, spec) in &manifest.dependencies {
+            let entry_path = match spec {
+                DependencySpec::Path { path } => {
+                    if Path::new(path).is_absolute() {
+                        PathBuf::from(path)
+                    } else {
+                        base_dir.join(path)
+                    }
+                }
+                DependencySpec::Git { .. } | DependencySpec::Registry { .. } => {
+                    match locked.iter().find(|d| &d.name == alias) {
+                        Some(d) => base_dir.join(&d.path),
+                        None => continue,
+                    }
+                }
+            };
+            root_aliases.insert(alias.clone(), entry_path);
+        }
+        bindings.push(make_binding(base_dir.to_path_buf(), root_aliases));
+
+        for d in locked.iter().filter(|d| d.registry.is_some()) {
+            let Some(ver) = &d.version else { continue };
+            let pkg_root = base_dir
+                .join(".yant")
+                .join("packages")
+                .join(crate::pkg::sanitize_dep_name(&d.name))
+                .join(crate::pkg::sanitize_dep_name(ver));
+            let mut aliases: BTreeMap<String, PathBuf> = BTreeMap::new();
+            for dep_name in d.dependencies.keys() {
+                if let Some(dep) = locked.iter().find(|x| &x.name == dep_name) {
+                    aliases.insert(dep_name.clone(), base_dir.join(&dep.path));
+                }
+            }
+            bindings.push(make_binding(pkg_root, aliases));
+        }
+        // Longest root first so nested package directories take precedence.
+        bindings.sort_by(|a, b| b.canonical_root.as_os_str().len().cmp(&a.canonical_root.as_os_str().len()));
+        Self { bindings }
+    }
+
+    fn resolve_alias(&self, importer: &Path, alias: &str) -> Option<PathBuf> {
+        let canon = fs::canonicalize(importer).unwrap_or_else(|_| importer.to_path_buf());
+        for binding in &self.bindings {
+            if canon.starts_with(&binding.canonical_root) {
+                if let Some(target) = binding.aliases.get(alias) {
+                    return Some(target.clone());
+                }
+            }
+        }
+        None
+    }
+}
+
+fn make_binding(root: PathBuf, aliases: BTreeMap<String, PathBuf>) -> PackageBinding {
+    let canonical_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    PackageBinding {
+        root,
+        canonical_root,
+        aliases,
+    }
+}
+
 /// Loads a root `.yant` file and all transitively imported modules in topological DAG order.
 /// Enforces no circular imports (E211_CIRCULAR_IMPORT) and resolves `<name>.yant` relative
-/// to the importing file's directory.
+/// to the importing file's directory, then declared package aliases from `LoadContext`.
+#[allow(dead_code)]
 pub fn load_module_dag(root_path: &str) -> Result<Module, Vec<Diagnostic>> {
+    load_module_dag_with_context(root_path, None)
+}
+
+pub fn load_module_dag_with_context(
+    root_path: &str,
+    ctx: Option<&LoadContext>,
+) -> Result<Module, Vec<Diagnostic>> {
     let root = PathBuf::from(root_path);
     let mut visiting: Vec<PathBuf> = Vec::new();
     let mut visited: HashSet<PathBuf> = HashSet::new();
     let mut loaded: Vec<(PathBuf, Module)> = Vec::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
 
-    dfs_load(&root, &mut visiting, &mut visited, &mut loaded, &mut diags);
+    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut diags);
 
     if !diags.is_empty() {
         return Err(diags);
@@ -76,6 +167,7 @@ fn canonical_or_raw(p: &Path) -> PathBuf {
 
 fn dfs_load(
     path: &Path,
+    ctx: Option<&LoadContext>,
     visiting: &mut Vec<PathBuf>,
     visited: &mut HashSet<PathBuf>,
     loaded: &mut Vec<(PathBuf, Module)>,
@@ -120,24 +212,55 @@ fn dfs_load(
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
     for imp in &module.imports {
-        let dep_path = base_dir.join(format!("{}.yant", imp.name));
-        if !dep_path.exists() {
-            diags.push(
-                Diagnostic::new(
-                    "E212_IMPORT_NOT_FOUND",
-                    &path_str,
-                    imp.span.line,
-                    imp.span.col,
-                    format!(
-                        "imported module '{}' not found (expected '{}')",
-                        imp.name,
-                        dep_path.display()
-                    ),
-                )
-                .with_patch(format!("create '{}.yant' or fix import name", imp.name)),
-            );
-            continue;
-        }
+        let sibling = base_dir.join(format!("{}.yant", imp.name));
+        let alias_target = ctx.and_then(|c| c.resolve_alias(path, &imp.name));
+        let dep_path = match (sibling.exists(), alias_target) {
+            (true, Some(target)) => {
+                let s_canon = canonical_or_raw(&sibling);
+                let t_canon = canonical_or_raw(&target);
+                if s_canon != t_canon {
+                    diags.push(
+                        Diagnostic::new(
+                            "E250_PKG_IMPORT_AMBIGUOUS",
+                            &path_str,
+                            imp.span.line,
+                            imp.span.col,
+                            format!(
+                                "import '{}' is ambiguous: local '{}' collides with package alias '{}'",
+                                imp.name,
+                                sibling.display(),
+                                target.display()
+                            ),
+                        )
+                        .with_patch("rename the local module or the dependency alias"),
+                    );
+                    continue;
+                }
+                sibling
+            }
+            (true, None) => sibling,
+            (false, Some(target)) => target,
+            (false, None) => {
+                diags.push(
+                    Diagnostic::new(
+                        "E212_IMPORT_NOT_FOUND",
+                        &path_str,
+                        imp.span.line,
+                        imp.span.col,
+                        format!(
+                            "imported module '{}' not found (expected '{}' or a declared dependency alias)",
+                            imp.name,
+                            sibling.display()
+                        ),
+                    )
+                    .with_patch(format!(
+                        "create '{}.yant', add a dependency named '{}', or fix import name",
+                        imp.name, imp.name
+                    )),
+                );
+                continue;
+            }
+        };
         let dep_key = canonical_or_raw(&dep_path);
         if let Some(pos) = visiting.iter().position(|p| p == &dep_key) {
             let mut cycle: Vec<String> = visiting[pos..]
@@ -165,7 +288,7 @@ fn dfs_load(
             );
             continue;
         }
-        dfs_load(&dep_path, visiting, visited, loaded, diags);
+        dfs_load(&dep_path, ctx, visiting, visited, loaded, diags);
     }
 
     visiting.pop();

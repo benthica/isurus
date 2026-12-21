@@ -3,7 +3,10 @@ use crate::lexer;
 use crate::manifest::{DependencySpec, Manifest};
 use crate::parser;
 use crate::pkg;
-use std::collections::BTreeSet;
+use crate::registry::{self, RegistryIndex, RegistryRecord};
+use crate::resolver::{self, Candidate, PackageProvider, SolveError};
+use crate::semver::{Version, VersionReq};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -31,8 +34,12 @@ pub struct LockedDep {
     pub git: Option<String>,
     /// Pinned exact 40-hex commit SHA (git dependencies only).
     pub rev: Option<String>,
-    /// Requested manifest reference, e.g. `tag:v1.2.3` or `branch:main`.
+    /// Requested manifest reference, e.g. `tag:v1.2.3`, `branch:main`, or `registry`.
     pub reference: Option<String>,
+    /// Registry index URL for registry-sourced packages (None for path/git deps).
+    pub registry: Option<String>,
+    /// Locked dependency edges: alias/package name -> SemVer requirement.
+    pub dependencies: BTreeMap<String, String>,
     pub capabilities: Vec<String>,
 }
 
@@ -90,47 +97,21 @@ fn scan_dep_entry(
     manifest: &Manifest,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<DepScan> {
+    let scan = scan_dep_source(dep_name, entry_file, diags)?;
+    enforce_dep_caps(dep_name, &scan.capabilities, manifest, entry_file, diags);
+    Some(scan)
+}
+
+fn enforce_dep_caps(
+    dep_name: &str,
+    caps: &[String],
+    manifest: &Manifest,
+    entry_file: &Path,
+    diags: &mut Vec<Diagnostic>,
+) {
     let full_str = entry_file.to_string_lossy().to_string();
-    let src = match fs::read_to_string(entry_file) {
-        Ok(s) => s,
-        Err(e) => {
-            diags.push(
-                Diagnostic::new(
-                    "E212_IMPORT_NOT_FOUND",
-                    &full_str,
-                    0,
-                    0,
-                    format!("dependency '{}' not found at '{}': {}", dep_name, full_str, e),
-                )
-                .with_patch(format!("check [dependencies].{} in yant.toml", dep_name)),
-            );
-            return None;
-        }
-    };
-    let tokens = match lexer::tokenize(&full_str, &src) {
-        Ok(t) => t,
-        Err(mut d) => {
-            diags.append(&mut d);
-            return None;
-        }
-    };
-    let module = match parser::parse_module(&full_str, &tokens) {
-        Ok(m) => m,
-        Err(mut d) => {
-            diags.append(&mut d);
-            return None;
-        }
-    };
-
-    let mut caps = BTreeSet::new();
-    for f in &module.functions {
-        for c in &f.uses {
-            caps.insert(c.clone());
-        }
-    }
-
     if let Some(allowed) = manifest.dep_caps.get(dep_name) {
-        for c in &caps {
+        for c in caps {
             if !allowed.contains(c) {
                 diags.push(
                     Diagnostic::new(
@@ -151,6 +132,36 @@ fn scan_dep_entry(
             }
         }
     }
+}
+
+/// Scans a dependency entry and all sibling-imported modules (package-local
+/// modules resolved relative to the importing file) for capabilities.
+fn scan_dep_source(
+    dep_name: &str,
+    entry_file: &Path,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<DepScan> {
+    let full_str = entry_file.to_string_lossy().to_string();
+    let src = match fs::read_to_string(entry_file) {
+        Ok(s) => s,
+        Err(e) => {
+            diags.push(
+                Diagnostic::new(
+                    "E212_IMPORT_NOT_FOUND",
+                    &full_str,
+                    0,
+                    0,
+                    format!("dependency '{}' not found at '{}': {}", dep_name, full_str, e),
+                )
+                .with_patch(format!("check [dependencies].{} in yant.toml", dep_name)),
+            );
+            return None;
+        }
+    };
+
+    let mut caps = BTreeSet::new();
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    scan_module_recursive(entry_file, &mut caps, &mut seen, diags)?;
 
     Some(DepScan {
         hash: format!("fnv1a64:{:016x}", fnv1a_64(src.as_bytes())),
@@ -158,12 +169,83 @@ fn scan_dep_entry(
     })
 }
 
+fn scan_module_recursive(
+    file: &Path,
+    caps: &mut BTreeSet<String>,
+    seen: &mut BTreeSet<PathBuf>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<()> {
+    let key = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    if !seen.insert(key) {
+        return Some(());
+    }
+    let full_str = file.to_string_lossy().to_string();
+    let src = fs::read_to_string(file).map_err(|e| {
+        diags.push(Diagnostic::new(
+            "E001_IO_ERROR",
+            &full_str,
+            0,
+            0,
+            format!("failed to read dependency module '{}': {}", full_str, e),
+        ));
+    }).ok()?;
+    let tokens = match lexer::tokenize(&full_str, &src) {
+        Ok(t) => t,
+        Err(mut d) => {
+            diags.append(&mut d);
+            return None;
+        }
+    };
+    let module = match parser::parse_module(&full_str, &tokens) {
+        Ok(m) => m,
+        Err(mut d) => {
+            diags.append(&mut d);
+            return None;
+        }
+    };
+    for f in &module.functions {
+        for c in &f.uses {
+            caps.insert(c.clone());
+        }
+    }
+    let parent = file.parent().unwrap_or_else(|| Path::new("."));
+    for imp in &module.imports {
+        let sibling = parent.join(format!("{}.yant", imp.name));
+        if sibling.is_file() {
+            scan_module_recursive(&sibling, caps, seen, diags)?;
+        }
+    }
+    Some(())
+}
+
+struct RegistryProvider<'a> {
+    index: &'a RegistryIndex,
+}
+
+impl<'a> PackageProvider for RegistryProvider<'a> {
+    fn versions(&self, name: &str) -> Result<Vec<Candidate>, String> {
+        let records = self.index.list_versions(name)?;
+        Ok(records
+            .into_iter()
+            .map(|r| Candidate {
+                name: r.name,
+                version: r.version,
+                dependencies: r.dependencies,
+            })
+            .collect())
+    }
+}
+
+fn solve_diagnostic(code: &'static str, message: String, patch: &str) -> Diagnostic {
+    Diagnostic::new(code, "yant.toml", 1, 1, message).with_patch(patch)
+}
+
 pub fn generate_lockfile(
     manifest_path: &Path,
     manifest: &Manifest,
 ) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
-    let mut locked = Vec::new();
-    let mut diags = Vec::new();
+    let mut locked: Vec<LockedDep> = Vec::new();
+    let mut diags: Vec<Diagnostic> = Vec::new();
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
     let lock_path = base_dir.join("yant.lock");
     let existing: Vec<LockedDep> = fs::read_to_string(&lock_path)
@@ -171,8 +253,153 @@ pub fn generate_lockfile(
         .and_then(|c| parse_lockfile(&lock_path, &c).ok())
         .unwrap_or_default();
 
+    // 1. Resolve all registry dependencies (including transitive packages) as one graph.
+    let mut registry_reqs: BTreeMap<String, String> = BTreeMap::new();
+    let mut registry_urls: BTreeSet<String> = BTreeSet::new();
+    for (dep_name, spec) in &manifest.dependencies {
+        if let DependencySpec::Registry {
+            requirement,
+            registry,
+        } = spec
+        {
+            if !registry::is_valid_package_name(dep_name) {
+                diags.push(solve_diagnostic(
+                    "E251_PKG_SOLVE_FAILED",
+                    format!(
+                        "registry dependency alias '{}' is not a valid package name (use [A-Za-z0-9_-])",
+                        dep_name
+                    ),
+                    "rename the dependency key to the canonical registry package name",
+                ));
+                continue;
+            }
+            registry_reqs.insert(dep_name.clone(), requirement.clone());
+            registry_urls.insert(registry::effective_registry_url(registry.as_deref()));
+        }
+    }
+
+    let mut registry_locked: BTreeMap<String, LockedDep> = BTreeMap::new();
+    if registry_urls.len() > 1 {
+        diags.push(solve_diagnostic(
+            "E251_PKG_SOLVE_FAILED",
+            format!(
+                "multiple registry URLs in one project are not supported in v1: {:?}",
+                registry_urls
+            ),
+            "use a single registry URL per project (or YANT_REGISTRY)",
+        ));
+    } else if let Some(url) = registry_urls.iter().next() {
+        if !registry_reqs.is_empty() {
+            match RegistryIndex::open(base_dir, base_dir, url) {
+                Err(e) => {
+                    diags.push(solve_diagnostic(
+                        "E240_PKG_FETCH_FAILED",
+                        format!("failed to open registry '{}': {}", url, e),
+                        "check the registry URL/path and network access, or set YANT_REGISTRY",
+                    ));
+                }
+                Ok(index) => {
+                    let provider = RegistryProvider { index: &index };
+                    let pins: BTreeMap<String, Version> = existing
+                        .iter()
+                        .filter(|d| d.registry.as_deref() == Some(url.as_str()))
+                        .filter_map(|d| {
+                            let v = d.version.as_ref()?;
+                            Some((d.name.clone(), v.parse::<Version>().ok()?))
+                        })
+                        .collect();
+                    match resolver::resolve(&registry_reqs, &pins, &provider) {
+                        Err(e) => {
+                            let (code, msg, patch) = match e {
+                                SolveError::Provider(m) => (
+                                    "E240_PKG_FETCH_FAILED",
+                                    format!("registry provider error: {}", m),
+                                    "check the registry index and package records",
+                                ),
+                                SolveError::Conflict(m) => (
+                                    "E251_PKG_SOLVE_FAILED",
+                                    format!("SemVer resolution failed: {}", m),
+                                    "adjust dependency version requirements or publish a compatible version",
+                                ),
+                                SolveError::Cycle(m) => (
+                                    "E251_PKG_SOLVE_FAILED",
+                                    format!("dependency cycle detected: {}", m),
+                                    "break the cycle between packages",
+                                ),
+                            };
+                            diags.push(solve_diagnostic(code, msg, patch));
+                        }
+                        Ok(resolution) => {
+                            let mut records: BTreeMap<String, RegistryRecord> = BTreeMap::new();
+                            for (name, cand) in &resolution.selected {
+                                match index.list_versions(name) {
+                                    Ok(list) => {
+                                        if let Some(rec) =
+                                            list.into_iter().find(|r| r.version == cand.version)
+                                        {
+                                            records.insert(name.clone(), rec);
+                                        }
+                                    }
+                                    Err(e) => diags.push(solve_diagnostic(
+                                        "E240_PKG_FETCH_FAILED",
+                                        format!("failed to read resolved package '{}': {}", name, e),
+                                        "check the registry index",
+                                    )),
+                                }
+                            }
+                            for (name, record) in records {
+                                let entry_file = match registry::ensure_package_source(base_dir, &record) {
+                                    Ok(p) => p,
+                                    Err(d) => {
+                                        diags.push(d);
+                                        continue;
+                                    }
+                                };
+                                let Some(scan) =
+                                    scan_dep_source(&name, &entry_file, &mut diags)
+                                else {
+                                    continue;
+                                };
+                                enforce_dep_caps(
+                                    &name,
+                                    &scan.capabilities,
+                                    manifest,
+                                    &entry_file,
+                                    &mut diags,
+                                );
+                                registry_locked.insert(
+                                    name.clone(),
+                                    LockedDep {
+                                        name,
+                                        path: record.lock_rel_entry(),
+                                        version: Some(record.version_str.clone()),
+                                        hash: scan.hash,
+                                        checksum: Some(record.checksum.clone()),
+                                        git: Some(record.git.clone()),
+                                        rev: Some(record.rev.clone()),
+                                        reference: Some("registry".to_string()),
+                                        registry: Some(url.clone()),
+                                        dependencies: record.dependencies.clone(),
+                                        capabilities: scan.capabilities,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Resolve direct path/git dependencies in manifest order, interleaving
+    //    registry entries in their manifest position for deterministic output.
     for (dep_name, spec) in &manifest.dependencies {
         match spec {
+            DependencySpec::Registry { .. } => {
+                if let Some(d) = registry_locked.remove(dep_name) {
+                    locked.push(d);
+                }
+            }
             DependencySpec::Path { path: rel_path } => {
                 let full_path = if Path::new(rel_path).is_absolute() {
                     Path::new(rel_path).to_path_buf()
@@ -199,6 +426,8 @@ pub fn generate_lockfile(
                     git: None,
                     rev: None,
                     reference: None,
+                    registry: None,
+                    dependencies: BTreeMap::new(),
                     capabilities: scan.capabilities,
                 });
             }
@@ -300,14 +529,36 @@ pub fn generate_lockfile(
                     git: Some(url.clone()),
                     rev: Some(rev),
                     reference: Some(requested),
+                    registry: None,
+                    dependencies: BTreeMap::new(),
                     capabilities: scan.capabilities,
                 });
             }
         }
     }
 
+    // 3. Append transitive registry packages (not declared directly by the root).
+    for (_, d) in registry_locked {
+        locked.push(d);
+    }
+
     if !diags.is_empty() {
         return Err(diags);
+    }
+
+    // Reject duplicate canonical names from mixed source kinds before writing.
+    let mut seen_names: BTreeSet<String> = BTreeSet::new();
+    for d in &locked {
+        if !seen_names.insert(d.name.clone()) {
+            return Err(vec![Diagnostic::new(
+                "E242_PKG_VERSION_CONFLICT",
+                "yant.toml",
+                1,
+                1,
+                format!("dependency '{}' is declared from multiple sources", d.name),
+            )
+            .with_patch("keep a single source per dependency name")]);
+        }
     }
 
     let mut out = String::from("# Auto-generated by `yant lock` — do not edit manually\n");
@@ -328,13 +579,29 @@ pub fn generate_lockfile(
             ),
             _ => String::new(),
         };
+        let registry_line = match &d.registry {
+            Some(r) => format!("registry = \"{}\"\n", r),
+            None => String::new(),
+        };
+        let deps_line = if d.dependencies.is_empty() {
+            String::new()
+        } else {
+            let items: Vec<String> = d
+                .dependencies
+                .iter()
+                .map(|(n, r)| format!("\"{}@{}\"", n, r))
+                .collect();
+            format!("dependencies = [{}]\n", items.join(", "))
+        };
         out.push_str(&format!(
-            "\n[[dependency]]\nname = \"{}\"\npath = \"{}\"\n{}{}{}hash = \"{}\"\ncapabilities = [{}]\n",
+            "\n[[dependency]]\nname = \"{}\"\npath = \"{}\"\n{}{}{}{}{}hash = \"{}\"\ncapabilities = [{}]\n",
             d.name,
             d.path,
             ver_line,
             checksum_line,
             git_lines,
+            registry_line,
+            deps_line,
             d.hash,
             caps_toml.join(", ")
         ));
@@ -406,6 +673,8 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
         git: Option<String>,
         rev: Option<String>,
         reference: Option<String>,
+        registry: Option<String>,
+        dependencies: BTreeMap<String, String>,
         caps: Vec<String>,
     }
 
@@ -422,6 +691,8 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
         let git = f.git.take();
         let rev = f.rev.take();
         let reference = f.reference.take();
+        let registry = f.registry.take();
+        let dependencies = std::mem::take(&mut f.dependencies);
         let caps = std::mem::take(&mut f.caps);
         let (Some(n), Some(h)) = (f.name.take(), f.hash.take()) else {
             diags.push(Diagnostic::new(
@@ -489,6 +760,31 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 return;
             }
         }
+        if let Some(reg) = &registry {
+            if reg.trim().is_empty() {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line,
+                    1,
+                    format!("registry dependency '{}' has an empty registry URL", n),
+                ));
+                return;
+            }
+            if ver.is_none() || checksum.is_none() {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line,
+                    1,
+                    format!(
+                        "registry dependency '{}' in yant.lock requires exact 'version' and 'checksum'",
+                        n
+                    ),
+                ));
+                return;
+            }
+        }
         let path = match path_opt {
             Some(p) => p,
             None if is_git => {
@@ -514,6 +810,8 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 || prev.checksum != checksum
                 || prev.git != git
                 || prev.rev != rev
+                || prev.registry != registry
+                || prev.dependencies != dependencies
             {
                 diags.push(
                     Diagnostic::new(
@@ -540,6 +838,8 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
             git,
             rev,
             reference,
+            registry,
+            dependencies,
             capabilities: caps,
         });
     };
@@ -553,6 +853,8 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
         git: None,
         rev: None,
         reference: None,
+        registry: None,
+        dependencies: BTreeMap::new(),
         caps: Vec::new(),
     };
 
@@ -668,6 +970,78 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     "dependency reference in yant.lock must be a quoted string",
                 )),
             },
+            "registry" => match parse_toml_string(v) {
+                Some(s) => fields.registry = Some(s),
+                None => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line_no,
+                    1,
+                    "dependency registry URL in yant.lock must be a quoted string",
+                )),
+            },
+            "dependencies" => match parse_toml_string_array(v) {
+                Some(arr) => {
+                    for item in arr {
+                        let Some((dep_name, req)) = item.split_once('@') else {
+                            diags.push(Diagnostic::new(
+                                "E243_PKG_INVALID_LOCKFILE",
+                                &lock_str,
+                                line_no,
+                                1,
+                                format!(
+                                    "invalid locked dependency edge '{}' (expected name@requirement)",
+                                    item
+                                ),
+                            ));
+                            continue;
+                        };
+                        if !registry::is_valid_package_name(dep_name) {
+                            diags.push(Diagnostic::new(
+                                "E243_PKG_INVALID_LOCKFILE",
+                                &lock_str,
+                                line_no,
+                                1,
+                                format!("invalid dependency package name '{}' in yant.lock", dep_name),
+                            ));
+                            continue;
+                        }
+                        if let Err(e) = req.parse::<VersionReq>() {
+                            diags.push(Diagnostic::new(
+                                "E243_PKG_INVALID_LOCKFILE",
+                                &lock_str,
+                                line_no,
+                                1,
+                                format!(
+                                    "invalid requirement '{}' for dependency '{}' in yant.lock: {}",
+                                    req, dep_name, e
+                                ),
+                            ));
+                            continue;
+                        }
+                        if fields
+                            .dependencies
+                            .insert(dep_name.to_string(), req.to_string())
+                            .is_some()
+                        {
+                            diags.push(Diagnostic::new(
+                                "E243_PKG_INVALID_LOCKFILE",
+                                &lock_str,
+                                line_no,
+                                1,
+                                format!("duplicate dependency edge '{}' in yant.lock", dep_name),
+                            ));
+                        }
+                    }
+                }
+                None => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line_no,
+                    1,
+                    "dependency edges in yant.lock must be a string array",
+                )),
+            },
             "capabilities" => match parse_toml_string_array(v) {
                 Some(arr) => fields.caps = arr,
                 None => diags.push(Diagnostic::new(
@@ -700,6 +1074,405 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
     } else {
         Err(diags)
     }
+}
+
+fn verify_registry_node(
+    base_dir: &Path,
+    lock_str: &str,
+    entry: &LockedDep,
+    locked: &[LockedDep],
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Vec<String>> {
+    let url = entry.registry.as_deref()?;
+    if url.trim().is_empty() {
+        diags.push(Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            lock_str,
+            1,
+            1,
+            format!("registry dependency '{}' has an empty registry URL", entry.name),
+        ));
+        return None;
+    }
+    let version_str = match &entry.version {
+        Some(v) => v.clone(),
+        None => {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                lock_str,
+                1,
+                1,
+                format!("registry dependency '{}' is missing exact version", entry.name),
+            ));
+            return None;
+        }
+    };
+    let version = match version_str.parse::<Version>() {
+        Ok(v) => v,
+        Err(e) => {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                lock_str,
+                1,
+                1,
+                format!("registry dependency '{}' has invalid version '{}': {}", entry.name, version_str, e),
+            ));
+            return None;
+        }
+    };
+    let (Some(git), Some(rev), Some(checksum)) = (
+        entry.git.as_deref(),
+        entry.rev.as_deref(),
+        entry.checksum.as_deref(),
+    ) else {
+        diags.push(Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            lock_str,
+            1,
+            1,
+            format!(
+                "registry dependency '{}' in yant.lock requires git, rev, and checksum",
+                entry.name
+            ),
+        ));
+        return None;
+    };
+    if !pkg::is_full_hex_sha(rev) {
+        diags.push(Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            lock_str,
+            1,
+            1,
+            format!("registry dependency '{}' rev must be a full 40-hex commit", entry.name),
+        ));
+        return None;
+    }
+    let prefix = format!(
+        ".yant/packages/{}/{}/",
+        pkg::sanitize_dep_name(&entry.name),
+        pkg::sanitize_dep_name(&version_str)
+    );
+    if !entry.path.starts_with(&prefix)
+        || entry.path.contains('\\')
+        || entry.path.split('/').any(|s| s.is_empty() || s == "." || s == "..")
+    {
+        diags.push(Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            lock_str,
+            1,
+            1,
+            format!(
+                "registry dependency '{}' has unsafe locked path '{}'",
+                entry.name, entry.path
+            ),
+        ));
+        return None;
+    }
+    let cache_dir = base_dir
+        .join(".yant")
+        .join("packages")
+        .join(pkg::sanitize_dep_name(&entry.name))
+        .join(pkg::sanitize_dep_name(&version_str));
+    let cache_str = cache_dir.to_string_lossy().to_string();
+    match pkg::checkout_head_rev(&cache_dir) {
+        None => {
+            diags.push(Diagnostic::new(
+                "E240_PKG_FETCH_FAILED",
+                &cache_str,
+                0,
+                0,
+                format!(
+                    "locked registry package '{}' {} is not present in the local cache '{}'",
+                    entry.name, version_str, cache_str
+                ),
+            ).with_patch("run `yant fetch` to restore locked packages from their pinned sources"));
+            return None;
+        }
+        Some(head) if head != rev => {
+            diags.push(Diagnostic::new(
+                "E242_PKG_VERSION_CONFLICT",
+                &cache_str,
+                1,
+                1,
+                format!(
+                    "registry package '{}' cache is at {}, but yant.lock pins {}",
+                    entry.name, head, rev
+                ),
+            ).with_patch("run `yant fetch` to restore the pinned commit"));
+            return None;
+        }
+        Some(_) => {}
+    }
+    match pkg::tree_has_symlink(&cache_dir) {
+        Ok(true) => {
+            diags.push(Diagnostic::new(
+                "E249_PKG_CHECKSUM_MISMATCH",
+                &cache_str,
+                1,
+                1,
+                format!("registry package '{}' cache contains a symlink", entry.name),
+            ));
+            return None;
+        }
+        Err(d) => {
+            diags.push(d);
+            return None;
+        }
+        Ok(false) => {}
+    }
+    match pkg::checksum_git_checkout(&cache_dir) {
+        Ok(actual) => {
+            if actual != checksum {
+                diags.push(Diagnostic::new(
+                    "E249_PKG_CHECKSUM_MISMATCH",
+                    &cache_str,
+                    1,
+                    1,
+                    format!(
+                        "content checksum mismatch for registry package '{}': expected {}, got {}",
+                        entry.name, checksum, actual
+                    ),
+                ).with_patch("the cached package was modified; run `yant fetch` or re-lock"));
+                return None;
+            }
+        }
+        Err(d) => {
+            diags.push(d);
+            return None;
+        }
+    }
+    let entry_file = base_dir.join(&entry.path);
+    let full_str = entry_file.to_string_lossy().to_string();
+    let src = match fs::read_to_string(&entry_file) {
+        Ok(s) => s,
+        Err(e) => {
+            diags.push(Diagnostic::new(
+                "E240_PKG_FETCH_FAILED",
+                &full_str,
+                0,
+                0,
+                format!("failed to read locked registry package '{}': {}", entry.name, e),
+            ));
+            return None;
+        }
+    };
+    let actual_hash = format!("fnv1a64:{:016x}", fnv1a_64(src.as_bytes()));
+    if actual_hash != entry.hash {
+        diags.push(Diagnostic::new(
+            "E241_PKG_CHECKSUM_MISMATCH",
+            &full_str,
+            1,
+            1,
+            format!(
+                "checksum mismatch for dependency '{}': expected {}, got {}",
+                entry.name, entry.hash, actual_hash
+            ),
+        ).with_patch("revert the unexpected change or run `yant lock` if the update is intentional"));
+    }
+    if let Some(actual_ver) = read_dep_version(&entry_file) {
+        if actual_ver != version_str {
+            diags.push(Diagnostic::new(
+                "E242_PKG_VERSION_CONFLICT",
+                &full_str,
+                1,
+                1,
+                format!(
+                    "dependency '{}' version conflict: yant.lock pins '{}', dependency declares '{}'",
+                    entry.name, version_str, actual_ver
+                ),
+            ).with_patch("align dependency version or run `yant lock` to update"));
+        }
+    }
+    // Verify transitive edges point at locked packages satisfying their ranges.
+    for (dep_name, req_str) in &entry.dependencies {
+        let Some(dep) = locked.iter().find(|d| &d.name == dep_name) else {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                lock_str,
+                1,
+                1,
+                format!(
+                    "registry package '{}' depends on '{}' which is missing from yant.lock",
+                    entry.name, dep_name
+                ),
+            ).with_patch("run `yant lock` to regenerate the dependency graph"));
+            continue;
+        };
+        if dep.registry.is_none() {
+            diags.push(Diagnostic::new(
+                "E242_PKG_VERSION_CONFLICT",
+                lock_str,
+                1,
+                1,
+                format!(
+                    "registry package '{}' dependency '{}' must also be registry-sourced",
+                    entry.name, dep_name
+                ),
+            ));
+            continue;
+        }
+        if let Some(dep_ver_str) = &dep.version {
+            match (dep_ver_str.parse::<Version>(), req_str.parse::<VersionReq>()) {
+                (Ok(dv), Ok(req)) => {
+                    if !req.matches(&dv) {
+                        diags.push(Diagnostic::new(
+                            "E242_PKG_VERSION_CONFLICT",
+                            lock_str,
+                            1,
+                            1,
+                            format!(
+                                "registry package '{}' requires '{}' {}, but yant.lock pins {}",
+                                entry.name, dep_name, req_str, dep_ver_str
+                            ),
+                        ).with_patch("run `yant lock` to resolve a compatible version"));
+                    }
+                }
+                _ => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    lock_str,
+                    1,
+                    1,
+                    format!(
+                        "invalid version/requirement for locked edge '{}@{}'",
+                        dep_name, req_str
+                    ),
+                )),
+            }
+        }
+    }
+    let mut caps_diags = Vec::new();
+    let actual_caps = scan_dep_source(&entry.name, &entry_file, &mut caps_diags)
+        .map(|s| s.capabilities);
+    if let Some(caps) = &actual_caps {
+        if caps != &entry.capabilities {
+            diags.push(Diagnostic::new(
+                "E249_PKG_CHECKSUM_MISMATCH",
+                &full_str,
+                1,
+                1,
+                format!(
+                    "capability summary mismatch for registry package '{}': lock records {:?}, source uses {:?}",
+                    entry.name, entry.capabilities, caps
+                ),
+            ).with_patch("run `yant lock` to regenerate the verified capability summary"));
+        }
+    } else {
+        diags.append(&mut caps_diags);
+    }
+    // Ensure the source manifest matches the locked version and dependency edges.
+    let manifest_path = cache_dir.join("yant.toml");
+    match Manifest::load(&manifest_path) {
+        Ok(m) => {
+            if m.name != entry.name || m.version != version_str {
+                diags.push(Diagnostic::new(
+                    "E242_PKG_VERSION_CONFLICT",
+                    &full_str,
+                    1,
+                    1,
+                    format!(
+                        "locked registry package '{}' {} does not match manifest '{}' {}",
+                        entry.name, version_str, m.name, m.version
+                    ),
+                ));
+            }
+            if m.dependencies.len() != entry.dependencies.len() {
+                diags.push(Diagnostic::new(
+                    "E242_PKG_VERSION_CONFLICT",
+                    lock_str,
+                    1,
+                    1,
+                    format!(
+                        "registry package '{}' manifest dependencies do not match yant.lock graph",
+                        entry.name
+                    ),
+                ));
+            } else {
+                for (alias, spec) in &m.dependencies {
+                    let Some(locked_req) = entry.dependencies.get(alias) else {
+                        diags.push(Diagnostic::new(
+                            "E242_PKG_VERSION_CONFLICT",
+                            lock_str,
+                            1,
+                            1,
+                            format!(
+                                "registry package '{}' manifest dependency '{}' is missing from yant.lock",
+                                entry.name, alias
+                            ),
+                        ));
+                        continue;
+                    };
+                    match spec {
+                        DependencySpec::Registry { requirement, .. }
+                            if requirement == locked_req => {}
+                        _ => diags.push(Diagnostic::new(
+                            "E242_PKG_VERSION_CONFLICT",
+                            lock_str,
+                            1,
+                            1,
+                            format!(
+                                "registry package '{}' dependency '{}' differs from yant.lock",
+                                entry.name, alias
+                            ),
+                        )),
+                    }
+                }
+            }
+        }
+        Err(d) => diags.push(Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            manifest_path.to_string_lossy().as_ref(),
+            0,
+            0,
+            format!("registry package '{}' has an invalid manifest: {}", entry.name, d.message),
+        )),
+    }
+    // Unused warning-free suppression for values used only in error formatting.
+    let _ = (git, version);
+    actual_caps
+}
+
+fn registry_graph_has_cycle(locked: &[LockedDep]) -> Option<Vec<String>> {
+    let nodes: BTreeMap<&str, &LockedDep> = locked
+        .iter()
+        .filter(|d| d.registry.is_some())
+        .map(|d| (d.name.as_str(), d))
+        .collect();
+    fn dfs<'a>(
+        node: &'a str,
+        nodes: &BTreeMap<&'a str, &'a LockedDep>,
+        visiting: &mut Vec<&'a str>,
+        done: &mut BTreeSet<&'a str>,
+    ) -> Option<Vec<String>> {
+        if let Some(pos) = visiting.iter().position(|n| *n == node) {
+            let mut cycle: Vec<String> = visiting[pos..].iter().map(|s| s.to_string()).collect();
+            cycle.push(node.to_string());
+            return Some(cycle);
+        }
+        if done.contains(node) {
+            return None;
+        }
+        visiting.push(node);
+        if let Some(dep) = nodes.get(node) {
+            for next in dep.dependencies.keys() {
+                if let Some(next_node) = nodes.get(next.as_str()) {
+                    if let Some(c) = dfs(next_node.name.as_str(), nodes, visiting, done) {
+                        return Some(c);
+                    }
+                }
+            }
+        }
+        visiting.pop();
+        done.insert(node);
+        None
+    }
+    let mut done = BTreeSet::new();
+    for name in nodes.keys() {
+        let mut visiting = Vec::new();
+        if let Some(cycle) = dfs(name, &nodes, &mut visiting, &mut done) {
+            return Some(cycle);
+        }
+    }
+    None
 }
 
 /// Verifies that `yant.lock` matches the current manifest and on-disk dependency
@@ -738,6 +1511,7 @@ pub fn verify_lockfile(
             );
             continue;
         };
+        let mut caps_for_budget: Vec<String> = entry.capabilities.clone();
         match spec {
             DependencySpec::Path { path: rel_path } => {
                 let full_path = if Path::new(rel_path).is_absolute() {
@@ -1037,10 +1811,80 @@ pub fn verify_lockfile(
                     }
                 }
             }
+            DependencySpec::Registry {
+                requirement,
+                registry,
+            } => {
+                let url = registry::effective_registry_url(registry.as_deref());
+                if entry.registry.as_deref() != Some(url.as_str()) {
+                    diags.push(
+                        Diagnostic::new(
+                            "E242_PKG_VERSION_CONFLICT",
+                            &lock_str,
+                            1,
+                            1,
+                            format!(
+                                "dependency '{}' registry conflict: yant.toml resolves via '{}', yant.lock pins {:?}",
+                                dep_name, url, entry.registry
+                            ),
+                        )
+                        .with_patch("run `yant lock` after verifying the intended registry URL"),
+                    );
+                }
+                if entry.reference.as_deref() != Some("registry") {
+                    diags.push(Diagnostic::new(
+                        "E243_PKG_INVALID_LOCKFILE",
+                        &lock_str,
+                        1,
+                        1,
+                        format!(
+                            "registry dependency '{}' in yant.lock must use reference = \"registry\"",
+                            dep_name
+                        ),
+                    ));
+                }
+                match (requirement.parse::<VersionReq>(), entry.version.as_deref()) {
+                    (Ok(req), Some(ver_str)) => match ver_str.parse::<Version>() {
+                        Ok(v) => {
+                            if !req.matches(&v) {
+                                diags.push(Diagnostic::new(
+                                    "E242_PKG_VERSION_CONFLICT",
+                                    &lock_str,
+                                    1,
+                                    1,
+                                    format!(
+                                        "dependency '{}' version conflict: yant.toml requires '{}', yant.lock pins '{}'",
+                                        dep_name, requirement, ver_str
+                                    ),
+                                ).with_patch("run `yant lock` to resolve a compatible version"));
+                            }
+                        }
+                        Err(e) => diags.push(Diagnostic::new(
+                            "E243_PKG_INVALID_LOCKFILE",
+                            &lock_str,
+                            1,
+                            1,
+                            format!("invalid locked version '{}': {}", ver_str, e),
+                        )),
+                    },
+                    _ => diags.push(Diagnostic::new(
+                        "E243_PKG_INVALID_LOCKFILE",
+                        &lock_str,
+                        1,
+                        1,
+                        format!("registry dependency '{}' is missing exact version", dep_name),
+                    )),
+                }
+                if let Some(actual_caps) =
+                    verify_registry_node(base_dir, &lock_str, entry, &locked, &mut diags)
+                {
+                    caps_for_budget = actual_caps;
+                }
+            }
         }
 
         if let Some(allowed) = manifest.dep_caps.get(dep_name) {
-            for c in &entry.capabilities {
+            for c in &caps_for_budget {
                 if !allowed.contains(c) {
                     diags.push(Diagnostic::new(
                         "E214_DEPENDENCY_CAP_EXCEEDED",
@@ -1057,9 +1901,169 @@ pub fn verify_lockfile(
         }
     }
 
+    // Verify transitive registry nodes (not declared directly by the root).
+    for entry in locked.iter().filter(|d| d.registry.is_some()) {
+        if manifest.dependencies.contains_key(&entry.name) {
+            continue;
+        }
+        if let Some(actual_caps) =
+            verify_registry_node(base_dir, &lock_str, entry, &locked, &mut diags)
+        {
+            if let Some(allowed) = manifest.dep_caps.get(&entry.name) {
+                for c in &actual_caps {
+                    if !allowed.contains(c) {
+                        diags.push(Diagnostic::new(
+                            "E214_DEPENDENCY_CAP_EXCEEDED",
+                            &lock_str,
+                            1,
+                            1,
+                            format!(
+                                "transitive dependency '{}' uses capability '{}' exceeding [dep_caps] budget {:?}",
+                                entry.name, c, allowed
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(cycle) = registry_graph_has_cycle(&locked) {
+        diags.push(Diagnostic::new(
+            "E251_PKG_SOLVE_FAILED",
+            &lock_str,
+            1,
+            1,
+            format!("dependency cycle in yant.lock: {}", cycle.join(" -> ")),
+        ).with_patch("break the package dependency cycle and re-lock"));
+    }
+
     if diags.is_empty() {
         Ok(locked)
     } else {
         Err(diags)
     }
+}
+
+/// Restores missing cached packages from pinned sources recorded in `yant.lock`
+/// without consulting the registry index or rewriting the lockfile.
+pub fn fetch_locked(
+    manifest_path: &Path,
+    manifest: &Manifest,
+) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
+    let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let lock_path = base_dir.join("yant.lock");
+    let lock_str = lock_path.to_string_lossy().to_string();
+    let content = fs::read_to_string(&lock_path).map_err(|e| {
+        vec![Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            &lock_str,
+            0,
+            0,
+            format!("failed to read yant.lock: {}", e),
+        )
+        .with_patch("run `yant lock` to generate yant.lock")]
+    })?;
+    let locked = parse_lockfile(&lock_path, &content)?;
+    let mut diags = Vec::new();
+    for entry in &locked {
+        if let Some(_url) = &entry.registry {
+            let Some(ver_str) = &entry.version else {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    1,
+                    1,
+                    format!("registry dependency '{}' is missing version", entry.name),
+                ));
+                continue;
+            };
+            let Ok(version) = ver_str.parse::<Version>() else {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    1,
+                    1,
+                    format!("registry dependency '{}' has invalid version '{}'", entry.name, ver_str),
+                ));
+                continue;
+            };
+            let prefix = format!(
+                ".yant/packages/{}/{}/",
+                pkg::sanitize_dep_name(&entry.name),
+                pkg::sanitize_dep_name(ver_str)
+            );
+            let Some(entry_rel) = entry.path.strip_prefix(&prefix) else {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    1,
+                    1,
+                    format!("registry dependency '{}' has invalid locked path '{}'", entry.name, entry.path),
+                ));
+                continue;
+            };
+            if entry_rel.is_empty()
+                || entry_rel.contains('\\')
+                || entry_rel
+                    .split('/')
+                    .any(|s| s.is_empty() || s == "." || s == "..")
+            {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    1,
+                    1,
+                    format!("registry dependency '{}' has unsafe locked path '{}'", entry.name, entry.path),
+                ));
+                continue;
+            }
+            let (Some(git), Some(rev), Some(checksum)) = (
+                entry.git.clone(),
+                entry.rev.clone(),
+                entry.checksum.clone(),
+            ) else {
+                diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    1,
+                    1,
+                    format!("registry dependency '{}' is missing git/rev/checksum", entry.name),
+                ));
+                continue;
+            };
+            let record = RegistryRecord {
+                name: entry.name.clone(),
+                version,
+                version_str: ver_str.clone(),
+                git,
+                rev,
+                entry: entry_rel.to_string(),
+                checksum,
+                dependencies: entry.dependencies.clone(),
+            };
+            if let Err(d) = registry::ensure_package_source(base_dir, &record) {
+                diags.push(d);
+            }
+        } else if let (Some(git), Some(rev)) = (&entry.git, &entry.rev) {
+            if entry.reference.as_deref() != Some("registry") {
+                let cache_dir = pkg::git_cache_dir(base_dir, &entry.name);
+                if let Err(e) = pkg::ensure_git_checkout(&cache_dir, git, rev) {
+                    diags.push(Diagnostic::new(
+                        "E240_PKG_FETCH_FAILED",
+                        "yant.lock",
+                        1,
+                        1,
+                        format!(
+                            "failed to fetch locked git dependency '{}' from '{}' at {}: {}",
+                            entry.name, git, rev, e
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    if !diags.is_empty() {
+        return Err(diags);
+    }
+    verify_lockfile(manifest_path, manifest)
 }

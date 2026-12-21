@@ -19,6 +19,9 @@ mod parser;
 mod pkg;
 mod policy;
 mod prove;
+mod registry;
+mod resolver;
+mod semver;
 mod sha256;
 mod tester;
 
@@ -34,6 +37,7 @@ fn print_usage() {
     eprintln!("  yant mcp");
     eprintln!("  yant lsp");
     eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
+    eprintln!("  yant fetch [--ai] [--manifest <yant.toml>]");
     eprintln!("  yant fmt [--check | --stdout] <file.yant>");
     eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant audit [--manifest <yant.toml>] [<file.yant>]");
@@ -66,11 +70,12 @@ fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnos
     Ok((src, module))
 }
 
-fn load_and_check_with_policy(
+fn load_and_check_with_policy_ctx(
     path: &str,
     pol: &policy::CapabilityPolicy,
+    ctx: Option<&loader::LoadContext>,
 ) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
-    let mut module = loader::load_module_dag(path)?;
+    let mut module = loader::load_module_dag_with_context(path, ctx)?;
     mono::monomorphize_module(&mut module);
     let mut res = checker::check_module(path, &module);
     let mut pol_diags = policy::check_policy(path, &module, pol);
@@ -82,10 +87,24 @@ fn load_and_check_with_policy(
     }
 }
 
+fn load_and_check_with_policy(
+    path: &str,
+    pol: &policy::CapabilityPolicy,
+) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
+    load_and_check_with_policy_ctx(path, pol, None)
+}
+
 fn load_and_check(
     path: &str,
 ) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
     load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
+}
+
+fn load_and_check_ctx(
+    path: &str,
+    ctx: Option<&loader::LoadContext>,
+) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
+    load_and_check_with_policy_ctx(path, &policy::CapabilityPolicy::default(), ctx)
 }
 
 fn build_policy_header(pol: &policy::CapabilityPolicy) -> String {
@@ -122,8 +141,9 @@ fn compile_to_bin(
     target: Option<&str>,
     use_cache: bool,
     manifest_ctx: Option<(&Path, &manifest::Manifest)>,
+    load_ctx: Option<&loader::LoadContext>,
 ) -> i32 {
-    let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
+    let (module, type_info) = match load_and_check_with_policy_ctx(src_path, pol, load_ctx) {
         Ok(m) => m,
         Err(diags) => {
             for d in &diags {
@@ -381,31 +401,29 @@ fn resolve_manifest_path(parsed: &ParsedArgs) -> Option<PathBuf> {
     }
 }
 
-/// Verifies `yant.lock` (when present) before `yant build` / `yant check`.
-/// Returns false after printing diagnostics when verification fails.
+/// Verifies `yant.lock` (when present) before `yant build` / `yant check` and
+/// returns the verified package import bindings for the module loader.
 fn verify_lock_preflight(
     manifest_path: &Path,
     manifest: &manifest::Manifest,
-    ai_mode: bool,
-) -> bool {
+) -> Result<loader::LoadContext, Vec<diag::Diagnostic>> {
     let base = manifest_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     if !base.join("yant.lock").exists() {
-        return true;
+        return Ok(loader::LoadContext::default());
     }
-    match lockfile::verify_lockfile(manifest_path, manifest) {
-        Ok(_) => true,
-        Err(diags) => {
-            if ai_mode {
-                println!("{}", diag::format_json_report(&diags));
-            } else {
-                for d in &diags {
-                    eprintln!("{}", d.format_human());
-                }
-            }
-            false
+    let locked = lockfile::verify_lockfile(manifest_path, manifest)?;
+    Ok(loader::LoadContext::from_locked(base, manifest, &locked))
+}
+
+fn print_diags(diags: &[diag::Diagnostic], ai_mode: bool) {
+    if ai_mode {
+        println!("{}", diag::format_json_report(diags));
+    } else {
+        for d in diags {
+            eprintln!("{}", d.format_human());
         }
     }
 }
@@ -586,6 +604,33 @@ fn main() {
                 }
             }
         }
+        "fetch" => {
+            let parsed = parse_common_args(&args[2..]);
+            let mp = parsed
+                .manifest_opt
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("yant.toml"));
+            let m = match manifest::Manifest::load(&mp) {
+                Ok(m) => m,
+                Err(d) => {
+                    print_diags(&[d], parsed.ai_mode);
+                    exit(1);
+                }
+            };
+            match lockfile::fetch_locked(&mp, &m) {
+                Ok(deps) => {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&[]));
+                    } else {
+                        println!("fetched and verified {} locked dependencies", deps.len());
+                    }
+                }
+                Err(diags) => {
+                    print_diags(&diags, parsed.ai_mode);
+                    exit(1);
+                }
+            }
+        }
         "init" => {
             exit(cmd_init(&args[2..]));
         }
@@ -645,12 +690,17 @@ fn main() {
                     exit(1);
                 }
             };
+            let mut load_ctx = loader::LoadContext::default();
             if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
-                if !verify_lock_preflight(&mp, m, parsed.ai_mode) {
-                    exit(1);
+                match verify_lock_preflight(&mp, m) {
+                    Ok(ctx) => load_ctx = ctx,
+                    Err(diags) => {
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
                 }
             }
-            match load_and_check_with_policy(&path, &pol) {
+            match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                 Ok(_) => {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
@@ -722,7 +772,7 @@ fn main() {
                     print!("{}", audit::render_diff_human(&diff));
                 }
             } else {
-                let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+                let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                     Ok(v) => v,
                     Err(diags) => {
                         for d in &diags {
@@ -731,6 +781,18 @@ fn main() {
                         exit(1);
                     }
                 };
+                let mut load_ctx = loader::LoadContext::default();
+                if let (Some(mp), Some(m)) =
+                    (resolve_manifest_path(&parsed), manifest_opt.as_ref())
+                {
+                    match verify_lock_preflight(&mp, m) {
+                        Ok(ctx) => load_ctx = ctx,
+                        Err(diags) => {
+                            print_diags(&diags, parsed.ai_mode);
+                            exit(1);
+                        }
+                    }
+                }
                 if sarif_mode {
                     let (_, m) = match load_and_parse(&path) {
                         Ok(v) => v,
@@ -748,7 +810,7 @@ fn main() {
                         exit(1);
                     }
                 } else {
-                    match load_and_check_with_policy(&path, &pol) {
+                    match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                         Ok((m, _)) => print!("{}", audit::render_audit(&m)),
                         Err(diags) => {
                             for d in &diags {
@@ -762,20 +824,24 @@ fn main() {
         }
         "test" => {
             let parsed = parse_common_args(&args[2..]);
-            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+            let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
-                    if parsed.ai_mode {
-                        println!("{}", diag::format_json_report(&diags));
-                    } else {
-                        for d in &diags {
-                            eprintln!("{}", d.format_human());
-                        }
-                    }
+                    print_diags(&diags, parsed.ai_mode);
                     exit(1);
                 }
             };
-            match load_and_check_with_policy(&path, &pol) {
+            let mut load_ctx = loader::LoadContext::default();
+            if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
+                match verify_lock_preflight(&mp, m) {
+                    Ok(ctx) => load_ctx = ctx,
+                    Err(diags) => {
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
+                }
+            }
+            match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                 Ok((m, ti)) => match tester::run_tests(&m, &ti) {
                     Ok(report) => {
                         if parsed.ai_mode {
@@ -821,9 +887,19 @@ fn main() {
             };
             let iters = parsed
                 .iters_opt
-                .or_else(|| manifest_opt.and_then(|m| m.fuzz_iters))
+                .or_else(|| manifest_opt.as_ref().and_then(|m| m.fuzz_iters))
                 .unwrap_or(500);
-            match load_and_check_with_policy(&path, &pol) {
+            let mut load_ctx = loader::LoadContext::default();
+            if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
+                match verify_lock_preflight(&mp, m) {
+                    Ok(ctx) => load_ctx = ctx,
+                    Err(diags) => {
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
+                }
+            }
+            match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                 Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters) {
                     Ok(report) => {
                         if parsed.ai_mode {
@@ -858,7 +934,20 @@ fn main() {
                 exit(1);
             }
             let path = &args[2];
-            match load_and_check(path) {
+            let mut load_ctx = loader::LoadContext::default();
+            if Path::new("yant.lock").exists() && Path::new("yant.toml").exists() {
+                let mp = PathBuf::from("yant.toml");
+                if let Ok(m) = manifest::Manifest::load(&mp) {
+                    match verify_lock_preflight(&mp, &m) {
+                        Ok(ctx) => load_ctx = ctx,
+                        Err(diags) => {
+                            print_diags(&diags, false);
+                            exit(1);
+                        }
+                    }
+                }
+            }
+            match load_and_check_ctx(path, Some(&load_ctx)) {
                 Ok((m, ti)) => print!("{}", codegen_c::emit_c(&m, &ti)),
                 Err(diags) => {
                     for d in &diags {
@@ -880,9 +969,14 @@ fn main() {
                 }
             };
             let manifest_path = resolve_manifest_path(&parsed);
+            let mut load_ctx = loader::LoadContext::default();
             if let (Some(mp), Some(m)) = (manifest_path.as_deref(), manifest_opt.as_ref()) {
-                if !verify_lock_preflight(mp, m, false) {
-                    exit(1);
+                match verify_lock_preflight(mp, m) {
+                    Ok(ctx) => load_ctx = ctx,
+                    Err(diags) => {
+                        print_diags(&diags, false);
+                        exit(1);
+                    }
                 }
             }
             let out = parsed.out_opt.map(PathBuf::from).unwrap_or_else(|| {
@@ -910,6 +1004,7 @@ fn main() {
                 parsed.target_opt.as_deref(),
                 !parsed.no_cache,
                 manifest_ctx,
+                Some(&load_ctx),
             );
             exit(code);
         }
@@ -927,17 +1022,25 @@ fn main() {
                 }
             }
             let parsed = parse_common_args(&filtered_args);
-            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+            let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
-                    for d in &diags {
-                        eprintln!("{}", d.format_human());
-                    }
+                    print_diags(&diags, parsed.ai_mode);
                     exit(1);
                 }
             };
+            let mut load_ctx = loader::LoadContext::default();
+            if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
+                match verify_lock_preflight(&mp, m) {
+                    Ok(ctx) => load_ctx = ctx,
+                    Err(diags) => {
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
+                }
+            }
             let out = cc::exe_path(&env::temp_dir().join(format!("yant_run_{}", std::process::id())));
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None, Some(&load_ctx));
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);
@@ -965,17 +1068,25 @@ fn main() {
             }
             let trace_path = args[2].clone();
             let parsed = parse_common_args(&args[3..]);
-            let (path, pol, _) = match resolve_target_and_policy(&parsed) {
+            let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
-                    for d in &diags {
-                        eprintln!("{}", d.format_human());
-                    }
+                    print_diags(&diags, parsed.ai_mode);
                     exit(1);
                 }
             };
+            let mut load_ctx = loader::LoadContext::default();
+            if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
+                match verify_lock_preflight(&mp, m) {
+                    Ok(ctx) => load_ctx = ctx,
+                    Err(diags) => {
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
+                }
+            }
             let out = cc::exe_path(&env::temp_dir().join(format!("yant_replay_{}", std::process::id())));
-            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None, Some(&load_ctx));
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);

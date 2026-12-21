@@ -147,7 +147,8 @@ yant test [--ai] [<file.yant>]                                # Run built-in tes
 yant fuzz [--ai] [--iters N] [<file.yant>]                    # Fuzz pre/post contracts for counterexamples
 yant prove [--emit-smt2 | --ai] [--fn <name>] <file.yant>     # Formally prove pure pre/post contracts via SMT-LIB2 / Z3
 yant fmt [--check | --stdout] <file.yant>                     # Canonical formatter
-yant lock [--ai] [--manifest yant.toml] [--check]           # Generate or verify yant.lock (SHA-256 checksums + git pins + capability budgets)
+yant lock [--ai] [--manifest yant.toml] [--check]           # Resolve/fetch registry + git deps, write/verify yant.lock
+yant fetch [--ai] [--manifest yant.toml]                    # Restore locked packages from pinned sources (offline verify)
 yant build [--release | --hardened | --debug] [--no-cache] <file.yant>  # Compile native binary via ISO C99 (cached in .yant/cache/)
 yant run [--record <trace.ytrace>] [<file.yant>] [-- <args...>] # Build and execute (optionally record capability trace)
 yant replay <trace.ytrace> [<file.yant>] [-- <args...>]         # Deterministically replay Clock/Rng/AI.Infer offline
@@ -158,7 +159,7 @@ yant lsp                                                    # Start Language Ser
 
 **Built-in `yant mcp` Tools (12):** `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`, `yant_prove`, `yant_replay`, `yant_trace_diff`.
 
-**Packages & Incremental Builds:** `yant.toml` supports path dependencies (`dep = "path/to/dep.yant"`) and pinned git dependencies (`dep = { git = "https://host/repo.git", tag = "v1.2.3" }`, or `branch` / `rev`). `yant lock` fetches git deps into `.yant/deps/<name>`, pins the exact commit `rev` and a deterministic `checksum = "sha256:..."` in `yant.lock` alongside `[dep_caps]` budgets, and works offline from the cache once pinned. `yant lock --check`, `yant build`, and `yant check` verify locked checksums (`E249_PKG_CHECKSUM_MISMATCH`). `yant build` caches compiled artifacts in `.yant/cache/` keyed by all inputs (sources, manifest/lock, policy, flags, target, output path) and skips C compilation on a hit; disable with `--no-cache` or `YANT_NO_CACHE=1`.
+**Packages & Incremental Builds:** `yant.toml` supports path dependencies (`dep = "path/to/dep.yant"`), pinned git dependencies (`dep = { git = "https://host/repo.git", tag = "v1.2.3" }`, or `branch` / `rev`), and registry dependencies (`dep = { version = "^1.2" }`, optional `registry = "<url-or-dir>"`). `yant lock` resolves transitive registry graphs with pure-Rust SemVer ranges and backtracking (preferring valid lock pins), fetches into `.yant/packages/<name>/<version>` (git deps into `.yant/deps/<name>`), pins exact commits and deterministic `checksum = "sha256:..."` in `yant.lock` alongside dependency edges and `[dep_caps]` budgets, and works offline from the cache once pinned. `yant fetch` restores locked packages without consulting the registry index. `yant lock --check`, `yant check`, `yant build`, `yant run`, and other locked commands verify checksums (`E249_PKG_CHECKSUM_MISMATCH`), and imports resolve declared dependency aliases scoped per package (`E250_PKG_IMPORT_AMBIGUOUS` on local collisions; `E251_PKG_SOLVE_FAILED` on conflicts/cycles). See `registry/README.md` and the seed packages under `packages/`. `yant build` caches compiled artifacts in `.yant/cache/` keyed by all inputs (sources, registry packages, manifest/lock, policy, flags, target, output path) and skips C compilation on a hit; disable with `--no-cache` or `YANT_NO_CACHE=1`.
 
 ---
 
