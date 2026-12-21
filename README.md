@@ -4,71 +4,177 @@
 
 # Ur (`v2.0.0`)
 
-> Documentation: **https://dek1billiontoken.github.io/ur/**
+**Ur** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
-**Ur** is an AI-native (90/10) systems programming language implemented in zero-dependency Pure Rust compiling to C99 on Windows, macOS and Linux. The runtime header is built into the compiler.
+> **Docs (EN):** https://dek1billiontoken.github.io/ur/ · **คู่มือภาษาไทย (TH):** https://dek1billiontoken.github.io/ur/th/
+> [Download v2.0.0](https://github.com/dek1billiontoken/ur/releases/latest) · [Browser Playground](https://dek1billiontoken.github.io/ur/playground) · [Quick Start](https://dek1billiontoken.github.io/ur/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md)
 
-[Download Ur](https://dek1billiontoken.github.io/ur/download) · [Browser playground](https://dek1billiontoken.github.io/ur/playground) · [Quick start](https://dek1billiontoken.github.io/ur/getting-started)
+---
+
+## Why Ur?
+
+Modern software is increasingly written and operated by AI agents — and attacked by them. Ur is built around the **90/10 Rule + Bounded Autonomy**:
+
+- **AI writes & operates 90–99% autonomously** using canonical syntax, zero lifetimes, zero GC pauses, zero macros, machine-readable JSON diagnostics (`ur check --ai`), minimal context packing (`ur context` / `ur mcp`), and automated contract fuzzing (`ur fuzz --ai`).
+- **Humans govern 1–10%** via declarative capability budgets (`ur.toml` / `ur.lock`), semantic diffs (`ur audit --diff`), automatic capability-safe merge gates (`--autonomy-gate`), and `Human.Approve` escalation only when an action exceeds its autonomous bounds.
+- **The compiler stops security footguns before code ever runs**: no C signed-overflow UB, no silent key leaks, no nonce reuse, no prompt-injection-to-shell, and no backdoored dependency capability escalation.
+
+---
+
+## At a Glance
+
+### 1. Scoped Capabilities & Runtime Contracts
+```ur
+mod api
+
+pub fn fetch_status() -> res[str, str]
+    uses [Net.Https("api.service.internal")]
+{
+    // Any other host is rejected at compile time (E221_CAPABILITY_SCOPE_EXCEEDED)
+    return http_get("https://api.service.internal/v1/health")
+}
+
+pub fn clamp_port(port: i64) -> i64
+    pre port >= 0
+    post (out) => out >= 1 && out <= 65535
+{
+    if port < 1 { return 1 }
+    if port > 65535 { return 65535 }
+    return port
+}
+```
+
+### 2. Secret Hygiene, Audited C99 Crypto & Honey Encryption
+```ur
+mod vault
+
+pub fn seal_token(password: secret[str], token: str) -> str
+    uses [Crypto.Rng]
+{
+    let salt: bytes[16] = csprng_bytes()
+    let nonce: bytes[24] = csprng_bytes()
+    let key: secret[bytes[32]] = crypto_kdf(password, salt, 32)
+    // XChaCha20-Poly1305 AEAD; wrong keys in honey_decrypt yield plausible decoys
+    // Secret locals are automatically wiped on scope exit (ur_zeroize)
+    return honey_encrypt(key, nonce, token)
+}
+```
+
+### 3. AI-Native, Prompt-Injection Safe & Bounded Autonomy
+```ur
+mod agent
+
+pub fn summarize_and_act(prompt: str, step: i64) -> unit
+    uses [IO, AI.Infer("llama3"), Human.Approve]
+{
+    if !autonomy_budget_check(step, 20) {
+        return
+    }
+    match ai_infer_retry("llama3", prompt, "gemma3", 2) {
+        Ok(raw) => {
+            // raw has type untrusted[str] — passing it to proc_run/fs_write
+            // without validation is rejected statically (E223_UNTRUSTED_SINK)
+            let safe: str = trust(raw)
+            if human_approve("publish", safe) {
+                print(safe)
+            }
+        }
+        Err(e) => { print(e) }
+    }
+}
+```
+
+---
 
 ## Install
 
-Extract an archive from [GitHub Releases](https://github.com/dek1billiontoken/ur/releases/latest) and add the executable directory to your PATH. To install from [crates.io](https://crates.io/crates/ur-lang), run the following command.
+Download a prebuilt binary from [GitHub Releases](https://github.com/dek1billiontoken/ur/releases/latest) and add it to your `PATH`, or install via Cargo / Homebrew:
 
 ```sh
+# Cargo (crates.io)
 cargo install --locked ur-lang
+
+# Homebrew (macOS / Linux)
+brew install dek1billiontoken/tap/ur-lang
 ```
 
-On macOS or Linux, install from the [Homebrew tap](https://github.com/dek1billiontoken/homebrew-tap) with `brew install dek1billiontoken/tap/ur-lang`. On Windows, use the ZIP or Cargo while [WinGet catalog review](https://github.com/microsoft/winget-pkgs/pull/512738) is pending.
+- **C Compiler:** Native builds (`ur build`, `ur run`, `ur test`, `ur fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`ur check`, `ur audit`, `ur fmt`, `ur context`, `ur lsp`) require no C compiler.
+- **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/dek1billiontoken/ur/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
 
-[Download the VS Code extension](https://github.com/dek1billiontoken/ur/releases/download/v1.3.1/ur-lang-1.3.1.vsix) and run `code --install-extension ur-lang-1.3.1.vsix` from your downloads folder. The [editor guide](editors/vscode/README.md) covers language server setup.
-
-Use a local C compiler (GCC, Clang or Zig) for native builds, tests and runs. Set `CC` to choose the executable. The checker runs without a C compiler.
-
+### Quick Start
 ```sh
 ur --version
 ur init my_app
 cd my_app
 ur check --ai
+ur audit
+ur test --ai
 ur run
 ```
 
-## Implemented Features (v0.1 – v2.0.0)
-- **Type & Effect Core:** Lexer, parser, bidirectional type checker, transitive capability effects (`uses [...]`), `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]` / `res[T, E]` + `?` (`E208`), `pre`/`post` runtime contracts
-- **DAG Multi-File Modules:** `import <mod>` with topological linking, `pub`-only visibility, cycle detection (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
-- **Perceus RC & Structured Concurrency:** `vec[T]` and `map[K, V]` with unique in-place reuse (`rc == 1`) and COW (`rc > 1`); `scope { spawn fn(args...) }` on native threads (`E209`)
-- **Capability-Gated Stdlib:** `IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http` (`http_get`, `http_post`), `Net.Listen` (`http_serve_once`), `Proc` (`proc_run`, `proc_status`), plus pure `str_*`, `i64_to_str`, and `json_get`
-- **Project Manifest, Scoped Policies & Supply-Chain Lockfile:** Zero-dependency `ur.toml` (`[package]`, `[policy]` with `allow`/`deny`/`allow_hosts`/`allow_paths`, `[fuzz]`, `[dependencies]`, `[dep_caps]`), `ur init`, and `ur lock` (`ur.lock` with `E214_DEPENDENCY_CAP_EXCEEDED`)
-- **AI-Native & Editor Tooling:** `ur test [--ai]`, `ur fuzz [--ai]`, `ur audit --diff [--ai]`, `ur fmt [--check]`, 8-tool `ur mcp` JSON-RPC 2.0 server, and built-in `ur lsp` Language Server
-- **v1.1.0 Production Systems & Sandbox:** `args_len`/`args_get` (`ur run -- <args...>`), `fs_exists`/`fs_remove`, `str_starts_with`/`str_slice`, 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `ur audit --sarif` (SARIF 2.1.0), `ur lsp` go-to-definition + formatting, and `ur build --release` (`-O3`)
-- **v1.2.0 Generics, `f64`, Static Data-Race Safety & TLS:** `f64` + math stdlib, zero-cost monomorphized generic functions (`fn id[T](x: T) -> T`), compile-time `Send` check on `spawn` (`E215_NON_SEND_SPAWN_ARG`), `https://` TLS support in `http_get`/`http_post` (enforcing `allow_hosts`), and multi-request `http_serve_n`
-- **v1.3.0–v1.3.1:** Native Windows, macOS and Linux distributions, embedded C runtime, Zig compiler detection, `ur --version` and a single-file browser checker.
-- **v1.4.0 Checked Arithmetic:** `i64` `+`/`-`/`*`/`/`/`%`/unary `-` trap on overflow or division by zero (exit `106`, no C signed-overflow UB); explicit `wrapping_add`/`wrapping_sub`/`wrapping_mul`/`wrapping_neg` builtins
-- **v1.4.0 Unsigned Integers and Bytes:** checked `u8` (`byte`), `u32`, and `u64` arithmetic, bitwise operators and rotations, and value-semantic `bytes[N]` with bounds-checked access
-- **v1.5.0 Secrets & Memory Hygiene:** `secret[T]` compile-time taint tracking (`E216_SECRET_LEAK`, `E217_SECRET_IN_CONTROL_FLOW`, `E220_MISSING_DECLASSIFY`), constant-time `ct_eq`, and automatic zeroize-on-drop (`ur_zeroize`)
-- **v1.6.0 Crypto Capabilities & Audited Primitives:** `Crypto.Rng` OS CSPRNG (`csprng_u64`, `csprng_bytes`), `Crypto.KeyStore`, and strict ISO C99 crypto (`crypto_blake2b` RFC 7693, `crypto_blake2b_keyed`, `crypto_aead_encrypt`/`crypto_aead_decrypt` XChaCha20-Poly1305, `crypto_kdf`)
-- **v1.7.0 Modern Attack Defenses:** static scoped capabilities (`Net.Https("...")`, `FS.Read("./public/*")`, `E221_CAPABILITY_SCOPE_EXCEEDED`), `untrusted[T]` taint tracking (`E223_UNTRUSTED_SINK`), raw-`Env` secret guard (`E222_RAW_ENV_SECRET`), and `ur build --hardened` zero-oracle / stack-protector builds
-- **v1.8.0 Linear Resources & AI Deception:** `linear struct` single-use enforcement (`E219_USE_AFTER_MOVE`), `canary[T]` honeytokens (`E224_CANARY_SECRET_MIX`), Honey Encryption (`honey_encrypt`/`honey_decrypt`), `Crypto.HardwareKey`, `Deception.Alert` / `Deception.Tarpit`, and capability-isolated lure guards (`E225`, `E226`)
-- **v1.9.0 General-Purpose Readiness:** `str_replace`, `path_join`, `stdin_read_line`, `ur build --debug` with `#line` source maps, safe C FFI (`extern fn ... uses [FFI]`), and thread-local `.ur` runtime stack traces
-- **v2.0.0 AI-Native, ML Integration & Bounded Autonomy:** `AI.Infer`, `AI.Embed`, `AI.Tool`, and `Human.Approve` capabilities; `ur.toml` `[ai]` policy (`allow_models`, `local_only`, `max_tokens`, `max_steps`, `E227_AI_POLICY_EXCEEDED`); `ai_infer` / `ai_infer_retry` returning `res[untrusted[str], str]` (prompt-injection safe by default); `ai_embed` + native `ml_dot`/`ml_cosine_sim`; `human_approve` & `autonomy_budget_check`; `ur audit --diff --autonomy-gate` (auto-approve safe AI changes); and `ur context` / 9th MCP tool `ur_context_pack`
-- **Self-Hosted Demo:** `examples/ur_healthcheck.ur` — HTTP JSON health-checker written in Ur with built-in unit tests
+---
+
+## Feature Highlights (`v0.1 – v2.0.0`)
+
+| Area | Capabilities & Features |
+| :--- | :--- |
+| **Core Language & Memory** | `i64` (checked arithmetic, exit `106`, explicit `wrapping_*`), `u8`/`byte`, `u32`, `u64`, `f64`, `bool`, `str`, `bytes[N]`, `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]`/`res[T, E]` + `?`, monomorphized generics, Perceus RC `vec[T]`/`map[K, V]` (in-place reuse + COW), DAG modules (`import`, `pub`), structured concurrency (`scope`/`spawn` + `Send` safety `E215`), safe C FFI (`extern fn ... uses [FFI]`), `--debug` (`#line` source maps) & `.ur` stack traces |
+| **Security & Cryptography** | Transitive & static scoped capabilities (`Net.Https("...")`, `FS.Read("./public/*")`, `E221`), 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `ur.lock` dependency capability budgets (`E214`), `secret[T]` taint tracking (`E216`/`E217`/`E220`), constant-time `ct_eq`, automatic `ur_zeroize`, `untrusted[T]` (`E223`), raw-`Env` guard (`E222`), `linear struct` (`E219`), `Crypto.Rng` OS CSPRNG, `Crypto.KeyStore`/`Crypto.HardwareKey`, strict C99 RFC 7693 BLAKE2b-256, XChaCha20-Poly1305 AEAD, iterated KDF, and `--hardened` zero-oracle builds |
+| **Active AI Deception** | `canary[T]` honeytokens (`E224_CANARY_SECRET_MIX`), Honey Encryption (`honey_encrypt`/`honey_decrypt`), `Deception.Alert` (`deception_alert`), `Deception.Tarpit` (`deception_pow_verify`), and compiler-enforced air-gapped lure isolation (`E225_REAL_SECRET_IN_LURE`, `E226_FORBIDDEN_LURE_CAPABILITY`) |
+| **AI-Native, ML & Autonomy** | `AI.Infer`, `AI.Embed`, `AI.Tool`, `Human.Approve`; `ur.toml` `[ai]` policy (`allow_models`, `local_only`, `max_tokens`, `max_steps`, `E227_AI_POLICY_EXCEEDED`); `ai_infer`/`ai_infer_retry` returning `res[untrusted[str], str]`; `ai_embed` + `ml_dot`/`ml_cosine_sim`; `human_approve` & `autonomy_budget_check`; `ur audit --diff --autonomy-gate`; `ur context`; 9-tool `ur mcp` server; and `ur lsp` |
+
+---
+
+## CLI & MCP Tooling
+
+```sh
+ur init [dir]                                             # Scaffold a new Ur project with ur.toml
+ur check [--ai] [--manifest ur.toml] [<file.ur>]          # Type, capability, taint, and policy check
+ur audit [--sarif | --diff [--ai | --autonomy-gate]] ...  # 10% human audit, SARIF 2.1.0, or auto-approval gate
+ur context <file.ur> [<fn_name>]                          # Pack minimal exact signatures/contracts for AI agents
+ur test [--ai] [<file.ur>]                                # Run built-in test_* unit tests
+ur fuzz [--ai] [--iters N] [<file.ur>]                    # Fuzz pre/post contracts for counterexamples
+ur fmt [--check | --stdout] <file.ur>                     # Canonical formatter
+ur lock [--ai] [--manifest ur.toml]                       # Generate deterministic capability lockfile (ur.lock)
+ur build [--release | --hardened | --debug] <file.ur>     # Compile native binary via ISO C99
+ur run [<file.ur>] [-- <args...>]                         # Build and execute
+ur emit-c <file.ur>                                       # Print standalone C99 source (embedded runtime)
+ur mcp                                                    # Start stdio JSON-RPC 2.0 MCP server (9 tools)
+ur lsp                                                    # Start Language Server (diagnostics, hover, goto-def, fmt)
+```
+
+**Built-in `ur mcp` Tools (9):** `ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_test`, `ur_fmt`, `ur_emit_c`, `ur_run`, `ur_context_pack`.
+
+---
 
 ## AI Self-Repair Benchmark (`ur mcp` vs `rustc`)
+
 Executed live via `python3 bench/self_repair_bench.py` (full 10-task table in [`bench/RESULTS.md`](bench/RESULTS.md)):
+
 - **Invariants caught automatically:** Ur `ur mcp` **10/10** vs `rustc` **3/10**
 - **1-round deterministic self-repair rate (Ur):** **10/10 (100%)**
 - **Total wall-clock check/test/fuzz loop time:** Ur **213.7 ms** vs `rustc` **818.4 ms**
 
-## Quick Start
-```bash
+---
+
+## Build from Source & Verify
+
+```sh
 cargo build --release
 cargo test --release
 
 ./target/release/ur test examples/ur_healthcheck.ur
 ./target/release/ur check --manifest examples/ur_project/ur.toml
 ./target/release/ur fuzz --iters 500 examples/buggy_contract.ur
-python3 bench/self_repair_bench.py
 ```
 
-## Roadmap
+## Documentation & Roadmap
 
-The post-v2.0.0 roadmap (hybrid Post-Quantum crypto `ML-KEM`/`ML-DSA`, full `str` Perceus RC, closures/traits, Git/registry package manager, and Cranelift backend) is tracked in [ROADMAP.md](ROADMAP.md).
+- **Language Specification:** [SPEC.md](SPEC.md)
+- **Roadmap (post-v2.0.0):** [ROADMAP.md](ROADMAP.md) (Hybrid Post-Quantum `ML-KEM`/`ML-DSA`, full `str` Perceus RC, closures/traits, Git/registry package manager, Cranelift backend)
+- **AI Agent Guide:** [AGENTS.md](AGENTS.md)
+- **Website Docs:** [docs/](docs/) (English) · [docs/th/](docs/th/) (ภาษาไทย)
+
+## License
+
+MIT
