@@ -153,7 +153,25 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         }
     }
 
+    check_type_cycles(file, module, &mut diags);
+
     // Builtins
+    fns.insert(
+        "arena_mark".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::U64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "arena_reset".to_string(),
+        FnSig {
+            params: vec![Type::U64],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
     fns.insert(
         "print".to_string(),
         FnSig {
@@ -2820,6 +2838,90 @@ impl<'a> FnChecker<'a> {
                 self.check_exhaustiveness(&scrut_ty, expr.span, &covered, has_wildcard);
                 result_ty
             }
+        }
+    }
+}
+
+
+fn collect_named_deps(ty: &Type, out: &mut Vec<String>) {
+    match ty {
+        Type::Named(n) => out.push(n.clone()),
+        Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) => {
+            collect_named_deps(i, out);
+        }
+        Type::Res(a, b) | Type::Map(a, b) => {
+            collect_named_deps(a, out);
+            collect_named_deps(b, out);
+        }
+        _ => {}
+    }
+}
+
+fn check_type_cycles(
+    file: &str,
+    module: &Module,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+    let mut spans: HashMap<String, Span> = HashMap::new();
+    for s in &module.structs {
+        let mut deps = Vec::new();
+        for f in &s.fields {
+            collect_named_deps(&f.ty, &mut deps);
+        }
+        edges.insert(s.name.clone(), deps);
+        spans.insert(s.name.clone(), s.span);
+    }
+    for e in &module.enums {
+        let mut deps = Vec::new();
+        for v in &e.variants {
+            if let Some(ty) = &v.payload {
+                collect_named_deps(ty, &mut deps);
+            }
+        }
+        edges.insert(e.name.clone(), deps);
+        spans.insert(e.name.clone(), e.span);
+    }
+
+    let mut color: HashMap<String, u8> = HashMap::new();
+    fn dfs(
+        node: &str,
+        edges: &HashMap<String, Vec<String>>,
+        spans: &HashMap<String, Span>,
+        color: &mut HashMap<String, u8>,
+        file: &str,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        color.insert(node.to_string(), 1);
+        if let Some(deps) = edges.get(node) {
+            for d in deps {
+                if !edges.contains_key(d) {
+                    continue;
+                }
+                match color.get(d).copied().unwrap_or(0) {
+                    1 => {
+                        let sp = spans.get(node).copied().unwrap_or(Span { line: 1, col: 1 });
+                        diags.push(Diagnostic::new(
+                            "E227_CYCLIC_TYPE",
+                            file,
+                            sp.line,
+                            sp.col,
+                            format!("cyclic type reference involving '{}' and '{}' prevents deterministic RC reclamation", node, d),
+                        ));
+                    }
+                    0 => dfs(d, edges, spans, color, file, diags),
+                    _ => {}
+                }
+            }
+        }
+        color.insert(node.to_string(), 2);
+    }
+
+    let mut names: Vec<String> = edges.keys().cloned().collect();
+    names.sort();
+    for name in names {
+        if color.get(&name).copied().unwrap_or(0) == 0 {
+            dfs(&name, &edges, &spans, &mut color, file, diags);
         }
     }
 }

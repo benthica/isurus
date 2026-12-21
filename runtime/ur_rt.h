@@ -2388,4 +2388,47 @@ static inline bool ur_autonomy_budget_check(int64_t step, int64_t max_steps) {
     return step >= 0 && max_steps > 0 && step < max_steps;
 }
 
+
+/* === Scoped Arena Reclaimer for Long-Running Servers/Daemons (v2.1) === */
+typedef struct ur_arena_node {
+    struct ur_arena_node* prev;
+    void* ptr;
+    uint64_t id;
+} ur_arena_node_t;
+
+#if defined(_MSC_VER)
+static __declspec(thread) ur_arena_node_t* ur_arena_head = NULL;
+static __declspec(thread) uint64_t ur_arena_seq = 0;
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+static _Thread_local ur_arena_node_t* ur_arena_head = NULL;
+static _Thread_local uint64_t ur_arena_seq = 0;
+#else
+static __thread ur_arena_node_t* ur_arena_head = NULL;
+static __thread uint64_t ur_arena_seq = 0;
+#endif
+
+static inline uint64_t ur_arena_mark(void) {
+    return ur_arena_seq;
+}
+
+static inline void* ur_arena_track(void* ptr) {
+    if (!ptr) return NULL;
+    ur_arena_node_t* node = (ur_arena_node_t*)malloc(sizeof(ur_arena_node_t));
+    if (!node) return ptr;
+    node->prev = ur_arena_head;
+    node->ptr = ptr;
+    node->id = ++ur_arena_seq;
+    ur_arena_head = node;
+    return ptr;
+}
+
+static inline void ur_arena_reset(uint64_t mark) {
+    while (ur_arena_head && ur_arena_head->id > mark) {
+        ur_arena_node_t* n = ur_arena_head;
+        ur_arena_head = n->prev;
+        free(n->ptr);
+        free(n);
+    }
+}
+
 #endif /* UR_RT_H */
