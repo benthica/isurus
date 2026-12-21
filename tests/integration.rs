@@ -2091,3 +2091,29 @@ fn main() -> unit uses [IO] {
     assert_eq!(lines, vec!["12", "12"]);
     let _ = fs::remove_file(&tmp);
 }
+
+#[test]
+fn v22_nonblocking_tcp_listen_and_timeout_poll() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v22_tcp.ur");
+    fs::write(
+        &tmp,
+        r#"
+mod tcp_poll
+fn main() -> unit uses [Net.Listen, IO] {
+    let l: i64 = tcp_listen(0)
+    print_bool(l >= 0)
+    let c: i64 = tcp_accept_timeout(l, 15)
+    print_bool(c == -1)
+    io_poll_sleep_ms(5)
+    tcp_close(l)
+}
+"#,
+    ).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["true", "true"]);
+    let _ = fs::remove_file(&tmp);
+}
