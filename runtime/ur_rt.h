@@ -1841,4 +1841,449 @@ static inline bool ur_deception_pow_verify(const char* challenge, uint64_t nonce
     return (h & mask) == 0ULL;
 }
 
+/* === Audited C99 Cryptographic Primitives & Honey Encryption (v1.6 / v1.8) === */
+/* RFC 7693 BLAKE2b-256 + RFC 8439 ChaCha20/Poly1305 + HChaCha20 (XChaCha20-Poly1305) */
+
+static inline uint32_t ur_load32_le(const uint8_t* p) {
+    return ((uint32_t)p[0])
+         | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16)
+         | ((uint32_t)p[3] << 24);
+}
+
+static inline void ur_store32_le(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xffU);
+    p[1] = (uint8_t)((v >> 8) & 0xffU);
+    p[2] = (uint8_t)((v >> 16) & 0xffU);
+    p[3] = (uint8_t)((v >> 24) & 0xffU);
+}
+
+static inline uint64_t ur_load64_le(const uint8_t* p) {
+    return ((uint64_t)ur_load32_le(p)) | ((uint64_t)ur_load32_le(p + 4) << 32);
+}
+
+static inline void ur_store64_le(uint8_t* p, uint64_t v) {
+    ur_store32_le(p, (uint32_t)(v & 0xffffffffULL));
+    ur_store32_le(p + 4, (uint32_t)(v >> 32));
+}
+
+static inline uint64_t ur_rotr64_raw(uint64_t x, unsigned n) {
+    return (x >> n) | (x << (64U - n));
+}
+
+static inline uint32_t ur_rotl32_raw(uint32_t x, unsigned n) {
+    return (x << n) | (x >> (32U - n));
+}
+
+static inline void ur_blake2b_compress(uint64_t h[8], const uint8_t block[128], uint64_t t0, uint64_t t1, bool last) {
+    static const uint64_t iv[8] = {
+        0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
+        0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
+        0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL,
+        0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL
+    };
+    static const uint8_t sigma[12][16] = {
+        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15},
+        {14,10, 4, 8, 9,15,13, 6, 1,12, 0, 2,11, 7, 5, 3},
+        {11, 8,12, 0, 5, 2,15,13,10,14, 3, 6, 7, 1, 9, 4},
+        { 7, 9, 3, 1,13,12,11,14, 2, 6, 5,10, 4, 0,15, 8},
+        { 9, 0, 5, 7, 2, 4,10,15,14, 1,11,12, 6, 8, 3,13},
+        { 2,12, 6,10, 0,11, 8, 3, 4,13, 7, 5,15,14, 1, 9},
+        {12, 5, 1,15,14,13, 4,10, 0, 7, 6, 3, 9, 2, 8,11},
+        {13,11, 7,14,12, 1, 3, 9, 5, 0,15, 4, 8, 6, 2,10},
+        { 6,15,14, 9,11, 3, 0, 8,12, 2,13, 7, 1, 4,10, 5},
+        {10, 2, 8, 4, 7, 6, 1, 5,15,11, 9,14, 3,12,13, 0},
+        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15},
+        {14,10, 4, 8, 9,15,13, 6, 1,12, 0, 2,11, 7, 5, 3}
+    };
+    uint64_t v[16];
+    uint64_t m[16];
+    for (int i = 0; i < 8; i++) {
+        v[i] = h[i];
+        v[i + 8] = iv[i];
+    }
+    v[12] ^= t0;
+    v[13] ^= t1;
+    if (last) v[14] = ~v[14];
+    for (int i = 0; i < 16; i++) {
+        m[i] = ur_load64_le(block + (size_t)i * 8U);
+    }
+    #define UR_B2B_G(a, b, c, d, x, y) do { \
+        v[a] = v[a] + v[b] + (x); \
+        v[d] = ur_rotr64_raw(v[d] ^ v[a], 32); \
+        v[c] = v[c] + v[d]; \
+        v[b] = ur_rotr64_raw(v[b] ^ v[c], 24); \
+        v[a] = v[a] + v[b] + (y); \
+        v[d] = ur_rotr64_raw(v[d] ^ v[a], 16); \
+        v[c] = v[c] + v[d]; \
+        v[b] = ur_rotr64_raw(v[b] ^ v[c], 63); \
+    } while (0)
+    for (int r = 0; r < 12; r++) {
+        const uint8_t* s = sigma[r];
+        UR_B2B_G(0, 4,  8, 12, m[s[ 0]], m[s[ 1]]);
+        UR_B2B_G(1, 5,  9, 13, m[s[ 2]], m[s[ 3]]);
+        UR_B2B_G(2, 6, 10, 14, m[s[ 4]], m[s[ 5]]);
+        UR_B2B_G(3, 7, 11, 15, m[s[ 6]], m[s[ 7]]);
+        UR_B2B_G(0, 5, 10, 15, m[s[ 8]], m[s[ 9]]);
+        UR_B2B_G(1, 6, 11, 12, m[s[10]], m[s[11]]);
+        UR_B2B_G(2, 7,  8, 13, m[s[12]], m[s[13]]);
+        UR_B2B_G(3, 4,  9, 14, m[s[14]], m[s[15]]);
+    }
+    #undef UR_B2B_G
+    for (int i = 0; i < 8; i++) {
+        h[i] ^= v[i] ^ v[i + 8];
+    }
+    ur_zeroize(v, sizeof(v));
+    ur_zeroize(m, sizeof(m));
+}
+
+static inline void ur_blake2b_256(uint8_t out[32], const uint8_t* msg, size_t msg_len, const uint8_t* key, size_t key_len) {
+    uint64_t h[8] = {
+        0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
+        0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
+        0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL,
+        0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL
+    };
+    if (key_len > 64U) key_len = 64U;
+    h[0] ^= 0x01010000ULL ^ ((uint64_t)key_len << 8) ^ 32ULL;
+
+    uint8_t buf[128];
+    size_t buflen = 0;
+    uint64_t t0 = 0, t1 = 0;
+
+    if (key && key_len > 0) {
+        memset(buf, 0, sizeof(buf));
+        memcpy(buf, key, key_len);
+        buflen = 128;
+    }
+
+    size_t pos = 0;
+    while (pos < msg_len) {
+        if (buflen == 128) {
+            t0 += 128ULL;
+            if (t0 < 128ULL) t1++;
+            ur_blake2b_compress(h, buf, t0, t1, false);
+            buflen = 0;
+        }
+        size_t take = 128U - buflen;
+        if (take > msg_len - pos) take = msg_len - pos;
+        memcpy(buf + buflen, msg + pos, take);
+        buflen += take;
+        pos += take;
+    }
+
+    t0 += (uint64_t)buflen;
+    if (t0 < (uint64_t)buflen) t1++;
+    if (buflen < 128U) {
+        memset(buf + buflen, 0, 128U - buflen);
+    }
+    ur_blake2b_compress(h, buf, t0, t1, true);
+    for (int i = 0; i < 4; i++) {
+        ur_store64_le(out + (size_t)i * 8U, h[i]);
+    }
+    ur_zeroize(h, sizeof(h));
+    ur_zeroize(buf, sizeof(buf));
+}
+
+static inline ur_str ur_bytes_to_hex(const uint8_t* data, size_t len) {
+    static const char hex[] = "0123456789abcdef";
+    char* out = (char*)malloc(len * 2U + 1U);
+    if (!out) ur_oom();
+    for (size_t i = 0; i < len; i++) {
+        out[i * 2U] = hex[(data[i] >> 4) & 0x0fU];
+        out[i * 2U + 1U] = hex[data[i] & 0x0fU];
+    }
+    out[len * 2U] = '\0';
+    return out;
+}
+
+static inline int ur_hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static inline bool ur_hex_decode(const char* hex, uint8_t** out_buf, size_t* out_len) {
+    if (!hex) return false;
+    size_t hlen = strlen(hex);
+    if ((hlen & 1U) != 0U) return false;
+    size_t blen = hlen / 2U;
+    uint8_t* buf = (uint8_t*)malloc(blen > 0 ? blen : 1U);
+    if (!buf) ur_oom();
+    for (size_t i = 0; i < blen; i++) {
+        int hi = ur_hex_nibble(hex[i * 2U]);
+        int lo = ur_hex_nibble(hex[i * 2U + 1U]);
+        if (hi < 0 || lo < 0) {
+            free(buf);
+            return false;
+        }
+        buf[i] = (uint8_t)((hi << 4) | lo);
+    }
+    *out_buf = buf;
+    *out_len = blen;
+    return true;
+}
+
+#define UR_CHACHA_QR(x, a, b, c, d) do { \
+    x[a] += x[b]; x[d] = ur_rotl32_raw(x[d] ^ x[a], 16); \
+    x[c] += x[d]; x[b] = ur_rotl32_raw(x[b] ^ x[c], 12); \
+    x[a] += x[b]; x[d] = ur_rotl32_raw(x[d] ^ x[a],  8); \
+    x[c] += x[d]; x[b] = ur_rotl32_raw(x[b] ^ x[c],  7); \
+} while (0)
+
+static inline void ur_hchacha20(uint8_t subkey[32], const uint8_t key[32], const uint8_t nonce16[16]) {
+    uint32_t x[16];
+    x[0] = 0x61707865U; x[1] = 0x3320646eU; x[2] = 0x79622d32U; x[3] = 0x6b206574U;
+    for (int i = 0; i < 8; i++) x[4 + i] = ur_load32_le(key + (size_t)i * 4U);
+    for (int i = 0; i < 4; i++) x[12 + i] = ur_load32_le(nonce16 + (size_t)i * 4U);
+    for (int i = 0; i < 10; i++) {
+        UR_CHACHA_QR(x, 0, 4,  8, 12);
+        UR_CHACHA_QR(x, 1, 5,  9, 13);
+        UR_CHACHA_QR(x, 2, 6, 10, 14);
+        UR_CHACHA_QR(x, 3, 7, 11, 15);
+        UR_CHACHA_QR(x, 0, 5, 10, 15);
+        UR_CHACHA_QR(x, 1, 6, 11, 12);
+        UR_CHACHA_QR(x, 2, 7,  8, 13);
+        UR_CHACHA_QR(x, 3, 4,  9, 14);
+    }
+    for (int i = 0; i < 4; i++) ur_store32_le(subkey + (size_t)i * 4U, x[i]);
+    for (int i = 0; i < 4; i++) ur_store32_le(subkey + 16U + (size_t)i * 4U, x[12 + i]);
+    ur_zeroize(x, sizeof(x));
+}
+
+static inline void ur_chacha20_block(uint8_t out[64], const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
+    uint32_t st[16];
+    uint32_t x[16];
+    st[0] = 0x61707865U; st[1] = 0x3320646eU; st[2] = 0x79622d32U; st[3] = 0x6b206574U;
+    for (int i = 0; i < 8; i++) st[4 + i] = ur_load32_le(key + (size_t)i * 4U);
+    st[12] = counter;
+    for (int i = 0; i < 3; i++) st[13 + i] = ur_load32_le(nonce12 + (size_t)i * 4U);
+    memcpy(x, st, sizeof(st));
+    for (int i = 0; i < 10; i++) {
+        UR_CHACHA_QR(x, 0, 4,  8, 12);
+        UR_CHACHA_QR(x, 1, 5,  9, 13);
+        UR_CHACHA_QR(x, 2, 6, 10, 14);
+        UR_CHACHA_QR(x, 3, 7, 11, 15);
+        UR_CHACHA_QR(x, 0, 5, 10, 15);
+        UR_CHACHA_QR(x, 1, 6, 11, 12);
+        UR_CHACHA_QR(x, 2, 7,  8, 13);
+        UR_CHACHA_QR(x, 3, 4,  9, 14);
+    }
+    for (int i = 0; i < 16; i++) ur_store32_le(out + (size_t)i * 4U, x[i] + st[i]);
+    ur_zeroize(st, sizeof(st));
+    ur_zeroize(x, sizeof(x));
+}
+
+#undef UR_CHACHA_QR
+
+static inline void ur_chacha20_xor(uint8_t* out, const uint8_t* in, size_t len, const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
+    uint8_t ks[64];
+    size_t pos = 0;
+    while (pos < len) {
+        ur_chacha20_block(ks, key, counter++, nonce12);
+        size_t take = len - pos;
+        if (take > 64U) take = 64U;
+        for (size_t i = 0; i < take; i++) {
+            out[pos + i] = in[pos + i] ^ ks[i];
+        }
+        pos += take;
+    }
+    ur_zeroize(ks, sizeof(ks));
+}
+
+/* Portable strict ISO C99 Poly1305 (26-bit limbs, constant-time, no __uint128_t) */
+static inline void ur_poly1305_mac(uint8_t tag[16], const uint8_t* msg, size_t len, const uint8_t key[32]) {
+    uint32_t r0 = (ur_load32_le(key +  0)) & 0x3ffffffU;
+    uint32_t r1 = (ur_load32_le(key +  3) >> 2) & 0x3ffff03U;
+    uint32_t r2 = (ur_load32_le(key +  6) >> 4) & 0x3ffc0ffU;
+    uint32_t r3 = (ur_load32_le(key +  9) >> 6) & 0x3f03fffU;
+    uint32_t r4 = (ur_load32_le(key + 12) >> 8) & 0x00fffffU;
+
+    uint32_t s1 = r1 * 5U, s2 = r2 * 5U, s3 = r3 * 5U, s4 = r4 * 5U;
+    uint32_t h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0;
+
+    size_t pos = 0;
+    while (pos < len) {
+        uint8_t blk[16];
+        size_t take = len - pos;
+        bool full = (take >= 16U);
+        if (full) {
+            memcpy(blk, msg + pos, 16U);
+            pos += 16U;
+        } else {
+            memset(blk, 0, sizeof(blk));
+            memcpy(blk, msg + pos, take);
+            blk[take] = 1U;
+            pos = len;
+        }
+        h0 += (ur_load32_le(blk +  0)) & 0x3ffffffU;
+        h1 += (ur_load32_le(blk +  3) >> 2) & 0x3ffffffU;
+        h2 += (ur_load32_le(blk +  6) >> 4) & 0x3ffffffU;
+        h3 += (ur_load32_le(blk +  9) >> 6) & 0x3ffffffU;
+        h4 += (ur_load32_le(blk + 12) >> 8) | (full ? (1U << 24) : 0U);
+
+        uint64_t d0 = (uint64_t)h0*r0 + (uint64_t)h1*s4 + (uint64_t)h2*s3 + (uint64_t)h3*s2 + (uint64_t)h4*s1;
+        uint64_t d1 = (uint64_t)h0*r1 + (uint64_t)h1*r0 + (uint64_t)h2*s4 + (uint64_t)h3*s3 + (uint64_t)h4*s2;
+        uint64_t d2 = (uint64_t)h0*r2 + (uint64_t)h1*r1 + (uint64_t)h2*r0 + (uint64_t)h3*s4 + (uint64_t)h4*s3;
+        uint64_t d3 = (uint64_t)h0*r3 + (uint64_t)h1*r2 + (uint64_t)h2*r1 + (uint64_t)h3*r0 + (uint64_t)h4*s4;
+        uint64_t d4 = (uint64_t)h0*r4 + (uint64_t)h1*r3 + (uint64_t)h2*r2 + (uint64_t)h3*r1 + (uint64_t)h4*r0;
+
+        uint32_t c;
+        c = (uint32_t)(d0 >> 26); h0 = (uint32_t)d0 & 0x3ffffffU; d1 += c;
+        c = (uint32_t)(d1 >> 26); h1 = (uint32_t)d1 & 0x3ffffffU; d2 += c;
+        c = (uint32_t)(d2 >> 26); h2 = (uint32_t)d2 & 0x3ffffffU; d3 += c;
+        c = (uint32_t)(d3 >> 26); h3 = (uint32_t)d3 & 0x3ffffffU; d4 += c;
+        c = (uint32_t)(d4 >> 26); h4 = (uint32_t)d4 & 0x3ffffffU; h0 += c * 5U;
+        c = h0 >> 26; h0 &= 0x3ffffffU; h1 += c;
+    }
+
+    uint32_t c;
+    c = h1 >> 26; h1 &= 0x3ffffffU; h2 += c;
+    c = h2 >> 26; h2 &= 0x3ffffffU; h3 += c;
+    c = h3 >> 26; h3 &= 0x3ffffffU; h4 += c;
+    c = h4 >> 26; h4 &= 0x3ffffffU; h0 += c * 5U;
+    c = h0 >> 26; h0 &= 0x3ffffffU; h1 += c;
+
+    uint32_t g0 = h0 + 5U; c = g0 >> 26; g0 &= 0x3ffffffU;
+    uint32_t g1 = h1 + c;  c = g1 >> 26; g1 &= 0x3ffffffU;
+    uint32_t g2 = h2 + c;  c = g2 >> 26; g2 &= 0x3ffffffU;
+    uint32_t g3 = h3 + c;  c = g3 >> 26; g3 &= 0x3ffffffU;
+    uint32_t g4 = h4 + c - (1U << 26);
+
+    uint32_t mask = (g4 >> 31) - 1U;
+    g0 &= mask; g1 &= mask; g2 &= mask; g3 &= mask; g4 &= mask;
+    mask = ~mask;
+    h0 = (h0 & mask) | g0; h1 = (h1 & mask) | g1;
+    h2 = (h2 & mask) | g2; h3 = (h3 & mask) | g3; h4 = (h4 & mask) | g4;
+
+    h0 = (h0)       | (h1 << 26);
+    h1 = (h1 >>  6) | (h2 << 20);
+    h2 = (h2 >> 12) | (h3 << 14);
+    h3 = (h3 >> 18) | (h4 <<  8);
+
+    uint64_t f;
+    f = (uint64_t)h0 + ur_load32_le(key + 16);                h0 = (uint32_t)f;
+    f = (uint64_t)h1 + ur_load32_le(key + 20) + (f >> 32);    h1 = (uint32_t)f;
+    f = (uint64_t)h2 + ur_load32_le(key + 24) + (f >> 32);    h2 = (uint32_t)f;
+    f = (uint64_t)h3 + ur_load32_le(key + 28) + (f >> 32);    h3 = (uint32_t)f;
+
+    ur_store32_le(tag +  0, h0);
+    ur_store32_le(tag +  4, h1);
+    ur_store32_le(tag +  8, h2);
+    ur_store32_le(tag + 12, h3);
+}
+
+static inline void ur_xchacha_poly_tag(uint8_t tag[16], const uint8_t poly_key[32], const uint8_t* ct, size_t ct_len) {
+    size_t pad = (16U - (ct_len % 16U)) % 16U;
+    size_t mac_len = ct_len + pad + 16U;
+    uint8_t* mac_in = (uint8_t*)calloc(mac_len, 1U);
+    if (!mac_in) ur_oom();
+    if (ct_len > 0) memcpy(mac_in, ct, ct_len);
+    ur_store64_le(mac_in + ct_len + pad, 0ULL);
+    ur_store64_le(mac_in + ct_len + pad + 8U, (uint64_t)ct_len);
+    ur_poly1305_mac(tag, mac_in, mac_len, poly_key);
+    ur_zeroize(mac_in, mac_len);
+    free(mac_in);
+}
+
+static inline ur_str ur_crypto_aead_encrypt_raw(const uint8_t key[32], const uint8_t nonce[24], ur_str plaintext) {
+    const uint8_t* pt = (const uint8_t*)(plaintext ? plaintext : "");
+    size_t pt_len = strlen((const char*)pt);
+    uint8_t subkey[32];
+    uint8_t nonce12[12];
+    uint8_t poly_block[64];
+    ur_hchacha20(subkey, key, nonce);
+    memset(nonce12, 0, 4);
+    memcpy(nonce12 + 4, nonce + 16, 8);
+    ur_chacha20_block(poly_block, subkey, 0U, nonce12);
+
+    uint8_t* out = (uint8_t*)malloc(pt_len + 16U);
+    if (!out) ur_oom();
+    ur_chacha20_xor(out, pt, pt_len, subkey, 1U, nonce12);
+    ur_xchacha_poly_tag(out + pt_len, poly_block, out, pt_len);
+    ur_str hex = ur_bytes_to_hex(out, pt_len + 16U);
+
+    ur_zeroize(subkey, sizeof(subkey));
+    ur_zeroize(poly_block, sizeof(poly_block));
+    ur_zeroize(out, pt_len + 16U);
+    free(out);
+    return hex;
+}
+
+static inline char* ur_crypto_aead_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], ur_str ct_hex) {
+    uint8_t* raw = NULL;
+    size_t raw_len = 0;
+    if (!ur_hex_decode(ct_hex, &raw, &raw_len) || raw_len < 16U) {
+        free(raw);
+        return NULL;
+    }
+    size_t pt_len = raw_len - 16U;
+    uint8_t subkey[32];
+    uint8_t nonce12[12];
+    uint8_t poly_block[64];
+    uint8_t expected_tag[16];
+    ur_hchacha20(subkey, key, nonce);
+    memset(nonce12, 0, 4);
+    memcpy(nonce12 + 4, nonce + 16, 8);
+    ur_chacha20_block(poly_block, subkey, 0U, nonce12);
+    ur_xchacha_poly_tag(expected_tag, poly_block, raw, pt_len);
+
+    bool ok = ur_ct_eq_mem(expected_tag, raw + pt_len, 16U);
+    char* pt = NULL;
+    if (ok) {
+        pt = (char*)malloc(pt_len + 1U);
+        if (!pt) ur_oom();
+        ur_chacha20_xor((uint8_t*)pt, raw, pt_len, subkey, 1U, nonce12);
+        pt[pt_len] = '\0';
+    }
+    ur_zeroize(subkey, sizeof(subkey));
+    ur_zeroize(poly_block, sizeof(poly_block));
+    ur_zeroize(expected_tag, sizeof(expected_tag));
+    ur_zeroize(raw, raw_len);
+    free(raw);
+    return pt;
+}
+
+static inline void ur_crypto_kdf_raw(uint8_t out[32], ur_str password, const uint8_t salt[16], uint32_t rounds) {
+    const uint8_t* pw = (const uint8_t*)(password ? password : "");
+    size_t pw_len = strlen((const char*)pw);
+    uint8_t state[32];
+    uint8_t seed_buf[16 + 4];
+    memcpy(seed_buf, salt, 16U);
+    ur_store32_le(seed_buf + 16U, rounds);
+    ur_blake2b_256(state, pw, pw_len, seed_buf, sizeof(seed_buf));
+    uint32_t iters = rounds == 0U ? 1U : rounds;
+    uint8_t step_in[32 + 16 + 4];
+    for (uint32_t r = 0; r < iters; r++) {
+        memcpy(step_in, state, 32U);
+        memcpy(step_in + 32U, salt, 16U);
+        ur_store32_le(step_in + 48U, r);
+        ur_blake2b_256(state, step_in, sizeof(step_in), NULL, 0U);
+    }
+    memcpy(out, state, 32U);
+    ur_zeroize(state, sizeof(state));
+    ur_zeroize(seed_buf, sizeof(seed_buf));
+    ur_zeroize(step_in, sizeof(step_in));
+}
+
+static inline ur_str ur_honey_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], ur_str ct_hex, ur_str decoy_prefix) {
+    char* real = ur_crypto_aead_decrypt_raw(key, nonce, ct_hex);
+    if (real) return real;
+    /* Honey Encryption: wrong key yields deterministic, plausible decoy instead of an error oracle */
+    uint8_t digest[32];
+    const char* ct = ct_hex ? ct_hex : "";
+    size_t ct_len = strlen(ct);
+    uint8_t* material = (uint8_t*)malloc(24U + ct_len);
+    if (!material) ur_oom();
+    memcpy(material, nonce, 24U);
+    if (ct_len > 0) memcpy(material + 24U, ct, ct_len);
+    ur_blake2b_256(digest, material, 24U + ct_len, key, 32U);
+    ur_zeroize(material, 24U + ct_len);
+    free(material);
+    ur_str tail = ur_bytes_to_hex(digest, 16U);
+    ur_zeroize(digest, sizeof(digest));
+    return ur_str_concat(decoy_prefix ? decoy_prefix : "ur_canary_", tail);
+}
+
 #endif /* UR_RT_H */

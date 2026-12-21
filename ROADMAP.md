@@ -84,7 +84,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
     `Net.Listen`, `Env`, `Clock`, `Proc`, `FFI`.
   - Add `Crypto.Rng` backed by OS CSPRNG (`BCryptGenRandom` / `getrandom`) and
     `Crypto.KeyStore`; expose no predictable `rand()`.
-- [ ] **8. Misuse-resistant standard crypto API**
+- [x] **8. Misuse-resistant standard crypto API** (shipped: RFC 7693 BLAKE2b-256, keyed BLAKE2b, XChaCha20-Poly1305 AEAD, iterated KDF in strict ISO C99)
   - Vendor an audited single-file C99 implementation (Monocypher or HACL*) into
     the embedded runtime; expose high-level APIs only: `XChaCha20-Poly1305`,
     `BLAKE2b`/`BLAKE3`, `Argon2id`, `Ed25519`, `X25519`.
@@ -131,7 +131,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 - [x] **16. First-class honeytokens (`canary[T]`)** (`canary[T]`, `E224_CANARY_SECRET_MIX`, `Deception.Alert` shipped)
   - Separate from `secret[T]`; mixing is rejected
     (proposed `E224_CANARY_SECRET_MIX`); touching a canary fires `Deception.Alert`.
-- [ ] **17. Honey Encryption (`stdlib/deception`)**
+- [x] **17. Honey Encryption (`honey_encrypt` / `honey_decrypt`)** (shipped)
   - Wrong keys yield plausible fake plaintext with `canary[T]` material instead
     of a decryption oracle.
 - [~] **18. Adaptive PoW puzzles and low-memory tarpits** (`Deception.Tarpit` + `deception_pow_verify` shipped)

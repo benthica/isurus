@@ -348,6 +348,91 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "crypto_blake2b".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Bytes(32),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "crypto_blake2b_keyed".to_string(),
+        FnSig {
+            params: vec![Type::Secret(Box::new(Type::Bytes(32))), Type::Str],
+            ret: Type::Bytes(32),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "crypto_bytes_to_hex".to_string(),
+        FnSig {
+            params: vec![Type::Bytes(32)],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "crypto_aead_encrypt".to_string(),
+        FnSig {
+            params: vec![
+                Type::Secret(Box::new(Type::Bytes(32))),
+                Type::Bytes(24),
+                Type::Str,
+            ],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "crypto_aead_decrypt".to_string(),
+        FnSig {
+            params: vec![
+                Type::Secret(Box::new(Type::Bytes(32))),
+                Type::Bytes(24),
+                Type::Str,
+            ],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "crypto_kdf".to_string(),
+        FnSig {
+            params: vec![
+                Type::Secret(Box::new(Type::Str)),
+                Type::Bytes(16),
+                Type::U32,
+            ],
+            ret: Type::Secret(Box::new(Type::Bytes(32))),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "honey_encrypt".to_string(),
+        FnSig {
+            params: vec![
+                Type::Secret(Box::new(Type::Bytes(32))),
+                Type::Bytes(24),
+                Type::Str,
+            ],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "honey_decrypt".to_string(),
+        FnSig {
+            params: vec![
+                Type::Secret(Box::new(Type::Bytes(32))),
+                Type::Bytes(24),
+                Type::Str,
+                Type::Str,
+            ],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "proc_run".to_string(),
         FnSig {
             params: vec![Type::Str],
