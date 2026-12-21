@@ -1734,3 +1734,73 @@ fn main() -> unit uses [FS.Read("./public/*")] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v16_audited_crypto_and_honey_encryption() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v16_crypto_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+
+    let f_ok = tmp.join("crypto_ok.ur");
+    fs::write(
+        &f_ok,
+        r#"
+mod crypto_ok
+fn main() -> unit uses [IO, Crypto.Rng] {
+    // 1. Official RFC 7693 BLAKE2b-256 test vectors
+    let h_empty: bytes[32] = crypto_blake2b("")
+    let h_abc: bytes[32] = crypto_blake2b("abc")
+    print(crypto_bytes_to_hex(h_empty))
+    print(crypto_bytes_to_hex(h_abc))
+
+    // 2. Key derivation + Keyed BLAKE2b-256 MAC
+    let salt: bytes[16] = csprng_bytes()
+    let key: secret[bytes[32]] = crypto_kdf(secret("correct-horse-battery"), salt, 16)
+    let wrong_key: secret[bytes[32]] = crypto_kdf(secret("wrong-password"), salt, 16)
+    let mac1: bytes[32] = crypto_blake2b_keyed(key, "ledger-tx-100")
+    let mac2: bytes[32] = crypto_blake2b_keyed(key, "ledger-tx-100")
+    print_bool(ct_eq(mac1, mac2))
+
+    // 3. XChaCha20-Poly1305 AEAD round-trip + tamper rejection + wrong-key rejection
+    let nonce: bytes[24] = csprng_bytes()
+    let ct: str = crypto_aead_encrypt(key, nonce, "top-secret-payload")
+    match crypto_aead_decrypt(key, nonce, ct) {
+        Ok(pt) => { print(pt) }
+        Err(e) => { print(e) }
+    }
+    match crypto_aead_decrypt(wrong_key, nonce, ct) {
+        Ok(pt) => { print(pt) }
+        Err(e) => { print(e) }
+    }
+    let tampered: str = str_concat(ct, "ff")
+    match crypto_aead_decrypt(key, nonce, tampered) {
+        Ok(pt) => { print(pt) }
+        Err(e) => { print(e) }
+    }
+
+    // 4. Honey Encryption: real key returns real secret, wrong key returns plausible decoy
+    let hct: str = honey_encrypt(key, nonce, "sk_live_REAL_KEY_999")
+    let real_out: str = honey_decrypt(key, nonce, hct, "sk_live_")
+    let decoy_out: str = honey_decrypt(wrong_key, nonce, hct, "sk_live_")
+    print(real_out)
+    print_bool(str_starts_with(decoy_out, "sk_live_"))
+    print_bool(!str_eq(real_out, decoy_out))
+}
+"#,
+    ).unwrap();
+
+    let run = Command::new(ur_bin()).args(["run", f_ok.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let lines: Vec<String> = stdout_norm(&run).lines().map(|s| s.to_string()).collect();
+    assert_eq!(lines[0], "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8");
+    assert_eq!(lines[1], "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319");
+    assert_eq!(lines[2], "true");
+    assert_eq!(lines[3], "top-secret-payload");
+    assert_eq!(lines[4], "authentication failed");
+    assert_eq!(lines[5], "authentication failed");
+    assert_eq!(lines[6], "sk_live_REAL_KEY_999");
+    assert_eq!(lines[7], "true");
+    assert_eq!(lines[8], "true");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

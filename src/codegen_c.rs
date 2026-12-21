@@ -1049,8 +1049,88 @@ impl<'a> CGen<'a> {
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
                 }
-                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "csprng_bytes" | "rotl" | "rotr" | "secret" | "declassify" | "untrusted" | "trust" | "canary" | "ct_eq")
+                let is_intrinsic = matches!(
+                    callee.as_str(),
+                    "bytes_zero"
+                        | "csprng_bytes"
+                        | "rotl"
+                        | "rotr"
+                        | "secret"
+                        | "declassify"
+                        | "untrusted"
+                        | "trust"
+                        | "canary"
+                        | "ct_eq"
+                        | "crypto_blake2b"
+                        | "crypto_blake2b_keyed"
+                        | "crypto_bytes_to_hex"
+                        | "crypto_aead_encrypt"
+                        | "crypto_aead_decrypt"
+                        | "crypto_kdf"
+                        | "honey_encrypt"
+                        | "honey_decrypt"
+                )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "crypto_blake2b" {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("b2b");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!(
+                        "{pad}ur_bytes_32 {tmp}; ur_blake2b_256({tmp}.data, (const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\"), NULL, 0U);\n"
+                    ));
+                    return tmp;
+                }
+                if is_intrinsic && callee == "crypto_blake2b_keyed" {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("b2bk");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!(
+                        "{pad}ur_bytes_32 {tmp}; ur_blake2b_256({tmp}.data, (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), ({a0}).value.data, 32U);\n"
+                    ));
+                    return tmp;
+                }
+                if is_intrinsic && callee == "crypto_bytes_to_hex" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("ur_bytes_to_hex(({a0}).data, 32U)");
+                }
+                if is_intrinsic && (callee == "crypto_aead_encrypt" || callee == "honey_encrypt") {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
+                    return format!("ur_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2})");
+                }
+                if is_intrinsic && callee == "crypto_aead_decrypt" {
+                    let pad = "    ".repeat(indent);
+                    let raw_tmp = self.fresh_tmp("aead_pt");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!(
+                        "{pad}char* {raw_tmp} = ur_crypto_aead_decrypt_raw(({a0}).value.data, ({a1}).data, {a2});\n"
+                    ));
+                    return format!(
+                        "({raw_tmp} ? ur_res_str_str_ok({raw_tmp}) : ur_res_str_str_err(\"authentication failed\"))"
+                    );
+                }
+                if is_intrinsic && callee == "crypto_kdf" {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("kdf");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("1");
+                    prelude.push_str(&format!(
+                        "{pad}ur_secret_bytes_32 {tmp}; ur_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
+                    ));
+                    return tmp;
+                }
+                if is_intrinsic && callee == "honey_decrypt" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("\"ur_canary_\"");
+                    return format!("ur_honey_decrypt_raw(({a0}).value.data, ({a1}).data, {a2}, {a3})");
+                }
                 if is_intrinsic && callee == "canary" {
                     let cty = self
                         .type_info
