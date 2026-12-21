@@ -8,6 +8,7 @@ use crate::fuzz;
 use crate::lexer;
 use crate::parser;
 use crate::policy;
+use crate::prove;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -414,6 +415,34 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             };
             tool_result(&audit::render_context_pack(&m, target), false)
         }
+        "yant_prove" => {
+            let (file, src) = match resolve_source(args) {
+                Ok(v) => v,
+                Err(e) => return tool_result(&e, true),
+            };
+            let target = args.get("fn_name").and_then(|v| v.as_str());
+            let emit_only = args
+                .get("emit_smt2")
+                .and_then(|v| match v {
+                    JsonVal::Bool(b) => Some(*b),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            let pol = policy::CapabilityPolicy::default();
+            match check_src_with_policy(&file, &src, &pol) {
+                Ok((m, _)) => {
+                    let results = prove::prove_module(&m, target, emit_only);
+                    if emit_only {
+                        let smt: String = results.iter().map(|r| r.smt2.as_str()).collect();
+                        tool_result(&smt, false)
+                    } else {
+                        let has_ce = results.iter().any(|r| r.status == "counterexample");
+                        tool_result(&prove::render_prove_json(&results), has_ce)
+                    }
+                }
+                Err(diags) => tool_result(&format_json_report(&diags), true),
+            }
+        }
         other => tool_result(&format!("unknown tool '{}'", other), true),
     }
 }
@@ -429,7 +458,8 @@ fn tools_list_json() -> &'static str {
         r#"{"name":"yant_fmt","description":"Format Yant source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"yant_emit_c","description":"Transpile Yant source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"yant_run","description":"Compile Yant source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
-        r#"{"name":"yant_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}}"#,
+        r#"{"name":"yant_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}},"#,
+        r#"{"name":"yant_prove","description":"Formally prove pure pre/post contracts via SMT-LIB2 / Z3 or emit SMT-LIB2 proof obligations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"},"emit_smt2":{"type":"boolean"}}}}"#,
         r#"]}"#
     )
 }

@@ -95,7 +95,7 @@ Download a prebuilt binary from [GitHub Releases](https://github.com/yantna/yant
 cargo install --locked yant-lang
 
 # Homebrew (macOS / Linux)
-brew install dek1billiontoken/tap/yant-lang
+brew install yantna/tap/yant
 ```
 
 - **C Compiler:** Native builds (`yant build`, `yant run`, `yant test`, `yant fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`yant check`, `yant audit`, `yant fmt`, `yant context`, `yant lsp`) require no C compiler.
@@ -134,16 +134,17 @@ yant audit [--sarif | --diff [--ai | --autonomy-gate]] ...  # 10% human audit, S
 yant context <file.yant> [<fn_name>]                          # Pack minimal exact signatures/contracts for AI agents
 yant test [--ai] [<file.yant>]                                # Run built-in test_* unit tests
 yant fuzz [--ai] [--iters N] [<file.yant>]                    # Fuzz pre/post contracts for counterexamples
+yant prove [--emit-smt2 | --ai] [--fn <name>] <file.yant>     # Formally prove pure pre/post contracts via SMT-LIB2 / Z3
 yant fmt [--check | --stdout] <file.yant>                     # Canonical formatter
 yant lock [--ai] [--manifest yant.toml]                       # Generate deterministic capability lockfile (yant.lock)
 yant build [--release | --hardened | --debug] <file.yant>     # Compile native binary via ISO C99
 yant run [<file.yant>] [-- <args...>]                         # Build and execute
 yant emit-c <file.yant>                                       # Print standalone C99 source (embedded runtime)
-yant mcp                                                    # Start stdio JSON-RPC 2.0 MCP server (9 tools)
+yant mcp                                                    # Start stdio JSON-RPC 2.0 MCP server (10 tools)
 yant lsp                                                    # Start Language Server (diagnostics, hover, goto-def, fmt)
 ```
 
-**Built-in `yant mcp` Tools (9):** `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`.
+**Built-in `yant mcp` Tools (10):** `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`, `yant_prove`.
 
 ---
 
