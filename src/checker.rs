@@ -15,6 +15,9 @@ const VALID_CAPS: &[&str] = &[
     "FFI",
     "Crypto.Rng",
     "Crypto.KeyStore",
+    "Crypto.HardwareKey",
+    "Deception.Alert",
+    "Deception.Tarpit",
 ];
 
 fn is_integer_type(ty: &Type) -> bool {
@@ -54,6 +57,7 @@ struct FnSig {
 struct VarInfo {
     ty: Type,
     mutable: bool,
+    moved: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -279,6 +283,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "deception_alert".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Unit,
+            uses: vec!["Deception.Alert".to_string()],
+        },
+    );
+    fns.insert(
+        "deception_pow_verify".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::U64, Type::U32],
+            ret: Type::Bool,
+            uses: vec!["Deception.Tarpit".to_string()],
+        },
+    );
+    fns.insert(
         "proc_run".to_string(),
         FnSig {
             params: vec![Type::Str],
@@ -495,6 +515,34 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
 
     // Type + capability check each function body and contracts
     for f in &module.functions {
+        let is_lure = f.uses.iter().any(|c| c == "Deception.Alert" || c == "Deception.Tarpit");
+        if is_lure {
+            for p in &f.params {
+                if matches!(p.ty, Type::Secret(_)) {
+                    diags.push(Diagnostic::new(
+                        "E225_REAL_SECRET_IN_LURE",
+                        file,
+                        p.span.line,
+                        p.span.col,
+                        format!("lure function '{}' cannot accept real secret parameter '{}'", f.name, p.name),
+                    ));
+                }
+            }
+            for cap in &f.uses {
+                if matches!(
+                    cap.as_str(),
+                    "FS.Read" | "FS.Write" | "Proc" | "Crypto.KeyStore" | "Crypto.HardwareKey" | "FFI"
+                ) {
+                    diags.push(Diagnostic::new(
+                        "E226_FORBIDDEN_LURE_CAPABILITY",
+                        file,
+                        f.span.line,
+                        f.span.col,
+                        format!("lure function '{}' cannot declare privileged capability '{}'", f.name, cap),
+                    ));
+                }
+            }
+        }
         if f.is_extern {
             if !f.uses.iter().any(|c| c == "FFI") {
                 diags.push(Diagnostic::new(
@@ -591,7 +639,7 @@ fn validate_type(
                 ));
             }
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -647,7 +695,24 @@ impl<'a> FnChecker<'a> {
 
     fn insert_var(&mut self, name: String, ty: Type, mutable: bool) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name, VarInfo { ty, mutable });
+            scope.insert(name, VarInfo { ty, mutable, moved: false });
+        }
+    }
+
+    fn is_linear_type(&self, ty: &Type) -> bool {
+        if let Type::Named(n) = ty {
+            self.structs.get(n).is_some_and(|s| s.is_linear)
+        } else {
+            false
+        }
+    }
+
+    fn mark_moved(&mut self, name: &str) {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(info) = scope.get_mut(name) {
+                info.moved = true;
+                return;
+            }
         }
     }
 
@@ -1184,7 +1249,7 @@ impl<'a> FnChecker<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
-            Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) => self.is_send_type(inner),
+            Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => self.is_send_type(inner),
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
             Type::Named(name) => {
                 if let Some(sd) = self.structs.get(name) {
@@ -1229,6 +1294,17 @@ impl<'a> FnChecker<'a> {
             ExprKind::Str(_) => Some(Type::Str),
             ExprKind::Ident(name) => {
                 if let Some(info) = self.lookup_var(name) {
+                    if self.is_linear_type(&info.ty) {
+                        if info.moved {
+                            self.err(
+                                expr.span,
+                                "E219_USE_AFTER_MOVE",
+                                format!("linear value '{}' was already consumed (use-once violation)", name),
+                            );
+                        } else {
+                            self.mark_moved(name);
+                        }
+                    }
                     Some(info.ty)
                 } else {
                     self.err(
@@ -1499,6 +1575,32 @@ impl<'a> FnChecker<'a> {
                         return Some(inner);
                     }
                     return Some(Type::Secret(Box::new(inner)));
+                }
+                if callee == "canary" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "canary() expects 1 argument");
+                        return Some(Type::Canary(Box::new(Type::Str)));
+                    }
+                    let exp_inner = expected.and_then(|t| if let Type::Canary(i) = t { Some(i.as_ref()) } else { None });
+                    let inner = self.check_expr(&args[0], exp_inner).unwrap_or(Type::Str);
+                    if matches!(inner, Type::Secret(_)) {
+                        self.err(
+                            args[0].span,
+                            "E224_CANARY_SECRET_MIX",
+                            "cannot wrap real secret[T] inside canary[T]",
+                        );
+                    }
+                    return Some(Type::Canary(Box::new(inner)));
+                }
+                if callee == "secret" && !self.fns.contains_key(callee) && args.len() == 1 {
+                    if let Some(Type::Canary(_)) = self.check_expr(&args[0], None) {
+                        self.err(
+                            args[0].span,
+                            "E224_CANARY_SECRET_MIX",
+                            "cannot wrap canary[T] inside secret[T]",
+                        );
+                        return Some(Type::Secret(Box::new(Type::Str)));
+                    }
                 }
                 if callee == "untrusted" && !self.fns.contains_key(callee) {
                     if args.len() != 1 {

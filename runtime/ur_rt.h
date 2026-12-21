@@ -1812,4 +1812,33 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
         return m ? m->len : 0; \
     }
 
+
+/* === Deception & Tarpit runtime helpers (v1.8) === */
+static inline void ur_deception_alert(const char* tag) {
+    fprintf(stderr, "UR DECEPTION ALERT: %s\n", tag ? tag : "canary-triggered");
+}
+
+static inline uint64_t ur_fnv1a_mix(uint64_t h, const char* s) {
+    while (s && *s) {
+        h ^= (uint64_t)(unsigned char)(*s++);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static inline bool ur_deception_pow_verify(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
+    if (zero_bits == 0) return true;
+    if (zero_bits > 64) return false;
+    uint64_t h = ur_fnv1a_mix(14695981039346656037ULL, challenge);
+    h ^= nonce;
+    h *= 1099511628211ULL;
+    h ^= (h >> 30);
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= (h >> 27);
+    h *= 0x94d049bb133111ebULL;
+    h ^= (h >> 31);
+    uint64_t mask = (zero_bits == 64) ? ~0ULL : (~0ULL << (64U - zero_bits));
+    return (h & mask) == 0ULL;
+}
+
 #endif /* UR_RT_H */
