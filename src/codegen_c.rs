@@ -331,6 +331,7 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline yant_opt_str yant_stdlib_cli_flag(yant_str name) { yant_str v = yant_raw_cli_flag(name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_json_get_str(yant_str json, yant_str key) { yant_str v = yant_raw_json_get_str(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_json_array_at(yant_str json, int64_t idx) { yant_str v = yant_raw_json_array_at(json, idx); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_ws_decode_frame(yant_str frame_hex) { yant_str v = yant_raw_ws_decode_frame(frame_hex); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                 }
                 if name == "yant_opt_i64" {
                     self.out.push_str("static inline yant_opt_i64 yant_stdlib_json_get_i64(yant_str json, yant_str key) { int64_t v = 0; return yant_raw_json_get_i64(json, key, &v) ? yant_opt_i64_some(v) : yant_opt_i64_none(); }\n");
@@ -1921,6 +1922,10 @@ impl<'a> CGen<'a> {
                     "time_format_tz" => "yant_time_format_tz".to_string(),
                     "http_route_match" => "yant_http_route_match".to_string(),
                     "ws_accept_key" => "yant_ws_accept_key".to_string(),
+                    "ws_encode_text_frame" => "yant_ws_encode_text_frame".to_string(),
+                    "ws_decode_frame" => "yant_stdlib_ws_decode_frame".to_string(),
+                    "stdout_write" => "yant_stdout_write".to_string(),
+                    "stdout_flush" => "yant_stdout_flush".to_string(),
                     other => {
                         if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()

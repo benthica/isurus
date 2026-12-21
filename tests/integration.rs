@@ -4775,3 +4775,61 @@ fn main() -> unit uses [IO] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v27_ws_frames_and_streaming() {
+    let src = r#"
+mod v27_ws_frames_and_streaming
+
+fn dispatch_route(pattern: str, path: str, handler: fn(str) -> str) -> str {
+    if http_route_match(pattern, path) {
+        return handler(path)
+    }
+    return "404"
+}
+
+pub fn main() uses [IO] {
+    let encoded = ws_encode_text_frame("hi")
+    print(encoded)
+    match ws_decode_frame("81026869") {
+        Some(s) => print(s),
+        None => print("bad"),
+    }
+    match ws_decode_frame("818537fa213d7f9f4d5158") {
+        Some(s) => print(s),
+        None => print("bad"),
+    }
+    match ws_decode_frame("zz") {
+        Some(_) => print("bad"),
+        None => print("malformed_zz_ok"),
+    }
+    match ws_decode_frame("8105") {
+        Some(_) => print("bad"),
+        None => print("truncated_ok"),
+    }
+    let handler = fn(p: str) -> str { return str_concat("handled:", p) }
+    print(dispatch_route("/ws/:room", "/ws/alpha?v=1", handler))
+    print(dispatch_route("/ws/:room", "/other/path", handler))
+    stdout_write("stream-")
+    stdout_write("ok")
+    stdout_flush()
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("yant_v27_ws_frames_{}.yant", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = stdout_norm(&run);
+    assert_eq!(
+        out,
+        "81026869\nhi\nHello\nmalformed_zz_ok\ntruncated_ok\nhandled:/ws/alpha?v=1\n404\nstream-ok"
+    );
+}

@@ -530,6 +530,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "ws_encode_text_frame".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ws_decode_frame".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "stdout_write".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Unit,
+            uses: vec!["IO".to_string()],
+        },
+    );
+    fns.insert(
+        "stdout_flush".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Unit,
+            uses: vec!["IO".to_string()],
+        },
+    );
+    fns.insert(
         "arena_reset".to_string(),
         FnSig {
             params: vec![Type::U64],

@@ -78,6 +78,20 @@ static inline void yant_print(yant_str s) {
     fflush(stdout);
 }
 
+static inline void yant_stdout_write(yant_str s) {
+    if (s) {
+        size_t len = strlen(s);
+        if (len > 0U) {
+            (void)fwrite(s, 1U, len, stdout);
+        }
+    }
+    fflush(stdout);
+}
+
+static inline void yant_stdout_flush(void) {
+    fflush(stdout);
+}
+
 static inline void yant_print_i64(int64_t n) {
     printf("%lld\n", (long long)n);
     fflush(stdout);
@@ -5148,5 +5162,110 @@ static inline yant_str yant_ws_accept_key(yant_str client_key) {
         out[j++] = (i + 2U < 20U) ? b64[v & 0x3FU] : '=';
     }
     out[j] = '\0';
+    return out;
+}
+
+static inline yant_str yant_ws_encode_text_frame(yant_str payload) {
+    static const char hex[] = "0123456789abcdef";
+    const char* p = payload ? payload : "";
+    size_t plen = strlen(p);
+    if (plen > 65535U) {
+        char* empty = (char*)yant_arena_track(malloc(1U));
+        if (!empty) yant_oom();
+        empty[0] = '\0';
+        return empty;
+    }
+    size_t hlen = (plen <= 125U) ? 2U : 4U;
+    size_t flen = hlen + plen;
+    char* out = (char*)yant_arena_track(malloc(flen * 2U + 1U));
+    if (!out) yant_oom();
+    size_t pos = 0U;
+    uint8_t b0 = 0x81U;
+    out[pos++] = hex[(b0 >> 4U) & 0x0FU];
+    out[pos++] = hex[b0 & 0x0FU];
+    if (plen <= 125U) {
+        uint8_t b1 = (uint8_t)plen;
+        out[pos++] = hex[(b1 >> 4U) & 0x0FU];
+        out[pos++] = hex[b1 & 0x0FU];
+    } else {
+        uint8_t b1 = 126U;
+        uint8_t b2 = (uint8_t)((plen >> 8U) & 0xFFU);
+        uint8_t b3 = (uint8_t)(plen & 0xFFU);
+        out[pos++] = hex[(b1 >> 4U) & 0x0FU];
+        out[pos++] = hex[b1 & 0x0FU];
+        out[pos++] = hex[(b2 >> 4U) & 0x0FU];
+        out[pos++] = hex[b2 & 0x0FU];
+        out[pos++] = hex[(b3 >> 4U) & 0x0FU];
+        out[pos++] = hex[b3 & 0x0FU];
+    }
+    for (size_t i = 0U; i < plen; i++) {
+        uint8_t b = (uint8_t)p[i];
+        out[pos++] = hex[(b >> 4U) & 0x0FU];
+        out[pos++] = hex[b & 0x0FU];
+    }
+    out[pos] = '\0';
+    return out;
+}
+
+static inline yant_str yant_raw_ws_decode_frame(yant_str frame_hex) {
+    if (!frame_hex) return NULL;
+    uint8_t* raw = NULL;
+    size_t raw_len = 0U;
+    if (!yant_hex_decode(frame_hex, &raw, &raw_len)) return NULL;
+    if (raw_len < 2U) {
+        free(raw);
+        return NULL;
+    }
+    if ((raw[0] & 0x70U) != 0U) {
+        free(raw);
+        return NULL;
+    }
+    uint8_t opcode = (uint8_t)(raw[0] & 0x0FU);
+    if ((opcode >= 3U && opcode <= 7U) || opcode >= 11U) {
+        free(raw);
+        return NULL;
+    }
+    bool masked = (raw[1] & 0x80U) != 0U;
+    size_t plen = (size_t)(raw[1] & 0x7FU);
+    size_t off = 2U;
+    if (plen == 126U) {
+        if (raw_len < 4U) {
+            free(raw);
+            return NULL;
+        }
+        plen = ((size_t)raw[2] << 8U) | (size_t)raw[3];
+        off = 4U;
+    } else if (plen == 127U) {
+        free(raw);
+        return NULL;
+    }
+    uint8_t mask[4] = { 0U, 0U, 0U, 0U };
+    if (masked) {
+        if (raw_len < off + 4U) {
+            free(raw);
+            return NULL;
+        }
+        mask[0] = raw[off];
+        mask[1] = raw[off + 1U];
+        mask[2] = raw[off + 2U];
+        mask[3] = raw[off + 3U];
+        off += 4U;
+    }
+    if (raw_len < off + plen) {
+        free(raw);
+        return NULL;
+    }
+    char* out = (char*)yant_arena_track(malloc(plen + 1U));
+    if (!out) {
+        free(raw);
+        yant_oom();
+    }
+    for (size_t i = 0U; i < plen; i++) {
+        uint8_t b = raw[off + i];
+        if (masked) b = (uint8_t)(b ^ mask[i & 3U]);
+        out[i] = (char)b;
+    }
+    out[plen] = '\0';
+    free(raw);
     return out;
 }
