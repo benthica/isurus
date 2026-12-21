@@ -8,6 +8,16 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/dek1billiontoken/yant/releases).
 
+## v2.4.0
+First official release under the **Yant** name (renamed cleanly from Ur with zero fallback aliases: `yant-lang`, `yant` CLI, `.yant`, `yant.toml`, `yant.lock`, `runtime/yant_rt.h`, `dek1billiontoken/yant`).
+- Static traits & interfaces with zero-cost static dispatch (`E229_MISSING_TRAIT_IMPL`, `E230_TRAIT_SIG_MISMATCH`, `E231_DUPLICATE_TRAIT_IMPL`)
+- Static interval analysis for compile-time division-by-zero and shift bounds (`E232_DIV_BY_ZERO`, `E233_SHIFT_OUT_OF_RANGE`)
+- Cross-OS async I/O reactor (`epoll` on Linux, `kqueue` on macOS/FreeBSD, `WSAPoll` on Windows)
+- Deep container RC hooks (retain-on-insert for nested `vec`/`map`), `YANT_CC_FLAGS`, and `asan-lsan` CI job
+- Capability-preserving `Type::Fn` types and fail-closed `is_send_type`
+- Strict stdlib parsers (`json_parse_i64`, `json_obj_get`, `csv_parse_field`, `toml_get`)
+- `utf8_char_count`, linear-time Thompson NFA `regex_match`, and ISO-8601 time helpers
+
 ## v1.3.1
 - An embedded C runtime for standalone installs
 - Standalone `yant --version` and support for `zig cc`

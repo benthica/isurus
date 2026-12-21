@@ -2,12 +2,22 @@
 title: บันทึกการเปลี่ยนแปลง
 lang: th
 alt_url: /changelog
-description: ประวัติการพัฒนาและเวอร์ชันทั้งหมดของภาษา Yant ตั้งแต่ v0.1.0 จนถึง v1.3.1
+description: ประวัติการพัฒนาและเวอร์ชันทั้งหมดของภาษา Yant ตั้งแต่ v0.1.0 จนถึง v2.4.0
 ---
 
 # บันทึกการเปลี่ยนแปลง (Changelog)
 
 สามารถดูแท็กและไฟล์ดาวน์โหลดของทุกเวอร์ชันได้ที่ [GitHub Releases](https://github.com/dek1billiontoken/yant/releases)
+
+## v2.4.0
+release แรกอย่างเป็นทางการภายใต้ชื่อ **Yant** (เปลี่ยนชื่อจาก Ur แบบเต็มรูปแบบไม่มี fallback alias: `yant-lang`, CLI `yant`, นามสกุล `.yant`, `yant.toml`, `yant.lock`, `runtime/yant_rt.h`, repo `dek1billiontoken/yant`)
+- เพิ่ม Static Traits & Interfaces แบบ zero-cost static dispatch (`E229_MISSING_TRAIT_IMPL`, `E230_TRAIT_SIG_MISMATCH`, `E231_DUPLICATE_TRAIT_IMPL`)
+- เพิ่ม Static Interval Analysis ตรวจหารด้วยศูนย์และ shift เกินช่วงตอนคอมไพล์ (`E232_DIV_BY_ZERO`, `E233_SHIFT_OUT_OF_RANGE`)
+- เพิ่ม Cross-OS Async I/O Reactor (`epoll` บน Linux, `kqueue` บน macOS/FreeBSD, `WSAPoll` บน Windows)
+- เพิ่ม Deep Container RC hooks (retain-on-insert สำหรับ `vec`/`map`), `YANT_CC_FLAGS` และ job CI `asan-lsan`
+- รองรับ capability ใน `Type::Fn` และ `is_send_type` แบบ fail-closed
+- เพิ่ม stdlib parsers แบบเข้มงวด (`json_parse_i64`, `json_obj_get`, `csv_parse_field`, `toml_get`)
+- เพิ่ม `utf8_char_count`, Thompson NFA `regex_match` แบบ linear-time และตัวช่วยเวลา ISO-8601
 
 ## v1.3.1
 - ฝัง C runtime (`yant_rt.h`) ในตัวคอมไพเลอร์สำหรับการใช้งานแบบ standalone
