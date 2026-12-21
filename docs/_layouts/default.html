@@ -15,11 +15,13 @@
     <aside class="rail" aria-label="Site navigation">
       <div class="brand">
         <a class="brand-name" href="{{ '/' | relative_url }}">Ur</a>
-        <span class="brand-ver">v1.0.0</span>
+        <span class="brand-ver">v1.3.1</span>
       </div>
       <p class="brand-note">Systems language for the 90/10 workflow.</p>
       <nav class="nav">
         <a href="{{ '/' | relative_url }}"{% if page.url == '/' or page.url == '/index.html' %} aria-current="page"{% endif %}>Overview</a>
+        <a href="{{ '/download' | relative_url }}"{% if page.url contains 'download' %} aria-current="page"{% endif %}>Download</a>
+        <a href="{{ '/playground' | relative_url }}"{% if page.url contains 'playground' %} aria-current="page"{% endif %}>Playground</a>
         <a href="{{ '/getting-started' | relative_url }}"{% if page.url contains 'getting-started' %} aria-current="page"{% endif %}>Quick start</a>
         <a href="{{ '/language' | relative_url }}"{% if page.url contains 'language' %} aria-current="page"{% endif %}>Language and stdlib</a>
         <a href="{{ '/benchmark' | relative_url }}"{% if page.url contains 'benchmark' %} aria-current="page"{% endif %}>Self-repair benchmark</a>
@@ -34,7 +36,7 @@
     <main class="content">
       {{ content }}
       <footer class="foot">
-        <p>Ur v1.0.0. Zero-dependency Pure Rust compiler targeting ISO C99 and POSIX threads. MIT License.</p>
+        <p>Ur v1.3.1. Zero-dependency Pure Rust compiler targeting C99 on Linux, macOS and Windows. MIT License.</p>
       </footer>
     </main>
   </div>

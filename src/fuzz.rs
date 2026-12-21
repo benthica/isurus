@@ -4,7 +4,6 @@ use crate::codegen_c;
 use crate::diag::json_escape;
 use std::env;
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 fn is_fuzzable_param(ty: &Type) -> bool {
@@ -25,7 +24,6 @@ pub fn emit_fuzz_c(module: &Module, type_info: &TypeInfo, iters: usize) -> (Stri
     // Strip `main` from emitted module so the fuzz harness provides its own `int main(void)`
     let mut stripped = module.clone();
     stripped.functions.retain(|f| f.name != "main");
-    let mut base_c = codegen_c::emit_c(&stripped, type_info);
 
     // Intercept ur_contract_fail via setjmp/longjmp in fuzz mode
     let fuzz_hook = r#"
@@ -46,11 +44,7 @@ static void ur_fuzz_contract_fail(const char* kind, const char* fn_name, const c
 #define ur_contract_fail ur_fuzz_contract_fail
 "#;
 
-    base_c = base_c.replacen(
-        "#include \"ur_rt.h\"\n",
-        &format!("#include \"ur_rt.h\"\n{}\n", fuzz_hook),
-        1,
-    );
+    let mut base_c = codegen_c::emit_with_hook(&stripped, type_info, fuzz_hook);
 
     let targets: Vec<&FnDecl> = module.functions.iter().filter(|f| is_fuzzable_fn(f)).collect();
 
@@ -227,7 +221,6 @@ pub fn run_fuzz(
     module: &Module,
     type_info: &TypeInfo,
     iters: usize,
-    rt_dir: &Path,
 ) -> Result<FuzzReport, String> {
     let (c_code, target_count) = emit_fuzz_c(module, type_info, iters);
     let pid = std::process::id();
@@ -235,7 +228,7 @@ pub fn run_fuzz(
     let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("ur_fuzz_{}", pid)));
 
     fs::write(&tmp_c, &c_code).map_err(|e| format!("failed to write fuzz C file: {}", e))?;
-    let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, rt_dir, crate::cc::OptLevel::O2);
+    let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, crate::cc::OptLevel::O2);
     let _ = fs::remove_file(&tmp_c);
 
     if let Err(err) = compile {

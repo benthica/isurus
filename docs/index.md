@@ -4,7 +4,9 @@ title: Overview
 
 # Write 90% with AI. Audit the 10% that matters.
 
-<p class="lead">Ur is a systems programming language compiled by a zero-dependency Pure Rust compiler to strict ISO C99 and POSIX threads. It tracks capabilities, contracts, and memory ownership at compile time without lifetime annotations or garbage-collection pauses.</p>
+<p class="lead">Ur is a systems programming language compiled by a zero-dependency Pure Rust compiler to C99 on Linux, macOS and Windows. It tracks capabilities, contracts, and memory ownership at compile time without lifetime annotations or garbage-collection pauses.</p>
+
+<div class="lab-row"><a class="primary-link" href="{{ '/download' | relative_url }}">Download Ur</a><a href="{{ '/playground' | relative_url }}">Try the playground →</a></div>
 
 <figure class="ratio-figure">
   <div class="ratio-bar" role="img" aria-label="90 percent written by AI, 10 percent audited by humans">
@@ -46,7 +48,7 @@ pub fn main() uses [IO] {
 
 - **Compiler-enforced capabilities**: Every side effect (`IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http`, `Proc`) is verified transitively and can be blocked project-wide in `ur.toml` or via `--deny`.
 - **Perceus reference counting**: `vec[T]` and `map[K, V]` reuse memory in place when unique (`rc == 1`), copy on write when shared (`rc > 1`), and free deterministically with zero leaks.
-- **Structured concurrency**: `scope { spawn fn(args...) }` runs on POSIX threads and joins automatically before leaving the block (`E209_SPAWN_OUTSIDE_SCOPE`).
+- **Structured concurrency**: `scope { spawn fn(args...) }` runs on native threads and joins automatically before leaving the block (`E209_SPAWN_OUTSIDE_SCOPE`).
 - **Contract auto-fuzzing**: `ur fuzz` compiles a C99 harness for pure contracted functions and reports exact counterexamples when a `post` condition fails.
 - **Built-in MCP server**: `ur mcp` exposes 8 JSON-RPC 2.0 tools (`ur_check`, `ur_audit`, `ur_audit_diff`, `ur_fuzz`, `ur_test`, `ur_fmt`, `ur_emit_c`, `ur_run`) plus built-in `ur lsp` directly to coding agents.
 

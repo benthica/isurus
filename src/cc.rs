@@ -72,9 +72,9 @@ pub fn detect_compiler() -> (String, CompilerKind) {
     }
 
     #[cfg(windows)]
-    let candidates = ["clang", "gcc", "cc", "cl"];
+    let candidates = ["clang", "gcc", "cc", "cl", "zig"];
     #[cfg(not(windows))]
-    let candidates = ["cc", "clang", "gcc"];
+    let candidates = ["cc", "clang", "gcc", "zig"];
 
     for cand in candidates {
         if probe_compiler(cand) {
@@ -98,7 +98,6 @@ pub fn detect_compiler() -> (String, CompilerKind) {
 pub fn compile_c(
     src_c: &Path,
     out_path: &Path,
-    rt_dir: &Path,
     opt: OptLevel,
 ) -> Result<PathBuf, String> {
     let (compiler, kind) = detect_compiler();
@@ -109,6 +108,9 @@ pub fn compile_c(
 
     match kind {
         CompilerKind::GccLike => {
+            if Path::new(&compiler).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("zig")) {
+                cmd.arg("cc");
+            }
             cmd.arg("-std=c99");
             match opt {
                 OptLevel::O1 => {
@@ -124,9 +126,7 @@ pub fn compile_c(
             #[cfg(not(windows))]
             cmd.arg("-pthread");
 
-            cmd.arg("-I")
-                .arg(rt_dir)
-                .arg(src_c)
+            cmd.arg(src_c)
                 .arg("-o")
                 .arg(&final_out);
 
@@ -147,8 +147,7 @@ pub fn compile_c(
                     cmd.arg("/O2").arg("/DNDEBUG");
                 }
             }
-            cmd.arg(format!("/I{}", rt_dir.display()))
-                .arg(format!("/Fe:{}", final_out.display()))
+            cmd.arg(format!("/Fe:{}", final_out.display()))
                 .arg(format!("/Fo:{}", obj.display()))
                 .arg(src_c)
                 .arg("/link")

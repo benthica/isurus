@@ -333,3 +333,12 @@ blockquote {
     scroll-behavior: auto;
   }
 }
+.lab { border: 1px solid var(--border); padding: 1.25rem; background: var(--surface); border-radius: 10px; }
+.lab-row { display: flex; align-items: center; flex-wrap: wrap; gap: .85rem; margin: 1rem 0; }
+.lab-row:first-child { margin-top: 0; }
+.lab label { font: 500 .9rem var(--font-mono); }
+.lab textarea { display: block; margin: .5rem 0; width: 100%; resize: vertical; padding: 1rem; font: 1rem/1.6 var(--font-mono); color: var(--ink); background: var(--paper); border: 1px solid var(--border); border-radius: 5px; }
+.lab button, .lab select, .primary-link { font: 600 1rem var(--font-sans); padding: .6rem .9rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
+.lab #check, .primary-link { background: var(--cobalt); color: white; text-decoration: none; }
+.lab #check:disabled { opacity: .65; }
+.lab pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }

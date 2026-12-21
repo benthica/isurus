@@ -4,13 +4,13 @@ title: Quick start
 
 # Quick start
 
-Ur compiles from source with zero external Rust crates. You only need `cargo` and a C99 compiler (`cc`).
+[Download Ur](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands.
 
 ```bash
 git clone https://github.com/dek1billiontoken/ur.git
 cd ur
-cargo build --release
-cargo test --release
+cargo test --locked --release
+cargo install --locked --path .
 ```
 
 ## Initialize a project
@@ -18,7 +18,7 @@ cargo test --release
 Create a project directory containing `ur.toml` and `src/main.ur`:
 
 ```bash
-./target/release/ur init my_app
+ur init my_app
 cd my_app
 ```
 

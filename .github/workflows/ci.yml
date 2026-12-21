@@ -38,3 +38,8 @@ jobs:
       - name: Run AI Self-Repair Benchmark (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: python3 bench/self_repair_bench.py
+      - name: Test browser checker and package
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          node playground/test.cjs
+          cargo publish --locked --dry-run
