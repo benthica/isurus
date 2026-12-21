@@ -545,7 +545,7 @@ fn validate_type(
                 ));
             }
         }
-        Type::Opt(inner) | Type::Vec(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -690,7 +690,14 @@ impl<'a> FnChecker<'a> {
                 ..
             } => {
                 if let Some(t) = self.check_expr(cond, Some(&Type::Bool)) {
-                    if t != Type::Bool {
+                    if matches!(t, Type::Secret(_)) {
+                        self.err_patch(
+                            cond.span,
+                            "E217_SECRET_IN_CONTROL_FLOW",
+                            format!("secret value of type {} cannot be used in an if condition (timing side-channel)", t.display()),
+                            "use ct_eq(...) or explicitly call declassify(...) only after constant-time checks",
+                        );
+                    } else if t != Type::Bool {
                         self.err(
                             cond.span,
                             "E202_TYPE_MISMATCH",
@@ -712,7 +719,14 @@ impl<'a> FnChecker<'a> {
             }
             Stmt::While { cond, body, .. } => {
                 if let Some(t) = self.check_expr(cond, Some(&Type::Bool)) {
-                    if t != Type::Bool {
+                    if matches!(t, Type::Secret(_)) {
+                        self.err_patch(
+                            cond.span,
+                            "E217_SECRET_IN_CONTROL_FLOW",
+                            format!("secret value of type {} cannot be used in a while condition (timing side-channel)", t.display()),
+                            "avoid branching on secret values or call declassify(...) explicitly at a safe boundary",
+                        );
+                    } else if t != Type::Bool {
                         self.err(
                             cond.span,
                             "E202_TYPE_MISMATCH",
@@ -761,6 +775,14 @@ impl<'a> FnChecker<'a> {
                 let Some(scrut_ty) = self.check_expr(scrutinee, None) else {
                     return;
                 };
+                if matches!(scrut_ty, Type::Secret(_)) {
+                    self.err_patch(
+                        scrutinee.span,
+                        "E217_SECRET_IN_CONTROL_FLOW",
+                        format!("secret value of type {} cannot be used as a match scrutinee", scrut_ty.display()),
+                        "use ct_eq(...) or explicitly call declassify(...) at a safe boundary",
+                    );
+                }
                 let mut covered: HashSet<String> = HashSet::new();
                 let mut has_wildcard = false;
 
@@ -867,7 +889,30 @@ impl<'a> FnChecker<'a> {
                 Some(expr) => {
                     let expected = self.ret_ty.clone();
                     if let Some(actual) = self.check_expr(expr, Some(&expected)) {
-                        if actual != self.ret_ty {
+                        if let Type::Secret(inner) = &actual {
+                            if inner.as_ref() == &self.ret_ty {
+                                self.err_patch(
+                                    *span,
+                                    "E220_MISSING_DECLASSIFY",
+                                    format!(
+                                        "cannot return {} where {} is expected without explicit declassify(...)",
+                                        actual.display(),
+                                        self.ret_ty.display()
+                                    ),
+                                    "wrap the return expression in declassify(...) or change the return type to secret[...]",
+                                );
+                            } else if actual != self.ret_ty {
+                                self.err(
+                                    *span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "return type mismatch: expected {}, got {}",
+                                        self.ret_ty.display(),
+                                        actual.display()
+                                    ),
+                                );
+                            }
+                        } else if actual != self.ret_ty {
                             self.err(
                                 *span,
                                 "E202_TYPE_MISMATCH",
@@ -1093,7 +1138,7 @@ impl<'a> FnChecker<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
-            Type::Opt(inner) => self.is_send_type(inner),
+            Type::Opt(inner) | Type::Secret(inner) => self.is_send_type(inner),
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
             Type::Named(name) => {
                 if let Some(sd) = self.structs.get(name) {
@@ -1218,7 +1263,14 @@ impl<'a> FnChecker<'a> {
                         }
                     }
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if !((is_integer_type(&lt) && lt == rt) || (lt == Type::F64 && rt == Type::F64)) {
+                        if matches!(lt, Type::Secret(_)) || matches!(rt, Type::Secret(_)) {
+                            self.err_patch(
+                                expr.span,
+                                "E217_SECRET_IN_CONTROL_FLOW",
+                                format!("ordering comparison '{}' is forbidden on secret values ({}, {})", op.symbol(), lt.display(), rt.display()),
+                                "use ct_eq(...) for equality or explicitly call declassify(...)",
+                            );
+                        } else if !((is_integer_type(&lt) && lt == rt) || (lt == Type::F64 && rt == Type::F64)) {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
@@ -1233,7 +1285,20 @@ impl<'a> FnChecker<'a> {
                         Some(Type::Bool)
                     }
                     BinOp::Eq | BinOp::Ne => {
-                        if lt != rt {
+                        let mixed_secret = matches!(lt, Type::Secret(_)) ^ matches!(rt, Type::Secret(_));
+                        if mixed_secret {
+                            self.err_patch(
+                                expr.span,
+                                "E220_MISSING_DECLASSIFY",
+                                format!(
+                                    "cannot mix secret and non-secret values with '{}': ({}, {})",
+                                    op.symbol(),
+                                    lt.display(),
+                                    rt.display()
+                                ),
+                                "wrap both operands in secret(...) or explicitly call declassify(...)",
+                            );
+                        } else if lt != rt {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
@@ -1338,6 +1403,52 @@ impl<'a> FnChecker<'a> {
                     );
                     return Some(Type::Bytes(1));
                 }
+                if callee == "secret" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "secret() expects 1 argument");
+                        return Some(Type::Secret(Box::new(Type::I64)));
+                    }
+                    let exp_inner = expected.and_then(|t| if let Type::Secret(i) = t { Some(i.as_ref()) } else { None });
+                    let inner = self.check_expr(&args[0], exp_inner).unwrap_or(Type::I64);
+                    if let Type::Secret(_) = inner {
+                        return Some(inner);
+                    }
+                    return Some(Type::Secret(Box::new(inner)));
+                }
+                if callee == "declassify" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "declassify() expects 1 argument");
+                        return Some(Type::I64);
+                    }
+                    let arg_ty = self.check_expr(&args[0], None)?;
+                    return match arg_ty {
+                        Type::Secret(inner) => Some(*inner),
+                        other => {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("declassify() expects secret[T], got {}", other.display()),
+                            );
+                            Some(other)
+                        }
+                    };
+                }
+                if callee == "ct_eq" && !self.fns.contains_key(callee) {
+                    if args.len() != 2 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "ct_eq() expects 2 arguments");
+                        return Some(Type::Bool);
+                    }
+                    let lt = self.check_expr(&args[0], None)?;
+                    let rt = self.check_expr(&args[1], Some(&lt))?;
+                    if lt != rt {
+                        self.err(
+                            expr.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("ct_eq() requires matching types, got ({}, {})", lt.display(), rt.display()),
+                        );
+                    }
+                    return Some(Type::Bool);
+                }
                 if matches!(callee.as_str(), "rotl" | "rotr") && !self.fns.contains_key(callee) {
                     if args.len() != 2 {
                         self.err(
@@ -1408,7 +1519,52 @@ impl<'a> FnChecker<'a> {
                 } else {
                     for (i, (arg, exp)) in args.iter().zip(sig.params.iter()).enumerate() {
                         if let Some(actual) = self.check_expr(arg, Some(exp)) {
-                            if actual != *exp {
+                            if matches!(actual, Type::Secret(_)) && !matches!(exp, Type::Secret(_)) {
+                                let is_leak_sink = matches!(
+                                    callee.as_str(),
+                                    "print"
+                                        | "print_i64"
+                                        | "print_u8"
+                                        | "print_u32"
+                                        | "print_u64"
+                                        | "print_f64"
+                                        | "print_bool"
+                                        | "str_concat"
+                                        | "fs_write"
+                                        | "http_get"
+                                        | "http_post"
+                                        | "proc_run"
+                                        | "proc_status"
+                                        | "env_get"
+                                        | "i64_to_str"
+                                        | "f64_to_str"
+                                );
+                                if is_leak_sink {
+                                    self.err_patch(
+                                        arg.span,
+                                        "E216_SECRET_LEAK",
+                                        format!(
+                                            "cannot pass secret value of type {} to '{}' (potential secret leak)",
+                                            actual.display(),
+                                            callee
+                                        ),
+                                        "explicitly call declassify(...) only if revealing this secret is intended",
+                                    );
+                                } else {
+                                    self.err_patch(
+                                        arg.span,
+                                        "E220_MISSING_DECLASSIFY",
+                                        format!(
+                                            "arg {} of '{}': cannot pass {} where {} is expected without explicit declassify(...)",
+                                            i + 1,
+                                            callee,
+                                            actual.display(),
+                                            exp.display()
+                                        ),
+                                        "wrap the argument in declassify(...) or change the parameter type to secret[...]",
+                                    );
+                                }
+                            } else if actual != *exp {
                                 self.err(
                                     arg.span,
                                     "E202_TYPE_MISMATCH",
@@ -1850,7 +2006,14 @@ impl<'a> FnChecker<'a> {
             ExprKind::Index { object, index } => {
                 let obj_ty = self.check_expr(object, None)?;
                 if let Some(it) = self.check_expr(index, Some(&Type::I64)) {
-                    if it != Type::I64 {
+                    if matches!(it, Type::Secret(_)) {
+                        self.err_patch(
+                            index.span,
+                            "E217_SECRET_IN_CONTROL_FLOW",
+                            format!("secret value of type {} cannot be used as an index (cache timing side-channel)", it.display()),
+                            "avoid secret-dependent indexing or explicitly call declassify(...)",
+                        );
+                    } else if it != Type::I64 {
                         self.err(
                             index.span,
                             "E202_TYPE_MISMATCH",
@@ -2041,6 +2204,14 @@ impl<'a> FnChecker<'a> {
             }
             ExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_ty = self.check_expr(scrutinee, None)?;
+                if matches!(scrut_ty, Type::Secret(_)) {
+                    self.err_patch(
+                        scrutinee.span,
+                        "E217_SECRET_IN_CONTROL_FLOW",
+                        format!("secret value of type {} cannot be used as a match scrutinee", scrut_ty.display()),
+                        "use ct_eq(...) or explicitly call declassify(...) at a safe boundary",
+                    );
+                }
                 let mut covered = HashSet::new();
                 let mut has_wildcard = false;
                 let mut result_ty: Option<Type> = expected.cloned();

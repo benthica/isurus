@@ -76,6 +76,11 @@ pub fn render_audit(module: &Module) -> String {
         for post in &f.post {
             out.push_str(&format!("    post ({}) => {}\n", post.result_name, post.raw));
         }
+        let touches_secret = has_secret_ty(&f.ret_ty) || f.params.iter().any(|p| has_secret_ty(&p.ty));
+        let declass_count: usize = f.body.iter().map(count_declassify_stmt).sum();
+        if touches_secret || declass_count > 0 {
+            out.push_str(&format!("    secrets: boundary={}, declassify_sites={}\n", touches_secret, declass_count));
+        }
         out.push('\n');
     }
 
@@ -347,4 +352,59 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
         "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"ur\",\"version\":\"1.1.0\"}}}},\"results\":[{}]}}]}}",
         results.join(",")
     )
+}
+
+fn count_declassify_expr(expr: &crate::ast::Expr) -> usize {
+    use crate::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            let self_hit = if callee == "declassify" { 1 } else { 0 };
+            self_hit + args.iter().map(count_declassify_expr).sum::<usize>()
+        }
+        ExprKind::Binary { left, right, .. } => count_declassify_expr(left) + count_declassify_expr(right),
+        ExprKind::Unary { expr: e, .. } | ExprKind::Try(e) | ExprKind::OptSome(e) | ExprKind::ResOk(e) | ExprKind::ResErr(e) | ExprKind::FieldAccess { object: e, .. } => count_declassify_expr(e),
+        ExprKind::Index { object, index } => count_declassify_expr(object) + count_declassify_expr(index),
+        ExprKind::VecLit { elems, .. } => elems.iter().map(count_declassify_expr).sum(),
+        ExprKind::StructLit { fields, .. } => fields.iter().map(|(_, e)| count_declassify_expr(e)).sum(),
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            count_declassify_expr(scrutinee) + arms.iter().map(|a| count_declassify_expr(&a.expr)).sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
+    use crate::ast::Stmt;
+    match stmt {
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => count_declassify_expr(value),
+        Stmt::Return { value: Some(e), .. } | Stmt::Expr { expr: e, .. } => count_declassify_expr(e),
+        Stmt::If { cond, then_body, else_body, .. } => {
+            count_declassify_expr(cond)
+                + then_body.iter().map(count_declassify_stmt).sum::<usize>()
+                + else_body.iter().map(count_declassify_stmt).sum::<usize>()
+        }
+        Stmt::While { cond, body, .. } => {
+            count_declassify_expr(cond) + body.iter().map(count_declassify_stmt).sum::<usize>()
+        }
+        Stmt::For { iter, body, .. } => {
+            count_declassify_expr(iter) + body.iter().map(count_declassify_stmt).sum::<usize>()
+        }
+        Stmt::Scope { body, .. } => body.iter().map(count_declassify_stmt).sum(),
+        Stmt::Spawn { args, .. } => args.iter().map(count_declassify_expr).sum(),
+        Stmt::Match { scrutinee, arms, .. } => {
+            count_declassify_expr(scrutinee)
+                + arms.iter().flat_map(|a| a.body.iter()).map(count_declassify_stmt).sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+fn has_secret_ty(ty: &crate::ast::Type) -> bool {
+    use crate::ast::Type;
+    match ty {
+        Type::Secret(_) => true,
+        Type::Opt(i) | Type::Vec(i) => has_secret_ty(i),
+        Type::Res(o, e) | Type::Map(o, e) => has_secret_ty(o) || has_secret_ty(e),
+        _ => false,
+    }
 }

@@ -58,13 +58,13 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 
 ## v1.5 — Secrets and memory hygiene
 
-- [ ] **3. `secret[T]` with taint tracking in the type checker**
+- [x] **3. `secret[T]` with taint tracking in the type checker**
   - Reject `print(secret)`, printing builtins on secrets, implicit
     `secret -> str`, and mixing `secret[T]` with `T` without unwrapping.
   - Only explicit `declassify(x)` or a crypto boundary may reveal a secret;
     `ur audit` lists secret values and declassify sites.
   - Proposed codes: `E216_SECRET_LEAK`, `E220_MISSING_DECLASSIFY`.
-- [ ] **4. Constant-time comparison and secret-safe control flow**
+- [x] **4. Constant-time comparison and secret-safe control flow**
   - Equality on `secret[T]`/`bytes[N]` lowers to constant-time `ct_eq`
     (`ur_rt.h` string equality currently uses `strcmp` and `ur_rt.h` has no
     constant-time helper).
@@ -72,7 +72,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
     array/vector indices.
   - Proposed codes: `E217_SECRET_IN_CONTROL_FLOW`,
     `E218_SECRET_COMPARE_NOT_CONST_TIME`.
-- [ ] **5. Zeroize on drop, move-only secrets**
+- [x] **5. Zeroize on drop, move-only secrets**
   - Emit wipes (`SecureZeroMemory` / `explicit_bzero`, volatile fallback) when
     `secret[T]`/`bytes[N]` owners leave scope, including early returns.
   - Optional `mlock`/`VirtualLock`; reject accidental copies.

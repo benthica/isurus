@@ -16,6 +16,7 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
         out: format!("{}\n{}\n", include_str!("../runtime/ur_rt.h"), hook),
         tmp_id: 0,
         rc_scopes: Vec::new(),
+        zeroize_scopes: Vec::new(),
         scope_stack: Vec::new(),
         trampolines: String::new(),
     };
@@ -37,6 +38,7 @@ struct CGen<'a> {
     out: String,
     tmp_id: usize,
     rc_scopes: Vec<Vec<(String, String)>>,
+    zeroize_scopes: Vec<Vec<String>>,
     scope_stack: Vec<String>,
     trampolines: String,
 }
@@ -58,6 +60,7 @@ impl<'a> CGen<'a> {
             Type::Str => "ur_str".to_string(),
             Type::Unit => "void".to_string(),
             Type::Bytes(n) => format!("ur_bytes_{}", n),
+            Type::Secret(inner) => format!("ur_secret_{}", inner.c_mangled()),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
                     format!("ur_struct_{}", n)
@@ -76,7 +79,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => false,
             Type::Named(_) => true,
-            Type::Opt(i) | Type::Vec(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
         }
     }
@@ -89,6 +92,12 @@ impl<'a> CGen<'a> {
             match ty {
                 Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
                 Type::Bytes(_) => {
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
+                Type::Secret(inner) => {
+                    visit(inner, seen, ordered);
                     if seen.insert(ty.clone()) {
                         ordered.push(ty.clone());
                     }
@@ -206,6 +215,20 @@ impl<'a> CGen<'a> {
                     name, inner_c, opt_c
                 ));
             }
+            Type::Secret(inner) => {
+                let name = self.c_type(ty);
+                let ic = self.c_type(inner);
+                let eq_body = match inner.as_ref() {
+                    Type::Str => "return ur_ct_eq_str(a.value, b.value);".to_string(),
+                    _ => "return ur_ct_eq_mem(&a.value, &b.value, sizeof(a.value));".to_string(),
+                };
+                self.out.push_str(&format!(
+                    "typedef struct {{ {ic} value; }} {name};\n\
+                     static inline bool {name}_eq({name} a, {name} b) {{\n\
+                         {eq_body}\n\
+                     }}\n"
+                ));
+            }
             Type::Bytes(n) => {
                 let name = self.c_type(ty);
                 self.out.push_str(&format!(
@@ -314,6 +337,8 @@ impl<'a> CGen<'a> {
         for f in &self.module.functions {
             self.rc_scopes.clear();
             self.rc_scopes.push(Vec::new());
+            self.zeroize_scopes.clear();
+            self.zeroize_scopes.push(Vec::new());
 
             if f.name == "main" {
                 self.out.push_str("int main(int argc, char** argv) {\n  ur_init_args(argc, argv);\n");
@@ -341,6 +366,11 @@ impl<'a> CGen<'a> {
                 self.emit_stmt(stmt, f, 1);
             }
 
+            // Emit zeroize for function-level secret/bytes locals on fallthrough
+            let top_z = self.zeroize_scopes.pop().unwrap_or_default();
+            for vname in top_z.into_iter().rev() {
+                self.out.push_str(&format!("    ur_zeroize(&{}, sizeof({}));\n", vname, vname));
+            }
             // Emit RC dec for function-level vec locals on fallthrough
             let top_rc = self.rc_scopes.pop().unwrap_or_default();
             for (vname, cty) in top_rc.into_iter().rev() {
@@ -384,6 +414,19 @@ impl<'a> CGen<'a> {
                 to_dec.push((vname.clone(), cty.clone()));
             }
         }
+        let mut to_zero = Vec::new();
+        for scope in self.zeroize_scopes.iter().rev() {
+            for vname in scope.iter().rev() {
+                if skip_var.map(|s| s == vname.as_str()).unwrap_or(false) {
+                    continue;
+                }
+                to_zero.push(vname.clone());
+            }
+        }
+        for vname in to_zero {
+            self.out
+                .push_str(&format!("{}ur_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
+        }
         for (vname, cty) in to_dec {
             self.out
                 .push_str(&format!("{}{}_dec({});\n", pad, cty, vname));
@@ -392,6 +435,12 @@ impl<'a> CGen<'a> {
 
     fn emit_dec_top_scope(&mut self, indent: usize) {
         let pad = "    ".repeat(indent);
+        if let Some(zscope) = self.zeroize_scopes.pop() {
+            for vname in zscope.into_iter().rev() {
+                self.out
+                    .push_str(&format!("{}ur_zeroize(&{}, sizeof({}));\n", pad, vname, vname));
+            }
+        }
         if let Some(scope) = self.rc_scopes.pop() {
             for (vname, cty) in scope.into_iter().rev() {
                 self.out
@@ -432,6 +481,11 @@ impl<'a> CGen<'a> {
                     self.out
                         .push_str(&format!("{}{} {} = {};\n", pad, ct, name, val_c));
                 }
+                if matches!(resolved_ty, Type::Secret(_) | Type::Bytes(_)) {
+                    if let Some(zscope) = self.zeroize_scopes.last_mut() {
+                        zscope.push(name.clone());
+                    }
+                }
                 if resolved_ty.is_rc() {
                     if let Some(scope) = self.rc_scopes.last_mut() {
                         scope.push((name.clone(), ct));
@@ -456,6 +510,7 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&prelude);
                 self.out.push_str(&format!("{}if ({}) {{\n", pad, cond_c));
                 self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
                 for s in then_body {
                     self.emit_stmt(s, f, indent + 1);
                 }
@@ -464,6 +519,8 @@ impl<'a> CGen<'a> {
                 if !else_body.is_empty() {
                     self.out.push_str(" else {\n");
                     self.rc_scopes.push(Vec::new());
+                    self.zeroize_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
                     for s in else_body {
                         self.emit_stmt(s, f, indent + 1);
                     }
@@ -479,6 +536,7 @@ impl<'a> CGen<'a> {
                 self.out
                     .push_str(&format!("{}while ({}) {{\n", pad, cond_c));
                 self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 1);
                 }
@@ -522,6 +580,7 @@ impl<'a> CGen<'a> {
                     pad, elem_c, var, vec_c, vtmp, idx_tmp
                 ));
                 self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 2);
                 }
@@ -561,6 +620,8 @@ impl<'a> CGen<'a> {
                         self.out.push_str(&format!("{}        {}\n", pad, bs));
                     }
                     self.rc_scopes.push(Vec::new());
+                    self.zeroize_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
                     for s in &arm.body {
                         self.emit_stmt(s, f, indent + 2);
                     }
@@ -575,6 +636,7 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!("{}    ur_scope {} = ur_scope_new();\n", pad, sname));
                 self.scope_stack.push(sname.clone());
                 self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 1);
                 }
@@ -913,7 +975,7 @@ impl<'a> CGen<'a> {
                         }
                     }
                 }
-                if let Some(ty @ Type::Bytes(_)) = lt.as_ref() {
+                if let Some(ty @ (Type::Bytes(_) | Type::Secret(_))) = lt.as_ref() {
                     if matches!(op, BinOp::Eq | BinOp::Ne) {
                         let negate = if *op == BinOp::Ne { "!" } else { "" };
                         return format!("({negate}{}_eq({lc}, {rc}))", self.c_type(ty));
@@ -933,8 +995,40 @@ impl<'a> CGen<'a> {
                 for a in args {
                     ac.push(self.emit_expr(a, f, indent, prelude));
                 }
-                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "rotl" | "rotr")
+                let is_intrinsic = matches!(callee.as_str(), "bytes_zero" | "rotl" | "rotr" | "secret" | "declassify" | "ct_eq")
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "secret" {
+                    let sty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked secret type");
+                    let sc = self.c_type(&sty);
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(({sc}){{ .value = ({arg0}) }})");
+                }
+                if is_intrinsic && callee == "declassify" {
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(({arg0}).value)");
+                }
+                if is_intrinsic && callee == "ct_eq" {
+                    let pad = "    ".repeat(indent);
+                    let aty = self.type_info.expr_types.get(&args[0].span).cloned().unwrap_or(Type::I64);
+                    let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let arg1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    return match aty {
+                        Type::Str => format!("ur_ct_eq_str({arg0}, {arg1})"),
+                        Type::Bytes(_) | Type::Secret(_) => format!("{}_eq({arg0}, {arg1})", self.c_type(&aty)),
+                        _ => {
+                            let ct = self.c_type(&aty);
+                            let t1 = self.fresh_tmp("ct");
+                            let t2 = self.fresh_tmp("ct");
+                            prelude.push_str(&format!("{pad}{ct} {t1} = {arg0}; {ct} {t2} = {arg1};\n"));
+                            format!("ur_ct_eq_mem(&{t1}, &{t2}, sizeof({t1}))")
+                        }
+                    };
+                }
                 if is_intrinsic && callee == "bytes_zero" {
                     let bty = self
                         .type_info

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 fn subst_type(ty: &Type, subst: &HashMap<String, Type>) -> Type {
     match ty {
         Type::Named(n) => subst.get(n).cloned().unwrap_or_else(|| Type::Named(n.clone())),
+        Type::Secret(inner) => Type::Secret(Box::new(subst_type(inner, subst))),
         Type::Opt(inner) => Type::Opt(Box::new(subst_type(inner, subst))),
         Type::Res(ok, err) => Type::Res(
             Box::new(subst_type(ok, subst)),
@@ -23,6 +24,7 @@ fn unify_type(param_ty: &Type, arg_ty: &Type, tp_set: &HashSet<&str>, subst: &mu
         (Type::Named(n), concrete) if tp_set.contains(n.as_str()) => {
             subst.entry(n.clone()).or_insert_with(|| concrete.clone());
         }
+        (Type::Secret(a), Type::Secret(b)) => unify_type(a, b, tp_set, subst),
         (Type::Opt(a), Type::Opt(b)) => unify_type(a, b, tp_set, subst),
         (Type::Res(a1, a2), Type::Res(b1, b2)) => {
             unify_type(a1, b1, tp_set, subst);
