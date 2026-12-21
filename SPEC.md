@@ -120,3 +120,10 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - `E222_RAW_ENV_SECRET`: rejects raw `env_get(...)` flowing directly into `secret(...)`.
 - `E223_UNTRUSTED_SINK`: rejects `untrusted[T]` flowing into privileged sinks (`proc_run`, `proc_status`, `fs_read`, `fs_write`, `fs_remove`, `http_get`, `http_post`) without `trust(...)`.
 - `ur build --hardened`: compiles with `-DUR_HARDENED=1` (zero-oracle contract failure output) plus `-fstack-protector-strong` (Unix) or `/GS` (MSVC).
+
+## v1.9 General-Purpose Readiness (Practical Stdlib & Debugging)
+
+- `str_replace(s, from, to) -> str` (pure): non-overlapping substring replacement.
+- `path_join(a, b) -> str` (pure): cross-OS path joining handling `/` and `\`.
+- `stdin_read_line() -> opt[str]` (`uses [IO]`): reads one line from stdin, trimming trailing `\r`/`\n`.
+- `ur build --debug`: compiles with debug symbols (`-g -O0` on Unix, `/Zi /Od` on MSVC) and emits `#line` source-map directives referencing `.ur` lines.

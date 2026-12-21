@@ -407,6 +407,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "str_replace".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "path_join".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "stdin_read_line".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec!["IO".to_string()],
+        },
+    );
+    fns.insert(
         "i64_to_str".to_string(),
         FnSig {
             params: vec![Type::I64],

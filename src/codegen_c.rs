@@ -191,6 +191,7 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline ur_opt_str ur_stdlib_env_get(ur_str key) { ur_str v = ur_raw_env_get(key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                     self.out.push_str("static inline ur_opt_str ur_stdlib_args_get(int64_t idx) { ur_str v = ur_raw_args_get(idx); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                     self.out.push_str("static inline ur_opt_str ur_stdlib_json_get(ur_str json, ur_str key) { ur_str v = ur_raw_json_get(json, key); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
+                    self.out.push_str("static inline ur_opt_str ur_stdlib_stdin_read_line(void) { char* v = ur_raw_stdin_read_line(); return v ? ur_opt_str_some(v) : ur_opt_str_none(); }\n");
                 }
             }
             Type::Res(ok, err) => {
@@ -354,6 +355,9 @@ impl<'a> CGen<'a> {
             self.zeroize_scopes.clear();
             self.zeroize_scopes.push(Vec::new());
 
+            if f.span.line > 0 {
+                self.out.push_str(&format!("#line {} \"{}.ur\"\n", f.span.line, self.module.name));
+            }
             if f.name == "main" {
                 self.out.push_str("int main(int argc, char** argv) {\n  ur_init_args(argc, argv);\n");
             } else {
@@ -1132,6 +1136,9 @@ impl<'a> CGen<'a> {
                     "str_eq" => "ur_str_eq".to_string(),
                     "str_starts_with" => "ur_str_starts_with".to_string(),
                     "str_slice" => "ur_str_slice".to_string(),
+                    "str_replace" => "ur_str_replace".to_string(),
+                    "path_join" => "ur_path_join".to_string(),
+                    "stdin_read_line" => "ur_stdlib_stdin_read_line".to_string(),
                     "i64_to_str" => "ur_i64_to_str".to_string(),
                     "wrapping_add" => "ur_i64_wrapping_add".to_string(),
                     "wrapping_sub" => "ur_i64_wrapping_sub".to_string(),

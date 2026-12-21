@@ -9,6 +9,7 @@ pub enum OptLevel {
     O2,
     Release,
     Hardened,
+    Debug,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +127,9 @@ pub fn compile_c(
                 OptLevel::Hardened => {
                     cmd.arg("-O2").arg("-DUR_HARDENED=1").arg("-fstack-protector-strong");
                 }
+                OptLevel::Debug => {
+                    cmd.arg("-O0").arg("-g");
+                }
             }
             #[cfg(not(windows))]
             cmd.arg("-pthread");
@@ -152,6 +156,9 @@ pub fn compile_c(
                 }
                 OptLevel::Hardened => {
                     cmd.arg("/O2").arg("/DUR_HARDENED=1").arg("/GS");
+                }
+                OptLevel::Debug => {
+                    cmd.arg("/Od").arg("/Zi");
                 }
             }
             cmd.arg(format!("/Fe:{}", final_out.display()))

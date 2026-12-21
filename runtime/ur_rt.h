@@ -557,6 +557,103 @@ static inline int64_t ur_args_len(void) {
     return (int64_t)ur_g_argc;
 }
 
+static inline ur_str ur_str_replace(ur_str s, ur_str from, ur_str to) {
+    const char* src = s ? s : "";
+    const char* needle = from ? from : "";
+    const char* repl = to ? to : "";
+    size_t nlen = strlen(needle);
+    if (nlen == 0) {
+        size_t slen = strlen(src);
+        char* copy = (char*)malloc(slen + 1);
+        if (!copy) ur_oom();
+        memcpy(copy, src, slen + 1);
+        return copy;
+    }
+    size_t rlen = strlen(repl);
+    size_t count = 0;
+    const char* scan = src;
+    while ((scan = strstr(scan, needle)) != NULL) {
+        count++;
+        scan += nlen;
+    }
+    size_t slen = strlen(src);
+    size_t out_len = slen + count * (rlen >= nlen ? (rlen - nlen) : 0);
+    if (rlen < nlen) out_len = slen - count * (nlen - rlen);
+    char* out = (char*)malloc(out_len + 1);
+    if (!out) ur_oom();
+    char* dst = out;
+    scan = src;
+    const char* hit = NULL;
+    while ((hit = strstr(scan, needle)) != NULL) {
+        size_t chunk = (size_t)(hit - scan);
+        memcpy(dst, scan, chunk);
+        dst += chunk;
+        memcpy(dst, repl, rlen);
+        dst += rlen;
+        scan = hit + nlen;
+    }
+    size_t tail = strlen(scan);
+    memcpy(dst, scan, tail + 1);
+    return out;
+}
+
+static inline ur_str ur_path_join(ur_str a, ur_str b) {
+    const char* sa = a ? a : "";
+    const char* sb = b ? b : "";
+    size_t la = strlen(sa);
+    size_t lb = strlen(sb);
+    while (la > 0 && (sa[la - 1] == '/' || sa[la - 1] == '\\')) la--;
+    while (*sb == '/' || *sb == '\\') { sb++; lb--; }
+    if (la == 0) {
+        char* out = (char*)malloc(lb + 1);
+        if (!out) ur_oom();
+        memcpy(out, sb, lb + 1);
+        return out;
+    }
+    if (lb == 0) {
+        char* out = (char*)malloc(la + 1);
+        if (!out) ur_oom();
+        memcpy(out, sa, la);
+        out[la] = '\0';
+        return out;
+    }
+    char sep = '/';
+#ifdef _WIN32
+    if (strchr(sa, '\\') != NULL) sep = '\\';
+#endif
+    char* out = (char*)malloc(la + 1 + lb + 1);
+    if (!out) ur_oom();
+    memcpy(out, sa, la);
+    out[la] = sep;
+    memcpy(out + la + 1, sb, lb + 1);
+    return out;
+}
+
+static inline char* ur_raw_stdin_read_line(void) {
+    size_t cap = 256;
+    size_t len = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) ur_oom();
+    int ch;
+    while ((ch = fgetc(stdin)) != EOF) {
+        if (ch == '\n') break;
+        if (len + 2 >= cap) {
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (!nb) { free(buf); ur_oom(); }
+            buf = nb;
+        }
+        buf[len++] = (char)ch;
+    }
+    if (ch == EOF && len == 0) {
+        free(buf);
+        return NULL;
+    }
+    while (len > 0 && buf[len - 1] == '\r') len--;
+    buf[len] = '\0';
+    return buf;
+}
+
 static inline ur_str ur_raw_args_get(int64_t idx) {
     if (idx < 0 || idx >= (int64_t)ur_g_argc || !ur_g_argv) return NULL;
     return ur_g_argv[idx];
