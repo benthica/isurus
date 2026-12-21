@@ -92,6 +92,41 @@ fn is_integer_type(ty: &Type) -> bool {
     matches!(ty, Type::I64 | Type::U8 | Type::U32 | Type::U64)
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Interval {
+    min: i128,
+    max: i128,
+}
+
+impl Interval {
+    fn top(ty: &Type) -> Option<Self> {
+        Some(match ty {
+            Type::I64 => Self { min: i64::MIN as i128, max: i64::MAX as i128 },
+            Type::U8 => Self { min: 0, max: u8::MAX as i128 },
+            Type::U32 => Self { min: 0, max: u32::MAX as i128 },
+            Type::U64 => Self { min: 0, max: u64::MAX as i128 },
+            _ => return None,
+        })
+    }
+    fn exact(v: i128) -> Self {
+        Self { min: v, max: v }
+    }
+    fn is_zero(self) -> bool {
+        self.min == 0 && self.max == 0
+    }
+    fn join(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+    fn intersect(self, other: Self) -> Option<Self> {
+        let min = self.min.max(other.min);
+        let max = self.max.min(other.max);
+        (min <= max).then_some(Self { min, max })
+    }
+}
+
 fn int_bit_width(ty: &Type) -> Option<u32> {
     match ty {
         Type::I64 | Type::U64 => Some(64),
@@ -956,6 +991,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             diags: &mut diags,
             type_info: &mut type_info,
             scopes: vec![HashMap::new()],
+            intervals: vec![HashMap::new()],
             allowed_caps: f.uses.iter().cloned().collect(),
             ret_ty: f.ret_ty.clone(),
             scope_depth: 0,
@@ -1069,12 +1105,131 @@ struct FnChecker<'a> {
     diags: &'a mut Vec<Diagnostic>,
     type_info: &'a mut TypeInfo,
     scopes: Vec<HashMap<String, VarInfo>>,
+    intervals: Vec<HashMap<String, Interval>>,
     allowed_caps: HashSet<String>,
     ret_ty: Type,
     scope_depth: usize,
 }
 
 impl<'a> FnChecker<'a> {
+    fn lookup_interval(&self, name: &str) -> Option<Interval> {
+        for scope in self.intervals.iter().rev() {
+            if let Some(iv) = scope.get(name) {
+                return Some(*iv);
+            }
+        }
+        None
+    }
+
+    fn set_interval(&mut self, name: String, iv: Option<Interval>) {
+        if let Some(scope) = self.intervals.last_mut() {
+            if let Some(v) = iv {
+                scope.insert(name, v);
+            } else {
+                scope.remove(&name);
+            }
+        }
+    }
+
+    fn update_existing_interval(&mut self, name: &str, iv: Option<Interval>) {
+        for scope in self.intervals.iter_mut().rev() {
+            if scope.contains_key(name) {
+                if let Some(v) = iv {
+                    scope.insert(name.to_string(), v);
+                } else {
+                    scope.remove(name);
+                }
+                return;
+            }
+        }
+    }
+
+    fn eval_interval(&self, expr: &Expr) -> Option<Interval> {
+        match &expr.kind {
+            ExprKind::Int(v) => Some(Interval::exact(*v as i128)),
+            ExprKind::UInt(v) => Some(Interval::exact(*v as i128)),
+            ExprKind::Ident(name) => self.lookup_interval(name),
+            ExprKind::Unary { op: UnaryOp::Neg, expr: inner } => {
+                let iv = self.eval_interval(inner)?;
+                let min = iv.max.checked_neg()?;
+                let max = iv.min.checked_neg()?;
+                Some(Interval { min, max })
+            }
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval_interval(left)?;
+                let r = self.eval_interval(right)?;
+                match op {
+                    BinOp::Add => Some(Interval {
+                        min: l.min.checked_add(r.min)?,
+                        max: l.max.checked_add(r.max)?,
+                    }),
+                    BinOp::Sub => Some(Interval {
+                        min: l.min.checked_sub(r.max)?,
+                        max: l.max.checked_sub(r.min)?,
+                    }),
+                    BinOp::Mul => {
+                        let p1 = l.min.checked_mul(r.min)?;
+                        let p2 = l.min.checked_mul(r.max)?;
+                        let p3 = l.max.checked_mul(r.min)?;
+                        let p4 = l.max.checked_mul(r.max)?;
+                        Some(Interval {
+                            min: p1.min(p2).min(p3).min(p4),
+                            max: p1.max(p2).max(p3).max(p4),
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn narrow_cond(&self, cond: &Expr, negate: bool) -> Option<(String, Interval)> {
+        let ExprKind::Binary { op, left, right } = &cond.kind else {
+            return None;
+        };
+        let ExprKind::Ident(name) = &left.kind else {
+            return None;
+        };
+        let c = self.eval_interval(right)?;
+        if c.min != c.max {
+            return None;
+        }
+        let k = c.min;
+        let cur = self.lookup_interval(name).unwrap_or(Interval { min: i64::MIN as i128, max: u64::MAX as i128 });
+        let eff_op = if negate {
+            match op {
+                BinOp::Eq => BinOp::Ne,
+                BinOp::Ne => BinOp::Eq,
+                BinOp::Lt => BinOp::Ge,
+                BinOp::Le => BinOp::Gt,
+                BinOp::Gt => BinOp::Le,
+                BinOp::Ge => BinOp::Lt,
+                _ => return None,
+            }
+        } else {
+            *op
+        };
+        let narrowed = match eff_op {
+            BinOp::Eq => cur.intersect(Interval::exact(k)),
+            BinOp::Lt => cur.intersect(Interval { min: i128::MIN, max: k.saturating_sub(1) }),
+            BinOp::Le => cur.intersect(Interval { min: i128::MIN, max: k }),
+            BinOp::Gt => cur.intersect(Interval { min: k.saturating_add(1), max: i128::MAX }),
+            BinOp::Ge => cur.intersect(Interval { min: k, max: i128::MAX }),
+            BinOp::Ne => {
+                if cur.min == k && cur.max > k {
+                    Some(Interval { min: k.saturating_add(1), max: cur.max })
+                } else if cur.max == k && cur.min < k {
+                    Some(Interval { min: cur.min, max: k.saturating_sub(1) })
+                } else {
+                    Some(cur)
+                }
+            }
+            _ => None,
+        }?;
+        Some((name.clone(), narrowed))
+    }
+
     fn err(&mut self, span: Span, code: &'static str, msg: impl Into<String>) {
         self.diags
             .push(Diagnostic::new(code, self.file, span.line, span.col, msg));
@@ -1157,8 +1312,10 @@ impl<'a> FnChecker<'a> {
                     (None, Some(actual)) => actual,
                     (None, None) => Type::I64,
                 };
+                let iv = self.eval_interval(value).or_else(|| Interval::top(&final_ty));
                 self.type_info.let_types.insert(*span, final_ty.clone());
                 self.insert_var(name.clone(), final_ty, *mutable);
+                self.set_interval(name.clone(), iv);
             }
             Stmt::Assign { name, value, span } => {
                 let Some(info) = self.lookup_var(name) else {
@@ -1178,6 +1335,7 @@ impl<'a> FnChecker<'a> {
                         format!("declare with 'let mut {} = ...'", name),
                     );
                 }
+                let new_iv = self.eval_interval(value).or_else(|| Interval::top(&info.ty));
                 if let Some(actual) = self.check_expr(value, Some(&info.ty)) {
                     if actual != info.ty {
                         self.err(
@@ -1192,6 +1350,7 @@ impl<'a> FnChecker<'a> {
                         );
                     }
                 }
+                self.update_existing_interval(name, new_iv);
             }
             Stmt::If {
                 cond,
@@ -1215,17 +1374,47 @@ impl<'a> FnChecker<'a> {
                         );
                     }
                 }
+                let base_intervals = self.intervals.clone();
+
                 self.scopes.push(HashMap::new());
+                self.intervals.push(HashMap::new());
+                if let Some((vname, iv)) = self.narrow_cond(cond, false) {
+                    self.set_interval(vname, Some(iv));
+                }
                 for s in then_body {
                     self.check_stmt(s);
                 }
+                self.intervals.pop();
+                let then_intervals = self.intervals.clone();
                 self.scopes.pop();
 
+                self.intervals = base_intervals.clone();
                 self.scopes.push(HashMap::new());
+                self.intervals.push(HashMap::new());
+                if let Some((vname, iv)) = self.narrow_cond(cond, true) {
+                    self.set_interval(vname, Some(iv));
+                }
                 for s in else_body {
                     self.check_stmt(s);
                 }
+                self.intervals.pop();
+                let else_intervals = self.intervals.clone();
                 self.scopes.pop();
+
+                let mut joined = base_intervals;
+                for (depth, scope) in joined.iter_mut().enumerate() {
+                    let keys: Vec<String> = scope.keys().cloned().collect();
+                    for k in keys {
+                        match (
+                            then_intervals.get(depth).and_then(|s| s.get(&k)).copied(),
+                            else_intervals.get(depth).and_then(|s| s.get(&k)).copied(),
+                        ) {
+                            (Some(a), Some(b)) => { scope.insert(k, a.join(b)); }
+                            _ => { scope.remove(&k); }
+                        }
+                    }
+                }
+                self.intervals = joined;
             }
             Stmt::While { cond, body, .. } => {
                 if let Some(t) = self.check_expr(cond, Some(&Type::Bool)) {
@@ -1244,10 +1433,15 @@ impl<'a> FnChecker<'a> {
                         );
                     }
                 }
+                for scope in self.intervals.iter_mut() {
+                    scope.clear();
+                }
                 self.scopes.push(HashMap::new());
+                self.intervals.push(HashMap::new());
                 for s in body {
                     self.check_stmt(s);
                 }
+                self.intervals.pop();
                 self.scopes.pop();
             }
             Stmt::For {
@@ -1315,10 +1509,15 @@ impl<'a> FnChecker<'a> {
             }
             Stmt::Scope { body, .. } => {
                 self.scope_depth += 1;
+                for scope in self.intervals.iter_mut() {
+                    scope.clear();
+                }
                 self.scopes.push(HashMap::new());
+                self.intervals.push(HashMap::new());
                 for s in body {
                     self.check_stmt(s);
                 }
+                self.intervals.pop();
                 self.scopes.pop();
                 self.scope_depth -= 1;
             }
@@ -1784,6 +1983,16 @@ impl<'a> FnChecker<'a> {
                         if lt == Type::F64 && rt == Type::F64 && !matches!(op, BinOp::Mod) {
                             Some(Type::F64)
                         } else if is_integer_type(&lt) && lt == rt {
+                            if matches!(op, BinOp::Div | BinOp::Mod)
+                                && self.eval_interval(right).is_some_and(|iv| iv.is_zero())
+                            {
+                                self.err_patch(
+                                    expr.span,
+                                    "E232_DIV_BY_ZERO",
+                                    format!("division/modulo by proven zero divisor on '{}'", op.symbol()),
+                                    "ensure the divisor is non-zero or guard with 'if d != 0'",
+                                );
+                            }
                             Some(lt)
                         } else {
                             self.err(
@@ -1912,6 +2121,21 @@ impl<'a> FnChecker<'a> {
                                         width - 1
                                     ),
                                 );
+                            } else if let Some(iv) = self.eval_interval(right) {
+                                if iv.max < 0 || iv.min >= width as i128 {
+                                    self.err_patch(
+                                        expr.span,
+                                        "E233_SHIFT_OUT_OF_RANGE",
+                                        format!(
+                                            "shift amount [{}, {}] is out of range for {} (must be 0..{})",
+                                            iv.min,
+                                            iv.max,
+                                            lt.display(),
+                                            width - 1
+                                        ),
+                                        format!("constrain shift amount to 0..{}", width - 1),
+                                    );
+                                }
                             }
                         }
                         Some(lt)

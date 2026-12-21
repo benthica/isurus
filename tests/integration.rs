@@ -948,8 +948,8 @@ fn v14_i64_overflow_and_division_traps() {
         ("add", "let a: i64 = 9223372036854775807\nreturn a + 1"),
         ("sub", "let a: i64 = -9223372036854775807\nreturn a - 2"),
         ("mul", "let a: i64 = 9223372036854775807\nreturn a * 2"),
-        ("div0", "let a: i64 = 1\nlet b: i64 = 0\nreturn a / b"),
-        ("mod0", "let a: i64 = 1\nlet b: i64 = 0\nreturn a % b"),
+        ("div0", "let a: i64 = 1\nlet b: i64 = rt_i64(0)\nreturn a / b"),
+        ("mod0", "let a: i64 = 1\nlet b: i64 = rt_i64(0)\nreturn a % b"),
         (
             "min_div",
             "let a: i64 = wrapping_add(-9223372036854775807, -1)\nreturn a / -1",
@@ -971,7 +971,7 @@ fn v14_i64_overflow_and_division_traps() {
         ));
         fs::write(
             &tmp,
-            format!("mod trap_{name}\nfn main() -> i64 {{\n{body}\n}}\n"),
+            format!("mod trap_{name}\nfn rt_i64(x: i64) -> i64 {{ return x }}\nfn main() -> i64 {{\n{body}\n}}\n"),
         )
         .unwrap();
         let out = Command::new(ur_bin())
@@ -1088,16 +1088,16 @@ fn v14_unsigned_and_bytes_runtime_traps() {
         ("overflow", "print_u8(255 + 1)", 106),
         ("underflow", "print_u32(0 - 1)", 106),
         ("multiply", "print_u64(18446744073709551615 * 2)", 106),
-        ("division", "print_u64(1 / 0)", 106),
-        ("modulo", "print_u8(1 % 0)", 106),
-        ("shift", "let n = 8\nprint_u8(1 << n)", 102),
+        ("division", "let z: u64 = rt_u64(0)\nprint_u64(1 / z)", 106),
+        ("modulo", "let z: u8 = rt_u8(0)\nprint_u8(1 % z)", 106),
+        ("shift", "let n: i64 = rt_i64(8)\nprint_u8(1 << n)", 102),
         ("rotate", "let n = 18446744073709551615\nprint_u64(rotr(1, n))", 102),
         ("get", "let b: bytes[2] = bytes_zero()\nprint_u8(b[-1])", 102),
         ("set", "let mut b: bytes[2] = bytes_zero()\nb.set(2, 0)", 102),
     ];
     for (name, body, code) in cases {
         let tmp = std::env::temp_dir().join(format!("ur_v14_{name}_{}.ur", std::process::id()));
-        std::fs::write(&tmp, format!("mod {name}\nfn main() uses [IO] {{\n{body}\n}}\n")).unwrap();
+        std::fs::write(&tmp, format!("mod {name}\nfn rt_i64(x: i64) -> i64 {{ return x }}\nfn rt_u8(x: u8) -> u8 {{ return x }}\nfn rt_u64(x: u64) -> u64 {{ return x }}\nfn main() uses [IO] {{\n{body}\n}}\n")).unwrap();
         let out = Command::new(ur_bin()).arg("run").arg(&tmp).output().unwrap();
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(out.status.code(), Some(code), "{name}: {}", String::from_utf8_lossy(&out.stderr));
@@ -2393,5 +2393,60 @@ pub fn main() uses [IO] {
     let out = stdout_norm(&run_ok);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, vec!["11", "5", "10"]);
+    let _ = std::fs::remove_file(&tmp_ok);
+}
+
+#[test]
+fn v24_static_interval_analysis() {
+    let cases = [
+        (
+            "div_zero",
+            "mod iv_div0\npub fn main() {\n    let a: i64 = 5\n    let b: i64 = a - 5\n    let _c: i64 = 10 / b\n}\n",
+            "E232_DIV_BY_ZERO",
+        ),
+        (
+            "mod_zero",
+            "mod iv_mod0\npub fn main() {\n    let z: i64 = 0\n    let _c: i64 = 9 % z\n}\n",
+            "E232_DIV_BY_ZERO",
+        ),
+        (
+            "shift_oob",
+            "mod iv_shift\npub fn main() {\n    let n: i64 = 64\n    let _c: i64 = 1 << n\n}\n",
+            "E233_SHIFT_OUT_OF_RANGE",
+        ),
+        (
+            "branch_narrow_zero",
+            "mod iv_narrow\npub fn main() {\n    let x: i64 = 0\n    if x == 0 {\n        let _c: i64 = 42 / x\n    }\n}\n",
+            "E232_DIV_BY_ZERO",
+        ),
+    ];
+    for (name, src, expected) in cases {
+        let tmp = std::env::temp_dir().join(format!("ur_v24_iv_{name}_{}.ur", std::process::id()));
+        std::fs::write(&tmp, src).unwrap();
+        let out = Command::new(ur_bin()).args(["check", tmp.to_str().unwrap()]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: expected failure");
+        assert!(stderr.contains(expected), "{name}: expected {expected}, got:\n{stderr}");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    let loop_ok = r#"
+mod iv_loop_ok
+pub fn main() uses [IO] {
+    let mut d: i64 = 0
+    let mut i: i64 = 0
+    while i < 1 {
+        d = 2
+        let q: i64 = 10 / d
+        print_i64(q)
+        i = i + 1
+    }
+}
+"#;
+    let tmp_ok = std::env::temp_dir().join(format!("ur_v24_iv_loop_ok_{}.ur", std::process::id()));
+    std::fs::write(&tmp_ok, loop_ok).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp_ok.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(stdout_norm(&run).trim(), "5");
     let _ = std::fs::remove_file(&tmp_ok);
 }
