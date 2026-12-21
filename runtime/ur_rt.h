@@ -443,7 +443,12 @@ static inline int64_t ur_clock_now_ms(void) {
 }
 
 static inline void ur_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
+#ifdef UR_HARDENED
+    (void)kind; (void)fn_name; (void)expr; (void)line;
+    fprintf(stderr, "UR CONTRACT FAILURE\n");
+#else
     fprintf(stderr, "UR CONTRACT FAILURE [%s] in %s (line %d): %s\n", kind, fn_name, line, expr);
+#endif
     exit(101);
 }
 

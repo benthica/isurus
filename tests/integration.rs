@@ -1332,3 +1332,72 @@ pub fn main() uses [IO, Crypto.Rng] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v17_untrusted_taint_e222_e223_and_hardened_build() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v17_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // E223: untrusted value flowing directly into privileged sink (proc_run)
+    let sink_src = tmp.join("sink.ur");
+    fs::write(
+        &sink_src,
+        "mod sink\npub fn main() uses [Proc] {\n    let u: untrusted[str] = untrusted(\"echo pwn\")\n    let _r: res[str, str] = proc_run(u)\n}\n",
+    )
+    .unwrap();
+    let sink = Command::new(ur_bin())
+        .args(["check", "--ai", sink_src.to_str().unwrap()])
+        .output()
+        .expect("ur check sink");
+    assert!(!sink.status.success());
+    assert!(String::from_utf8_lossy(&sink.stdout).contains("E223_UNTRUSTED_SINK"));
+
+    // E222: raw env_get(...) directly into secret(...)
+    let env_src = tmp.join("raw_env.ur");
+    fs::write(
+        &env_src,
+        "mod raw_env\npub fn main() uses [Env] {\n    let _s: secret[opt[str]] = secret(env_get(\"API_KEY\"))\n}\n",
+    )
+    .unwrap();
+    let env_out = Command::new(ur_bin())
+        .args(["check", "--ai", env_src.to_str().unwrap()])
+        .output()
+        .expect("ur check raw_env");
+    assert!(!env_out.status.success());
+    assert!(String::from_utf8_lossy(&env_out.stdout).contains("E222_RAW_ENV_SECRET"));
+
+    // Valid trust() boundary + --hardened zero-oracle contract build
+    let ok_src = tmp.join("hardened.ur");
+    let ok_bin = tmp.join(if cfg!(windows) { "hardened.exe" } else { "hardened" });
+    fs::write(
+        &ok_src,
+        r#"mod hardened_demo
+
+pub fn check_pos(x: i64) -> i64 pre x > 0 {
+    return x
+}
+
+pub fn main() uses [IO] {
+    let raw: untrusted[str] = untrusted("validated-ok")
+    print(trust(raw))
+    print_i64(check_pos(-1))
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(ur_bin())
+        .args(["build", "--hardened", ok_src.to_str().unwrap(), "-o", ok_bin.to_str().unwrap()])
+        .output()
+        .expect("ur build --hardened");
+    assert!(build.status.success(), "stderr: {}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new(&ok_bin).output().expect("run hardened");
+    assert_eq!(run.status.code(), Some(101));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("UR CONTRACT FAILURE"), "stderr: {}", stderr);
+    assert!(!stderr.contains("check_pos"), "hardened build leaked fn name: {}", stderr);
+    assert!(!stderr.contains("x > 0"), "hardened build leaked contract expr: {}", stderr);
+
+    let _ = fs::remove_dir_all(&tmp);
+}

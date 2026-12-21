@@ -555,7 +555,7 @@ fn validate_type(
                 ));
             }
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -1148,7 +1148,7 @@ impl<'a> FnChecker<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
-            Type::Opt(inner) | Type::Secret(inner) => self.is_send_type(inner),
+            Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) => self.is_send_type(inner),
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
             Type::Named(name) => {
                 if let Some(sd) = self.structs.get(name) {
@@ -1447,12 +1447,52 @@ impl<'a> FnChecker<'a> {
                         self.err(expr.span, "E205_ARITY_MISMATCH", "secret() expects 1 argument");
                         return Some(Type::Secret(Box::new(Type::I64)));
                     }
+                    if let ExprKind::Call { callee: inner_callee, .. } = &args[0].kind {
+                        if inner_callee == "env_get" {
+                            self.err_patch(
+                                args[0].span,
+                                "E222_RAW_ENV_SECRET",
+                                "raw env_get(...) value cannot flow directly into secret(...)",
+                                "load secrets via Crypto.KeyStore or validate/decode before wrapping",
+                            );
+                        }
+                    }
                     let exp_inner = expected.and_then(|t| if let Type::Secret(i) = t { Some(i.as_ref()) } else { None });
                     let inner = self.check_expr(&args[0], exp_inner).unwrap_or(Type::I64);
                     if let Type::Secret(_) = inner {
                         return Some(inner);
                     }
                     return Some(Type::Secret(Box::new(inner)));
+                }
+                if callee == "untrusted" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "untrusted() expects 1 argument");
+                        return Some(Type::Untrusted(Box::new(Type::Str)));
+                    }
+                    let exp_inner = expected.and_then(|t| if let Type::Untrusted(i) = t { Some(i.as_ref()) } else { None });
+                    let inner = self.check_expr(&args[0], exp_inner).unwrap_or(Type::Str);
+                    if let Type::Untrusted(_) = inner {
+                        return Some(inner);
+                    }
+                    return Some(Type::Untrusted(Box::new(inner)));
+                }
+                if callee == "trust" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "trust() expects 1 argument");
+                        return Some(Type::Str);
+                    }
+                    let arg_ty = self.check_expr(&args[0], None)?;
+                    return match arg_ty {
+                        Type::Untrusted(inner) => Some(*inner),
+                        other => {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("trust() expects untrusted[T], got {}", other.display()),
+                            );
+                            Some(other)
+                        }
+                    };
                 }
                 if callee == "declassify" && !self.fns.contains_key(callee) {
                     if args.len() != 1 {
@@ -1601,6 +1641,42 @@ impl<'a> FnChecker<'a> {
                                             exp.display()
                                         ),
                                         "wrap the argument in declassify(...) or change the parameter type to secret[...]",
+                                    );
+                                }
+                            } else if matches!(actual, Type::Untrusted(_)) && !matches!(exp, Type::Untrusted(_)) {
+                                let is_priv_sink = matches!(
+                                    callee.as_str(),
+                                    "proc_run"
+                                        | "proc_status"
+                                        | "fs_read"
+                                        | "fs_write"
+                                        | "fs_remove"
+                                        | "http_get"
+                                        | "http_post"
+                                );
+                                if is_priv_sink {
+                                    self.err_patch(
+                                        arg.span,
+                                        "E223_UNTRUSTED_SINK",
+                                        format!(
+                                            "cannot pass untrusted value of type {} to privileged sink '{}' without validation",
+                                            actual.display(),
+                                            callee
+                                        ),
+                                        "validate the input with a contracted helper and unwrap via trust(...)",
+                                    );
+                                } else {
+                                    self.err_patch(
+                                        arg.span,
+                                        "E223_UNTRUSTED_SINK",
+                                        format!(
+                                            "arg {} of '{}': cannot pass {} where {} is expected without validation",
+                                            i + 1,
+                                            callee,
+                                            actual.display(),
+                                            exp.display()
+                                        ),
+                                        "validate the value and unwrap via trust(...)",
                                     );
                                 }
                             } else if actual != *exp {
