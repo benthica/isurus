@@ -2494,4 +2494,101 @@ static inline const char* ur_json_escape(const char* s) {
     return out;
 }
 
+
+/* === Multiplexed Non-Blocking TCP Readiness & Reactor Helpers (v2.2) === */
+#ifndef _WIN32
+#include <sys/select.h>
+#endif
+static inline int64_t ur_tcp_listen(int64_t port) {
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return -1;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return -1;
+    int yes = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
+        closesocket(s);
+        return -1;
+    }
+    if (listen(s, 64) == SOCKET_ERROR) {
+        closesocket(s);
+        return -1;
+    }
+    return (int64_t)s;
+#else
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    int yes = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        close(s);
+        return -1;
+    }
+    if (listen(s, 64) < 0) {
+        close(s);
+        return -1;
+    }
+    return (int64_t)s;
+#endif
+}
+
+static inline int64_t ur_tcp_accept_timeout(int64_t listener, int64_t timeout_ms) {
+    if (listener < 0) return -1;
+    fd_set rfds;
+    FD_ZERO(&rfds);
+#ifdef _WIN32
+    SOCKET ls = (SOCKET)listener;
+    FD_SET(ls, &rfds);
+    struct timeval tv;
+    tv.tv_sec = (long)(timeout_ms / 1000);
+    tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
+    int r = select(0, &rfds, NULL, NULL, &tv);
+    if (r <= 0 || !FD_ISSET(ls, &rfds)) return -1;
+    SOCKET cs = accept(ls, NULL, NULL);
+    return cs == INVALID_SOCKET ? -1 : (int64_t)cs;
+#else
+    int ls = (int)listener;
+    FD_SET(ls, &rfds);
+    struct timeval tv;
+    tv.tv_sec = (time_t)(timeout_ms / 1000);
+    tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+    int r = select(ls + 1, &rfds, NULL, NULL, &tv);
+    if (r <= 0 || !FD_ISSET(ls, &rfds)) return -1;
+    int cs = accept(ls, NULL, NULL);
+    return cs < 0 ? -1 : (int64_t)cs;
+#endif
+}
+
+static inline void ur_tcp_close(int64_t fd) {
+    if (fd < 0) return;
+#ifdef _WIN32
+    closesocket((SOCKET)fd);
+#else
+    close((int)fd);
+#endif
+}
+
+static inline void ur_io_poll_sleep_ms(int64_t ms) {
+    if (ms <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = (time_t)(ms / 1000);
+    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    nanosleep(&ts, NULL);
+#endif
+}
+
 #endif /* UR_RT_H */
