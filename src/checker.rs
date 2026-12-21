@@ -221,6 +221,33 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "http_set_sock_timeouts".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "tcp_read_timeout".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Type::Res(
+                Box::new(Type::Untrusted(Box::new(Type::Str))),
+                Box::new(Type::Str),
+            ),
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "tcp_write_all_timeout".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str, Type::I64],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
         "json_escape".to_string(),
         FnSig {
             params: vec![Type::Str],
