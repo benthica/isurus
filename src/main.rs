@@ -371,7 +371,7 @@ fn main() {
                 Ok((src, module)) => {
                     let formatted = fmt::format_module(&module);
                     if check_only {
-                        if src != formatted {
+                        if src.replace("\r\n", "\n") != formatted {
                             eprintln!("unformatted: {}", path);
                             exit(1);
                         }
