@@ -38,13 +38,13 @@ impl Manifest {
                 0,
                 format!("failed to read manifest '{}': {}", path_str, e),
             )
-            .with_patch("create a ur.toml file or run 'ur init <name>'")
+            .with_patch("create a yant.toml file or run 'yant init <name>'")
         })?;
         Self::parse(&path_str, &content)
     }
 
     pub fn parse(path_str: &str, src: &str) -> Result<Self, Diagnostic> {
-        let mut name = String::from("ur_app");
+        let mut name = String::from("yant_app");
         let mut version = String::from("0.1.0");
         let mut entry: Option<String> = None;
         let mut allow: Option<Vec<String>> = None;
@@ -79,7 +79,7 @@ impl Manifest {
                     path_str,
                     line_no,
                     1,
-                    format!("expected 'key = value' in ur.toml, found '{}'", line),
+                    format!("expected 'key = value' in yant.toml, found '{}'", line),
                 )
                 .with_patch("use TOML key = value syntax"));
             };
@@ -185,9 +185,9 @@ impl Manifest {
                 path_str,
                 1,
                 1,
-                "missing required field 'entry' under [package] in ur.toml",
+                "missing required field 'entry' under [package] in yant.toml",
             )
-            .with_patch("add `entry = \"src/main.ur\"` under [package]")
+            .with_patch("add `entry = \"src/main.yant\"` under [package]")
         })?;
 
         Ok(Self {
@@ -256,7 +256,7 @@ impl Manifest {
 
     pub fn default_template(name: &str) -> String {
         format!(
-            "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.ur\"\n\n[policy]\nallow = [\"IO\"]\ndeny = [\"Proc\", \"Net.Http\", \"FFI\"]\n\n[fuzz]\niters = 500\n",
+            "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.yant\"\n\n[policy]\nallow = [\"IO\"]\ndeny = [\"Proc\", \"Net.Http\", \"FFI\"]\n\n[fuzz]\niters = 500\n",
             name
         )
     }
@@ -292,7 +292,7 @@ fn parse_toml_string(path_str: &str, line_no: usize, val: &str) -> Result<String
             path_str,
             line_no,
             1,
-            format!("expected quoted string in ur.toml, found '{}'", val),
+            format!("expected quoted string in yant.toml, found '{}'", val),
         )
         .with_patch("wrap string value in double quotes"))
     }
@@ -310,7 +310,7 @@ fn parse_toml_string_array(
             path_str,
             line_no,
             1,
-            format!("expected array [...] in ur.toml, found '{}'", val),
+            format!("expected array [...] in yant.toml, found '{}'", val),
         )
         .with_patch("use TOML array syntax, e.g. [\"IO\", \"FS.Read\"]"));
     }

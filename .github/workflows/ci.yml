@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build ur compiler
+      - name: Build yant compiler
         run: cargo build --release --locked
       - name: Run integration test suite
         timeout-minutes: 6
@@ -24,17 +24,17 @@ jobs:
       - name: Verify formatting, manifest, and audit
         shell: bash
         run: |
-          UR_BIN="./target/release/ur"
-          if [ -f "./target/release/ur.exe" ]; then
-            UR_BIN="./target/release/ur.exe"
+          YANT_BIN="./target/release/yant"
+          if [ -f "./target/release/yant.exe" ]; then
+            YANT_BIN="./target/release/yant.exe"
           fi
-          "$UR_BIN" fmt --check examples/v02_modeling.ur
-          "$UR_BIN" fmt --check examples/v03_opt_res_vec.ur
-          "$UR_BIN" fmt --check examples/v04_stdlib_concurrency.ur
-          "$UR_BIN" fmt --check examples/v06_app_map.ur
-          "$UR_BIN" fmt --check examples/v07_proc_http.ur
-          "$UR_BIN" check --manifest examples/ur_project/ur.toml
-          "$UR_BIN" audit examples/v07_proc_http.ur
+          "$YANT_BIN" fmt --check examples/v02_modeling.yant
+          "$YANT_BIN" fmt --check examples/v03_opt_res_vec.yant
+          "$YANT_BIN" fmt --check examples/v04_stdlib_concurrency.yant
+          "$YANT_BIN" fmt --check examples/v06_app_map.yant
+          "$YANT_BIN" fmt --check examples/v07_proc_http.yant
+          "$YANT_BIN" check --manifest examples/yant_project/yant.toml
+          "$YANT_BIN" audit examples/v07_proc_http.yant
       - name: Run AI Self-Repair Benchmark (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: python3 bench/self_repair_bench.py
@@ -47,13 +47,13 @@ jobs:
   asan-lsan:
     runs-on: ubuntu-latest
     env:
-      UR_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
+      YANT_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
       ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:allocator_may_return_null=1"
       UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build ur compiler
+      - name: Build yant compiler
         run: cargo build --release --locked
       - name: Run container & RC tests under ASan/UBSan/LSan
         timeout-minutes: 5

@@ -2,7 +2,7 @@
   const isTh = document.documentElement.lang === 'th';
   const msg = isTh ? {
     edited: 'แก้ไขโค้ดแล้ว กด "ตรวจสอบโค้ด" เพื่ออัปเดตผลลัพธ์',
-    tooLarge: 'Playground รองรับไฟล์ขนาดไม่เกิน 16 KiB สำหรับไฟล์ใหญ่กว่านี้ให้ใช้คำสั่ง ur check',
+    tooLarge: 'Playground รองรับไฟล์ขนาดไม่เกิน 16 KiB สำหรับไฟล์ใหญ่กว่านี้ให้ใช้คำสั่ง yant check',
     checking: 'กำลังตรวจสอบ…',
     timeout: 'หมดเวลาการตรวจสอบ ลองใช้ตัวอย่างที่สั้นลง',
     loadErr: 'ไม่สามารถโหลดตัวตรวจสอบได้ กรุณารีโหลดหน้าใหม่แล้วลองอีกครั้ง',
@@ -11,7 +11,7 @@
     hint: 'คำแนะนำ: '
   } : {
     edited: 'Edited. Check again to update the result.',
-    tooLarge: 'The playground accepts up to 16 KiB. Use ur check for larger files.',
+    tooLarge: 'The playground accepts up to 16 KiB. Use yant check for larger files.',
     checking: 'Checking…',
     timeout: 'Time limit reached. Try a smaller example.',
     loadErr: 'Could not load the checker. Reload and try again.',
@@ -35,7 +35,7 @@
   };
   document.getElementById('save').onclick = () => {
     const link = document.createElement('a');
-    link.download = 'playground.ur';
+    link.download = 'playground.yant';
     link.href = URL.createObjectURL(new Blob([source.value], {type: 'text/plain'}));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);

@@ -23,22 +23,22 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Ur v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
+    eprintln!("Yant v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
     eprintln!("Usage:");
-    eprintln!("  ur init [dir]");
-    eprintln!("  ur mcp");
-    eprintln!("  ur lsp");
-    eprintln!("  ur lock [--ai] [--manifest <ur.toml>]");
-    eprintln!("  ur fmt [--check | --stdout] <file.ur>");
-    eprintln!("  ur check [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
-    eprintln!("  ur audit [--manifest <ur.toml>] [<file.ur>]");
-    eprintln!("  ur audit --diff [--ai | --autonomy-gate] <old.ur> <new.ur>");
-    eprintln!("  ur context <file.ur> [<fn_name>]");
-    eprintln!("  ur test [--ai] [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
-    eprintln!("  ur fuzz [--ai] [--manifest <ur.toml>] [--iters N] [<file.ur>]");
-    eprintln!("  ur emit-c <file.ur>");
-    eprintln!("  ur build [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>] [-o <out>]");
-    eprintln!("  ur run [--manifest <ur.toml>] [--allow <caps>] [--deny <caps>] [<file.ur>]");
+    eprintln!("  yant init [dir]");
+    eprintln!("  yant mcp");
+    eprintln!("  yant lsp");
+    eprintln!("  yant lock [--ai] [--manifest <yant.toml>]");
+    eprintln!("  yant fmt [--check | --stdout] <file.yant>");
+    eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant audit [--manifest <yant.toml>] [<file.yant>]");
+    eprintln!("  yant audit --diff [--ai | --autonomy-gate] <old.yant> <new.yant>");
+    eprintln!("  yant context <file.yant> [<fn_name>]");
+    eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
+    eprintln!("  yant emit-c <file.yant>");
+    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>] [-o <out>]");
+    eprintln!("  yant run [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -95,27 +95,27 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     let mut c_code = codegen_c::emit_c(&module, &type_info);
     let mut pol_hdr = String::new();
     if !pol.allow_hosts.is_empty() {
-        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_HOSTS \"{}\"\n", pol.allow_hosts.join(",")));
+        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_HOSTS \"{}\"\n", pol.allow_hosts.join(",")));
     }
     if !pol.allow_paths.is_empty() {
-        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_PATHS \"{}\"\n", pol.allow_paths.join(",")));
+        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_PATHS \"{}\"\n", pol.allow_paths.join(",")));
     }
     if !pol.allow_cmds.is_empty() {
-        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_CMDS \"{}\"\n", pol.allow_cmds.join(",")));
+        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_CMDS \"{}\"\n", pol.allow_cmds.join(",")));
     }
     if !pol.allow_env.is_empty() {
-        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_ENV \"{}\"\n", pol.allow_env.join(",")));
+        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_ENV \"{}\"\n", pol.allow_env.join(",")));
     }
     if !pol.ai_allow_models.is_empty() {
-        pol_hdr.push_str(&format!("#define UR_POLICY_AI_ALLOW_MODELS \"{}\"\n", pol.ai_allow_models.join(",")));
+        pol_hdr.push_str(&format!("#define YANT_POLICY_AI_ALLOW_MODELS \"{}\"\n", pol.ai_allow_models.join(",")));
     }
     if pol.ai_local_only {
-        pol_hdr.push_str("#define UR_POLICY_AI_LOCAL_ONLY 1\n");
+        pol_hdr.push_str("#define YANT_POLICY_AI_LOCAL_ONLY 1\n");
     }
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
     }
-    let tmp_c = env::temp_dir().join(format!("ur_build_{}.c", std::process::id()));
+    let tmp_c = env::temp_dir().join(format!("yant_build_{}.c", std::process::id()));
     if let Err(e) = fs::write(&tmp_c, &c_code) {
         eprintln!("failed to write temp C file: {}", e);
         return 1;
@@ -131,7 +131,7 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     hash ^= opt_tag as u64;
     hash = hash.wrapping_mul(0x100000001b3);
     let hash_hex = format!("{:016x}", hash);
-    let cache_path = out_path.with_extension("ur_hash");
+    let cache_path = out_path.with_extension("yant_hash");
     if out_path.exists() {
         if let Ok(prev) = fs::read_to_string(&cache_path) {
             if prev.trim() == hash_hex {
@@ -238,7 +238,7 @@ fn resolve_target_and_policy(
     let manifest_path: Option<PathBuf> = if let Some(mp) = &parsed.manifest_opt {
         Some(PathBuf::from(mp))
     } else if parsed.positional.is_empty() {
-        let local = PathBuf::from("ur.toml");
+        let local = PathBuf::from("yant.toml");
         if local.exists() {
             Some(local)
         } else {
@@ -263,12 +263,12 @@ fn resolve_target_and_policy(
     } else {
         Err(vec![diag::Diagnostic::new(
             "E213_INVALID_MANIFEST",
-            "ur.toml",
+            "yant.toml",
             0,
             0,
-            "no input file specified and no ur.toml found in current directory",
+            "no input file specified and no yant.toml found in current directory",
         )
-        .with_patch("pass a <file.ur> argument or create a ur.toml with 'ur init'")])
+        .with_patch("pass a <file.yant> argument or create a yant.toml with 'yant init'")])
     }
 }
 
@@ -281,15 +281,15 @@ fn cmd_init(args: &[String]) -> i32 {
         .file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && *s != ".")
-        .unwrap_or("ur_app");
+        .unwrap_or("yant_app");
 
     let src_dir = dir.join("src");
     if let Err(e) = fs::create_dir_all(&src_dir) {
         eprintln!("failed to create directory {}: {}", src_dir.display(), e);
         return 1;
     }
-    let manifest_path = dir.join("ur.toml");
-    let entry_path = src_dir.join("main.ur");
+    let manifest_path = dir.join("yant.toml");
+    let entry_path = src_dir.join("main.yant");
     if !manifest_path.exists() {
         if let Err(e) = fs::write(&manifest_path, manifest::Manifest::default_template(name)) {
             eprintln!("failed to write {}: {}", manifest_path.display(), e);
@@ -307,7 +307,7 @@ fn cmd_init(args: &[String]) -> i32 {
             return 1;
         }
     }
-    println!("initialized Ur project at {}", manifest_path.display());
+    println!("initialized Yant project at {}", manifest_path.display());
     0
 }
 
@@ -320,7 +320,7 @@ fn main() {
 
     match args[1].as_str() {
         "--version" | "-V" => {
-            println!("ur {}", env!("CARGO_PKG_VERSION"));
+            println!("yant {}", env!("CARGO_PKG_VERSION"));
         }
         "mcp" => {
             mcp::run_mcp_server();
@@ -352,7 +352,7 @@ fn main() {
             let mp = parsed
                 .manifest_opt
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("ur.toml"));
+                .unwrap_or_else(|| PathBuf::from("yant.toml"));
             let m = match manifest::Manifest::load(&mp) {
                 Ok(m) => m,
                 Err(d) => {
@@ -369,7 +369,7 @@ fn main() {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else {
-                        println!("locked {} dependencies in ur.lock", deps.len());
+                        println!("locked {} dependencies in yant.lock", deps.len());
                     }
                 }
                 Err(diags) => {
@@ -698,7 +698,7 @@ fn main() {
                     exit(1);
                 }
             };
-            let out = cc::exe_path(&env::temp_dir().join(format!("ur_run_{}", std::process::id())));
+            let out = cc::exe_path(&env::temp_dir().join(format!("yant_run_{}", std::process::id())));
             let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug);
             if code != 0 {
                 let _ = fs::remove_file(&out);

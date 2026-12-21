@@ -2,18 +2,18 @@
 lang: en
 alt_url: /th/tutorial
 title: Tutorial
-description: Step-by-step hands-on tutorial for Ur v2.3.0 covering types, contracts, security taint tracking, FFI, and stdlib.
+description: Step-by-step hands-on tutorial for Yant v2.3.0 covering types, contracts, security taint tracking, FFI, and stdlib.
 ---
 
-# Ur Tutorial (`v2.3.0`)
+# Yant Tutorial (`v2.3.0`)
 
-Every example in this tutorial has been compiled and executed with `ur run`. If you have not installed Ur yet, see [Quick start](./getting-started) or try snippets in the [Playground](./playground).
+Every example in this tutorial has been compiled and executed with `yant run`. If you have not installed Yant yet, see [Quick start](./getting-started) or try snippets in the [Playground](./playground).
 
 ## 1. Hello, World & Capabilities
 
-Every Ur file begins with `mod <name>`. Functions that perform side effects must declare them in `uses [...]`.
+Every Yant file begins with `mod <name>`. Functions that perform side effects must declare them in `uses [...]`.
 
-```ur
+```yant
 mod hello
 
 fn greet(name: str) -> unit uses [IO] {
@@ -21,15 +21,15 @@ fn greet(name: str) -> unit uses [IO] {
 }
 
 fn main() -> unit uses [IO] {
-    greet("Hello from Ur!")
+    greet("Hello from Yant!")
 }
 ```
 
 Run it:
 
 ```bash
-ur run hello.ur
-# Hello from Ur!
+yant run hello.yant
+# Hello from Yant!
 ```
 
 Removing `uses [IO]` from either `greet` or `main` produces a static capability error before any C code is generated.
@@ -38,7 +38,7 @@ Removing `uses [IO]` from either `greet` or `main` produces a static capability 
 
 Signed `i64` arithmetic traps with exit code `106` on overflow or division by zero. Use `wrapping_*` when wraparound is intentional. Unsigned types (`u8`, `u32`, `u64`) and fixed-size null-byte-safe `bytes[N]` support bitwise operations and `rotl`/`rotr`.
 
-```ur
+```yant
 mod nums
 
 fn main() -> unit uses [IO] {
@@ -69,9 +69,9 @@ Output:
 
 ## 3. Data Modeling: `struct`, `enum`, `match` & `res[T, E]`
 
-Ur uses tagged enums and exhaustive `match` (`E207` if any arm is missing).
+Yant uses tagged enums and exhaustive `match` (`E207` if any arm is missing).
 
-```ur
+```yant
 mod modeling
 
 struct Point { x: i64, y: i64 }
@@ -115,9 +115,9 @@ Output:
 
 ## 4. Runtime Contracts (`pre` / `post`) & Debugging
 
-Functions can declare preconditions and postconditions checked at runtime (exit code `101` on failure, with a `.ur` stack trace in non-hardened builds).
+Functions can declare preconditions and postconditions checked at runtime (exit code `101` on failure, with a `.yant` stack trace in non-hardened builds).
 
-```ur
+```yant
 mod contracts
 
 fn clamp_positive(x: i64) -> i64
@@ -138,19 +138,19 @@ fn main() -> unit uses [IO] {
 Build with debug symbols and `#line` source maps:
 
 ```bash
-ur build --debug contracts.ur -o contracts
+yant build --debug contracts.yant -o contracts
 ```
 
 ## 5. Security Types: `secret[T]`, `untrusted[T]`, `canary[T]` & Linear Types
 
-Ur enforces security boundaries directly in the type checker:
+Yant enforces security boundaries directly in the type checker:
 
-- `secret[T]` (`E216`/`E217`/`E220`): blocks printing or branching on secrets, compares in constant time (`==`/`!=`, `ct_eq`), and wipes memory automatically on scope exit (`ur_zeroize`).
+- `secret[T]` (`E216`/`E217`/`E220`): blocks printing or branching on secrets, compares in constant time (`==`/`!=`, `ct_eq`), and wipes memory automatically on scope exit (`yant_zeroize`).
 - `untrusted[T]` (`E223`): blocks external input from reaching `FS.*`, `Proc`, or `Net.*` sinks until unwrapped via `trust(...)`.
 - `linear struct` (`E219`): enforces single-use consumption (no nonce or resource reuse).
 - `canary[T]` (`E224`/`E225`/`E226`): isolates honeytokens from real secrets and privileged capabilities.
 
-```ur
+```yant
 mod security
 
 fn validate_path(raw: untrusted[str]) -> str
@@ -183,20 +183,20 @@ true
 Stderr:
 
 ```text
-UR DECEPTION ALERT: tutorial-check
+YANT DECEPTION ALERT: tutorial-check
 ```
 
 ## 6. Safe C FFI (`extern fn`) & Practical Stdlib
 
 Call external C functions safely behind `uses [FFI]` (`E204_MISSING_CAPABILITY` if omitted), alongside practical stdlib helpers like `str_replace`, `path_join`, and `stdin_read_line`.
 
-```ur
+```yant
 mod ffi_stdlib
 
 extern fn fabs(x: f64) -> f64 uses [FFI]
 
 fn main() -> unit uses [FFI, IO] {
-    let s: str = str_replace("ur-old-docs", "old", "v1.9")
+    let s: str = str_replace("yant-old-docs", "old", "v1.9")
     print(s)
     print(path_join("docs/th", "tutorial.md"))
     print_f64(fabs(-3.5))
@@ -206,7 +206,7 @@ fn main() -> unit uses [FFI, IO] {
 Output:
 
 ```text
-ur-v1.9-docs
+yant-v1.9-docs
 docs/th/tutorial.md
 3.5
 ```
@@ -214,11 +214,11 @@ docs/th/tutorial.md
 For production deployments, build with `--hardened` to strip contract internals and stack traces from failure output (zero-oracle) and enable stack protectors:
 
 ```bash
-ur build --hardened ffi_stdlib.ur -o ffi_stdlib
+yant build --hardened ffi_stdlib.yant -o ffi_stdlib
 ```
 
 ## Next Steps
 
 - Check the full reference in [Language and stdlib](./language)
-- Inspect capability diffs and secret boundaries with `ur audit` and `ur audit --sarif`
-- Connect AI coding agents over stdio with `ur mcp` (see `AGENTS.md`)
+- Inspect capability diffs and secret boundaries with `yant audit` and `yant audit --sarif`
+- Connect AI coding agents over stdio with `yant mcp` (see `AGENTS.md`)

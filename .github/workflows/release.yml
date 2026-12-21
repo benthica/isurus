@@ -22,23 +22,23 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            asset: ur-linux-x86_64
+            asset: yant-linux-x86_64
             archive: tar.gz
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            asset: ur-linux-arm64
+            asset: yant-linux-arm64
             archive: tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
-            asset: ur-macos-arm64
+            asset: yant-macos-arm64
             archive: tar.gz
           - os: macos-15-intel
             target: x86_64-apple-darwin
-            asset: ur-macos-x86_64
+            asset: yant-macos-x86_64
             archive: tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            asset: ur-windows-x86_64
+            asset: yant-windows-x86_64
             archive: zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
@@ -62,16 +62,16 @@ jobs:
           set -eu
           cargo build --locked --release --target ${{ matrix.target }}
           mkdir dist
-          exe=ur
-          if [[ "$RUNNER_OS" == Windows ]]; then exe=ur.exe; fi
-          cp "target/${{ matrix.target }}/release/$exe" LICENSE examples/hello.ur dist/
+          exe=yant
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=yant.exe; fi
+          cp "target/${{ matrix.target }}/release/$exe" LICENSE examples/hello.yant dist/
           cd dist
           "./$exe" --version
-          "./$exe" check hello.ur
-          test "$("./$exe" run hello.ur | tr -d '\r')" = "hello from Ur v0.1"
+          "./$exe" check hello.yant
+          test "$("./$exe" run hello.yant | tr -d '\r')" = "hello from Yant v0.1"
       - name: Archive Unix distribution
         if: matrix.archive == 'tar.gz'
-        run: tar -czf "${{ matrix.asset }}.tar.gz" -C dist ur LICENSE hello.ur
+        run: tar -czf "${{ matrix.asset }}.tar.gz" -C dist yant LICENSE hello.yant
       - name: Archive Windows distribution
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -100,7 +100,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          test "$(ls -1 ur-*.tar.gz ur-*.zip | wc -l)" -eq 5
-          sha256sum ur-*.tar.gz ur-*.zip > SHA256SUMS
+          test "$(ls -1 yant-*.tar.gz yant-*.zip | wc -l)" -eq 5
+          sha256sum yant-*.tar.gz yant-*.zip > SHA256SUMS
           sha256sum --check SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes ur-* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes yant-* SHA256SUMS

@@ -1,10 +1,10 @@
 mod v08_str_json_test
 
 pub fn test_strings() {
-    let clean = str_trim("  ur-lang  ")
-    assert_str_eq(clean, "ur-lang")
+    let clean = str_trim("  yant-lang  ")
+    assert_str_eq(clean, "yant-lang")
     assert(str_contains(clean, "lang"))
-    assert_eq(str_len(clean), 7)
+    assert_eq(str_len(clean), 9)
     let joined = str_concat("v", i64_to_str(8))
     assert_str_eq(joined, "v8")
 }
@@ -28,5 +28,5 @@ pub fn test_json_extract() {
 pub fn main()
     uses [IO]
 {
-    print(str_concat("ur ", i64_to_str(8)))
+    print(str_concat("yant ", i64_to_str(8)))
 }

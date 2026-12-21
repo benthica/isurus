@@ -108,7 +108,7 @@ fn publish_diagnostics<W: Write>(writer: &mut W, uri: &str, text: &str) -> io::R
                 let line = d.line.saturating_sub(1);
                 let col = d.col.saturating_sub(1);
                 lsp_diags.push(format!(
-                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"ur\",\"message\":\"{}\"}}",
+                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"yant\",\"message\":\"{}\"}}",
                     line,
                     col,
                     line,
@@ -123,7 +123,7 @@ fn publish_diagnostics<W: Write>(writer: &mut W, uri: &str, text: &str) -> io::R
                 let line = d.line.saturating_sub(1);
                 let col = d.col.saturating_sub(1);
                 lsp_diags.push(format!(
-                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"ur\",\"message\":\"{}\"}}",
+                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"yant\",\"message\":\"{}\"}}",
                     line,
                     col,
                     line,
@@ -225,7 +225,7 @@ pub fn run_lsp_server() {
             "initialize" => {
                 if let Some(id_str) = id {
                     let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true}},\"serverInfo\":{{\"name\":\"ur-lsp\",\"version\":\"{}\"}}}}}}",
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true}},\"serverInfo\":{{\"name\":\"yant-lsp\",\"version\":\"{}\"}}}}}}",
                         id_str,
                         env!("CARGO_PKG_VERSION")
                     );

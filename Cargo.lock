@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "ur-lang"
+name = "yant-lang"
 version = "2.3.0"

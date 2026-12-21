@@ -1049,7 +1049,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 ));
                 continue;
             }
-            let mangled = format!("ur_trait_{}_{}_{}", im.trait_name, im.target_ty.c_mangled(), got.name);
+            let mangled = format!("yant_trait_{}_{}_{}", im.trait_name, im.target_ty.c_mangled(), got.name);
             trait_methods.insert(
                 (im.target_ty.c_mangled(), got.name.clone()),
                 (

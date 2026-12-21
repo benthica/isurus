@@ -5,7 +5,7 @@
       "mod ${1:hello}",
       "",
       "pub fn main() uses [IO] {",
-      "\tprint(\"${2:Hello, Ur!}\")",
+      "\tprint(\"${2:Hello, Yant!}\")",
       "}",
       "$0"
     ]

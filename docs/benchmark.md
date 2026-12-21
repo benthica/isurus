@@ -6,11 +6,11 @@ title: Self-repair benchmark
 
 # AI self-repair benchmark
 
-[`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/ur/blob/main/bench/self_repair_bench.py) runs a deterministic repair loop against `ur mcp` (JSON-RPC 2.0) and `rustc --error-format=json` on 10 common defects in generated systems code. GitHub Actions runs this harness on every commit to `main`.
+[`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/yant/blob/main/bench/self_repair_bench.py) runs a deterministic repair loop against `yant mcp` (JSON-RPC 2.0) and `rustc --error-format=json` on 10 common defects in generated systems code. GitHub Actions runs this harness on every commit to `main`.
 
 ## Results on v1.0.0
 
-| Task | Ur caught | Actionable | Ur rounds | Ur time (ms) | `rustc` caught | `rustc` outcome | `rustc` time (ms) |
+| Task | Yant caught | Actionable | Yant rounds | Yant time (ms) | `rustc` caught | `rustc` outcome | `rustc` time (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `missing_capability` | Yes | Yes | 1 | 0.2 | No | missed (0 errs) | 90.0 |
 | `non_exhaustive_match` | Yes | Yes | 1 | 0.3 | Yes | 1 (pass) | 93.9 |
@@ -25,9 +25,9 @@ title: Self-repair benchmark
 
 ## Summary
 
-- **Invariants caught automatically**: Ur `ur mcp` caught 10 of 10; `rustc` caught 3 of 10.
-- **Deterministic repair**: Ur resolved 10 of 10 tasks in a single round (100%).
-- **Wall-clock loop time**: Ur completed all 10 check, test, and fuzz loops in 213.7 ms vs 818.4 ms for `rustc` (`ur_check` over stdio MCP takes 0.2–0.4 ms per call).
+- **Invariants caught automatically**: Yant `yant mcp` caught 10 of 10; `rustc` caught 3 of 10.
+- **Deterministic repair**: Yant resolved 10 of 10 tasks in a single round (100%).
+- **Wall-clock loop time**: Yant completed all 10 check, test, and fuzz loops in 213.7 ms vs 818.4 ms for `rustc` (`yant_check` over stdio MCP takes 0.2–0.4 ms per call).
 
 ## Reproduce locally
 

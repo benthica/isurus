@@ -1,8 +1,8 @@
-# Ur v0.6 — One-Page Language Specification (AI-Native 90/10)
+# Yant v0.6 — One-Page Language Specification (AI-Native 90/10)
 
 ## 1. Design Invariants
-- **90/10 Split:** AI writes 90% of the code (`ur check --ai`, `ur fmt`, `ur fuzz`, `ur mcp`); humans audit 10% (`ur audit`, `ur audit --diff`, `--allow`/`--deny` policies).
-- **DAG Modules:** Multi-file `import <mod>` resolves `<mod>.ur` in strict topological DAG order; circular imports fail at compile time (`E211_CIRCULAR_IMPORT`). Only `pub` declarations are exported.
+- **90/10 Split:** AI writes 90% of the code (`yant check --ai`, `yant fmt`, `yant fuzz`, `yant mcp`); humans audit 10% (`yant audit`, `yant audit --diff`, `--allow`/`--deny` policies).
+- **DAG Modules:** Multi-file `import <mod>` resolves `<mod>.yant` in strict topological DAG order; circular imports fail at compile time (`E211_CIRCULAR_IMPORT`). Only `pub` declarations are exported.
 - **Perceus Reference Counting:** Value semantics by default; `vec[T]` and `map[K, V]` use deterministic RC with unique in-place reuse (`rc == 1`) and copy-on-write on shared aliases (`rc > 1`).
 - **Structured Concurrency:** `spawn fn(args...)` is only valid inside `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`), with automatic lexical thread join.
 
@@ -18,45 +18,45 @@
 
 ## 3. CLI & MCP Commands
 ```text
-ur mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
-ur fmt [--check | --stdout] <file.ur>
-ur check [--ai] [--allow <caps>] [--deny <caps>] <file.ur>
-ur audit <file.ur>
-ur audit --diff [--ai] <old.ur> <new.ur>
-ur fuzz [--ai] [--iters N] <file.ur>
-ur emit-c <file.ur>
-ur build [--allow <caps>] [--deny <caps>] <file.ur> [-o <out>]
-ur run [--allow <caps>] [--deny <caps>] <file.ur>
+yant mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
+yant fmt [--check | --stdout] <file.yant>
+yant check [--ai] [--allow <caps>] [--deny <caps>] <file.yant>
+yant audit <file.yant>
+yant audit --diff [--ai] <old.yant> <new.yant>
+yant fuzz [--ai] [--iters N] <file.yant>
+yant emit-c <file.yant>
+yant build [--allow <caps>] [--deny <caps>] <file.yant> [-o <out>]
+yant run [--allow <caps>] [--deny <caps>] <file.yant>
 ```
 
 
 ## v0.7 Additions
 - **Network & Process Stdlib**:
-  - `http_get(url: str) -> res[str, str]` and `http_post(url: str, body: str) -> res[str, str]` (require `uses [Net.Http]`; pure POSIX TCP HTTP/1.0 client in `runtime/ur_rt.h`)
+  - `http_get(url: str) -> res[str, str]` and `http_post(url: str, body: str) -> res[str, str]` (require `uses [Net.Http]`; pure POSIX TCP HTTP/1.0 client in `runtime/yant_rt.h`)
   - `proc_run(cmd: str) -> res[str, str]` and `proc_status(cmd: str) -> res[i64, str]` (require `uses [Proc]`)
-- **Project Manifest (`ur.toml`)**:
-  - Zero-dependency TOML manifest (`[package]`, `[policy]`, `[fuzz]`) auto-discovered when no `<file.ur>` is passed or via `--manifest <path>`, plus `ur init [dir]` (`E213_INVALID_MANIFEST`)
+- **Project Manifest (`yant.toml`)**:
+  - Zero-dependency TOML manifest (`[package]`, `[policy]`, `[fuzz]`) auto-discovered when no `<file.yant>` is passed or via `--manifest <path>`, plus `yant init [dir]` (`E213_INVALID_MANIFEST`)
 - **AI Self-Repair Benchmark**:
-  - Reproducible live harness in `bench/self_repair_bench.py` comparing `ur mcp` JSON-RPC self-repair loops against `rustc --error-format=json`
+  - Reproducible live harness in `bench/self_repair_bench.py` comparing `yant mcp` JSON-RPC self-repair loops against `rustc --error-format=json`
 
 
 ## v0.8 – v1.0.0 Frozen Specification
-- **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `ur test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `ur_test`; `Net.Listen` (`http_serve_once`).
-- **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `ur.toml`); deterministic `ur.lock` lockfiles (`ur lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `ur lsp` Language Server (`publishDiagnostics`, `hover`).
-- **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `ur.toml` / `ur.lock` schemas, and the 8-tool `ur mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.
+- **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `yant test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `yant_test`; `Net.Listen` (`http_serve_once`).
+- **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `yant.toml`); deterministic `yant.lock` lockfiles (`yant lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `yant lsp` Language Server (`publishDiagnostics`, `hover`).
+- **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `yant.toml` / `yant.lock` schemas, and the 8-tool `yant mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.
 
 
 ## v1.1.0 Additions (Backward-Compatible `1.x`)
 - **CLI Args, FS & String Stdlib**:
-  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [Env]`; `ur run <file.ur> -- <args...>` forwards CLI arguments)
+  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [Env]`; `yant run <file.yant> -- <args...>` forwards CLI arguments)
   - `fs_exists(path: str) -> bool` (`FS.Read`) and `fs_remove(path: str) -> res[i64, str]` (`FS.Write`), both enforced by `allow_paths`
   - Pure `str_starts_with(s: str, prefix: str) -> bool` and `str_slice(s: str, start: i64, end: i64) -> str`
 - **4-Pillar Scoped Runtime Capability Sandbox**:
-  - `ur.toml` `[policy]` now enforces `allow_cmds` (`Proc` command prefix allowlist with shell-metacharacter rejection) and `allow_env` (`Env` exact key allowlist) alongside `allow_hosts` and `allow_paths`
+  - `yant.toml` `[policy]` now enforces `allow_cmds` (`Proc` command prefix allowlist with shell-metacharacter rejection) and `allow_env` (`Env` exact key allowlist) alongside `allow_hosts` and `allow_paths`
 - **Security & Editor Tooling**:
-  - `ur audit --sarif <file.ur>`: SARIF 2.1.0 JSON export for GitHub Code Scanning
-  - `ur lsp`: adds `textDocument/definition` (jump to `fn`/`struct`/`enum`) and `textDocument/formatting`
-  - `ur build --release`: compiles C99 output with `-O3 -DNDEBUG`
+  - `yant audit --sarif <file.yant>`: SARIF 2.1.0 JSON export for GitHub Code Scanning
+  - `yant lsp`: adds `textDocument/definition` (jump to `fn`/`struct`/`enum`) and `textDocument/formatting`
+  - `yant build --release`: compiles C99 output with `-O3 -DNDEBUG`
 
 
 ## v1.2.0 Additions (Backward-Compatible `1.x`)
@@ -75,18 +75,18 @@ ur run [--allow <caps>] [--deny <caps>] <file.ur>
 
 The language syntax is unchanged. Native execution uses Windows threads and Winsock on Windows, and pthreads and POSIX sockets on macOS and Linux.
 
-- `ur --version` and `ur -V` print the installed compiler version.
-- `ur emit-c` includes the runtime source. Compiling the generated C no longer requires a separate `ur_rt.h`.
-- `ur build`, `ur run`, `ur test` and `ur fuzz` use a host C compiler. Set `CC` to an executable path or name such as `zig`. Ur adds the `cc` subcommand for Zig.
-- `ur check`, `ur audit` and `ur lsp` work without a C compiler. The browser playground checks a single file without executing it.
+- `yant --version` and `yant -V` print the installed compiler version.
+- `yant emit-c` includes the runtime source. Compiling the generated C no longer requires a separate `yant_rt.h`.
+- `yant build`, `yant run`, `yant test` and `yant fuzz` use a host C compiler. Set `CC` to an executable path or name such as `zig`. Yant adds the `cc` subcommand for Zig.
+- `yant check`, `yant audit` and `yant lsp` work without a C compiler. The browser playground checks a single file without executing it.
 
 ## v1.4.0 Additions (Backward-Compatible `1.x`)
 
 Existing integer literals in the `i64` range still default to `i64` without an unsigned type context. The unsigned types and bitwise operators extend the language syntax.
 
 - **Checked `i64` arithmetic (no C signed-overflow UB)**:
-  - `+`, `-`, `*`, `/`, `%`, and unary `-` on `i64` lower to runtime helpers (`ur_i64_add`, `ur_i64_sub`, `ur_i64_mul`, `ur_i64_div`, `ur_i64_mod`, `ur_i64_neg`) instead of raw C operators.
-  - Overflow, division/modulo by zero, and `INT64_MIN / -1` / `INT64_MIN % -1` / `-INT64_MIN` trap with exit code `106` and `UR ARITHMETIC FAILURE` on stderr.
+  - `+`, `-`, `*`, `/`, `%`, and unary `-` on `i64` lower to runtime helpers (`yant_i64_add`, `yant_i64_sub`, `yant_i64_mul`, `yant_i64_div`, `yant_i64_mod`, `yant_i64_neg`) instead of raw C operators.
+  - Overflow, division/modulo by zero, and `INT64_MIN / -1` / `INT64_MIN % -1` / `-INT64_MIN` trap with exit code `106` and `YANT ARITHMETIC FAILURE` on stderr.
   - `f64` operators and comparisons are unchanged.
 - **Explicit wrapping builtins (pure, no capability)**:
   - `wrapping_add(a: i64, b: i64) -> i64`, `wrapping_sub(a: i64, b: i64) -> i64`, `wrapping_mul(a: i64, b: i64) -> i64`, `wrapping_neg(a: i64) -> i64`
@@ -103,7 +103,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 - `secret[T]`: wraps any value `T` with compile-time taint tracking (`secret(x)` to wrap, `declassify(x)` to explicitly unwrap).
 - `ct_eq(a, b) -> bool`: constant-time comparison for `secret[T]`, `bytes[N]`, `str`, and primitives.
-- Zeroize on drop: `ur_zeroize` wipes `secret[T]` and `bytes[N]` locals on scope exit and early returns (`SecureZeroMemory` on Windows, volatile byte wipe + compiler barrier on Unix).
+- Zeroize on drop: `yant_zeroize` wipes `secret[T]` and `bytes[N]` locals on scope exit and early returns (`SecureZeroMemory` on Windows, volatile byte wipe + compiler barrier on Unix).
 - Diagnostics:
   - `E216_SECRET_LEAK`: secret value passed to an I/O, formatting, network, filesystem, or process sink.
   - `E217_SECRET_IN_CONTROL_FLOW`: secret value used in `if`/`while` condition, `match` scrutinee, ordering comparison, or collection index.
@@ -125,20 +125,20 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - `untrusted[T]`: wraps external/AI/MCP values (`untrusted(x)` to wrap, `trust(x)` to unwrap after validation).
 - `E222_RAW_ENV_SECRET`: rejects raw `env_get(...)` flowing directly into `secret(...)`.
 - `E223_UNTRUSTED_SINK`: rejects `untrusted[T]` flowing into privileged sinks (`proc_run`, `proc_status`, `fs_read`, `fs_write`, `fs_remove`, `http_get`, `http_post`) without `trust(...)`.
-- `ur build --hardened`: compiles with `-DUR_HARDENED=1` (zero-oracle contract failure output) plus `-fstack-protector-strong` (Unix) or `/GS` (MSVC).
-- **Static Scoped Capabilities (`E221_CAPABILITY_SCOPE_EXCEEDED`)**: capabilities in `uses [...]` accept an optional string-literal scope pattern such as `Net.Https("api.service.internal")`, `Net.Https("*.service.internal")`, or `FS.Read("./public/*")`. Unscoped capabilities satisfy scoped requirements; scoped callers cannot call out-of-scope targets or wider callees (`E221_CAPABILITY_SCOPE_EXCEEDED`). Exact scopes are preserved by `ur fmt` and surfaced by `ur audit` / `ur audit --diff`.
+- `yant build --hardened`: compiles with `-DUR_HARDENED=1` (zero-oracle contract failure output) plus `-fstack-protector-strong` (Unix) or `/GS` (MSVC).
+- **Static Scoped Capabilities (`E221_CAPABILITY_SCOPE_EXCEEDED`)**: capabilities in `uses [...]` accept an optional string-literal scope pattern such as `Net.Https("api.service.internal")`, `Net.Https("*.service.internal")`, or `FS.Read("./public/*")`. Unscoped capabilities satisfy scoped requirements; scoped callers cannot call out-of-scope targets or wider callees (`E221_CAPABILITY_SCOPE_EXCEEDED`). Exact scopes are preserved by `yant fmt` and surfaced by `yant audit` / `yant audit --diff`.
 
 ## v1.9 General-Purpose Readiness (Practical Stdlib & Debugging)
 
 - `str_replace(s, from, to) -> str` (pure): non-overlapping substring replacement.
 - `path_join(a, b) -> str` (pure): cross-OS path joining handling `/` and `\`.
 - `stdin_read_line() -> opt[str]` (`uses [IO]`): reads one line from stdin, trimming trailing `\r`/`\n`.
-- `ur build --debug`: compiles with debug symbols (`-g -O0` on Unix, `/Zi /Od` on MSVC) and emits `#line` source-map directives referencing `.ur` lines.
+- `yant build --debug`: compiles with debug symbols (`-g -O0` on Unix, `/Zi /Od` on MSVC) and emits `#line` source-map directives referencing `.yant` lines.
 
 ## Safe C FFI & Runtime Stack Traces (v1.9)
 
 - `extern fn <name>(<params>) -> <ret> uses [FFI]` declares a foreign C function linked directly by symbol name. Omitting `uses [FFI]` is rejected with `E210_MISSING_CAPABILITY`.
-- Non-hardened builds maintain a lightweight thread-local `.ur` call stack (`ur_frame_push` / `ur_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.
+- Non-hardened builds maintain a lightweight thread-local `.yant` call stack (`yant_frame_push` / `yant_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.
 
 ## Linear Types, Honeytokens & Deception Lures (v1.8)
 
@@ -151,12 +151,12 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 ## v2.0.0 AI-Native, ML Integration & Bounded Autonomy
 
 - **AI & Autonomy Capabilities**: `AI.Infer`, `AI.Embed`, `AI.Tool`, and `Human.Approve` (all support static string-literal scopes such as `AI.Infer("llama3")`).
-- **`ur.toml` `[ai]` Policy (`E227_AI_POLICY_EXCEEDED`)**: `allow_models = [...]`, `local_only = true|false`, `max_tokens`, and `max_steps` enforced statically on scoped `AI.Infer`/`AI.Embed` declarations and at runtime via `UR_POLICY_AI_ALLOW_MODELS` / `UR_POLICY_AI_LOCAL_ONLY`.
+- **`yant.toml` `[ai]` Policy (`E227_AI_POLICY_EXCEEDED`)**: `allow_models = [...]`, `local_only = true|false`, `max_tokens`, and `max_steps` enforced statically on scoped `AI.Infer`/`AI.Embed` declarations and at runtime via `YANT_POLICY_AI_ALLOW_MODELS` / `YANT_POLICY_AI_LOCAL_ONLY`.
 - **AI & ML Builtins**:
   - `ai_infer(model: str, prompt: str) -> res[untrusted[str], str]` (`uses [AI.Infer]`): outputs are automatically tainted as `untrusted[str]` so prompt-injected responses cannot reach privileged sinks without validation (`E223_UNTRUSTED_SINK`), and `secret[T]` prompts are rejected (`E216_SECRET_LEAK`).
   - `ai_infer_retry(model: str, prompt: str, fallback_model: str, max_retries: i64) -> res[untrusted[str], str]` (`uses [AI.Infer]`): autonomous retry + fallback model execution.
   - `ai_embed(model: str, text: str) -> vec[f64]` (`uses [AI.Embed]`), pure `ml_dot(a: vec[f64], b: vec[f64]) -> f64`, and pure `ml_cosine_sim(a: vec[f64], b: vec[f64]) -> f64` (bounds-checked vector length matching, exit `102`).
   - `human_approve(action: str, detail: str) -> bool` (`uses [Human.Approve]`) and pure `autonomy_budget_check(step: i64, max_steps: i64) -> bool`.
 - **Autonomy Gate & Context Packing**:
-  - `ur audit --diff --autonomy-gate <old.ur> <new.ur>`: emits JSON `{"auto_approve":true|false,...}` and exits `0` when no new capabilities or contract regressions are introduced (exit `2` when human escalation is required).
-  - `ur context <file.ur> [<fn_name>]` and 9th MCP tool `ur_context_pack`: emit minimal exact signatures, types, capabilities, and contracts for single-pass AI editing.
+  - `yant audit --diff --autonomy-gate <old.yant> <new.yant>`: emits JSON `{"auto_approve":true|false,...}` and exits `0` when no new capabilities or contract regressions are introduced (exit `2` when human escalation is required).
+  - `yant context <file.yant> [<fn_name>]` and 9th MCP tool `yant_context_pack`: emit minimal exact signatures, types, capabilities, and contracts for single-pass AI editing.

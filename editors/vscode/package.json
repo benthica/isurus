@@ -1,7 +1,7 @@
 {
-  "name": "ur-lang",
-  "displayName": "Ur Language",
-  "description": "Ur syntax highlighting, snippets, diagnostics, definitions, hover and formatting using ur lsp.",
+  "name": "yant-lang",
+  "displayName": "Yant Language",
+  "description": "Yant syntax highlighting, snippets, diagnostics, definitions, hover and formatting using yant lsp.",
   "publisher": "Bitx",
   "version": "1.3.1",
   "license": "MIT",
@@ -14,25 +14,25 @@
     "Formatters"
   ],
   "keywords": [
-    "ur",
-    "ur-lang",
+    "yant",
+    "yant-lang",
     "compiler",
     "capabilities"
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/dek1billiontoken/ur.git",
+    "url": "https://github.com/dek1billiontoken/yant.git",
     "directory": "editors/vscode"
   },
-  "homepage": "https://dek1billiontoken.github.io/ur/",
+  "homepage": "https://dek1billiontoken.github.io/yant/",
   "bugs": {
-    "url": "https://github.com/dek1billiontoken/ur/issues"
+    "url": "https://github.com/dek1billiontoken/yant/issues"
   },
   "main": "./extension.js",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Syntax and snippets are available. Running the Ur compiler requires a trusted workspace."
+      "description": "Syntax and snippets are available. Running the Yant compiler requires a trusted workspace."
     },
     "virtualWorkspaces": {
       "supported": false
@@ -41,60 +41,60 @@
   "contributes": {
     "languages": [
       {
-        "id": "ur",
+        "id": "yant",
         "aliases": [
-          "Ur",
-          "ur"
+          "Yant",
+          "yant"
         ],
         "extensions": [
-          ".ur"
+          ".yant"
         ],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
-        "language": "ur",
-        "scopeName": "source.ur",
-        "path": "./syntaxes/ur.tmLanguage.json"
+        "language": "yant",
+        "scopeName": "source.yant",
+        "path": "./syntaxes/yant.tmLanguage.json"
       }
     ],
     "snippets": [
       {
-        "language": "ur",
-        "path": "./snippets/ur.json"
+        "language": "yant",
+        "path": "./snippets/yant.json"
       }
     ],
     "configuration": {
-      "title": "Ur",
+      "title": "Yant",
       "properties": {
-        "ur.executablePath": {
+        "yant.executablePath": {
           "type": "string",
           "scope": "machine",
-          "default": "ur",
-          "description": "Absolute path to the Ur compiler, or ur to use PATH."
+          "default": "yant",
+          "description": "Absolute path to the Yant compiler, or yant to use PATH."
         },
-        "ur.languageServer.enabled": {
+        "yant.languageServer.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Use ur lsp for active Ur files in trusted workspaces."
+          "description": "Use yant lsp for active Yant files in trusted workspaces."
         }
       }
     },
     "commands": [
       {
-        "command": "ur.restart",
-        "title": "Ur: Restart Language Server"
+        "command": "yant.restart",
+        "title": "Yant: Restart Language Server"
       },
       {
-        "command": "ur.check",
-        "title": "Ur: Check Current File",
-        "enablement": "editorLangId == ur && isWorkspaceTrusted"
+        "command": "yant.check",
+        "title": "Yant: Check Current File",
+        "enablement": "editorLangId == yant && isWorkspaceTrusted"
       },
       {
-        "command": "ur.audit",
-        "title": "Ur: Audit Current File",
-        "enablement": "editorLangId == ur && isWorkspaceTrusted"
+        "command": "yant.audit",
+        "title": "Yant: Audit Current File",
+        "enablement": "editorLangId == yant && isWorkspaceTrusted"
       }
     ]
   },

@@ -1,5 +1,5 @@
-#ifndef UR_RT_H
-#define UR_RT_H
+#ifndef YANT_RT_H
+#define YANT_RT_H
 
 #ifndef _WIN32
 #ifndef _POSIX_C_SOURCE
@@ -30,16 +30,16 @@
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
 #endif
-typedef SOCKET ur_sock_t;
-typedef int ur_io_len_t;
-#define UR_INVALID_SOCK INVALID_SOCKET
-#define ur_close_sock(s) closesocket(s)
-static inline void ur_net_init(void) {
-    static bool ur_wsa_inited = false;
-    if (!ur_wsa_inited) {
+typedef SOCKET yant_sock_t;
+typedef int yant_io_len_t;
+#define YANT_INVALID_SOCK INVALID_SOCKET
+#define yant_close_sock(s) closesocket(s)
+static inline void yant_net_init(void) {
+    static bool yant_wsa_inited = false;
+    if (!yant_wsa_inited) {
         WSADATA wsa;
         if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
-            ur_wsa_inited = true;
+            yant_wsa_inited = true;
         }
     }
 }
@@ -54,179 +54,179 @@ static inline void ur_net_init(void) {
 #if defined(__linux__)
 #include <sys/random.h>
 #endif
-typedef int ur_sock_t;
-typedef size_t ur_io_len_t;
-#define UR_INVALID_SOCK (-1)
-#define ur_close_sock(s) close(s)
-static inline void ur_net_init(void) {}
+typedef int yant_sock_t;
+typedef size_t yant_io_len_t;
+#define YANT_INVALID_SOCK (-1)
+#define yant_close_sock(s) close(s)
+static inline void yant_net_init(void) {}
 #endif
 
-typedef const char* ur_str;
+typedef const char* yant_str;
 
 /* Global Perceus RC telemetry (useful for leak & reuse verification) */
-static int64_t ur_rc_live_allocs = 0;
-static int64_t ur_rc_in_place_reuses = 0;
+static int64_t yant_rc_live_allocs = 0;
+static int64_t yant_rc_in_place_reuses = 0;
 
-static inline int64_t ur_str_len(ur_str s) {
+static inline int64_t yant_str_len(yant_str s) {
     return s ? (int64_t)strlen(s) : 0;
 }
 
-static inline void ur_print(ur_str s) {
+static inline void yant_print(yant_str s) {
     printf("%s\n", s ? s : "");
     fflush(stdout);
 }
 
-static inline void ur_print_i64(int64_t n) {
+static inline void yant_print_i64(int64_t n) {
     printf("%lld\n", (long long)n);
     fflush(stdout);
 }
 
-static inline void ur_print_bool(bool b) {
+static inline void yant_print_bool(bool b) {
     printf("%s\n", b ? "true" : "false");
     fflush(stdout);
 }
 
-static inline void ur_print_f64(double x) {
+static inline void yant_print_f64(double x) {
     printf("%.15g\n", x);
     fflush(stdout);
 }
 
-static inline void ur_print_u8(uint8_t n) {
+static inline void yant_print_u8(uint8_t n) {
     printf("%u\n", (unsigned)n);
     fflush(stdout);
 }
 
-static inline void ur_print_u32(uint32_t n) {
+static inline void yant_print_u32(uint32_t n) {
     printf("%lu\n", (unsigned long)n);
     fflush(stdout);
 }
 
-static inline void ur_print_u64(uint64_t n) {
+static inline void yant_print_u64(uint64_t n) {
     printf("%llu\n", (unsigned long long)n);
     fflush(stdout);
 }
 
-static inline double ur_i64_to_f64(int64_t n) {
+static inline double yant_i64_to_f64(int64_t n) {
     return (double)n;
 }
 
-static inline int64_t ur_u8_to_i64(uint8_t n) {
+static inline int64_t yant_u8_to_i64(uint8_t n) {
     return (int64_t)n;
 }
 
-static inline int64_t ur_u32_to_i64(uint32_t n) {
+static inline int64_t yant_u32_to_i64(uint32_t n) {
     return (int64_t)n;
 }
 
-static inline int64_t ur_u64_to_i64(uint64_t n) {
+static inline int64_t yant_u64_to_i64(uint64_t n) {
     if (n <= (uint64_t)INT64_MAX) return (int64_t)n;
     return -1 - (int64_t)(UINT64_MAX - n);
 }
 
-static inline uint64_t ur_i64_to_u64(int64_t n) {
+static inline uint64_t yant_i64_to_u64(int64_t n) {
     return (uint64_t)n;
 }
 
-static inline int64_t ur_f64_to_i64(double x) {
+static inline int64_t yant_f64_to_i64(double x) {
     return (int64_t)x;
 }
 
-static inline double ur_f64_abs(double x) {
+static inline double yant_f64_abs(double x) {
     return x < 0.0 ? -x : x;
 }
 
 /* Checked i64 arithmetic: overflow or division by zero traps with exit code 106. */
-/* === Call-stack trace for runtime traps (zero-oracle no-op under UR_HARDENED) === */
-#if defined(UR_HARDENED)
-static inline void ur_frame_push(const char* fn_name, const char* file, int line) {
+/* === Call-stack trace for runtime traps (zero-oracle no-op under YANT_HARDENED) === */
+#if defined(YANT_HARDENED)
+static inline void yant_frame_push(const char* fn_name, const char* file, int line) {
     (void)fn_name; (void)file; (void)line;
 }
-static inline void ur_frame_pop(void) {}
-static inline void ur_print_stacktrace(void) {}
+static inline void yant_frame_pop(void) {}
+static inline void yant_print_stacktrace(void) {}
 #else
-#define UR_MAX_FRAMES 64
+#define YANT_MAX_FRAMES 64
 typedef struct {
     const char* fn;
     const char* file;
     int line;
-} ur_frame_t;
+} yant_frame_t;
 #if defined(_MSC_VER)
-static __declspec(thread) ur_frame_t ur_frames[UR_MAX_FRAMES];
-static __declspec(thread) int ur_frame_top = 0;
+static __declspec(thread) yant_frame_t yant_frames[YANT_MAX_FRAMES];
+static __declspec(thread) int yant_frame_top = 0;
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-static _Thread_local ur_frame_t ur_frames[UR_MAX_FRAMES];
-static _Thread_local int ur_frame_top = 0;
+static _Thread_local yant_frame_t yant_frames[YANT_MAX_FRAMES];
+static _Thread_local int yant_frame_top = 0;
 #else
-static __thread ur_frame_t ur_frames[UR_MAX_FRAMES];
-static __thread int ur_frame_top = 0;
+static __thread yant_frame_t yant_frames[YANT_MAX_FRAMES];
+static __thread int yant_frame_top = 0;
 #endif
-static inline void ur_frame_push(const char* fn_name, const char* file, int line) {
-    if (ur_frame_top < UR_MAX_FRAMES) {
-        ur_frames[ur_frame_top].fn = fn_name;
-        ur_frames[ur_frame_top].file = file;
-        ur_frames[ur_frame_top].line = line;
+static inline void yant_frame_push(const char* fn_name, const char* file, int line) {
+    if (yant_frame_top < YANT_MAX_FRAMES) {
+        yant_frames[yant_frame_top].fn = fn_name;
+        yant_frames[yant_frame_top].file = file;
+        yant_frames[yant_frame_top].line = line;
     }
-    ur_frame_top++;
+    yant_frame_top++;
 }
-static inline void ur_frame_pop(void) {
-    if (ur_frame_top > 0) ur_frame_top--;
+static inline void yant_frame_pop(void) {
+    if (yant_frame_top > 0) yant_frame_top--;
 }
-static inline void ur_print_stacktrace(void) {
-    int n = ur_frame_top < UR_MAX_FRAMES ? ur_frame_top : UR_MAX_FRAMES;
+static inline void yant_print_stacktrace(void) {
+    int n = yant_frame_top < YANT_MAX_FRAMES ? yant_frame_top : YANT_MAX_FRAMES;
     if (n <= 0) return;
     fprintf(stderr, "Stack trace:\n");
     for (int i = n - 1; i >= 0; i--) {
-        fprintf(stderr, "  at %s (%s:%d)\n", ur_frames[i].fn, ur_frames[i].file, ur_frames[i].line);
+        fprintf(stderr, "  at %s (%s:%d)\n", yant_frames[i].fn, yant_frames[i].file, yant_frames[i].line);
     }
 }
 #endif
 
-static inline void ur_arith_fail(const char* op) {
-    fprintf(stderr, "UR ARITHMETIC FAILURE: i64 overflow or division by zero in '%s'\n", op);
-    ur_print_stacktrace();
+static inline void yant_arith_fail(const char* op) {
+    fprintf(stderr, "YANT ARITHMETIC FAILURE: i64 overflow or division by zero in '%s'\n", op);
+    yant_print_stacktrace();
     exit(106);
 }
 
-static inline int64_t ur_i64_add(int64_t a, int64_t b) {
+static inline int64_t yant_i64_add(int64_t a, int64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
     int64_t r;
-    if (__builtin_add_overflow(a, b, &r)) ur_arith_fail("+");
+    if (__builtin_add_overflow(a, b, &r)) yant_arith_fail("+");
     return r;
 #else
-    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) ur_arith_fail("+");
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) yant_arith_fail("+");
     return a + b;
 #endif
 }
 
-static inline int64_t ur_i64_sub(int64_t a, int64_t b) {
+static inline int64_t yant_i64_sub(int64_t a, int64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
     int64_t r;
-    if (__builtin_sub_overflow(a, b, &r)) ur_arith_fail("-");
+    if (__builtin_sub_overflow(a, b, &r)) yant_arith_fail("-");
     return r;
 #else
-    if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) ur_arith_fail("-");
+    if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) yant_arith_fail("-");
     return a - b;
 #endif
 }
 
-static inline int64_t ur_i64_mul(int64_t a, int64_t b) {
+static inline int64_t yant_i64_mul(int64_t a, int64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
     int64_t r;
-    if (__builtin_mul_overflow(a, b, &r)) ur_arith_fail("*");
+    if (__builtin_mul_overflow(a, b, &r)) yant_arith_fail("*");
     return r;
 #else
     if (a != 0) {
         if (a > 0) {
             if (b > 0) {
-                if (a > INT64_MAX / b) ur_arith_fail("*");
+                if (a > INT64_MAX / b) yant_arith_fail("*");
             } else {
-                if (b < INT64_MIN / a) ur_arith_fail("*");
+                if (b < INT64_MIN / a) yant_arith_fail("*");
             }
         } else {
             if (b > 0) {
-                if (a < INT64_MIN / b) ur_arith_fail("*");
+                if (a < INT64_MIN / b) yant_arith_fail("*");
             } else {
-                if (b < INT64_MAX / a) ur_arith_fail("*");
+                if (b < INT64_MAX / a) yant_arith_fail("*");
             }
         }
     }
@@ -234,242 +234,242 @@ static inline int64_t ur_i64_mul(int64_t a, int64_t b) {
 #endif
 }
 
-static inline int64_t ur_i64_div(int64_t a, int64_t b) {
-    if (b == 0) ur_arith_fail("/");
-    if (a == INT64_MIN && b == -1) ur_arith_fail("/");
+static inline int64_t yant_i64_div(int64_t a, int64_t b) {
+    if (b == 0) yant_arith_fail("/");
+    if (a == INT64_MIN && b == -1) yant_arith_fail("/");
     return a / b;
 }
 
-static inline int64_t ur_i64_mod(int64_t a, int64_t b) {
-    if (b == 0) ur_arith_fail("%");
-    if (a == INT64_MIN && b == -1) ur_arith_fail("%");
+static inline int64_t yant_i64_mod(int64_t a, int64_t b) {
+    if (b == 0) yant_arith_fail("%");
+    if (a == INT64_MIN && b == -1) yant_arith_fail("%");
     return a % b;
 }
 
-static inline int64_t ur_i64_neg(int64_t a) {
-    if (a == INT64_MIN) ur_arith_fail("-");
+static inline int64_t yant_i64_neg(int64_t a) {
+    if (a == INT64_MIN) yant_arith_fail("-");
     return -a;
 }
 
 /* Explicit two's-complement wrapping arithmetic (never traps). */
-static inline int64_t ur_i64_wrapping_add(int64_t a, int64_t b) {
+static inline int64_t yant_i64_wrapping_add(int64_t a, int64_t b) {
     return (int64_t)((uint64_t)a + (uint64_t)b);
 }
 
-static inline int64_t ur_i64_wrapping_sub(int64_t a, int64_t b) {
+static inline int64_t yant_i64_wrapping_sub(int64_t a, int64_t b) {
     return (int64_t)((uint64_t)a - (uint64_t)b);
 }
 
-static inline int64_t ur_i64_wrapping_mul(int64_t a, int64_t b) {
+static inline int64_t yant_i64_wrapping_mul(int64_t a, int64_t b) {
     return (int64_t)((uint64_t)a * (uint64_t)b);
 }
 
-static inline int64_t ur_i64_wrapping_neg(int64_t a) {
+static inline int64_t yant_i64_wrapping_neg(int64_t a) {
     return (int64_t)(0ULL - (uint64_t)a);
 }
 
-static inline void ur_arith_fail_ty(const char* ty, const char* op) {
-    fprintf(stderr, "UR ARITHMETIC FAILURE: %s overflow or division by zero in '%s'\n", ty, op);
+static inline void yant_arith_fail_ty(const char* ty, const char* op) {
+    fprintf(stderr, "YANT ARITHMETIC FAILURE: %s overflow or division by zero in '%s'\n", ty, op);
     exit(106);
 }
 
-static inline void ur_shift_fail(int64_t n, int width) {
-    fprintf(stderr, "UR BOUNDS FAILURE: shift/rotate amount %lld out of range 0..%d\n",
+static inline void yant_shift_fail(int64_t n, int width) {
+    fprintf(stderr, "YANT BOUNDS FAILURE: shift/rotate amount %lld out of range 0..%d\n",
             (long long)n, width - 1);
     exit(102);
 }
 
 /* Checked unsigned arithmetic (traps with exit code 106). */
-static inline uint8_t ur_u8_add(uint8_t a, uint8_t b) {
+static inline uint8_t yant_u8_add(uint8_t a, uint8_t b) {
     unsigned r = (unsigned)a + (unsigned)b;
-    if (r > 255U) ur_arith_fail_ty("u8", "+");
+    if (r > 255U) yant_arith_fail_ty("u8", "+");
     return (uint8_t)r;
 }
 
-static inline uint8_t ur_u8_sub(uint8_t a, uint8_t b) {
-    if ((unsigned)a < (unsigned)b) ur_arith_fail_ty("u8", "-");
+static inline uint8_t yant_u8_sub(uint8_t a, uint8_t b) {
+    if ((unsigned)a < (unsigned)b) yant_arith_fail_ty("u8", "-");
     return (uint8_t)((unsigned)a - (unsigned)b);
 }
 
-static inline uint8_t ur_u8_mul(uint8_t a, uint8_t b) {
+static inline uint8_t yant_u8_mul(uint8_t a, uint8_t b) {
     unsigned r = (unsigned)a * (unsigned)b;
-    if (r > 255U) ur_arith_fail_ty("u8", "*");
+    if (r > 255U) yant_arith_fail_ty("u8", "*");
     return (uint8_t)r;
 }
 
-static inline uint8_t ur_u8_div(uint8_t a, uint8_t b) {
-    if (b == 0) ur_arith_fail_ty("u8", "/");
+static inline uint8_t yant_u8_div(uint8_t a, uint8_t b) {
+    if (b == 0) yant_arith_fail_ty("u8", "/");
     return (uint8_t)(a / b);
 }
 
-static inline uint8_t ur_u8_mod(uint8_t a, uint8_t b) {
-    if (b == 0) ur_arith_fail_ty("u8", "%");
+static inline uint8_t yant_u8_mod(uint8_t a, uint8_t b) {
+    if (b == 0) yant_arith_fail_ty("u8", "%");
     return (uint8_t)(a % b);
 }
 
-static inline uint32_t ur_u32_add(uint32_t a, uint32_t b) {
+static inline uint32_t yant_u32_add(uint32_t a, uint32_t b) {
     uint64_t r = (uint64_t)a + (uint64_t)b;
-    if (r > UINT32_MAX) ur_arith_fail_ty("u32", "+");
+    if (r > UINT32_MAX) yant_arith_fail_ty("u32", "+");
     return (uint32_t)r;
 }
 
-static inline uint32_t ur_u32_sub(uint32_t a, uint32_t b) {
-    if (a < b) ur_arith_fail_ty("u32", "-");
+static inline uint32_t yant_u32_sub(uint32_t a, uint32_t b) {
+    if (a < b) yant_arith_fail_ty("u32", "-");
     return a - b;
 }
 
-static inline uint32_t ur_u32_mul(uint32_t a, uint32_t b) {
+static inline uint32_t yant_u32_mul(uint32_t a, uint32_t b) {
     uint64_t r = (uint64_t)a * (uint64_t)b;
-    if (r > UINT32_MAX) ur_arith_fail_ty("u32", "*");
+    if (r > UINT32_MAX) yant_arith_fail_ty("u32", "*");
     return (uint32_t)r;
 }
 
-static inline uint32_t ur_u32_div(uint32_t a, uint32_t b) {
-    if (b == 0) ur_arith_fail_ty("u32", "/");
+static inline uint32_t yant_u32_div(uint32_t a, uint32_t b) {
+    if (b == 0) yant_arith_fail_ty("u32", "/");
     return a / b;
 }
 
-static inline uint32_t ur_u32_mod(uint32_t a, uint32_t b) {
-    if (b == 0) ur_arith_fail_ty("u32", "%");
+static inline uint32_t yant_u32_mod(uint32_t a, uint32_t b) {
+    if (b == 0) yant_arith_fail_ty("u32", "%");
     return a % b;
 }
 
-static inline uint64_t ur_u64_add(uint64_t a, uint64_t b) {
-    if (a > UINT64_MAX - b) ur_arith_fail_ty("u64", "+");
+static inline uint64_t yant_u64_add(uint64_t a, uint64_t b) {
+    if (a > UINT64_MAX - b) yant_arith_fail_ty("u64", "+");
     return a + b;
 }
 
-static inline uint64_t ur_u64_sub(uint64_t a, uint64_t b) {
-    if (a < b) ur_arith_fail_ty("u64", "-");
+static inline uint64_t yant_u64_sub(uint64_t a, uint64_t b) {
+    if (a < b) yant_arith_fail_ty("u64", "-");
     return a - b;
 }
 
-static inline uint64_t ur_u64_mul(uint64_t a, uint64_t b) {
-    if (a != 0 && b > UINT64_MAX / a) ur_arith_fail_ty("u64", "*");
+static inline uint64_t yant_u64_mul(uint64_t a, uint64_t b) {
+    if (a != 0 && b > UINT64_MAX / a) yant_arith_fail_ty("u64", "*");
     return a * b;
 }
 
-static inline uint64_t ur_u64_div(uint64_t a, uint64_t b) {
-    if (b == 0) ur_arith_fail_ty("u64", "/");
+static inline uint64_t yant_u64_div(uint64_t a, uint64_t b) {
+    if (b == 0) yant_arith_fail_ty("u64", "/");
     return a / b;
 }
 
-static inline uint64_t ur_u64_mod(uint64_t a, uint64_t b) {
-    if (b == 0) ur_arith_fail_ty("u64", "%");
+static inline uint64_t yant_u64_mod(uint64_t a, uint64_t b) {
+    if (b == 0) yant_arith_fail_ty("u64", "%");
     return a % b;
 }
 
 /* Checked shifts and rotations (out-of-range amount traps with exit code 102). */
-static inline int64_t ur_i64_shl(int64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
-    return ur_u64_to_i64((uint64_t)a << (unsigned)n);
+static inline int64_t yant_i64_shl(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
+    return yant_u64_to_i64((uint64_t)a << (unsigned)n);
 }
 
-static inline int64_t ur_i64_shr(int64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
-    if (a < 0) return ur_u64_to_i64(~((~(uint64_t)a) >> (unsigned)n));
+static inline int64_t yant_i64_shr(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
+    if (a < 0) return yant_u64_to_i64(~((~(uint64_t)a) >> (unsigned)n));
     return (int64_t)((uint64_t)a >> (unsigned)n);
 }
 
-static inline uint8_t ur_u8_shl(uint8_t a, int64_t n) {
-    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+static inline uint8_t yant_u8_shl(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) yant_shift_fail(n, 8);
     return (uint8_t)((unsigned)a << (unsigned)n);
 }
 
-static inline uint8_t ur_u8_shr(uint8_t a, int64_t n) {
-    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+static inline uint8_t yant_u8_shr(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) yant_shift_fail(n, 8);
     return (uint8_t)((unsigned)a >> (unsigned)n);
 }
 
-static inline uint32_t ur_u32_shl(uint32_t a, int64_t n) {
-    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+static inline uint32_t yant_u32_shl(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) yant_shift_fail(n, 32);
     return (uint32_t)((uint64_t)a << (unsigned)n);
 }
 
-static inline uint32_t ur_u32_shr(uint32_t a, int64_t n) {
-    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+static inline uint32_t yant_u32_shr(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) yant_shift_fail(n, 32);
     return a >> (unsigned)n;
 }
 
-static inline uint64_t ur_u64_shl(uint64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+static inline uint64_t yant_u64_shl(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
     return a << (unsigned)n;
 }
 
-static inline uint64_t ur_u64_shr(uint64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+static inline uint64_t yant_u64_shr(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
     return a >> (unsigned)n;
 }
 
-static inline int64_t ur_i64_rotl(int64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+static inline int64_t yant_i64_rotl(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
     unsigned s = (unsigned)n;
     uint64_t v = (uint64_t)a;
     if (s == 0) return a;
-    return ur_u64_to_i64((v << s) | (v >> (64U - s)));
+    return yant_u64_to_i64((v << s) | (v >> (64U - s)));
 }
 
-static inline int64_t ur_i64_rotr(int64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+static inline int64_t yant_i64_rotr(int64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
     unsigned s = (unsigned)n;
     uint64_t v = (uint64_t)a;
     if (s == 0) return a;
-    return ur_u64_to_i64((v >> s) | (v << (64U - s)));
+    return yant_u64_to_i64((v >> s) | (v << (64U - s)));
 }
 
-static inline uint8_t ur_u8_rotl(uint8_t a, int64_t n) {
-    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+static inline uint8_t yant_u8_rotl(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) yant_shift_fail(n, 8);
     unsigned s = (unsigned)n;
     unsigned v = (unsigned)a;
     if (s == 0) return a;
     return (uint8_t)(((v << s) | (v >> (8U - s))) & 0xFFU);
 }
 
-static inline uint8_t ur_u8_rotr(uint8_t a, int64_t n) {
-    if (n < 0 || n >= 8) ur_shift_fail(n, 8);
+static inline uint8_t yant_u8_rotr(uint8_t a, int64_t n) {
+    if (n < 0 || n >= 8) yant_shift_fail(n, 8);
     unsigned s = (unsigned)n;
     unsigned v = (unsigned)a;
     if (s == 0) return a;
     return (uint8_t)(((v >> s) | (v << (8U - s))) & 0xFFU);
 }
 
-static inline uint32_t ur_u32_rotl(uint32_t a, int64_t n) {
-    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+static inline uint32_t yant_u32_rotl(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) yant_shift_fail(n, 32);
     unsigned s = (unsigned)n;
     if (s == 0) return a;
     return (uint32_t)((a << s) | (a >> (32U - s)));
 }
 
-static inline uint32_t ur_u32_rotr(uint32_t a, int64_t n) {
-    if (n < 0 || n >= 32) ur_shift_fail(n, 32);
+static inline uint32_t yant_u32_rotr(uint32_t a, int64_t n) {
+    if (n < 0 || n >= 32) yant_shift_fail(n, 32);
     unsigned s = (unsigned)n;
     if (s == 0) return a;
     return (uint32_t)((a >> s) | (a << (32U - s)));
 }
 
-static inline uint64_t ur_u64_rotl(uint64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+static inline uint64_t yant_u64_rotl(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
     unsigned s = (unsigned)n;
     if (s == 0) return a;
     return (a << s) | (a >> (64U - s));
 }
 
-static inline uint64_t ur_u64_rotr(uint64_t a, int64_t n) {
-    if (n < 0 || n >= 64) ur_shift_fail(n, 64);
+static inline uint64_t yant_u64_rotr(uint64_t a, int64_t n) {
+    if (n < 0 || n >= 64) yant_shift_fail(n, 64);
     unsigned s = (unsigned)n;
     if (s == 0) return a;
     return (a >> s) | (a << (64U - s));
 }
 
-static inline int64_t ur_rc_live(void) {
-    return ur_rc_live_allocs;
+static inline int64_t yant_rc_live(void) {
+    return yant_rc_live_allocs;
 }
 
-static inline int64_t ur_rc_reuses(void) {
-    return ur_rc_in_place_reuses;
+static inline int64_t yant_rc_reuses(void) {
+    return yant_rc_in_place_reuses;
 }
 
-static inline int64_t ur_clock_now_ms(void) {
+static inline int64_t yant_clock_now_ms(void) {
 #ifdef _WIN32
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
@@ -488,71 +488,71 @@ static inline int64_t ur_clock_now_ms(void) {
 #endif
 }
 
-static inline void ur_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
-#ifdef UR_HARDENED
+static inline void yant_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
+#ifdef YANT_HARDENED
     (void)kind; (void)fn_name; (void)expr; (void)line;
-    fprintf(stderr, "UR CONTRACT FAILURE\n");
+    fprintf(stderr, "YANT CONTRACT FAILURE\n");
 #else
-    fprintf(stderr, "UR CONTRACT FAILURE [%s] in %s (line %d): %s\n", kind, fn_name, line, expr);
-    ur_print_stacktrace();
+    fprintf(stderr, "YANT CONTRACT FAILURE [%s] in %s (line %d): %s\n", kind, fn_name, line, expr);
+    yant_print_stacktrace();
 #endif
     exit(101);
 }
 
-static void (*ur_assert_fail_hook)(const char*) = NULL;
+static void (*yant_assert_fail_hook)(const char*) = NULL;
 
-static inline void ur_assert_fail(const char* msg) {
-    if (ur_assert_fail_hook) {
-        ur_assert_fail_hook(msg);
+static inline void yant_assert_fail(const char* msg) {
+    if (yant_assert_fail_hook) {
+        yant_assert_fail_hook(msg);
         return;
     }
-    fprintf(stderr, "UR ASSERTION FAILURE: %s\n", msg ? msg : "assertion failed");
+    fprintf(stderr, "YANT ASSERTION FAILURE: %s\n", msg ? msg : "assertion failed");
     exit(105);
 }
 
-static inline void ur_assert(bool cond) {
-    if (!cond) ur_assert_fail("assert(false) failed");
+static inline void yant_assert(bool cond) {
+    if (!cond) yant_assert_fail("assert(false) failed");
 }
 
-static inline void ur_assert_eq(int64_t a, int64_t b) {
+static inline void yant_assert_eq(int64_t a, int64_t b) {
     if (a != b) {
         char buf[128];
         snprintf(buf, sizeof(buf), "assert_eq failed: %lld != %lld", (long long)a, (long long)b);
-        ur_assert_fail(buf);
+        yant_assert_fail(buf);
     }
 }
 
-static inline void ur_assert_str_eq(ur_str a, ur_str b) {
+static inline void yant_assert_str_eq(yant_str a, yant_str b) {
     const char* sa = a ? a : "";
     const char* sb = b ? b : "";
     if (strcmp(sa, sb) != 0) {
         char buf[256];
         snprintf(buf, sizeof(buf), "assert_str_eq failed: '%s' != '%s'", sa, sb);
-        ur_assert_fail(buf);
+        yant_assert_fail(buf);
     }
 }
 
-static inline void ur_oom(void);
+static inline void yant_oom(void);
 
 /* String & JSON stdlib helpers */
-static inline ur_str ur_str_concat(ur_str a, ur_str b) {
+static inline yant_str yant_str_concat(yant_str a, yant_str b) {
     const char* sa = a ? a : "";
     const char* sb = b ? b : "";
     size_t la = strlen(sa);
     size_t lb = strlen(sb);
     char* out = (char*)malloc(la + lb + 1);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     memcpy(out, sa, la);
     memcpy(out + la, sb, lb + 1);
     return out;
 }
 
-static inline bool ur_str_contains(ur_str hay, ur_str needle) {
+static inline bool yant_str_contains(yant_str hay, yant_str needle) {
     if (!hay || !needle) return false;
     return strstr(hay, needle) != NULL;
 }
 
-static inline ur_str ur_str_trim(ur_str s) {
+static inline yant_str yant_str_trim(yant_str s) {
     if (!s) return "";
     const char* start = s;
     while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') start++;
@@ -560,25 +560,25 @@ static inline ur_str ur_str_trim(ur_str s) {
     while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
     size_t n = (size_t)(end - start);
     char* out = (char*)malloc(n + 1);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     memcpy(out, start, n);
     out[n] = '\0';
     return out;
 }
 
-static inline bool ur_str_eq(ur_str a, ur_str b) {
+static inline bool yant_str_eq(yant_str a, yant_str b) {
     if (a == b) return true;
     if (!a || !b) return false;
     return strcmp(a, b) == 0;
 }
 
-static inline bool ur_str_starts_with(ur_str s, ur_str prefix) {
+static inline bool yant_str_starts_with(yant_str s, yant_str prefix) {
     if (!s || !prefix) return false;
     size_t plen = strlen(prefix);
     return strncmp(s, prefix, plen) == 0;
 }
 
-static inline ur_str ur_str_slice(ur_str s, int64_t start, int64_t end) {
+static inline yant_str yant_str_slice(yant_str s, int64_t start, int64_t end) {
     if (!s) return "";
     int64_t slen = (int64_t)strlen(s);
     if (start < 0) start = 0;
@@ -586,25 +586,25 @@ static inline ur_str ur_str_slice(ur_str s, int64_t start, int64_t end) {
     if (start >= end) return "";
     size_t n = (size_t)(end - start);
     char* out = (char*)malloc(n + 1);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     memcpy(out, s + start, n);
     out[n] = '\0';
     return out;
 }
 
-static int ur_g_argc = 0;
-static char** ur_g_argv = NULL;
+static int yant_g_argc = 0;
+static char** yant_g_argv = NULL;
 
-static inline void ur_init_args(int argc, char** argv) {
-    ur_g_argc = argc;
-    ur_g_argv = argv;
+static inline void yant_init_args(int argc, char** argv) {
+    yant_g_argc = argc;
+    yant_g_argv = argv;
 }
 
-static inline int64_t ur_args_len(void) {
-    return (int64_t)ur_g_argc;
+static inline int64_t yant_args_len(void) {
+    return (int64_t)yant_g_argc;
 }
 
-static inline ur_str ur_str_replace(ur_str s, ur_str from, ur_str to) {
+static inline yant_str yant_str_replace(yant_str s, yant_str from, yant_str to) {
     const char* src = s ? s : "";
     const char* needle = from ? from : "";
     const char* repl = to ? to : "";
@@ -612,7 +612,7 @@ static inline ur_str ur_str_replace(ur_str s, ur_str from, ur_str to) {
     if (nlen == 0) {
         size_t slen = strlen(src);
         char* copy = (char*)malloc(slen + 1);
-        if (!copy) ur_oom();
+        if (!copy) yant_oom();
         memcpy(copy, src, slen + 1);
         return copy;
     }
@@ -627,7 +627,7 @@ static inline ur_str ur_str_replace(ur_str s, ur_str from, ur_str to) {
     size_t out_len = slen + count * (rlen >= nlen ? (rlen - nlen) : 0);
     if (rlen < nlen) out_len = slen - count * (nlen - rlen);
     char* out = (char*)malloc(out_len + 1);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     char* dst = out;
     scan = src;
     const char* hit = NULL;
@@ -644,7 +644,7 @@ static inline ur_str ur_str_replace(ur_str s, ur_str from, ur_str to) {
     return out;
 }
 
-static inline ur_str ur_path_join(ur_str a, ur_str b) {
+static inline yant_str yant_path_join(yant_str a, yant_str b) {
     const char* sa = a ? a : "";
     const char* sb = b ? b : "";
     size_t la = strlen(sa);
@@ -653,13 +653,13 @@ static inline ur_str ur_path_join(ur_str a, ur_str b) {
     while (*sb == '/' || *sb == '\\') { sb++; lb--; }
     if (la == 0) {
         char* out = (char*)malloc(lb + 1);
-        if (!out) ur_oom();
+        if (!out) yant_oom();
         memcpy(out, sb, lb + 1);
         return out;
     }
     if (lb == 0) {
         char* out = (char*)malloc(la + 1);
-        if (!out) ur_oom();
+        if (!out) yant_oom();
         memcpy(out, sa, la);
         out[la] = '\0';
         return out;
@@ -669,25 +669,25 @@ static inline ur_str ur_path_join(ur_str a, ur_str b) {
     if (strchr(sa, '\\') != NULL) sep = '\\';
 #endif
     char* out = (char*)malloc(la + 1 + lb + 1);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     memcpy(out, sa, la);
     out[la] = sep;
     memcpy(out + la + 1, sb, lb + 1);
     return out;
 }
 
-static inline char* ur_raw_stdin_read_line(void) {
+static inline char* yant_raw_stdin_read_line(void) {
     size_t cap = 256;
     size_t len = 0;
     char* buf = (char*)malloc(cap);
-    if (!buf) ur_oom();
+    if (!buf) yant_oom();
     int ch;
     while ((ch = fgetc(stdin)) != EOF) {
         if (ch == '\n') break;
         if (len + 2 >= cap) {
             cap *= 2;
             char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); ur_oom(); }
+            if (!nb) { free(buf); yant_oom(); }
             buf = nb;
         }
         buf[len++] = (char)ch;
@@ -701,30 +701,30 @@ static inline char* ur_raw_stdin_read_line(void) {
     return buf;
 }
 
-static inline ur_str ur_raw_args_get(int64_t idx) {
-    if (idx < 0 || idx >= (int64_t)ur_g_argc || !ur_g_argv) return NULL;
-    return ur_g_argv[idx];
+static inline yant_str yant_raw_args_get(int64_t idx) {
+    if (idx < 0 || idx >= (int64_t)yant_g_argc || !yant_g_argv) return NULL;
+    return yant_g_argv[idx];
 }
 
-static inline ur_str ur_i64_to_str(int64_t n) {
+static inline yant_str yant_i64_to_str(int64_t n) {
     char* buf = (char*)malloc(32);
-    if (!buf) ur_oom();
+    if (!buf) yant_oom();
     snprintf(buf, 32, "%lld", (long long)n);
     return buf;
 }
 
-static inline ur_str ur_f64_to_str(double x) {
+static inline yant_str yant_f64_to_str(double x) {
     char* buf = (char*)malloc(48);
-    if (!buf) ur_oom();
+    if (!buf) yant_oom();
     snprintf(buf, 48, "%.15g", x);
     return buf;
 }
 
-static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
+static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
     if (!json || !key) return NULL;
     size_t klen = strlen(key);
     char* pat = (char*)malloc(klen + 3);
-    if (!pat) ur_oom();
+    if (!pat) yant_oom();
     pat[0] = '"';
     memcpy(pat + 1, key, klen);
     pat[klen + 1] = '"';
@@ -746,7 +746,7 @@ static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
             }
             size_t len = (size_t)(p - start);
             char* out = (char*)malloc(len + 1);
-            if (!out) ur_oom();
+            if (!out) yant_oom();
             memcpy(out, start, len);
             out[len] = '\0';
             return out;
@@ -756,7 +756,7 @@ static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
             size_t len = (size_t)(p - start);
             if (len == 0) return NULL;
             char* out = (char*)malloc(len + 1);
-            if (!out) ur_oom();
+            if (!out) yant_oom();
             memcpy(out, start, len);
             out[len] = '\0';
             return out;
@@ -767,11 +767,11 @@ static inline ur_str ur_raw_json_get(ur_str json, ur_str key) {
 }
 
 /* Net.Listen stdlib helper: accept one HTTP request on 127.0.0.1:port and respond 200 OK */
-static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
+static inline char* yant_raw_http_serve_once(int64_t port, yant_str body) {
     if (port <= 0 || port > 65535) return NULL;
-    ur_net_init();
-    ur_sock_t sfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sfd == UR_INVALID_SOCK) return NULL;
+    yant_net_init();
+    yant_sock_t sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd == YANT_INVALID_SOCK) return NULL;
     int opt = 1;
     setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
     struct sockaddr_in addr;
@@ -780,20 +780,20 @@ static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
     addr.sin_port = htons((uint16_t)port);
     if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-        ur_close_sock(sfd);
+        yant_close_sock(sfd);
         return NULL;
     }
     if (listen(sfd, 4) != 0) {
-        ur_close_sock(sfd);
+        yant_close_sock(sfd);
         return NULL;
     }
-    ur_sock_t cfd = accept(sfd, NULL, NULL);
-    ur_close_sock(sfd);
-    if (cfd == UR_INVALID_SOCK) return NULL;
+    yant_sock_t cfd = accept(sfd, NULL, NULL);
+    yant_close_sock(sfd);
+    if (cfd == YANT_INVALID_SOCK) return NULL;
     char req[1024];
-    long rn = (long)recv(cfd, req, (ur_io_len_t)(sizeof(req) - 1), 0);
+    long rn = (long)recv(cfd, req, (yant_io_len_t)(sizeof(req) - 1), 0);
     if (rn <= 0) {
-        ur_close_sock(cfd);
+        yant_close_sock(cfd);
         return NULL;
     }
     req[rn] = '\0';
@@ -804,40 +804,40 @@ static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
         char* sp2 = strchr(pstart, ' ');
         size_t plen = sp2 ? (size_t)(sp2 - pstart) : strlen(pstart);
         path_out = (char*)malloc(plen + 1);
-        if (!path_out) { ur_close_sock(cfd); ur_oom(); }
+        if (!path_out) { yant_close_sock(cfd); yant_oom(); }
         memcpy(path_out, pstart, plen);
         path_out[plen] = '\0';
     } else {
         path_out = (char*)malloc(2);
-        if (!path_out) { ur_close_sock(cfd); ur_oom(); }
+        if (!path_out) { yant_close_sock(cfd); yant_oom(); }
         strcpy(path_out, "/");
     }
     const char* b = body ? body : "";
     size_t blen = strlen(b);
     size_t rcap = blen + 160;
     char* resp = (char*)malloc(rcap);
-    if (!resp) { free(path_out); ur_close_sock(cfd); ur_oom(); }
+    if (!resp) { free(path_out); yant_close_sock(cfd); yant_oom(); }
     int n = snprintf(resp, rcap,
         "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
         blen, b);
     if (n > 0) {
         size_t sent = 0;
         while (sent < (size_t)n) {
-            long w = (long)send(cfd, resp + sent, (ur_io_len_t)((size_t)n - sent), 0);
+            long w = (long)send(cfd, resp + sent, (yant_io_len_t)((size_t)n - sent), 0);
             if (w <= 0) break;
             sent += (size_t)w;
         }
     }
     free(resp);
-    ur_close_sock(cfd);
+    yant_close_sock(cfd);
     return path_out;
 }
 
-static inline int64_t ur_raw_http_serve_n(int64_t port, int64_t max_reqs, ur_str body) {
+static inline int64_t yant_raw_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) {
     if (port <= 0 || port > 65535 || max_reqs <= 0) return -1;
-    ur_net_init();
-    ur_sock_t sfd = socket(AF_INET, SOCK_STREAM, 0);
-    if (sfd == UR_INVALID_SOCK) return -1;
+    yant_net_init();
+    yant_sock_t sfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sfd == YANT_INVALID_SOCK) return -1;
     int opt = 1;
     setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
     struct sockaddr_in addr;
@@ -846,67 +846,67 @@ static inline int64_t ur_raw_http_serve_n(int64_t port, int64_t max_reqs, ur_str
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
     addr.sin_port = htons((uint16_t)port);
     if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-        ur_close_sock(sfd);
+        yant_close_sock(sfd);
         return -1;
     }
     if (listen(sfd, 16) != 0) {
-        ur_close_sock(sfd);
+        yant_close_sock(sfd);
         return -1;
     }
     const char* b = body ? body : "";
     size_t blen = strlen(b);
     size_t rcap = blen + 160;
     char* resp = (char*)malloc(rcap);
-    if (!resp) { ur_close_sock(sfd); ur_oom(); }
+    if (!resp) { yant_close_sock(sfd); yant_oom(); }
     int rlen = snprintf(resp, rcap,
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
         blen, b);
     int64_t served = 0;
     while (served < max_reqs) {
-        ur_sock_t cfd = accept(sfd, NULL, NULL);
-        if (cfd == UR_INVALID_SOCK) break;
+        yant_sock_t cfd = accept(sfd, NULL, NULL);
+        if (cfd == YANT_INVALID_SOCK) break;
         char req[1024];
-        long rn = (long)recv(cfd, req, (ur_io_len_t)(sizeof(req) - 1), 0);
+        long rn = (long)recv(cfd, req, (yant_io_len_t)(sizeof(req) - 1), 0);
         if (rn > 0 && rlen > 0) {
             size_t sent = 0;
             while (sent < (size_t)rlen) {
-                long w = (long)send(cfd, resp + sent, (ur_io_len_t)((size_t)rlen - sent), 0);
+                long w = (long)send(cfd, resp + sent, (yant_io_len_t)((size_t)rlen - sent), 0);
                 if (w <= 0) break;
                 sent += (size_t)w;
             }
             served++;
         }
-        ur_close_sock(cfd);
+        yant_close_sock(cfd);
     }
     free(resp);
-    ur_close_sock(sfd);
+    yant_close_sock(sfd);
     return served;
 }
 
-static inline void ur_bounds_fail(int64_t idx, int64_t len) {
-    fprintf(stderr, "UR BOUNDS FAILURE: index %lld out of bounds for vec of len %lld\n",
+static inline void yant_bounds_fail(int64_t idx, int64_t len) {
+    fprintf(stderr, "YANT BOUNDS FAILURE: index %lld out of bounds for vec of len %lld\n",
             (long long)idx, (long long)len);
-    ur_print_stacktrace();
+    yant_print_stacktrace();
     exit(102);
 }
 
-static inline void ur_bytes_bounds_fail(int64_t idx, int64_t len) {
-    fprintf(stderr, "UR BOUNDS FAILURE: index %lld out of bounds for bytes[%lld]\n",
+static inline void yant_bytes_bounds_fail(int64_t idx, int64_t len) {
+    fprintf(stderr, "YANT BOUNDS FAILURE: index %lld out of bounds for bytes[%lld]\n",
             (long long)idx, (long long)len);
     exit(102);
 }
 
-static inline uint8_t ur_bytes_at(const uint8_t* data, int64_t len, int64_t idx) {
-    if (idx < 0 || idx >= len) ur_bytes_bounds_fail(idx, len);
+static inline uint8_t yant_bytes_at(const uint8_t* data, int64_t len, int64_t idx) {
+    if (idx < 0 || idx >= len) yant_bytes_bounds_fail(idx, len);
     return data[idx];
 }
 
-static inline void ur_bytes_set(uint8_t* data, int64_t len, int64_t idx, uint8_t v) {
-    if (idx < 0 || idx >= len) ur_bytes_bounds_fail(idx, len);
+static inline void yant_bytes_set(uint8_t* data, int64_t len, int64_t idx, uint8_t v) {
+    if (idx < 0 || idx >= len) yant_bytes_bounds_fail(idx, len);
     data[idx] = v;
 }
 
-static inline bool ur_bytes_eq(const uint8_t* a, const uint8_t* b, int64_t len) {
+static inline bool yant_bytes_eq(const uint8_t* a, const uint8_t* b, int64_t len) {
     volatile uint8_t diff = 0;
     for (int64_t i = 0; i < len; i++) {
         diff = (uint8_t)(diff | (uint8_t)(a[i] ^ b[i]));
@@ -915,7 +915,7 @@ static inline bool ur_bytes_eq(const uint8_t* a, const uint8_t* b, int64_t len) 
 }
 
 /* Secret hygiene: constant-time memory equality and zeroize-on-drop */
-static inline bool ur_ct_eq_mem(const void* a, const void* b, size_t len) {
+static inline bool yant_ct_eq_mem(const void* a, const void* b, size_t len) {
     const uint8_t* pa = (const uint8_t*)a;
     const uint8_t* pb = (const uint8_t*)b;
     volatile uint8_t diff = 0;
@@ -925,7 +925,7 @@ static inline bool ur_ct_eq_mem(const void* a, const void* b, size_t len) {
     return diff == 0;
 }
 
-static inline bool ur_ct_eq_str(ur_str a, ur_str b) {
+static inline bool yant_ct_eq_str(yant_str a, yant_str b) {
     const uint8_t* sa = (const uint8_t*)(a ? a : "");
     const uint8_t* sb = (const uint8_t*)(b ? b : "");
     size_t la = strlen((const char*)sa);
@@ -940,7 +940,7 @@ static inline bool ur_ct_eq_str(ur_str a, ur_str b) {
     return diff == 0;
 }
 
-static inline void ur_zeroize(void* ptr, size_t len) {
+static inline void yant_zeroize(void* ptr, size_t len) {
     if (!ptr || len == 0) return;
 #ifdef _WIN32
     SecureZeroMemory(ptr, len);
@@ -956,16 +956,16 @@ static inline void ur_zeroize(void* ptr, size_t len) {
 }
 
 /* OS CSPRNG helper (Crypto.Rng capability; never uses predictable rand()) */
-static inline void ur_csprng_fail(const char* msg) {
-    fprintf(stderr, "UR CSPRNG FAILURE: %s\n", msg ? msg : "entropy source unavailable");
+static inline void yant_csprng_fail(const char* msg) {
+    fprintf(stderr, "YANT CSPRNG FAILURE: %s\n", msg ? msg : "entropy source unavailable");
     exit(107);
 }
 
-static inline void ur_csprng_fill(uint8_t* buf, size_t len) {
+static inline void yant_csprng_fill(uint8_t* buf, size_t len) {
     if (!buf || len == 0) return;
 #ifdef _WIN32
     if (BCryptGenRandom(NULL, buf, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
-        ur_csprng_fail("BCryptGenRandom failed");
+        yant_csprng_fail("BCryptGenRandom failed");
     }
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
     arc4random_buf(buf, len);
@@ -981,38 +981,38 @@ static inline void ur_csprng_fill(uint8_t* buf, size_t len) {
     }
     if (off < len) {
         FILE* fp = fopen("/dev/urandom", "rb");
-        if (!fp) ur_csprng_fail("failed to open /dev/urandom");
+        if (!fp) yant_csprng_fail("failed to open /dev/urandom");
         size_t got = fread(buf + off, 1, len - off, fp);
         fclose(fp);
-        if (got != len - off) ur_csprng_fail("short read from /dev/urandom");
+        if (got != len - off) yant_csprng_fail("short read from /dev/urandom");
     }
 #else
     FILE* fp = fopen("/dev/urandom", "rb");
-    if (!fp) ur_csprng_fail("failed to open /dev/urandom");
+    if (!fp) yant_csprng_fail("failed to open /dev/urandom");
     size_t got = fread(buf, 1, len, fp);
     fclose(fp);
-    if (got != len) ur_csprng_fail("short read from /dev/urandom");
+    if (got != len) yant_csprng_fail("short read from /dev/urandom");
 #endif
 }
 
-static inline uint64_t ur_raw_csprng_u64(void) {
+static inline uint64_t yant_raw_csprng_u64(void) {
     uint64_t v = 0;
-    ur_csprng_fill((uint8_t*)&v, sizeof(v));
+    yant_csprng_fill((uint8_t*)&v, sizeof(v));
     return v;
 }
 
-static inline void ur_oom(void) {
-    fprintf(stderr, "UR OOM: allocation failed\n");
+static inline void yant_oom(void) {
+    fprintf(stderr, "YANT OOM: allocation failed\n");
     exit(103);
 }
 
 /* Perceus-style Reference Counting header */
 typedef struct {
     uint64_t rc;
-} ur_rc_hdr;
+} yant_rc_hdr;
 
 /* Optional value template: opt[T] */
-#define UR_DEFINE_OPT(NAME, T) \
+#define YANT_DEFINE_OPT(NAME, T) \
     typedef struct { \
         bool is_some; \
         T value; \
@@ -1025,7 +1025,7 @@ typedef struct {
     }
 
 /* Result value template: res[T, E] */
-#define UR_DEFINE_RES(NAME, T, E) \
+#define YANT_DEFINE_RES(NAME, T, E) \
     typedef struct { \
         bool is_ok; \
         union { \
@@ -1041,10 +1041,10 @@ typedef struct {
     }
 
 /* Perceus-RC Vec template: vec[T] with unique in-place reuse & COW on shared rc > 1 */
-#define UR_NOOP_RC(x) ((void)(x))
-#define UR_DEFINE_VEC(NAME, ELEM_T, OPT_T, ELEM_INC, ELEM_DEC) \
+#define YANT_NOOP_RC(x) ((void)(x))
+#define YANT_DEFINE_VEC(NAME, ELEM_T, OPT_T, ELEM_INC, ELEM_DEC) \
     typedef struct { \
-        ur_rc_hdr hdr; \
+        yant_rc_hdr hdr; \
         int64_t len; \
         int64_t cap; \
         ELEM_T* data; \
@@ -1052,12 +1052,12 @@ typedef struct {
     typedef NAME##_buf* NAME; \
     static inline NAME NAME##_new(void) { \
         NAME b = (NAME)malloc(sizeof(NAME##_buf)); \
-        if (!b) ur_oom(); \
+        if (!b) yant_oom(); \
         b->hdr.rc = 1; \
         b->len = 0; \
         b->cap = 0; \
         b->data = NULL; \
-        ur_rc_live_allocs++; \
+        yant_rc_live_allocs++; \
         return b; \
     } \
     static inline NAME NAME##_inc(NAME v) { \
@@ -1072,12 +1072,12 @@ typedef struct {
             for (int64_t i = 0; i < v->len; i++) { ELEM_DEC(v->data[i]); } \
             free(v->data); \
             free(v); \
-            ur_rc_live_allocs--; \
+            yant_rc_live_allocs--; \
         } \
     } \
     static inline NAME NAME##_ensure_unique(NAME v) { \
         if (v->hdr.rc == 1) { \
-            ur_rc_in_place_reuses++; \
+            yant_rc_in_place_reuses++; \
             return v; \
         } \
         NAME copy = NAME##_new(); \
@@ -1085,7 +1085,7 @@ typedef struct {
             copy->cap = v->len; \
             copy->len = v->len; \
             copy->data = (ELEM_T*)malloc((size_t)copy->cap * sizeof(ELEM_T)); \
-            if (!copy->data) ur_oom(); \
+            if (!copy->data) yant_oom(); \
             memcpy(copy->data, v->data, (size_t)v->len * sizeof(ELEM_T)); \
             for (int64_t i = 0; i < copy->len; i++) { ELEM_INC(copy->data[i]); } \
         } \
@@ -1097,7 +1097,7 @@ typedef struct {
         if (v->len >= v->cap) { \
             int64_t ncap = v->cap == 0 ? 4 : v->cap * 2; \
             ELEM_T* ndata = (ELEM_T*)realloc(v->data, (size_t)ncap * sizeof(ELEM_T)); \
-            if (!ndata) ur_oom(); \
+            if (!ndata) yant_oom(); \
             v->data = ndata; \
             v->cap = ncap; \
         } \
@@ -1121,7 +1121,7 @@ typedef struct {
         return OPT_T##_some(v->data[idx]); \
     } \
     static inline ELEM_T NAME##_at(NAME v, int64_t idx) { \
-        if (!v || idx < 0 || idx >= v->len) ur_bounds_fail(idx, v ? v->len : 0); \
+        if (!v || idx < 0 || idx >= v->len) yant_bounds_fail(idx, v ? v->len : 0); \
         return v->data[idx]; \
     }
 
@@ -1130,10 +1130,10 @@ typedef struct {
 typedef struct {
     void* (*fn)(void*);
     void* arg;
-} ur_win_thread_arg;
+} yant_win_thread_arg;
 
-static unsigned __stdcall ur_win_thread_trampoline(void* p) {
-    ur_win_thread_arg* ta = (ur_win_thread_arg*)p;
+static unsigned __stdcall yant_win_thread_trampoline(void* p) {
+    yant_win_thread_arg* ta = (yant_win_thread_arg*)p;
     void* (*fn)(void*) = ta->fn;
     void* arg = ta->arg;
     free(ta);
@@ -1145,38 +1145,38 @@ typedef struct {
     HANDLE* threads;
     int64_t len;
     int64_t cap;
-} ur_scope;
+} yant_scope;
 
-static inline ur_scope ur_scope_new(void) {
-    ur_scope s;
+static inline yant_scope yant_scope_new(void) {
+    yant_scope s;
     s.threads = NULL;
     s.len = 0;
     s.cap = 0;
     return s;
 }
 
-static inline void ur_scope_spawn(ur_scope* s, void* (*fn)(void*), void* arg) {
+static inline void yant_scope_spawn(yant_scope* s, void* (*fn)(void*), void* arg) {
     if (s->len >= s->cap) {
         int64_t ncap = s->cap == 0 ? 4 : s->cap * 2;
         HANDLE* nt = (HANDLE*)realloc(s->threads, (size_t)ncap * sizeof(HANDLE));
-        if (!nt) ur_oom();
+        if (!nt) yant_oom();
         s->threads = nt;
         s->cap = ncap;
     }
-    ur_win_thread_arg* ta = (ur_win_thread_arg*)malloc(sizeof(ur_win_thread_arg));
-    if (!ta) ur_oom();
+    yant_win_thread_arg* ta = (yant_win_thread_arg*)malloc(sizeof(yant_win_thread_arg));
+    if (!ta) yant_oom();
     ta->fn = fn;
     ta->arg = arg;
-    uintptr_t h = _beginthreadex(NULL, 0, ur_win_thread_trampoline, ta, 0, NULL);
+    uintptr_t h = _beginthreadex(NULL, 0, yant_win_thread_trampoline, ta, 0, NULL);
     if (h == 0) {
         free(ta);
-        fprintf(stderr, "UR CONCURRENCY FAILURE: _beginthreadex failed\n");
+        fprintf(stderr, "YANT CONCURRENCY FAILURE: _beginthreadex failed\n");
         exit(104);
     }
     s->threads[s->len++] = (HANDLE)h;
 }
 
-static inline void ur_scope_join(ur_scope* s) {
+static inline void yant_scope_join(yant_scope* s) {
     for (int64_t i = 0; i < s->len; i++) {
         WaitForSingleObject(s->threads[i], INFINITE);
         CloseHandle(s->threads[i]);
@@ -1191,32 +1191,32 @@ typedef struct {
     pthread_t* threads;
     int64_t len;
     int64_t cap;
-} ur_scope;
+} yant_scope;
 
-static inline ur_scope ur_scope_new(void) {
-    ur_scope s;
+static inline yant_scope yant_scope_new(void) {
+    yant_scope s;
     s.threads = NULL;
     s.len = 0;
     s.cap = 0;
     return s;
 }
 
-static inline void ur_scope_spawn(ur_scope* s, void* (*fn)(void*), void* arg) {
+static inline void yant_scope_spawn(yant_scope* s, void* (*fn)(void*), void* arg) {
     if (s->len >= s->cap) {
         int64_t ncap = s->cap == 0 ? 4 : s->cap * 2;
         pthread_t* nt = (pthread_t*)realloc(s->threads, (size_t)ncap * sizeof(pthread_t));
-        if (!nt) ur_oom();
+        if (!nt) yant_oom();
         s->threads = nt;
         s->cap = ncap;
     }
     if (pthread_create(&s->threads[s->len], NULL, fn, arg) != 0) {
-        fprintf(stderr, "UR CONCURRENCY FAILURE: pthread_create failed\n");
+        fprintf(stderr, "YANT CONCURRENCY FAILURE: pthread_create failed\n");
         exit(104);
     }
     s->len++;
 }
 
-static inline void ur_scope_join(ur_scope* s) {
+static inline void yant_scope_join(yant_scope* s) {
     for (int64_t i = 0; i < s->len; i++) {
         pthread_join(s->threads[i], NULL);
     }
@@ -1229,10 +1229,10 @@ static inline void ur_scope_join(ur_scope* s) {
 
 /* Raw stdlib helpers used by capability-gated builtins (fs_read, fs_write, env_get) */
 
-/* Scoped runtime capability guards (compiled from ur.toml [policy].allow_hosts / allow_paths) */
-static inline bool ur_policy_host_allowed(const char* host) {
-#ifdef UR_POLICY_ALLOW_HOSTS
-    const char* list = UR_POLICY_ALLOW_HOSTS;
+/* Scoped runtime capability guards (compiled from yant.toml [policy].allow_hosts / allow_paths) */
+static inline bool yant_policy_host_allowed(const char* host) {
+#ifdef YANT_POLICY_ALLOW_HOSTS
+    const char* list = YANT_POLICY_ALLOW_HOSTS;
     if (!list || list[0] == '\0') return true;
     if (!host) return false;
     const char* p = list;
@@ -1250,7 +1250,7 @@ static inline bool ur_policy_host_allowed(const char* host) {
 #endif
 }
 
-static inline bool ur_path_prefix_eq(const char* path, const char* prefix, size_t len) {
+static inline bool yant_path_prefix_eq(const char* path, const char* prefix, size_t len) {
     for (size_t i = 0; i < len; i++) {
         char a = path[i] == '\\' ? '/' : path[i];
         char b = prefix[i] == '\\' ? '/' : prefix[i];
@@ -1259,9 +1259,9 @@ static inline bool ur_path_prefix_eq(const char* path, const char* prefix, size_
     return true;
 }
 
-static inline bool ur_policy_path_allowed(const char* path) {
-#ifdef UR_POLICY_ALLOW_PATHS
-    const char* list = UR_POLICY_ALLOW_PATHS;
+static inline bool yant_policy_path_allowed(const char* path) {
+#ifdef YANT_POLICY_ALLOW_PATHS
+    const char* list = YANT_POLICY_ALLOW_PATHS;
     if (!list || list[0] == '\0') return true;
     if (!path) return false;
     if (strstr(path, "..") != NULL) return false;
@@ -1269,7 +1269,7 @@ static inline bool ur_policy_path_allowed(const char* path) {
     while (*p) {
         const char* comma = strchr(p, ',');
         size_t len = comma ? (size_t)(comma - p) : strlen(p);
-        if (len > 0 && ur_path_prefix_eq(path, p, len)) return true;
+        if (len > 0 && yant_path_prefix_eq(path, p, len)) return true;
         if (!comma) break;
         p = comma + 1;
     }
@@ -1280,8 +1280,8 @@ static inline bool ur_policy_path_allowed(const char* path) {
 #endif
 }
 
-static inline char* ur_raw_fs_read(ur_str path) {
-    if (!ur_policy_path_allowed(path)) return NULL;
+static inline char* yant_raw_fs_read(yant_str path) {
+    if (!yant_policy_path_allowed(path)) return NULL;
     FILE* fp = fopen(path ? path : "", "rb");
     if (!fp) return NULL;
     if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
@@ -1289,15 +1289,15 @@ static inline char* ur_raw_fs_read(ur_str path) {
     if (sz < 0) { fclose(fp); return NULL; }
     rewind(fp);
     char* buf = (char*)malloc((size_t)sz + 1);
-    if (!buf) { fclose(fp); ur_oom(); }
+    if (!buf) { fclose(fp); yant_oom(); }
     size_t n = fread(buf, 1, (size_t)sz, fp);
     buf[n] = '\0';
     fclose(fp);
     return buf;
 }
 
-static inline int64_t ur_raw_fs_write(ur_str path, ur_str content) {
-    if (!ur_policy_path_allowed(path)) return -1;
+static inline int64_t yant_raw_fs_write(yant_str path, yant_str content) {
+    if (!yant_policy_path_allowed(path)) return -1;
     FILE* fp = fopen(path ? path : "", "wb");
     if (!fp) return -1;
     size_t len = content ? strlen(content) : 0;
@@ -1307,9 +1307,9 @@ static inline int64_t ur_raw_fs_write(ur_str path, ur_str content) {
     return (int64_t)written;
 }
 
-static inline bool ur_policy_env_allowed(const char* key) {
-#ifdef UR_POLICY_ALLOW_ENV
-    const char* list = UR_POLICY_ALLOW_ENV;
+static inline bool yant_policy_env_allowed(const char* key) {
+#ifdef YANT_POLICY_ALLOW_ENV
+    const char* list = YANT_POLICY_ALLOW_ENV;
     if (!list || list[0] == '\0') return true;
     if (!key) return false;
     const char* p = list;
@@ -1327,9 +1327,9 @@ static inline bool ur_policy_env_allowed(const char* key) {
 #endif
 }
 
-static inline bool ur_policy_cmd_allowed(const char* cmd) {
-#ifdef UR_POLICY_ALLOW_CMDS
-    const char* list = UR_POLICY_ALLOW_CMDS;
+static inline bool yant_policy_cmd_allowed(const char* cmd) {
+#ifdef YANT_POLICY_ALLOW_CMDS
+    const char* list = YANT_POLICY_ALLOW_CMDS;
     if (!list || list[0] == '\0') return true;
     if (!cmd || cmd[0] == '\0') return false;
     for (const char* c = cmd; *c; c++) {
@@ -1354,27 +1354,27 @@ static inline bool ur_policy_cmd_allowed(const char* cmd) {
 #endif
 }
 
-static inline bool ur_fs_exists(ur_str path) {
-    if (!path || !ur_policy_path_allowed(path)) return false;
+static inline bool yant_fs_exists(yant_str path) {
+    if (!path || !yant_policy_path_allowed(path)) return false;
     FILE* fp = fopen(path, "rb");
     if (!fp) return false;
     fclose(fp);
     return true;
 }
 
-static inline int64_t ur_raw_fs_remove(ur_str path) {
-    if (!path || !ur_policy_path_allowed(path)) return -1;
+static inline int64_t yant_raw_fs_remove(yant_str path) {
+    if (!path || !yant_policy_path_allowed(path)) return -1;
     return remove(path) == 0 ? 0 : -1;
 }
 
-static inline ur_str ur_raw_env_get(ur_str key) {
-    if (!key || !ur_policy_env_allowed(key)) return NULL;
+static inline yant_str yant_raw_env_get(yant_str key) {
+    if (!key || !yant_policy_env_allowed(key)) return NULL;
     return getenv(key);
 }
 
 /* Proc stdlib helpers (requires uses [Proc], cross-platform POSIX + Win32) */
-static inline char* ur_raw_proc_run(ur_str cmd) {
-    if (!cmd || !ur_policy_cmd_allowed(cmd)) return NULL;
+static inline char* yant_raw_proc_run(yant_str cmd) {
+    if (!cmd || !yant_policy_cmd_allowed(cmd)) return NULL;
 #ifdef _WIN32
     FILE* fp = _popen(cmd, "rb");
 #else
@@ -1390,7 +1390,7 @@ static inline char* ur_raw_proc_run(ur_str cmd) {
 #else
         pclose(fp);
 #endif
-        ur_oom();
+        yant_oom();
     }
     for (;;) {
         if (len + 128 >= cap) {
@@ -1403,7 +1403,7 @@ static inline char* ur_raw_proc_run(ur_str cmd) {
 #else
                 pclose(fp);
 #endif
-                ur_oom();
+                yant_oom();
             }
             buf = nb;
         }
@@ -1428,8 +1428,8 @@ static inline char* ur_raw_proc_run(ur_str cmd) {
     return buf;
 }
 
-static inline int64_t ur_raw_proc_status(ur_str cmd) {
-    if (!cmd || !ur_policy_cmd_allowed(cmd)) return -1;
+static inline int64_t yant_raw_proc_status(yant_str cmd) {
+    if (!cmd || !yant_policy_cmd_allowed(cmd)) return -1;
 #ifdef _WIN32
     FILE* fp = _popen(cmd, "rb");
 #else
@@ -1451,7 +1451,7 @@ static inline int64_t ur_raw_proc_status(ur_str cmd) {
 
 /* Net.Http stdlib helpers (Cross-platform HTTP/1.0 TCP + TLS curl client, requires uses [Net.Http]) */
 #ifdef _WIN32
-static inline size_t ur_win_append_quoted(char* dst, size_t pos, size_t cap, const char* s) {
+static inline size_t yant_win_append_quoted(char* dst, size_t pos, size_t cap, const char* s) {
     if (pos + 2 >= cap) return pos;
     dst[pos++] = '"';
     for (const char* p = s; p && *p; p++) {
@@ -1468,7 +1468,7 @@ static inline size_t ur_win_append_quoted(char* dst, size_t pos, size_t cap, con
 }
 #endif
 
-static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
+static inline char* yant_raw_https_curl(yant_str method, yant_str url, yant_str body) {
     const char* rest = url + 8;
     const char* slash = strchr(rest, '/');
     const char* host_end = slash ? slash : rest + strlen(rest);
@@ -1481,7 +1481,7 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
     if (host_len == 0 || host_len >= sizeof(host)) return NULL;
     memcpy(host, rest, host_len);
     host[host_len] = '\0';
-    if (!ur_policy_host_allowed(host)) return NULL;
+    if (!yant_policy_host_allowed(host)) return NULL;
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa;
     memset(&sa, 0, sizeof(sa));
@@ -1492,16 +1492,16 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
     SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
     size_t cmd_cap = strlen(url) * 2 + (body ? strlen(body) * 2 : 0) + 128;
     char* cmdline = (char*)malloc(cmd_cap);
-    if (!cmdline) { CloseHandle(hRead); CloseHandle(hWrite); ur_oom(); }
+    if (!cmdline) { CloseHandle(hRead); CloseHandle(hWrite); yant_oom(); }
     size_t pos = 0;
     if (body && strcmp(method, "POST") == 0) {
         pos += (size_t)snprintf(cmdline, cmd_cap, "curl.exe -fsSL -X POST -d ");
-        pos = ur_win_append_quoted(cmdline, pos, cmd_cap, body);
+        pos = yant_win_append_quoted(cmdline, pos, cmd_cap, body);
         if (pos + 1 < cmd_cap) { cmdline[pos++] = ' '; cmdline[pos] = '\0'; }
-        pos = ur_win_append_quoted(cmdline, pos, cmd_cap, url);
+        pos = yant_win_append_quoted(cmdline, pos, cmd_cap, url);
     } else {
         pos += (size_t)snprintf(cmdline, cmd_cap, "curl.exe -fsSL ");
-        pos = ur_win_append_quoted(cmdline, pos, cmd_cap, url);
+        pos = yant_win_append_quoted(cmdline, pos, cmd_cap, url);
     }
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
@@ -1518,12 +1518,12 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
     if (!ok) { CloseHandle(hRead); return NULL; }
     size_t cap = 512, len = 0;
     char* buf = (char*)malloc(cap);
-    if (!buf) { CloseHandle(hRead); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); ur_oom(); }
+    if (!buf) { CloseHandle(hRead); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); yant_oom(); }
     for (;;) {
         if (len + 256 >= cap) {
             cap *= 2;
             char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); CloseHandle(hRead); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); ur_oom(); }
+            if (!nb) { free(buf); CloseHandle(hRead); WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); yant_oom(); }
             buf = nb;
         }
         DWORD nread = 0;
@@ -1560,12 +1560,12 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
     close(pfd[1]);
     size_t cap = 512, len = 0;
     char* buf = (char*)malloc(cap);
-    if (!buf) { close(pfd[0]); ur_oom(); }
+    if (!buf) { close(pfd[0]); yant_oom(); }
     for (;;) {
         if (len + 256 >= cap) {
             cap *= 2;
             char* nb = (char*)realloc(buf, cap);
-            if (!nb) { free(buf); close(pfd[0]); ur_oom(); }
+            if (!nb) { free(buf); close(pfd[0]); yant_oom(); }
             buf = nb;
         }
         long n = (long)read(pfd[0], buf + len, cap - len - 1);
@@ -1584,11 +1584,11 @@ static inline char* ur_raw_https_curl(ur_str method, ur_str url, ur_str body) {
 #endif
 }
 
-static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) {
+static inline char* yant_raw_http_request(yant_str method, yant_str url, yant_str body) {
     if (!method || !url) return NULL;
-    if (strncmp(url, "https://", 8) == 0) return ur_raw_https_curl(method, url, body);
+    if (strncmp(url, "https://", 8) == 0) return yant_raw_https_curl(method, url, body);
     if (strncmp(url, "http://", 7) != 0) return NULL;
-    ur_net_init();
+    yant_net_init();
     const char* rest = url + 7;
     const char* slash = strchr(rest, '/');
     const char* host_end = slash ? slash : rest + strlen(rest);
@@ -1602,7 +1602,7 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     if (host_len == 0 || host_len >= sizeof(host)) return NULL;
     memcpy(host, rest, host_len);
     host[host_len] = '\0';
-    if (!ur_policy_host_allowed(host)) return NULL;
+    if (!yant_policy_host_allowed(host)) return NULL;
     if (colon) {
         size_t port_len = (size_t)(host_end - (colon + 1));
         if (port_len == 0 || port_len >= sizeof(port)) return NULL;
@@ -1620,21 +1620,21 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     struct addrinfo* res = NULL;
     if (getaddrinfo(host, port, &hints, &res) != 0 || !res) return NULL;
 
-    ur_sock_t fd = UR_INVALID_SOCK;
+    yant_sock_t fd = YANT_INVALID_SOCK;
     for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
         fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (fd == UR_INVALID_SOCK) continue;
+        if (fd == YANT_INVALID_SOCK) continue;
         if (connect(fd, rp->ai_addr, (int)rp->ai_addrlen) == 0) break;
-        ur_close_sock(fd);
-        fd = UR_INVALID_SOCK;
+        yant_close_sock(fd);
+        fd = YANT_INVALID_SOCK;
     }
     freeaddrinfo(res);
-    if (fd == UR_INVALID_SOCK) return NULL;
+    if (fd == YANT_INVALID_SOCK) return NULL;
 
     size_t body_len = body ? strlen(body) : 0;
     size_t req_cap = strlen(method) + strlen(path) + strlen(host) + body_len + 256;
     char* req = (char*)malloc(req_cap);
-    if (!req) { ur_close_sock(fd); ur_oom(); }
+    if (!req) { yant_close_sock(fd); yant_oom(); }
     int req_n = 0;
     if (body) {
         req_n = snprintf(req, req_cap,
@@ -1645,11 +1645,11 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
             "%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
             method, path, host);
     }
-    if (req_n <= 0) { free(req); ur_close_sock(fd); return NULL; }
+    if (req_n <= 0) { free(req); yant_close_sock(fd); return NULL; }
     size_t total_sent = 0;
     while (total_sent < (size_t)req_n) {
-        long s = (long)send(fd, req + total_sent, (ur_io_len_t)((size_t)req_n - total_sent), 0);
-        if (s <= 0) { free(req); ur_close_sock(fd); return NULL; }
+        long s = (long)send(fd, req + total_sent, (yant_io_len_t)((size_t)req_n - total_sent), 0);
+        if (s <= 0) { free(req); yant_close_sock(fd); return NULL; }
         total_sent += (size_t)s;
     }
     free(req);
@@ -1657,20 +1657,20 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     size_t cap = 512;
     size_t len = 0;
     char* resp = (char*)malloc(cap);
-    if (!resp) { ur_close_sock(fd); ur_oom(); }
+    if (!resp) { yant_close_sock(fd); yant_oom(); }
     for (;;) {
         if (len + 256 >= cap) {
             cap *= 2;
             char* nr = (char*)realloc(resp, cap);
-            if (!nr) { free(resp); ur_close_sock(fd); ur_oom(); }
+            if (!nr) { free(resp); yant_close_sock(fd); yant_oom(); }
             resp = nr;
         }
-        long r = (long)recv(fd, resp + len, (ur_io_len_t)(cap - len - 1), 0);
-        if (r < 0) { free(resp); ur_close_sock(fd); return NULL; }
+        long r = (long)recv(fd, resp + len, (yant_io_len_t)(cap - len - 1), 0);
+        if (r < 0) { free(resp); yant_close_sock(fd); return NULL; }
         if (r == 0) break;
         len += (size_t)r;
     }
-    ur_close_sock(fd);
+    yant_close_sock(fd);
     resp[len] = '\0';
 
     if (strncmp(resp, "HTTP/", 5) != 0) { free(resp); return NULL; }
@@ -1684,38 +1684,38 @@ static inline char* ur_raw_http_request(ur_str method, ur_str url, ur_str body) 
     char* body_start = sep + 4;
     size_t out_len = strlen(body_start);
     char* out = (char*)malloc(out_len + 1);
-    if (!out) { free(resp); ur_oom(); }
+    if (!out) { free(resp); yant_oom(); }
     memcpy(out, body_start, out_len + 1);
     free(resp);
     return out;
 }
 
-static inline char* ur_raw_http_get(ur_str url) {
-    return ur_raw_http_request("GET", url, NULL);
+static inline char* yant_raw_http_get(yant_str url) {
+    return yant_raw_http_request("GET", url, NULL);
 }
 
-static inline char* ur_raw_http_post(ur_str url, ur_str body) {
-    return ur_raw_http_request("POST", url, body ? body : "");
+static inline char* yant_raw_http_post(yant_str url, yant_str body) {
+    return yant_raw_http_request("POST", url, body ? body : "");
 }
 
 
 /* Key equality helpers for map[K, V] */
-static inline bool ur_eq_i64(int64_t a, int64_t b) { return a == b; }
-static inline bool ur_eq_bool(bool a, bool b) { return a == b; }
-static inline bool ur_eq_str(ur_str a, ur_str b) {
+static inline bool yant_eq_i64(int64_t a, int64_t b) { return a == b; }
+static inline bool yant_eq_bool(bool a, bool b) { return a == b; }
+static inline bool yant_eq_str(yant_str a, yant_str b) {
     if (a == b) return true;
     if (!a || !b) return false;
     return strcmp(a, b) == 0;
 }
 
 /* Perceus-RC Map template: map[K, V] with unique in-place reuse & COW on shared rc > 1 */
-#define UR_DEFINE_MAP(NAME, K, V, OPT_V, EQ_FN, KEY_INC, KEY_DEC, VAL_INC, VAL_DEC) \
+#define YANT_DEFINE_MAP(NAME, K, V, OPT_V, EQ_FN, KEY_INC, KEY_DEC, VAL_INC, VAL_DEC) \
     typedef struct { \
         K key; \
         V val; \
     } NAME##_entry; \
     typedef struct { \
-        ur_rc_hdr hdr; \
+        yant_rc_hdr hdr; \
         int64_t len; \
         int64_t cap; \
         NAME##_entry* entries; \
@@ -1723,12 +1723,12 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
     typedef NAME##_buf* NAME; \
     static inline NAME NAME##_new(void) { \
         NAME m = (NAME)malloc(sizeof(NAME##_buf)); \
-        if (!m) ur_oom(); \
+        if (!m) yant_oom(); \
         m->hdr.rc = 1; \
         m->len = 0; \
         m->cap = 0; \
         m->entries = NULL; \
-        ur_rc_live_allocs++; \
+        yant_rc_live_allocs++; \
         return m; \
     } \
     static inline NAME NAME##_inc(NAME m) { \
@@ -1743,12 +1743,12 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
             for (int64_t i = 0; i < m->len; i++) { KEY_DEC(m->entries[i].key); VAL_DEC(m->entries[i].val); } \
             free(m->entries); \
             free(m); \
-            ur_rc_live_allocs--; \
+            yant_rc_live_allocs--; \
         } \
     } \
     static inline NAME NAME##_ensure_unique(NAME m) { \
         if (m->hdr.rc == 1) { \
-            ur_rc_in_place_reuses++; \
+            yant_rc_in_place_reuses++; \
             return m; \
         } \
         NAME copy = NAME##_new(); \
@@ -1756,7 +1756,7 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
             copy->cap = m->len; \
             copy->len = m->len; \
             copy->entries = (NAME##_entry*)malloc((size_t)copy->cap * sizeof(NAME##_entry)); \
-            if (!copy->entries) ur_oom(); \
+            if (!copy->entries) yant_oom(); \
             memcpy(copy->entries, m->entries, (size_t)m->len * sizeof(NAME##_entry)); \
             for (int64_t i = 0; i < copy->len; i++) { KEY_INC(copy->entries[i].key); VAL_INC(copy->entries[i].val); } \
         } \
@@ -1776,7 +1776,7 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
         if (m->len >= m->cap) { \
             int64_t ncap = m->cap == 0 ? 4 : m->cap * 2; \
             NAME##_entry* ne = (NAME##_entry*)realloc(m->entries, (size_t)ncap * sizeof(NAME##_entry)); \
-            if (!ne) ur_oom(); \
+            if (!ne) yant_oom(); \
             m->entries = ne; \
             m->cap = ncap; \
         } \
@@ -1825,11 +1825,11 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
 
 
 /* === Deception & Tarpit runtime helpers (v1.8) === */
-static inline void ur_deception_alert(const char* tag) {
-    fprintf(stderr, "UR DECEPTION ALERT: %s\n", tag ? tag : "canary-triggered");
+static inline void yant_deception_alert(const char* tag) {
+    fprintf(stderr, "YANT DECEPTION ALERT: %s\n", tag ? tag : "canary-triggered");
 }
 
-static inline uint64_t ur_fnv1a_mix(uint64_t h, const char* s) {
+static inline uint64_t yant_fnv1a_mix(uint64_t h, const char* s) {
     while (s && *s) {
         h ^= (uint64_t)(unsigned char)(*s++);
         h *= 1099511628211ULL;
@@ -1837,10 +1837,10 @@ static inline uint64_t ur_fnv1a_mix(uint64_t h, const char* s) {
     return h;
 }
 
-static inline bool ur_deception_pow_verify(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
+static inline bool yant_deception_pow_verify(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
     if (zero_bits == 0) return true;
     if (zero_bits > 64) return false;
-    uint64_t h = ur_fnv1a_mix(14695981039346656037ULL, challenge);
+    uint64_t h = yant_fnv1a_mix(14695981039346656037ULL, challenge);
     h ^= nonce;
     h *= 1099511628211ULL;
     h ^= (h >> 30);
@@ -1855,38 +1855,38 @@ static inline bool ur_deception_pow_verify(const char* challenge, uint64_t nonce
 /* === Audited C99 Cryptographic Primitives & Honey Encryption (v1.6 / v1.8) === */
 /* RFC 7693 BLAKE2b-256 + RFC 8439 ChaCha20/Poly1305 + HChaCha20 (XChaCha20-Poly1305) */
 
-static inline uint32_t ur_load32_le(const uint8_t* p) {
+static inline uint32_t yant_load32_le(const uint8_t* p) {
     return ((uint32_t)p[0])
          | ((uint32_t)p[1] << 8)
          | ((uint32_t)p[2] << 16)
          | ((uint32_t)p[3] << 24);
 }
 
-static inline void ur_store32_le(uint8_t* p, uint32_t v) {
+static inline void yant_store32_le(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)(v & 0xffU);
     p[1] = (uint8_t)((v >> 8) & 0xffU);
     p[2] = (uint8_t)((v >> 16) & 0xffU);
     p[3] = (uint8_t)((v >> 24) & 0xffU);
 }
 
-static inline uint64_t ur_load64_le(const uint8_t* p) {
-    return ((uint64_t)ur_load32_le(p)) | ((uint64_t)ur_load32_le(p + 4) << 32);
+static inline uint64_t yant_load64_le(const uint8_t* p) {
+    return ((uint64_t)yant_load32_le(p)) | ((uint64_t)yant_load32_le(p + 4) << 32);
 }
 
-static inline void ur_store64_le(uint8_t* p, uint64_t v) {
-    ur_store32_le(p, (uint32_t)(v & 0xffffffffULL));
-    ur_store32_le(p + 4, (uint32_t)(v >> 32));
+static inline void yant_store64_le(uint8_t* p, uint64_t v) {
+    yant_store32_le(p, (uint32_t)(v & 0xffffffffULL));
+    yant_store32_le(p + 4, (uint32_t)(v >> 32));
 }
 
-static inline uint64_t ur_rotr64_raw(uint64_t x, unsigned n) {
+static inline uint64_t yant_rotr64_raw(uint64_t x, unsigned n) {
     return (x >> n) | (x << (64U - n));
 }
 
-static inline uint32_t ur_rotl32_raw(uint32_t x, unsigned n) {
+static inline uint32_t yant_rotl32_raw(uint32_t x, unsigned n) {
     return (x << n) | (x >> (32U - n));
 }
 
-static inline void ur_blake2b_compress(uint64_t h[8], const uint8_t block[128], uint64_t t0, uint64_t t1, bool last) {
+static inline void yant_blake2b_compress(uint64_t h[8], const uint8_t block[128], uint64_t t0, uint64_t t1, bool last) {
     static const uint64_t iv[8] = {
         0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
         0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
@@ -1917,38 +1917,38 @@ static inline void ur_blake2b_compress(uint64_t h[8], const uint8_t block[128], 
     v[13] ^= t1;
     if (last) v[14] = ~v[14];
     for (int i = 0; i < 16; i++) {
-        m[i] = ur_load64_le(block + (size_t)i * 8U);
+        m[i] = yant_load64_le(block + (size_t)i * 8U);
     }
-    #define UR_B2B_G(a, b, c, d, x, y) do { \
+    #define YANT_B2B_G(a, b, c, d, x, y) do { \
         v[a] = v[a] + v[b] + (x); \
-        v[d] = ur_rotr64_raw(v[d] ^ v[a], 32); \
+        v[d] = yant_rotr64_raw(v[d] ^ v[a], 32); \
         v[c] = v[c] + v[d]; \
-        v[b] = ur_rotr64_raw(v[b] ^ v[c], 24); \
+        v[b] = yant_rotr64_raw(v[b] ^ v[c], 24); \
         v[a] = v[a] + v[b] + (y); \
-        v[d] = ur_rotr64_raw(v[d] ^ v[a], 16); \
+        v[d] = yant_rotr64_raw(v[d] ^ v[a], 16); \
         v[c] = v[c] + v[d]; \
-        v[b] = ur_rotr64_raw(v[b] ^ v[c], 63); \
+        v[b] = yant_rotr64_raw(v[b] ^ v[c], 63); \
     } while (0)
     for (int r = 0; r < 12; r++) {
         const uint8_t* s = sigma[r];
-        UR_B2B_G(0, 4,  8, 12, m[s[ 0]], m[s[ 1]]);
-        UR_B2B_G(1, 5,  9, 13, m[s[ 2]], m[s[ 3]]);
-        UR_B2B_G(2, 6, 10, 14, m[s[ 4]], m[s[ 5]]);
-        UR_B2B_G(3, 7, 11, 15, m[s[ 6]], m[s[ 7]]);
-        UR_B2B_G(0, 5, 10, 15, m[s[ 8]], m[s[ 9]]);
-        UR_B2B_G(1, 6, 11, 12, m[s[10]], m[s[11]]);
-        UR_B2B_G(2, 7,  8, 13, m[s[12]], m[s[13]]);
-        UR_B2B_G(3, 4,  9, 14, m[s[14]], m[s[15]]);
+        YANT_B2B_G(0, 4,  8, 12, m[s[ 0]], m[s[ 1]]);
+        YANT_B2B_G(1, 5,  9, 13, m[s[ 2]], m[s[ 3]]);
+        YANT_B2B_G(2, 6, 10, 14, m[s[ 4]], m[s[ 5]]);
+        YANT_B2B_G(3, 7, 11, 15, m[s[ 6]], m[s[ 7]]);
+        YANT_B2B_G(0, 5, 10, 15, m[s[ 8]], m[s[ 9]]);
+        YANT_B2B_G(1, 6, 11, 12, m[s[10]], m[s[11]]);
+        YANT_B2B_G(2, 7,  8, 13, m[s[12]], m[s[13]]);
+        YANT_B2B_G(3, 4,  9, 14, m[s[14]], m[s[15]]);
     }
-    #undef UR_B2B_G
+    #undef YANT_B2B_G
     for (int i = 0; i < 8; i++) {
         h[i] ^= v[i] ^ v[i + 8];
     }
-    ur_zeroize(v, sizeof(v));
-    ur_zeroize(m, sizeof(m));
+    yant_zeroize(v, sizeof(v));
+    yant_zeroize(m, sizeof(m));
 }
 
-static inline void ur_blake2b_256(uint8_t out[32], const uint8_t* msg, size_t msg_len, const uint8_t* key, size_t key_len) {
+static inline void yant_blake2b_256(uint8_t out[32], const uint8_t* msg, size_t msg_len, const uint8_t* key, size_t key_len) {
     uint64_t h[8] = {
         0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
         0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
@@ -1973,7 +1973,7 @@ static inline void ur_blake2b_256(uint8_t out[32], const uint8_t* msg, size_t ms
         if (buflen == 128) {
             t0 += 128ULL;
             if (t0 < 128ULL) t1++;
-            ur_blake2b_compress(h, buf, t0, t1, false);
+            yant_blake2b_compress(h, buf, t0, t1, false);
             buflen = 0;
         }
         size_t take = 128U - buflen;
@@ -1988,18 +1988,18 @@ static inline void ur_blake2b_256(uint8_t out[32], const uint8_t* msg, size_t ms
     if (buflen < 128U) {
         memset(buf + buflen, 0, 128U - buflen);
     }
-    ur_blake2b_compress(h, buf, t0, t1, true);
+    yant_blake2b_compress(h, buf, t0, t1, true);
     for (int i = 0; i < 4; i++) {
-        ur_store64_le(out + (size_t)i * 8U, h[i]);
+        yant_store64_le(out + (size_t)i * 8U, h[i]);
     }
-    ur_zeroize(h, sizeof(h));
-    ur_zeroize(buf, sizeof(buf));
+    yant_zeroize(h, sizeof(h));
+    yant_zeroize(buf, sizeof(buf));
 }
 
-static inline ur_str ur_bytes_to_hex(const uint8_t* data, size_t len) {
+static inline yant_str yant_bytes_to_hex(const uint8_t* data, size_t len) {
     static const char hex[] = "0123456789abcdef";
     char* out = (char*)malloc(len * 2U + 1U);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     for (size_t i = 0; i < len; i++) {
         out[i * 2U] = hex[(data[i] >> 4) & 0x0fU];
         out[i * 2U + 1U] = hex[data[i] & 0x0fU];
@@ -2008,23 +2008,23 @@ static inline ur_str ur_bytes_to_hex(const uint8_t* data, size_t len) {
     return out;
 }
 
-static inline int ur_hex_nibble(char c) {
+static inline int yant_hex_nibble(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
 
-static inline bool ur_hex_decode(const char* hex, uint8_t** out_buf, size_t* out_len) {
+static inline bool yant_hex_decode(const char* hex, uint8_t** out_buf, size_t* out_len) {
     if (!hex) return false;
     size_t hlen = strlen(hex);
     if ((hlen & 1U) != 0U) return false;
     size_t blen = hlen / 2U;
     uint8_t* buf = (uint8_t*)malloc(blen > 0 ? blen : 1U);
-    if (!buf) ur_oom();
+    if (!buf) yant_oom();
     for (size_t i = 0; i < blen; i++) {
-        int hi = ur_hex_nibble(hex[i * 2U]);
-        int lo = ur_hex_nibble(hex[i * 2U + 1U]);
+        int hi = yant_hex_nibble(hex[i * 2U]);
+        int lo = yant_hex_nibble(hex[i * 2U + 1U]);
         if (hi < 0 || lo < 0) {
             free(buf);
             return false;
@@ -2036,63 +2036,63 @@ static inline bool ur_hex_decode(const char* hex, uint8_t** out_buf, size_t* out
     return true;
 }
 
-#define UR_CHACHA_QR(x, a, b, c, d) do { \
-    x[a] += x[b]; x[d] = ur_rotl32_raw(x[d] ^ x[a], 16); \
-    x[c] += x[d]; x[b] = ur_rotl32_raw(x[b] ^ x[c], 12); \
-    x[a] += x[b]; x[d] = ur_rotl32_raw(x[d] ^ x[a],  8); \
-    x[c] += x[d]; x[b] = ur_rotl32_raw(x[b] ^ x[c],  7); \
+#define YANT_CHACHA_QR(x, a, b, c, d) do { \
+    x[a] += x[b]; x[d] = yant_rotl32_raw(x[d] ^ x[a], 16); \
+    x[c] += x[d]; x[b] = yant_rotl32_raw(x[b] ^ x[c], 12); \
+    x[a] += x[b]; x[d] = yant_rotl32_raw(x[d] ^ x[a],  8); \
+    x[c] += x[d]; x[b] = yant_rotl32_raw(x[b] ^ x[c],  7); \
 } while (0)
 
-static inline void ur_hchacha20(uint8_t subkey[32], const uint8_t key[32], const uint8_t nonce16[16]) {
+static inline void yant_hchacha20(uint8_t subkey[32], const uint8_t key[32], const uint8_t nonce16[16]) {
     uint32_t x[16];
     x[0] = 0x61707865U; x[1] = 0x3320646eU; x[2] = 0x79622d32U; x[3] = 0x6b206574U;
-    for (int i = 0; i < 8; i++) x[4 + i] = ur_load32_le(key + (size_t)i * 4U);
-    for (int i = 0; i < 4; i++) x[12 + i] = ur_load32_le(nonce16 + (size_t)i * 4U);
+    for (int i = 0; i < 8; i++) x[4 + i] = yant_load32_le(key + (size_t)i * 4U);
+    for (int i = 0; i < 4; i++) x[12 + i] = yant_load32_le(nonce16 + (size_t)i * 4U);
     for (int i = 0; i < 10; i++) {
-        UR_CHACHA_QR(x, 0, 4,  8, 12);
-        UR_CHACHA_QR(x, 1, 5,  9, 13);
-        UR_CHACHA_QR(x, 2, 6, 10, 14);
-        UR_CHACHA_QR(x, 3, 7, 11, 15);
-        UR_CHACHA_QR(x, 0, 5, 10, 15);
-        UR_CHACHA_QR(x, 1, 6, 11, 12);
-        UR_CHACHA_QR(x, 2, 7,  8, 13);
-        UR_CHACHA_QR(x, 3, 4,  9, 14);
+        YANT_CHACHA_QR(x, 0, 4,  8, 12);
+        YANT_CHACHA_QR(x, 1, 5,  9, 13);
+        YANT_CHACHA_QR(x, 2, 6, 10, 14);
+        YANT_CHACHA_QR(x, 3, 7, 11, 15);
+        YANT_CHACHA_QR(x, 0, 5, 10, 15);
+        YANT_CHACHA_QR(x, 1, 6, 11, 12);
+        YANT_CHACHA_QR(x, 2, 7,  8, 13);
+        YANT_CHACHA_QR(x, 3, 4,  9, 14);
     }
-    for (int i = 0; i < 4; i++) ur_store32_le(subkey + (size_t)i * 4U, x[i]);
-    for (int i = 0; i < 4; i++) ur_store32_le(subkey + 16U + (size_t)i * 4U, x[12 + i]);
-    ur_zeroize(x, sizeof(x));
+    for (int i = 0; i < 4; i++) yant_store32_le(subkey + (size_t)i * 4U, x[i]);
+    for (int i = 0; i < 4; i++) yant_store32_le(subkey + 16U + (size_t)i * 4U, x[12 + i]);
+    yant_zeroize(x, sizeof(x));
 }
 
-static inline void ur_chacha20_block(uint8_t out[64], const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
+static inline void yant_chacha20_block(uint8_t out[64], const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
     uint32_t st[16];
     uint32_t x[16];
     st[0] = 0x61707865U; st[1] = 0x3320646eU; st[2] = 0x79622d32U; st[3] = 0x6b206574U;
-    for (int i = 0; i < 8; i++) st[4 + i] = ur_load32_le(key + (size_t)i * 4U);
+    for (int i = 0; i < 8; i++) st[4 + i] = yant_load32_le(key + (size_t)i * 4U);
     st[12] = counter;
-    for (int i = 0; i < 3; i++) st[13 + i] = ur_load32_le(nonce12 + (size_t)i * 4U);
+    for (int i = 0; i < 3; i++) st[13 + i] = yant_load32_le(nonce12 + (size_t)i * 4U);
     memcpy(x, st, sizeof(st));
     for (int i = 0; i < 10; i++) {
-        UR_CHACHA_QR(x, 0, 4,  8, 12);
-        UR_CHACHA_QR(x, 1, 5,  9, 13);
-        UR_CHACHA_QR(x, 2, 6, 10, 14);
-        UR_CHACHA_QR(x, 3, 7, 11, 15);
-        UR_CHACHA_QR(x, 0, 5, 10, 15);
-        UR_CHACHA_QR(x, 1, 6, 11, 12);
-        UR_CHACHA_QR(x, 2, 7,  8, 13);
-        UR_CHACHA_QR(x, 3, 4,  9, 14);
+        YANT_CHACHA_QR(x, 0, 4,  8, 12);
+        YANT_CHACHA_QR(x, 1, 5,  9, 13);
+        YANT_CHACHA_QR(x, 2, 6, 10, 14);
+        YANT_CHACHA_QR(x, 3, 7, 11, 15);
+        YANT_CHACHA_QR(x, 0, 5, 10, 15);
+        YANT_CHACHA_QR(x, 1, 6, 11, 12);
+        YANT_CHACHA_QR(x, 2, 7,  8, 13);
+        YANT_CHACHA_QR(x, 3, 4,  9, 14);
     }
-    for (int i = 0; i < 16; i++) ur_store32_le(out + (size_t)i * 4U, x[i] + st[i]);
-    ur_zeroize(st, sizeof(st));
-    ur_zeroize(x, sizeof(x));
+    for (int i = 0; i < 16; i++) yant_store32_le(out + (size_t)i * 4U, x[i] + st[i]);
+    yant_zeroize(st, sizeof(st));
+    yant_zeroize(x, sizeof(x));
 }
 
-#undef UR_CHACHA_QR
+#undef YANT_CHACHA_QR
 
-static inline void ur_chacha20_xor(uint8_t* out, const uint8_t* in, size_t len, const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
+static inline void yant_chacha20_xor(uint8_t* out, const uint8_t* in, size_t len, const uint8_t key[32], uint32_t counter, const uint8_t nonce12[12]) {
     uint8_t ks[64];
     size_t pos = 0;
     while (pos < len) {
-        ur_chacha20_block(ks, key, counter++, nonce12);
+        yant_chacha20_block(ks, key, counter++, nonce12);
         size_t take = len - pos;
         if (take > 64U) take = 64U;
         for (size_t i = 0; i < take; i++) {
@@ -2100,16 +2100,16 @@ static inline void ur_chacha20_xor(uint8_t* out, const uint8_t* in, size_t len, 
         }
         pos += take;
     }
-    ur_zeroize(ks, sizeof(ks));
+    yant_zeroize(ks, sizeof(ks));
 }
 
 /* Portable strict ISO C99 Poly1305 (26-bit limbs, constant-time, no __uint128_t) */
-static inline void ur_poly1305_mac(uint8_t tag[16], const uint8_t* msg, size_t len, const uint8_t key[32]) {
-    uint32_t r0 = (ur_load32_le(key +  0)) & 0x3ffffffU;
-    uint32_t r1 = (ur_load32_le(key +  3) >> 2) & 0x3ffff03U;
-    uint32_t r2 = (ur_load32_le(key +  6) >> 4) & 0x3ffc0ffU;
-    uint32_t r3 = (ur_load32_le(key +  9) >> 6) & 0x3f03fffU;
-    uint32_t r4 = (ur_load32_le(key + 12) >> 8) & 0x00fffffU;
+static inline void yant_poly1305_mac(uint8_t tag[16], const uint8_t* msg, size_t len, const uint8_t key[32]) {
+    uint32_t r0 = (yant_load32_le(key +  0)) & 0x3ffffffU;
+    uint32_t r1 = (yant_load32_le(key +  3) >> 2) & 0x3ffff03U;
+    uint32_t r2 = (yant_load32_le(key +  6) >> 4) & 0x3ffc0ffU;
+    uint32_t r3 = (yant_load32_le(key +  9) >> 6) & 0x3f03fffU;
+    uint32_t r4 = (yant_load32_le(key + 12) >> 8) & 0x00fffffU;
 
     uint32_t s1 = r1 * 5U, s2 = r2 * 5U, s3 = r3 * 5U, s4 = r4 * 5U;
     uint32_t h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0;
@@ -2128,11 +2128,11 @@ static inline void ur_poly1305_mac(uint8_t tag[16], const uint8_t* msg, size_t l
             blk[take] = 1U;
             pos = len;
         }
-        h0 += (ur_load32_le(blk +  0)) & 0x3ffffffU;
-        h1 += (ur_load32_le(blk +  3) >> 2) & 0x3ffffffU;
-        h2 += (ur_load32_le(blk +  6) >> 4) & 0x3ffffffU;
-        h3 += (ur_load32_le(blk +  9) >> 6) & 0x3ffffffU;
-        h4 += (ur_load32_le(blk + 12) >> 8) | (full ? (1U << 24) : 0U);
+        h0 += (yant_load32_le(blk +  0)) & 0x3ffffffU;
+        h1 += (yant_load32_le(blk +  3) >> 2) & 0x3ffffffU;
+        h2 += (yant_load32_le(blk +  6) >> 4) & 0x3ffffffU;
+        h3 += (yant_load32_le(blk +  9) >> 6) & 0x3ffffffU;
+        h4 += (yant_load32_le(blk + 12) >> 8) | (full ? (1U << 24) : 0U);
 
         uint64_t d0 = (uint64_t)h0*r0 + (uint64_t)h1*s4 + (uint64_t)h2*s3 + (uint64_t)h3*s2 + (uint64_t)h4*s1;
         uint64_t d1 = (uint64_t)h0*r1 + (uint64_t)h1*r0 + (uint64_t)h2*s4 + (uint64_t)h3*s3 + (uint64_t)h4*s2;
@@ -2174,58 +2174,58 @@ static inline void ur_poly1305_mac(uint8_t tag[16], const uint8_t* msg, size_t l
     h3 = (h3 >> 18) | (h4 <<  8);
 
     uint64_t f;
-    f = (uint64_t)h0 + ur_load32_le(key + 16);                h0 = (uint32_t)f;
-    f = (uint64_t)h1 + ur_load32_le(key + 20) + (f >> 32);    h1 = (uint32_t)f;
-    f = (uint64_t)h2 + ur_load32_le(key + 24) + (f >> 32);    h2 = (uint32_t)f;
-    f = (uint64_t)h3 + ur_load32_le(key + 28) + (f >> 32);    h3 = (uint32_t)f;
+    f = (uint64_t)h0 + yant_load32_le(key + 16);                h0 = (uint32_t)f;
+    f = (uint64_t)h1 + yant_load32_le(key + 20) + (f >> 32);    h1 = (uint32_t)f;
+    f = (uint64_t)h2 + yant_load32_le(key + 24) + (f >> 32);    h2 = (uint32_t)f;
+    f = (uint64_t)h3 + yant_load32_le(key + 28) + (f >> 32);    h3 = (uint32_t)f;
 
-    ur_store32_le(tag +  0, h0);
-    ur_store32_le(tag +  4, h1);
-    ur_store32_le(tag +  8, h2);
-    ur_store32_le(tag + 12, h3);
+    yant_store32_le(tag +  0, h0);
+    yant_store32_le(tag +  4, h1);
+    yant_store32_le(tag +  8, h2);
+    yant_store32_le(tag + 12, h3);
 }
 
-static inline void ur_xchacha_poly_tag(uint8_t tag[16], const uint8_t poly_key[32], const uint8_t* ct, size_t ct_len) {
+static inline void yant_xchacha_poly_tag(uint8_t tag[16], const uint8_t poly_key[32], const uint8_t* ct, size_t ct_len) {
     size_t pad = (16U - (ct_len % 16U)) % 16U;
     size_t mac_len = ct_len + pad + 16U;
     uint8_t* mac_in = (uint8_t*)calloc(mac_len, 1U);
-    if (!mac_in) ur_oom();
+    if (!mac_in) yant_oom();
     if (ct_len > 0) memcpy(mac_in, ct, ct_len);
-    ur_store64_le(mac_in + ct_len + pad, 0ULL);
-    ur_store64_le(mac_in + ct_len + pad + 8U, (uint64_t)ct_len);
-    ur_poly1305_mac(tag, mac_in, mac_len, poly_key);
-    ur_zeroize(mac_in, mac_len);
+    yant_store64_le(mac_in + ct_len + pad, 0ULL);
+    yant_store64_le(mac_in + ct_len + pad + 8U, (uint64_t)ct_len);
+    yant_poly1305_mac(tag, mac_in, mac_len, poly_key);
+    yant_zeroize(mac_in, mac_len);
     free(mac_in);
 }
 
-static inline ur_str ur_crypto_aead_encrypt_raw(const uint8_t key[32], const uint8_t nonce[24], ur_str plaintext) {
+static inline yant_str yant_crypto_aead_encrypt_raw(const uint8_t key[32], const uint8_t nonce[24], yant_str plaintext) {
     const uint8_t* pt = (const uint8_t*)(plaintext ? plaintext : "");
     size_t pt_len = strlen((const char*)pt);
     uint8_t subkey[32];
     uint8_t nonce12[12];
     uint8_t poly_block[64];
-    ur_hchacha20(subkey, key, nonce);
+    yant_hchacha20(subkey, key, nonce);
     memset(nonce12, 0, 4);
     memcpy(nonce12 + 4, nonce + 16, 8);
-    ur_chacha20_block(poly_block, subkey, 0U, nonce12);
+    yant_chacha20_block(poly_block, subkey, 0U, nonce12);
 
     uint8_t* out = (uint8_t*)malloc(pt_len + 16U);
-    if (!out) ur_oom();
-    ur_chacha20_xor(out, pt, pt_len, subkey, 1U, nonce12);
-    ur_xchacha_poly_tag(out + pt_len, poly_block, out, pt_len);
-    ur_str hex = ur_bytes_to_hex(out, pt_len + 16U);
+    if (!out) yant_oom();
+    yant_chacha20_xor(out, pt, pt_len, subkey, 1U, nonce12);
+    yant_xchacha_poly_tag(out + pt_len, poly_block, out, pt_len);
+    yant_str hex = yant_bytes_to_hex(out, pt_len + 16U);
 
-    ur_zeroize(subkey, sizeof(subkey));
-    ur_zeroize(poly_block, sizeof(poly_block));
-    ur_zeroize(out, pt_len + 16U);
+    yant_zeroize(subkey, sizeof(subkey));
+    yant_zeroize(poly_block, sizeof(poly_block));
+    yant_zeroize(out, pt_len + 16U);
     free(out);
     return hex;
 }
 
-static inline char* ur_crypto_aead_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], ur_str ct_hex) {
+static inline char* yant_crypto_aead_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], yant_str ct_hex) {
     uint8_t* raw = NULL;
     size_t raw_len = 0;
-    if (!ur_hex_decode(ct_hex, &raw, &raw_len) || raw_len < 16U) {
+    if (!yant_hex_decode(ct_hex, &raw, &raw_len) || raw_len < 16U) {
         free(raw);
         return NULL;
     }
@@ -2234,74 +2234,74 @@ static inline char* ur_crypto_aead_decrypt_raw(const uint8_t key[32], const uint
     uint8_t nonce12[12];
     uint8_t poly_block[64];
     uint8_t expected_tag[16];
-    ur_hchacha20(subkey, key, nonce);
+    yant_hchacha20(subkey, key, nonce);
     memset(nonce12, 0, 4);
     memcpy(nonce12 + 4, nonce + 16, 8);
-    ur_chacha20_block(poly_block, subkey, 0U, nonce12);
-    ur_xchacha_poly_tag(expected_tag, poly_block, raw, pt_len);
+    yant_chacha20_block(poly_block, subkey, 0U, nonce12);
+    yant_xchacha_poly_tag(expected_tag, poly_block, raw, pt_len);
 
-    bool ok = ur_ct_eq_mem(expected_tag, raw + pt_len, 16U);
+    bool ok = yant_ct_eq_mem(expected_tag, raw + pt_len, 16U);
     char* pt = NULL;
     if (ok) {
         pt = (char*)malloc(pt_len + 1U);
-        if (!pt) ur_oom();
-        ur_chacha20_xor((uint8_t*)pt, raw, pt_len, subkey, 1U, nonce12);
+        if (!pt) yant_oom();
+        yant_chacha20_xor((uint8_t*)pt, raw, pt_len, subkey, 1U, nonce12);
         pt[pt_len] = '\0';
     }
-    ur_zeroize(subkey, sizeof(subkey));
-    ur_zeroize(poly_block, sizeof(poly_block));
-    ur_zeroize(expected_tag, sizeof(expected_tag));
-    ur_zeroize(raw, raw_len);
+    yant_zeroize(subkey, sizeof(subkey));
+    yant_zeroize(poly_block, sizeof(poly_block));
+    yant_zeroize(expected_tag, sizeof(expected_tag));
+    yant_zeroize(raw, raw_len);
     free(raw);
     return pt;
 }
 
-static inline void ur_crypto_kdf_raw(uint8_t out[32], ur_str password, const uint8_t salt[16], uint32_t rounds) {
+static inline void yant_crypto_kdf_raw(uint8_t out[32], yant_str password, const uint8_t salt[16], uint32_t rounds) {
     const uint8_t* pw = (const uint8_t*)(password ? password : "");
     size_t pw_len = strlen((const char*)pw);
     uint8_t state[32];
     uint8_t seed_buf[16 + 4];
     memcpy(seed_buf, salt, 16U);
-    ur_store32_le(seed_buf + 16U, rounds);
-    ur_blake2b_256(state, pw, pw_len, seed_buf, sizeof(seed_buf));
+    yant_store32_le(seed_buf + 16U, rounds);
+    yant_blake2b_256(state, pw, pw_len, seed_buf, sizeof(seed_buf));
     uint32_t iters = rounds == 0U ? 1U : rounds;
     uint8_t step_in[32 + 16 + 4];
     for (uint32_t r = 0; r < iters; r++) {
         memcpy(step_in, state, 32U);
         memcpy(step_in + 32U, salt, 16U);
-        ur_store32_le(step_in + 48U, r);
-        ur_blake2b_256(state, step_in, sizeof(step_in), NULL, 0U);
+        yant_store32_le(step_in + 48U, r);
+        yant_blake2b_256(state, step_in, sizeof(step_in), NULL, 0U);
     }
     memcpy(out, state, 32U);
-    ur_zeroize(state, sizeof(state));
-    ur_zeroize(seed_buf, sizeof(seed_buf));
-    ur_zeroize(step_in, sizeof(step_in));
+    yant_zeroize(state, sizeof(state));
+    yant_zeroize(seed_buf, sizeof(seed_buf));
+    yant_zeroize(step_in, sizeof(step_in));
 }
 
-static inline ur_str ur_honey_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], ur_str ct_hex, ur_str decoy_prefix) {
-    char* real = ur_crypto_aead_decrypt_raw(key, nonce, ct_hex);
+static inline yant_str yant_honey_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], yant_str ct_hex, yant_str decoy_prefix) {
+    char* real = yant_crypto_aead_decrypt_raw(key, nonce, ct_hex);
     if (real) return real;
     /* Honey Encryption: wrong key yields deterministic, plausible decoy instead of an error oracle */
     uint8_t digest[32];
     const char* ct = ct_hex ? ct_hex : "";
     size_t ct_len = strlen(ct);
     uint8_t* material = (uint8_t*)malloc(24U + ct_len);
-    if (!material) ur_oom();
+    if (!material) yant_oom();
     memcpy(material, nonce, 24U);
     if (ct_len > 0) memcpy(material + 24U, ct, ct_len);
-    ur_blake2b_256(digest, material, 24U + ct_len, key, 32U);
-    ur_zeroize(material, 24U + ct_len);
+    yant_blake2b_256(digest, material, 24U + ct_len, key, 32U);
+    yant_zeroize(material, 24U + ct_len);
     free(material);
-    ur_str tail = ur_bytes_to_hex(digest, 16U);
-    ur_zeroize(digest, sizeof(digest));
-    return ur_str_concat(decoy_prefix ? decoy_prefix : "ur_canary_", tail);
+    yant_str tail = yant_bytes_to_hex(digest, 16U);
+    yant_zeroize(digest, sizeof(digest));
+    return yant_str_concat(decoy_prefix ? decoy_prefix : "yant_canary_", tail);
 }
 
 /* === v2.0 AI-Native, ML Vector Math & Bounded Autonomy Runtime Helpers === */
 
-static inline bool ur_policy_ai_model_allowed(const char* model) {
-#ifdef UR_POLICY_AI_ALLOW_MODELS
-    const char* list = UR_POLICY_AI_ALLOW_MODELS;
+static inline bool yant_policy_ai_model_allowed(const char* model) {
+#ifdef YANT_POLICY_AI_ALLOW_MODELS
+    const char* list = YANT_POLICY_AI_ALLOW_MODELS;
     if (!list || list[0] == '\0') return true;
     if (!model || model[0] == '\0') return false;
     const char* p = list;
@@ -2319,19 +2319,19 @@ static inline bool ur_policy_ai_model_allowed(const char* model) {
 #endif
 }
 
-static inline char* ur_raw_ai_infer(ur_str model, ur_str prompt) {
-    if (!ur_policy_ai_model_allowed(model)) return NULL;
-    const char* mock = getenv("UR_AI_MOCK");
+static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
+    if (!yant_policy_ai_model_allowed(model)) return NULL;
+    const char* mock = getenv("YANT_AI_MOCK");
     if (mock) {
         size_t n = strlen(mock);
         char* out = (char*)malloc(n + 1U);
-        if (!out) ur_oom();
+        if (!out) yant_oom();
         memcpy(out, mock, n + 1U);
         return out;
     }
-    const char* endpoint = getenv("UR_AI_ENDPOINT");
+    const char* endpoint = getenv("YANT_AI_ENDPOINT");
     if (endpoint && endpoint[0] != '\0') {
-#ifdef UR_POLICY_AI_LOCAL_ONLY
+#ifdef YANT_POLICY_AI_LOCAL_ONLY
         if (strncmp(endpoint, "http://127.0.0.1", 16) != 0 &&
             strncmp(endpoint, "http://localhost", 16) != 0) {
             return NULL;
@@ -2341,9 +2341,9 @@ static inline char* ur_raw_ai_infer(ur_str model, ur_str prompt) {
         const char* p = prompt ? prompt : "";
         size_t body_cap = strlen(m) + strlen(p) + 64U;
         char* body = (char*)malloc(body_cap);
-        if (!body) ur_oom();
+        if (!body) yant_oom();
         snprintf(body, body_cap, "{\"model\":\"%s\",\"prompt\":\"%s\",\"stream\":false}", m, p);
-        char* resp = ur_raw_http_post(endpoint, body);
+        char* resp = yant_raw_http_post(endpoint, body);
         free(body);
         return resp;
     }
@@ -2352,24 +2352,24 @@ static inline char* ur_raw_ai_infer(ur_str model, ur_str prompt) {
     const char* p = prompt ? prompt : "";
     size_t cap = strlen(m) + strlen(p) + 16U;
     char* out = (char*)malloc(cap);
-    if (!out) ur_oom();
+    if (!out) yant_oom();
     snprintf(out, cap, "[%s] %s", m, p);
     return out;
 }
 
-static inline char* ur_raw_ai_infer_retry(ur_str model, ur_str prompt, ur_str fallback_model, int64_t max_retries) {
+static inline char* yant_raw_ai_infer_retry(yant_str model, yant_str prompt, yant_str fallback_model, int64_t max_retries) {
     int64_t tries = max_retries < 1 ? 1 : max_retries;
     for (int64_t i = 0; i < tries; i++) {
-        char* r = ur_raw_ai_infer(model, prompt);
+        char* r = yant_raw_ai_infer(model, prompt);
         if (r) return r;
     }
     if (fallback_model && fallback_model[0] != '\0') {
-        return ur_raw_ai_infer(fallback_model, prompt);
+        return yant_raw_ai_infer(fallback_model, prompt);
     }
     return NULL;
 }
 
-static inline double ur_f64_sqrt_portable(double x) {
+static inline double yant_f64_sqrt_portable(double x) {
     if (x <= 0.0) return 0.0;
     double g = x > 1.0 ? x : 1.0;
     for (int i = 0; i < 40; i++) {
@@ -2380,10 +2380,10 @@ static inline double ur_f64_sqrt_portable(double x) {
     return g;
 }
 
-static inline bool ur_human_approve(ur_str action, ur_str detail) {
-    fprintf(stderr, "UR HUMAN APPROVAL REQUEST [%s]: %s\n",
+static inline bool yant_human_approve(yant_str action, yant_str detail) {
+    fprintf(stderr, "YANT HUMAN APPROVAL REQUEST [%s]: %s\n",
             action ? action : "action", detail ? detail : "");
-    const char* auto_env = getenv("UR_AUTO_APPROVE");
+    const char* auto_env = getenv("YANT_AUTO_APPROVE");
     if (auto_env && (strcmp(auto_env, "1") == 0 || strcmp(auto_env, "true") == 0)) {
         return true;
     }
@@ -2395,48 +2395,48 @@ static inline bool ur_human_approve(ur_str action, ur_str detail) {
     return buf[0] == 'y' || buf[0] == 'Y';
 }
 
-static inline bool ur_autonomy_budget_check(int64_t step, int64_t max_steps) {
+static inline bool yant_autonomy_budget_check(int64_t step, int64_t max_steps) {
     return step >= 0 && max_steps > 0 && step < max_steps;
 }
 
 
 /* === Scoped Arena Reclaimer for Long-Running Servers/Daemons (v2.1) === */
-typedef struct ur_arena_node {
-    struct ur_arena_node* prev;
+typedef struct yant_arena_node {
+    struct yant_arena_node* prev;
     void* ptr;
     uint64_t id;
-} ur_arena_node_t;
+} yant_arena_node_t;
 
 #if defined(_MSC_VER)
-static __declspec(thread) ur_arena_node_t* ur_arena_head = NULL;
-static __declspec(thread) uint64_t ur_arena_seq = 0;
+static __declspec(thread) yant_arena_node_t* yant_arena_head = NULL;
+static __declspec(thread) uint64_t yant_arena_seq = 0;
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-static _Thread_local ur_arena_node_t* ur_arena_head = NULL;
-static _Thread_local uint64_t ur_arena_seq = 0;
+static _Thread_local yant_arena_node_t* yant_arena_head = NULL;
+static _Thread_local uint64_t yant_arena_seq = 0;
 #else
-static __thread ur_arena_node_t* ur_arena_head = NULL;
-static __thread uint64_t ur_arena_seq = 0;
+static __thread yant_arena_node_t* yant_arena_head = NULL;
+static __thread uint64_t yant_arena_seq = 0;
 #endif
 
-static inline uint64_t ur_arena_mark(void) {
-    return ur_arena_seq;
+static inline uint64_t yant_arena_mark(void) {
+    return yant_arena_seq;
 }
 
-static inline void* ur_arena_track(void* ptr) {
+static inline void* yant_arena_track(void* ptr) {
     if (!ptr) return NULL;
-    ur_arena_node_t* node = (ur_arena_node_t*)malloc(sizeof(ur_arena_node_t));
+    yant_arena_node_t* node = (yant_arena_node_t*)malloc(sizeof(yant_arena_node_t));
     if (!node) return ptr;
-    node->prev = ur_arena_head;
+    node->prev = yant_arena_head;
     node->ptr = ptr;
-    node->id = ++ur_arena_seq;
-    ur_arena_head = node;
+    node->id = ++yant_arena_seq;
+    yant_arena_head = node;
     return ptr;
 }
 
-static inline void ur_arena_reset(uint64_t mark) {
-    while (ur_arena_head && ur_arena_head->id > mark) {
-        ur_arena_node_t* n = ur_arena_head;
-        ur_arena_head = n->prev;
+static inline void yant_arena_reset(uint64_t mark) {
+    while (yant_arena_head && yant_arena_head->id > mark) {
+        yant_arena_node_t* n = yant_arena_head;
+        yant_arena_head = n->prev;
         free(n->ptr);
         free(n);
     }
@@ -2445,42 +2445,42 @@ static inline void ur_arena_reset(uint64_t mark) {
 
 /* === Cross-OS Signals & Practical Text/JSON Stdlib (v2.1) === */
 #if defined(_WIN32)
-static volatile LONG ur_sig_interrupted = 0;
-static BOOL WINAPI ur_console_ctrl_handler(DWORD ctrl_type) {
+static volatile LONG yant_sig_interrupted = 0;
+static BOOL WINAPI yant_console_ctrl_handler(DWORD ctrl_type) {
     if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
-        InterlockedExchange(&ur_sig_interrupted, 1);
+        InterlockedExchange(&yant_sig_interrupted, 1);
         return TRUE;
     }
     return FALSE;
 }
-static inline void ur_signal_trap_int(void) {
-    SetConsoleCtrlHandler(ur_console_ctrl_handler, TRUE);
+static inline void yant_signal_trap_int(void) {
+    SetConsoleCtrlHandler(yant_console_ctrl_handler, TRUE);
 }
-static inline bool ur_signal_interrupted(void) {
-    return InterlockedCompareExchange(&ur_sig_interrupted, 0, 0) != 0;
+static inline bool yant_signal_interrupted(void) {
+    return InterlockedCompareExchange(&yant_sig_interrupted, 0, 0) != 0;
 }
 #else
 #include <signal.h>
-static volatile sig_atomic_t ur_sig_interrupted = 0;
-static void ur_posix_sig_handler(int sig) {
+static volatile sig_atomic_t yant_sig_interrupted = 0;
+static void yant_posix_sig_handler(int sig) {
     (void)sig;
-    ur_sig_interrupted = 1;
+    yant_sig_interrupted = 1;
 }
-static inline void ur_signal_trap_int(void) {
+static inline void yant_signal_trap_int(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = ur_posix_sig_handler;
+    sa.sa_handler = yant_posix_sig_handler;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0; /* Clear SA_RESTART for instant shutdown wakeup */
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 }
-static inline bool ur_signal_interrupted(void) {
-    return ur_sig_interrupted != 0;
+static inline bool yant_signal_interrupted(void) {
+    return yant_sig_interrupted != 0;
 }
 #endif
 
-static inline bool ur_str_ends_with(const char* s, const char* suffix) {
+static inline bool yant_str_ends_with(const char* s, const char* suffix) {
     if (!s || !suffix) return false;
     size_t slen = strlen(s);
     size_t xlen = strlen(suffix);
@@ -2488,11 +2488,11 @@ static inline bool ur_str_ends_with(const char* s, const char* suffix) {
     return memcmp(s + (slen - xlen), suffix, xlen) == 0;
 }
 
-static inline const char* ur_json_escape(const char* s) {
+static inline const char* yant_json_escape(const char* s) {
     if (!s) return "";
     size_t len = strlen(s);
     size_t cap = len * 2 + 1;
-    char* out = (char*)ur_arena_track(malloc(cap));
+    char* out = (char*)yant_arena_track(malloc(cap));
     if (!out) return "";
     size_t j = 0;
     for (size_t i = 0; i < len; i++) {
@@ -2515,7 +2515,7 @@ static inline const char* ur_json_escape(const char* s) {
 #ifndef _WIN32
 #include <sys/select.h>
 #endif
-static inline int64_t ur_tcp_listen(int64_t port) {
+static inline int64_t yant_tcp_listen(int64_t port) {
 #ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return -1;
@@ -2559,7 +2559,7 @@ static inline int64_t ur_tcp_listen(int64_t port) {
 #endif
 }
 
-static inline int64_t ur_tcp_accept_timeout(int64_t listener, int64_t timeout_ms) {
+static inline int64_t yant_tcp_accept_timeout(int64_t listener, int64_t timeout_ms) {
     if (listener < 0) return -1;
     fd_set rfds;
     FD_ZERO(&rfds);
@@ -2587,7 +2587,7 @@ static inline int64_t ur_tcp_accept_timeout(int64_t listener, int64_t timeout_ms
 #endif
 }
 
-static inline void ur_tcp_close(int64_t fd) {
+static inline void yant_tcp_close(int64_t fd) {
     if (fd < 0) return;
 #ifdef _WIN32
     closesocket((SOCKET)fd);
@@ -2596,7 +2596,7 @@ static inline void ur_tcp_close(int64_t fd) {
 #endif
 }
 
-static inline void ur_io_poll_sleep_ms(int64_t ms) {
+static inline void yant_io_poll_sleep_ms(int64_t ms) {
     if (ms <= 0) return;
 #ifdef _WIN32
     Sleep((DWORD)ms);
@@ -2608,7 +2608,7 @@ static inline void ur_io_poll_sleep_ms(int64_t ms) {
 #endif
 }
 
-static inline int64_t ur_http_set_sock_timeouts(int64_t fd, int64_t read_ms, int64_t write_ms) {
+static inline int64_t yant_http_set_sock_timeouts(int64_t fd, int64_t read_ms, int64_t write_ms) {
     if (fd < 0 || read_ms < 0 || write_ms < 0) return -1;
     if (read_ms > 300000) read_ms = 300000;
     if (write_ms > 300000) write_ms = 300000;
@@ -2637,16 +2637,16 @@ static inline int64_t ur_http_set_sock_timeouts(int64_t fd, int64_t read_ms, int
     return 0;
 }
 
-static inline char* ur_raw_tcp_read_timeout(int64_t fd, int64_t max_bytes, int64_t timeout_ms) {
+static inline char* yant_raw_tcp_read_timeout(int64_t fd, int64_t max_bytes, int64_t timeout_ms) {
     if (fd < 0 || max_bytes < 0 || timeout_ms < 0) return NULL;
     if (max_bytes > 16777216) return NULL; /* 16 MiB OOM cap */
     if (timeout_ms > 300000) timeout_ms = 300000;
     if (max_bytes == 0) {
-        char* empty = (char*)ur_arena_track(malloc(1));
+        char* empty = (char*)yant_arena_track(malloc(1));
         if (empty) empty[0] = '\0';
         return empty;
     }
-    if (ur_signal_interrupted()) return NULL;
+    if (yant_signal_interrupted()) return NULL;
     fd_set rfds;
     FD_ZERO(&rfds);
 #ifdef _WIN32
@@ -2679,16 +2679,16 @@ static inline char* ur_raw_tcp_read_timeout(int64_t fd, int64_t max_bytes, int64
         return NULL;
     }
     buf[(size_t)n] = '\0';
-    return (char*)ur_arena_track(buf);
+    return (char*)yant_arena_track(buf);
 }
 
-static inline int64_t ur_raw_tcp_write_all_timeout(int64_t fd, const char* data, int64_t timeout_ms) {
+static inline int64_t yant_raw_tcp_write_all_timeout(int64_t fd, const char* data, int64_t timeout_ms) {
     if (fd < 0 || !data || timeout_ms < 0) return -1;
     if (timeout_ms > 300000) timeout_ms = 300000;
     size_t len = strlen(data);
     size_t sent = 0;
     while (sent < len) {
-        if (ur_signal_interrupted()) return -1;
+        if (yant_signal_interrupted()) return -1;
         fd_set wfds;
         FD_ZERO(&wfds);
 #ifdef _WIN32
@@ -2722,12 +2722,12 @@ static inline int64_t ur_raw_tcp_write_all_timeout(int64_t fd, const char* data,
 }
 
 /* === Strict UTF-8, Linear-Time Thompson NFA Regex & ISO-8601 Time (v2.4) === */
-#define UR_MAX_UTF8_BYTES     (64u * 1024u * 1024u)
-#define UR_REGEX_MAX_PAT_LEN  512u
-#define UR_REGEX_MAX_STATES   1024u
-#define UR_REGEX_MAX_DEPTH    32u
+#define YANT_MAX_UTF8_BYTES     (64u * 1024u * 1024u)
+#define YANT_REGEX_MAX_PAT_LEN  512u
+#define YANT_REGEX_MAX_STATES   1024u
+#define YANT_REGEX_MAX_DEPTH    32u
 
-static inline int ur_utf8_decode_strict(const unsigned char* s, size_t len, uint32_t* out_cp, size_t* out_bytes) {
+static inline int yant_utf8_decode_strict(const unsigned char* s, size_t len, uint32_t* out_cp, size_t* out_bytes) {
     if (len == 0) return 0;
     unsigned char b0 = s[0];
     if (b0 < 0x80u) {
@@ -2767,10 +2767,10 @@ static inline int ur_utf8_decode_strict(const unsigned char* s, size_t len, uint
     return 0;
 }
 
-static inline int64_t ur_utf8_char_count(const char* s) {
+static inline int64_t yant_utf8_char_count(const char* s) {
     if (!s) return -1;
     size_t len = strlen(s);
-    if (len > UR_MAX_UTF8_BYTES) return -1;
+    if (len > YANT_MAX_UTF8_BYTES) return -1;
     const unsigned char* p = (const unsigned char*)s;
     size_t i = 0;
     int64_t count = 0;
@@ -2781,7 +2781,7 @@ static inline int64_t ur_utf8_char_count(const char* s) {
         } else {
             uint32_t cp = 0;
             size_t adv = 0;
-            if (!ur_utf8_decode_strict(p + i, len - i, &cp, &adv)) return -1;
+            if (!yant_utf8_decode_strict(p + i, len - i, &cp, &adv)) return -1;
             i += adv;
             count++;
         }
@@ -2791,27 +2791,27 @@ static inline int64_t ur_utf8_char_count(const char* s) {
 
 /* ReDoS-immune O(m*n) Thompson NFA regex matcher (no backtracking, no recursion) */
 typedef enum {
-    UR_RE_LIT = 256,
-    UR_RE_ANY,
-    UR_RE_DIGIT,
-    UR_RE_WORD,
-    UR_RE_SPACE,
-    UR_RE_BOL,
-    UR_RE_EOL,
-    UR_RE_SPLIT,
-    UR_RE_MATCH,
-    UR_RE_CONCAT,
-    UR_RE_ALT,
-    UR_RE_STAR,
-    UR_RE_PLUS,
-    UR_RE_QUEST,
-    UR_RE_LPAREN
-} ur_re_op_t;
+    YANT_RE_LIT = 256,
+    YANT_RE_ANY,
+    YANT_RE_DIGIT,
+    YANT_RE_WORD,
+    YANT_RE_SPACE,
+    YANT_RE_BOL,
+    YANT_RE_EOL,
+    YANT_RE_SPLIT,
+    YANT_RE_MATCH,
+    YANT_RE_CONCAT,
+    YANT_RE_ALT,
+    YANT_RE_STAR,
+    YANT_RE_PLUS,
+    YANT_RE_QUEST,
+    YANT_RE_LPAREN
+} yant_re_op_t;
 
 typedef struct {
     int op;
     unsigned char lit;
-} ur_re_tok_t;
+} yant_re_tok_t;
 
 typedef struct {
     int op;
@@ -2819,38 +2819,38 @@ typedef struct {
     int32_t out;
     int32_t out1;
     uint32_t last_list;
-} ur_re_state_t;
+} yant_re_state_t;
 
 typedef struct {
     int32_t start;
     int32_t patch[64];
     int n_patch;
-} ur_re_frag_t;
+} yant_re_frag_t;
 
-static inline int ur_re_prec(int op) {
+static inline int yant_re_prec(int op) {
     switch (op) {
-        case UR_RE_ALT: return 1;
-        case UR_RE_CONCAT: return 2;
-        case UR_RE_STAR:
-        case UR_RE_PLUS:
-        case UR_RE_QUEST: return 3;
+        case YANT_RE_ALT: return 1;
+        case YANT_RE_CONCAT: return 2;
+        case YANT_RE_STAR:
+        case YANT_RE_PLUS:
+        case YANT_RE_QUEST: return 3;
         default: return 0;
     }
 }
 
-static inline int ur_re_match_atom(const ur_re_state_t* st, unsigned char c) {
+static inline int yant_re_match_atom(const yant_re_state_t* st, unsigned char c) {
     switch (st->op) {
-        case UR_RE_LIT:   return c == st->lit;
-        case UR_RE_ANY:   return c != '\n';
-        case UR_RE_DIGIT: return c >= '0' && c <= '9';
-        case UR_RE_WORD:  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-        case UR_RE_SPACE: return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        case YANT_RE_LIT:   return c == st->lit;
+        case YANT_RE_ANY:   return c != '\n';
+        case YANT_RE_DIGIT: return c >= '0' && c <= '9';
+        case YANT_RE_WORD:  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        case YANT_RE_SPACE: return c == ' ' || c == '\t' || c == '\r' || c == '\n';
         default: return 0;
     }
 }
 
-static inline void ur_re_add_state(
-    ur_re_state_t* states,
+static inline void yant_re_add_state(
+    yant_re_state_t* states,
     int32_t* list,
     int* n_list,
     int32_t s,
@@ -2858,38 +2858,38 @@ static inline void ur_re_add_state(
     size_t pos,
     size_t txt_len
 ) {
-    int32_t stack[UR_REGEX_MAX_STATES];
+    int32_t stack[YANT_REGEX_MAX_STATES];
     int sp = 0;
     if (s < 0) return;
     stack[sp++] = s;
     while (sp > 0) {
         int32_t cur = stack[--sp];
-        if (cur < 0 || (uint32_t)cur >= UR_REGEX_MAX_STATES) continue;
+        if (cur < 0 || (uint32_t)cur >= YANT_REGEX_MAX_STATES) continue;
         if (states[cur].last_list == list_id) continue;
         states[cur].last_list = list_id;
-        if (states[cur].op == UR_RE_SPLIT) {
-            if (sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out1;
-            if (sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
-        } else if (states[cur].op == UR_RE_BOL) {
-            if (pos == 0 && sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
-        } else if (states[cur].op == UR_RE_EOL) {
-            if (pos == txt_len && sp < (int)UR_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
+        if (states[cur].op == YANT_RE_SPLIT) {
+            if (sp < (int)YANT_REGEX_MAX_STATES) stack[sp++] = states[cur].out1;
+            if (sp < (int)YANT_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
+        } else if (states[cur].op == YANT_RE_BOL) {
+            if (pos == 0 && sp < (int)YANT_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
+        } else if (states[cur].op == YANT_RE_EOL) {
+            if (pos == txt_len && sp < (int)YANT_REGEX_MAX_STATES) stack[sp++] = states[cur].out;
         } else {
             list[(*n_list)++] = cur;
         }
     }
 }
 
-static inline bool ur_regex_match(const char* pat, const char* txt) {
+static inline bool yant_regex_match(const char* pat, const char* txt) {
     if (!pat || !txt) return false;
     size_t plen = strlen(pat);
     size_t tlen = strlen(txt);
-    if (plen > UR_REGEX_MAX_PAT_LEN) return false;
+    if (plen > YANT_REGEX_MAX_PAT_LEN) return false;
     if (plen == 0) return true;
 
     /* 1. Tokenize + Shunting-yard infix -> postfix */
-    ur_re_tok_t post[UR_REGEX_MAX_PAT_LEN * 2u + 8u];
-    int ops[UR_REGEX_MAX_PAT_LEN * 2u + 8u];
+    yant_re_tok_t post[YANT_REGEX_MAX_PAT_LEN * 2u + 8u];
+    int ops[YANT_REGEX_MAX_PAT_LEN * 2u + 8u];
     int n_post = 0, n_ops = 0;
     int depth = 0;
     int prev_atom = 0;
@@ -2898,48 +2898,48 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
     for (size_t i = 0; i < plen; i++) {
         unsigned char c = (unsigned char)pat[i];
         int is_atom = 0;
-        ur_re_tok_t tok;
-        tok.op = UR_RE_LIT;
+        yant_re_tok_t tok;
+        tok.op = YANT_RE_LIT;
         tok.lit = c;
 
         if (c == '\\') {
             if (i + 1u >= plen) return false;
             unsigned char esc = (unsigned char)pat[++i];
             is_atom = 1;
-            if (esc == 'd') tok.op = UR_RE_DIGIT;
-            else if (esc == 'w') tok.op = UR_RE_WORD;
-            else if (esc == 's') tok.op = UR_RE_SPACE;
-            else if (esc == 'n') { tok.op = UR_RE_LIT; tok.lit = '\n'; }
-            else if (esc == 'r') { tok.op = UR_RE_LIT; tok.lit = '\r'; }
-            else if (esc == 't') { tok.op = UR_RE_LIT; tok.lit = '\t'; }
-            else { tok.op = UR_RE_LIT; tok.lit = esc; }
+            if (esc == 'd') tok.op = YANT_RE_DIGIT;
+            else if (esc == 'w') tok.op = YANT_RE_WORD;
+            else if (esc == 's') tok.op = YANT_RE_SPACE;
+            else if (esc == 'n') { tok.op = YANT_RE_LIT; tok.lit = '\n'; }
+            else if (esc == 'r') { tok.op = YANT_RE_LIT; tok.lit = '\r'; }
+            else if (esc == 't') { tok.op = YANT_RE_LIT; tok.lit = '\t'; }
+            else { tok.op = YANT_RE_LIT; tok.lit = esc; }
         } else if (c == '.') {
-            tok.op = UR_RE_ANY;
+            tok.op = YANT_RE_ANY;
             is_atom = 1;
         } else if (c == '^') {
             if (i == 0) anchored_start = 1;
-            tok.op = UR_RE_BOL;
+            tok.op = YANT_RE_BOL;
             is_atom = 1;
         } else if (c == '$') {
-            tok.op = UR_RE_EOL;
+            tok.op = YANT_RE_EOL;
             is_atom = 1;
         } else if (c == '(') {
             if (prev_atom) {
-                while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN && ur_re_prec(ops[n_ops - 1]) >= ur_re_prec(UR_RE_CONCAT)) {
+                while (n_ops > 0 && ops[n_ops - 1] != YANT_RE_LPAREN && yant_re_prec(ops[n_ops - 1]) >= yant_re_prec(YANT_RE_CONCAT)) {
                     post[n_post].op = ops[--n_ops];
                     post[n_post].lit = 0;
                     n_post++;
                 }
-                ops[n_ops++] = UR_RE_CONCAT;
+                ops[n_ops++] = YANT_RE_CONCAT;
             }
             depth++;
-            if ((uint32_t)depth > UR_REGEX_MAX_DEPTH) return false;
-            ops[n_ops++] = UR_RE_LPAREN;
+            if ((uint32_t)depth > YANT_REGEX_MAX_DEPTH) return false;
+            ops[n_ops++] = YANT_RE_LPAREN;
             prev_atom = 0;
             continue;
         } else if (c == ')') {
             if (depth <= 0) return false;
-            while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN) {
+            while (n_ops > 0 && ops[n_ops - 1] != YANT_RE_LPAREN) {
                 post[n_post].op = ops[--n_ops];
                 post[n_post].lit = 0;
                 n_post++;
@@ -2950,17 +2950,17 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
             prev_atom = 1;
             continue;
         } else if (c == '|') {
-            while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN && ur_re_prec(ops[n_ops - 1]) >= ur_re_prec(UR_RE_ALT)) {
+            while (n_ops > 0 && ops[n_ops - 1] != YANT_RE_LPAREN && yant_re_prec(ops[n_ops - 1]) >= yant_re_prec(YANT_RE_ALT)) {
                 post[n_post].op = ops[--n_ops];
                 post[n_post].lit = 0;
                 n_post++;
             }
-            ops[n_ops++] = UR_RE_ALT;
+            ops[n_ops++] = YANT_RE_ALT;
             prev_atom = 0;
             continue;
         } else if (c == '*' || c == '+' || c == '?') {
             if (!prev_atom) return false;
-            int qop = (c == '*') ? UR_RE_STAR : (c == '+') ? UR_RE_PLUS : UR_RE_QUEST;
+            int qop = (c == '*') ? YANT_RE_STAR : (c == '+') ? YANT_RE_PLUS : YANT_RE_QUEST;
             post[n_post].op = qop;
             post[n_post].lit = 0;
             n_post++;
@@ -2972,12 +2972,12 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
 
         if (is_atom) {
             if (prev_atom) {
-                while (n_ops > 0 && ops[n_ops - 1] != UR_RE_LPAREN && ur_re_prec(ops[n_ops - 1]) >= ur_re_prec(UR_RE_CONCAT)) {
+                while (n_ops > 0 && ops[n_ops - 1] != YANT_RE_LPAREN && yant_re_prec(ops[n_ops - 1]) >= yant_re_prec(YANT_RE_CONCAT)) {
                     post[n_post].op = ops[--n_ops];
                     post[n_post].lit = 0;
                     n_post++;
                 }
-                ops[n_ops++] = UR_RE_CONCAT;
+                ops[n_ops++] = YANT_RE_CONCAT;
             }
             post[n_post++] = tok;
             prev_atom = 1;
@@ -2991,19 +2991,19 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
     }
 
     /* 2. Build Thompson NFA */
-    ur_re_state_t* states = (ur_re_state_t*)calloc(UR_REGEX_MAX_STATES, sizeof(ur_re_state_t));
+    yant_re_state_t* states = (yant_re_state_t*)calloc(YANT_REGEX_MAX_STATES, sizeof(yant_re_state_t));
     if (!states) return false;
     int32_t n_states = 0;
-    ur_re_frag_t* fstack = (ur_re_frag_t*)calloc(UR_REGEX_MAX_PAT_LEN + 8u, sizeof(ur_re_frag_t));
+    yant_re_frag_t* fstack = (yant_re_frag_t*)calloc(YANT_REGEX_MAX_PAT_LEN + 8u, sizeof(yant_re_frag_t));
     if (!fstack) { free(states); return false; }
     int sp = 0;
 
     for (int i = 0; i < n_post; i++) {
-        ur_re_tok_t t = post[i];
-        if (t.op == UR_RE_CONCAT) {
+        yant_re_tok_t t = post[i];
+        if (t.op == YANT_RE_CONCAT) {
             if (sp < 2) { free(fstack); free(states); return false; }
-            ur_re_frag_t e2 = fstack[--sp];
-            ur_re_frag_t e1 = fstack[--sp];
+            yant_re_frag_t e2 = fstack[--sp];
+            yant_re_frag_t e1 = fstack[--sp];
             for (int k = 0; k < e1.n_patch; k++) {
                 int32_t idx = e1.patch[k];
                 if (idx >= 0) states[idx].out = e2.start;
@@ -3011,38 +3011,38 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
             }
             e2.start = e1.start;
             fstack[sp++] = e2;
-        } else if (t.op == UR_RE_ALT) {
-            if (sp < 2 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
-            ur_re_frag_t e2 = fstack[--sp];
-            ur_re_frag_t e1 = fstack[--sp];
+        } else if (t.op == YANT_RE_ALT) {
+            if (sp < 2 || (uint32_t)n_states >= YANT_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            yant_re_frag_t e2 = fstack[--sp];
+            yant_re_frag_t e1 = fstack[--sp];
             int32_t s = n_states++;
-            states[s].op = UR_RE_SPLIT;
+            states[s].op = YANT_RE_SPLIT;
             states[s].out = e1.start;
             states[s].out1 = e2.start;
-            ur_re_frag_t f;
+            yant_re_frag_t f;
             f.start = s;
             f.n_patch = 0;
             for (int k = 0; k < e1.n_patch && f.n_patch < 64; k++) f.patch[f.n_patch++] = e1.patch[k];
             for (int k = 0; k < e2.n_patch && f.n_patch < 64; k++) f.patch[f.n_patch++] = e2.patch[k];
             fstack[sp++] = f;
-        } else if (t.op == UR_RE_QUEST) {
-            if (sp < 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
-            ur_re_frag_t e = fstack[--sp];
+        } else if (t.op == YANT_RE_QUEST) {
+            if (sp < 1 || (uint32_t)n_states >= YANT_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            yant_re_frag_t e = fstack[--sp];
             int32_t s = n_states++;
-            states[s].op = UR_RE_SPLIT;
+            states[s].op = YANT_RE_SPLIT;
             states[s].out = e.start;
             states[s].out1 = -1;
-            ur_re_frag_t f;
+            yant_re_frag_t f;
             f.start = s;
             f.n_patch = 0;
             for (int k = 0; k < e.n_patch && f.n_patch < 63; k++) f.patch[f.n_patch++] = e.patch[k];
             f.patch[f.n_patch++] = -(s + 1);
             fstack[sp++] = f;
-        } else if (t.op == UR_RE_STAR) {
-            if (sp < 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
-            ur_re_frag_t e = fstack[--sp];
+        } else if (t.op == YANT_RE_STAR) {
+            if (sp < 1 || (uint32_t)n_states >= YANT_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            yant_re_frag_t e = fstack[--sp];
             int32_t s = n_states++;
-            states[s].op = UR_RE_SPLIT;
+            states[s].op = YANT_RE_SPLIT;
             states[s].out = e.start;
             states[s].out1 = -1;
             for (int k = 0; k < e.n_patch; k++) {
@@ -3050,16 +3050,16 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
                 if (idx >= 0) states[idx].out = s;
                 else states[(-idx) - 1].out1 = s;
             }
-            ur_re_frag_t f;
+            yant_re_frag_t f;
             f.start = s;
             f.n_patch = 1;
             f.patch[0] = -(s + 1);
             fstack[sp++] = f;
-        } else if (t.op == UR_RE_PLUS) {
-            if (sp < 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
-            ur_re_frag_t e = fstack[--sp];
+        } else if (t.op == YANT_RE_PLUS) {
+            if (sp < 1 || (uint32_t)n_states >= YANT_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            yant_re_frag_t e = fstack[--sp];
             int32_t s = n_states++;
-            states[s].op = UR_RE_SPLIT;
+            states[s].op = YANT_RE_SPLIT;
             states[s].out = e.start;
             states[s].out1 = -1;
             for (int k = 0; k < e.n_patch; k++) {
@@ -3067,31 +3067,31 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
                 if (idx >= 0) states[idx].out = s;
                 else states[(-idx) - 1].out1 = s;
             }
-            ur_re_frag_t f;
+            yant_re_frag_t f;
             f.start = e.start;
             f.n_patch = 1;
             f.patch[0] = -(s + 1);
             fstack[sp++] = f;
         } else {
-            if ((uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+            if ((uint32_t)n_states >= YANT_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
             int32_t s = n_states++;
             states[s].op = t.op;
             states[s].lit = t.lit;
             states[s].out = -1;
             states[s].out1 = -1;
-            ur_re_frag_t f;
+            yant_re_frag_t f;
             f.start = s;
             f.n_patch = 1;
             f.patch[0] = s;
             fstack[sp++] = f;
         }
     }
-    if (sp != 1 || (uint32_t)n_states >= UR_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
+    if (sp != 1 || (uint32_t)n_states >= YANT_REGEX_MAX_STATES) { free(fstack); free(states); return false; }
     int32_t match_state = n_states++;
-    states[match_state].op = UR_RE_MATCH;
+    states[match_state].op = YANT_RE_MATCH;
     states[match_state].out = -1;
     states[match_state].out1 = -1;
-    ur_re_frag_t e = fstack[0];
+    yant_re_frag_t e = fstack[0];
     for (int k = 0; k < e.n_patch; k++) {
         int32_t idx = e.patch[k];
         if (idx >= 0) states[idx].out = match_state;
@@ -3101,7 +3101,7 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
     free(fstack);
 
     /* 3. Linear-time NFA simulation */
-    int32_t clist[UR_REGEX_MAX_STATES], nlist[UR_REGEX_MAX_STATES];
+    int32_t clist[YANT_REGEX_MAX_STATES], nlist[YANT_REGEX_MAX_STATES];
     int n_c = 0, n_n = 0;
     uint32_t list_id = 1u;
     bool matched = false;
@@ -3112,18 +3112,18 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
             list_id = 1u;
         }
         if (pos == 0 || !anchored_start) {
-            ur_re_add_state(states, clist, &n_c, start, list_id, pos, tlen);
+            yant_re_add_state(states, clist, &n_c, start, list_id, pos, tlen);
         }
         for (int k = 0; k < n_c; k++) {
-            if (states[clist[k]].op == UR_RE_MATCH) { matched = true; break; }
+            if (states[clist[k]].op == YANT_RE_MATCH) { matched = true; break; }
         }
         if (matched || pos == tlen) break;
         unsigned char ch = (unsigned char)txt[pos];
         list_id++;
         n_n = 0;
         for (int k = 0; k < n_c; k++) {
-            if (ur_re_match_atom(&states[clist[k]], ch)) {
-                ur_re_add_state(states, nlist, &n_n, states[clist[k]].out, list_id, pos + 1u, tlen);
+            if (yant_re_match_atom(&states[clist[k]], ch)) {
+                yant_re_add_state(states, nlist, &n_n, states[clist[k]].out, list_id, pos + 1u, tlen);
             }
         }
         memcpy(clist, nlist, (size_t)n_n * sizeof(int32_t));
@@ -3134,7 +3134,7 @@ static inline bool ur_regex_match(const char* pat, const char* txt) {
 }
 
 /* Proleptic Gregorian UTC ISO-8601 formatter/parser (Hinnant algorithm, zero libc TZ bugs) */
-static inline void ur_civil_from_days(int64_t z, int64_t* y, unsigned* m, unsigned* d) {
+static inline void yant_civil_from_days(int64_t z, int64_t* y, unsigned* m, unsigned* d) {
     z += 719468;
     int64_t era = (z >= 0 ? z : z - 146096) / 146097;
     unsigned doe = (unsigned)(z - era * 146097);
@@ -3147,7 +3147,7 @@ static inline void ur_civil_from_days(int64_t z, int64_t* y, unsigned* m, unsign
     *y = yy + ((*m <= 2u) ? 1 : 0);
 }
 
-static inline int64_t ur_days_from_civil(int64_t y, unsigned m, unsigned d) {
+static inline int64_t yant_days_from_civil(int64_t y, unsigned m, unsigned d) {
     y -= (m <= 2u) ? 1 : 0;
     int64_t era = (y >= 0 ? y : y - 399) / 400;
     unsigned yoe = (unsigned)(y - era * 400);
@@ -3156,44 +3156,44 @@ static inline int64_t ur_days_from_civil(int64_t y, unsigned m, unsigned d) {
     return era * 146097 + (int64_t)doe - 719468;
 }
 
-static inline void ur_write_2d(char* b, unsigned v) {
+static inline void yant_write_2d(char* b, unsigned v) {
     b[0] = (char)('0' + (v / 10u) % 10u);
     b[1] = (char)('0' + (v % 10u));
 }
 
-static inline void ur_write_4d(char* b, unsigned v) {
+static inline void yant_write_4d(char* b, unsigned v) {
     b[0] = (char)('0' + (v / 1000u) % 10u);
     b[1] = (char)('0' + (v / 100u) % 10u);
     b[2] = (char)('0' + (v / 10u) % 10u);
     b[3] = (char)('0' + (v % 10u));
 }
 
-static inline const char* ur_time_format_iso8601(int64_t epoch_sec) {
+static inline const char* yant_time_format_iso8601(int64_t epoch_sec) {
     int64_t days = epoch_sec / 86400;
     int64_t sod = epoch_sec % 86400;
     if (sod < 0) { sod += 86400; days -= 1; }
     int64_t y = 0; unsigned m = 0, d = 0;
-    ur_civil_from_days(days, &y, &m, &d);
+    yant_civil_from_days(days, &y, &m, &d);
     if (y < 1 || y > 9999) return "";
-    char* out = (char*)ur_arena_track(malloc(21u));
+    char* out = (char*)yant_arena_track(malloc(21u));
     if (!out) return "";
-    ur_write_4d(out, (unsigned)y);
+    yant_write_4d(out, (unsigned)y);
     out[4] = '-';
-    ur_write_2d(out + 5, m);
+    yant_write_2d(out + 5, m);
     out[7] = '-';
-    ur_write_2d(out + 8, d);
+    yant_write_2d(out + 8, d);
     out[10] = 'T';
-    ur_write_2d(out + 11, (unsigned)(sod / 3600));
+    yant_write_2d(out + 11, (unsigned)(sod / 3600));
     out[13] = ':';
-    ur_write_2d(out + 14, (unsigned)((sod % 3600) / 60));
+    yant_write_2d(out + 14, (unsigned)((sod % 3600) / 60));
     out[16] = ':';
-    ur_write_2d(out + 17, (unsigned)(sod % 60));
+    yant_write_2d(out + 17, (unsigned)(sod % 60));
     out[19] = 'Z';
     out[20] = '\0';
     return out;
 }
 
-static inline int ur_parse_nd(const char* s, size_t n, unsigned* out) {
+static inline int yant_parse_nd(const char* s, size_t n, unsigned* out) {
     unsigned v = 0;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
@@ -3204,14 +3204,14 @@ static inline int ur_parse_nd(const char* s, size_t n, unsigned* out) {
     return 1;
 }
 
-static inline int ur_raw_time_parse_iso8601(const char* s, int64_t* out_epoch) {
+static inline int yant_raw_time_parse_iso8601(const char* s, int64_t* out_epoch) {
     if (!s || !out_epoch) return 0;
     size_t len = strlen(s);
     if (len != 20u && len != 25u) return 0;
     if (s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':') return 0;
     unsigned y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
-    if (!ur_parse_nd(s, 4u, &y) || !ur_parse_nd(s + 5, 2u, &m) || !ur_parse_nd(s + 8, 2u, &d) ||
-        !ur_parse_nd(s + 11, 2u, &hh) || !ur_parse_nd(s + 14, 2u, &mm) || !ur_parse_nd(s + 17, 2u, &ss)) {
+    if (!yant_parse_nd(s, 4u, &y) || !yant_parse_nd(s + 5, 2u, &m) || !yant_parse_nd(s + 8, 2u, &d) ||
+        !yant_parse_nd(s + 11, 2u, &hh) || !yant_parse_nd(s + 14, 2u, &mm) || !yant_parse_nd(s + 17, 2u, &ss)) {
         return 0;
     }
     if (y < 1u || y > 9999u || m < 1u || m > 12u || hh > 23u || mm > 59u || ss > 59u) return 0;
@@ -3226,22 +3226,22 @@ static inline int ur_raw_time_parse_iso8601(const char* s, int64_t* out_epoch) {
     } else {
         if ((s[19] != '+' && s[19] != '-') || s[22] != ':') return 0;
         unsigned oh = 0, om = 0;
-        if (!ur_parse_nd(s + 20, 2u, &oh) || !ur_parse_nd(s + 23, 2u, &om) || oh > 23u || om > 59u) return 0;
+        if (!yant_parse_nd(s + 20, 2u, &oh) || !yant_parse_nd(s + 23, 2u, &om) || oh > 23u || om > 59u) return 0;
         off_sec = (int64_t)(oh * 3600u + om * 60u);
         if (s[19] == '-') off_sec = -off_sec;
     }
-    int64_t days = ur_days_from_civil((int64_t)y, m, d);
+    int64_t days = yant_days_from_civil((int64_t)y, m, d);
     *out_epoch = days * 86400 + (int64_t)(hh * 3600u + mm * 60u + ss) - off_sec;
     return 1;
 }
 
-#endif /* UR_RT_H */
+#endif /* YANT_RT_H */
 
 /* ============================================================================
  * v2.4 Data Stdlib: Strict JSON / CSV / TOML (Zero-dep iterative ISO C99)
  * ============================================================================ */
 
-static inline int ur_raw_json_parse_i64(ur_str s, int64_t* out) {
+static inline int yant_raw_json_parse_i64(yant_str s, int64_t* out) {
     if (!s || !out) return 0;
     const char* p = s;
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
@@ -3268,12 +3268,12 @@ static inline int ur_raw_json_parse_i64(ur_str s, int64_t* out) {
     return 1;
 }
 
-static inline const char* ur_json_skip_ws(const char* p) {
+static inline const char* yant_json_skip_ws(const char* p) {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
     return p;
 }
 
-static inline const char* ur_json_skip_string(const char* p) {
+static inline const char* yant_json_skip_string(const char* p) {
     if (*p != '"') return NULL;
     p++;
     while (*p) {
@@ -3289,15 +3289,15 @@ static inline const char* ur_json_skip_string(const char* p) {
     return NULL;
 }
 
-static inline const char* ur_json_skip_value(const char* p) {
+static inline const char* yant_json_skip_value(const char* p) {
     int depth = 0;
-    p = ur_json_skip_ws(p);
+    p = yant_json_skip_ws(p);
     if (!*p) return NULL;
-    if (*p == '"') return ur_json_skip_string(p);
+    if (*p == '"') return yant_json_skip_string(p);
     if (*p == '{' || *p == '[') {
         do {
             if (*p == '"') {
-                p = ur_json_skip_string(p);
+                p = yant_json_skip_string(p);
                 if (!p) return NULL;
                 continue;
             }
@@ -3315,51 +3315,51 @@ static inline const char* ur_json_skip_value(const char* p) {
     return p;
 }
 
-static inline ur_str ur_raw_json_obj_get(ur_str json, ur_str key) {
+static inline yant_str yant_raw_json_obj_get(yant_str json, yant_str key) {
     if (!json || !key) return NULL;
     size_t klen = strlen(key);
-    const char* p = ur_json_skip_ws(json);
+    const char* p = yant_json_skip_ws(json);
     if (*p != '{') return NULL;
     p++;
     for (;;) {
-        p = ur_json_skip_ws(p);
+        p = yant_json_skip_ws(p);
         if (*p == '}') return NULL;
         if (*p != '"') return NULL;
         const char* ks = p + 1;
-        const char* ke_after = ur_json_skip_string(p);
+        const char* ke_after = yant_json_skip_string(p);
         if (!ke_after) return NULL;
         size_t cur_klen = (size_t)((ke_after - 1) - ks);
-        p = ur_json_skip_ws(ke_after);
+        p = yant_json_skip_ws(ke_after);
         if (*p != ':') return NULL;
-        p = ur_json_skip_ws(p + 1);
+        p = yant_json_skip_ws(p + 1);
         const char* vs = p;
-        const char* ve = ur_json_skip_value(p);
+        const char* ve = yant_json_skip_value(p);
         if (!ve) return NULL;
         if (cur_klen == klen && memcmp(ks, key, klen) == 0) {
             if (*vs == '"' && ve >= vs + 2) {
                 size_t len = (size_t)((ve - 1) - (vs + 1));
                 char* out = (char*)malloc(len + 1);
-                if (!out) ur_oom();
+                if (!out) yant_oom();
                 memcpy(out, vs + 1, len);
                 out[len] = '\0';
                 return out;
             } else {
                 size_t len = (size_t)(ve - vs);
                 char* out = (char*)malloc(len + 1);
-                if (!out) ur_oom();
+                if (!out) yant_oom();
                 memcpy(out, vs, len);
                 out[len] = '\0';
                 return out;
             }
         }
-        p = ur_json_skip_ws(ve);
+        p = yant_json_skip_ws(ve);
         if (*p == ',') p++;
         else if (*p == '}') return NULL;
         else return NULL;
     }
 }
 
-static inline ur_str ur_raw_csv_parse_field(ur_str row, int64_t col_idx) {
+static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
     if (!row || col_idx < 0) return NULL;
     const char* p = row;
     int64_t col = 0;
@@ -3369,11 +3369,11 @@ static inline ur_str ur_raw_csv_parse_field(ur_str row, int64_t col_idx) {
                 p++;
                 size_t cap = 64, len = 0;
                 char* out = (char*)malloc(cap);
-                if (!out) ur_oom();
+                if (!out) yant_oom();
                 while (*p) {
                     if (*p == '"') {
                         if (p[1] == '"') {
-                            if (len + 1 >= cap) { cap *= 2; out = (char*)realloc(out, cap); if (!out) ur_oom(); }
+                            if (len + 1 >= cap) { cap *= 2; out = (char*)realloc(out, cap); if (!out) yant_oom(); }
                             out[len++] = '"';
                             p += 2;
                         } else {
@@ -3381,7 +3381,7 @@ static inline ur_str ur_raw_csv_parse_field(ur_str row, int64_t col_idx) {
                             break;
                         }
                     } else {
-                        if (len + 1 >= cap) { cap *= 2; out = (char*)realloc(out, cap); if (!out) ur_oom(); }
+                        if (len + 1 >= cap) { cap *= 2; out = (char*)realloc(out, cap); if (!out) yant_oom(); }
                         out[len++] = *p++;
                     }
                 }
@@ -3392,7 +3392,7 @@ static inline ur_str ur_raw_csv_parse_field(ur_str row, int64_t col_idx) {
                 while (*p && *p != ',' && *p != '\r' && *p != '\n') p++;
                 size_t len = (size_t)(p - s);
                 char* out = (char*)malloc(len + 1);
-                if (!out) ur_oom();
+                if (!out) yant_oom();
                 memcpy(out, s, len);
                 out[len] = '\0';
                 return out;
@@ -3420,7 +3420,7 @@ static inline ur_str ur_raw_csv_parse_field(ur_str row, int64_t col_idx) {
     }
 }
 
-static inline ur_str ur_raw_toml_get(ur_str doc, ur_str section, ur_str key) {
+static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_str key) {
     if (!doc || !section || !key) return NULL;
     size_t slen = strlen(section);
     size_t klen = strlen(key);
@@ -3466,7 +3466,7 @@ static inline ur_str ur_raw_toml_get(ur_str doc, ur_str section, ur_str key) {
                         }
                         size_t len = (size_t)(p - vs);
                         char* out = (char*)malloc(len + 1);
-                        if (!out) ur_oom();
+                        if (!out) yant_oom();
                         memcpy(out, vs, len);
                         out[len] = '\0';
                         return out;
@@ -3477,7 +3477,7 @@ static inline ur_str ur_raw_toml_get(ur_str doc, ur_str section, ur_str key) {
                         while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
                         size_t len = (size_t)(ve - vs);
                         char* out = (char*)malloc(len + 1);
-                        if (!out) ur_oom();
+                        if (!out) yant_oom();
                         memcpy(out, vs, len);
                         out[len] = '\0';
                         return out;
@@ -3493,28 +3493,28 @@ static inline ur_str ur_raw_toml_get(ur_str doc, ur_str section, ur_str key) {
 /* ============================================================================
  * v2.4 Async I/O Reactor (epoll / kqueue / WSAPoll) — Strict ISO C99
  * ============================================================================ */
-#define UR_IO_READ  1
-#define UR_IO_WRITE 2
+#define YANT_IO_READ  1
+#define YANT_IO_WRITE 2
 
 #ifdef _WIN32
-#define UR_REACTOR_MAX_FDS 1024
+#define YANT_REACTOR_MAX_FDS 1024
 typedef struct {
-    WSAPOLLFD fds[UR_REACTOR_MAX_FDS];
+    WSAPOLLFD fds[YANT_REACTOR_MAX_FDS];
     int64_t count;
-} ur_reactor_win_t;
+} yant_reactor_win_t;
 
-static inline int64_t ur_reactor_new(void) {
-    ur_net_init();
-    ur_reactor_win_t* r = (ur_reactor_win_t*)calloc(1, sizeof(ur_reactor_win_t));
+static inline int64_t yant_reactor_new(void) {
+    yant_net_init();
+    yant_reactor_win_t* r = (yant_reactor_win_t*)calloc(1, sizeof(yant_reactor_win_t));
     if (!r) return -1;
     return (int64_t)(uintptr_t)r;
 }
-static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
+static inline int64_t yant_reactor_add(int64_t rx, int64_t fd, int64_t events) {
     if (rx <= 0 || fd < 0) return -1;
-    ur_reactor_win_t* r = (ur_reactor_win_t*)(uintptr_t)rx;
+    yant_reactor_win_t* r = (yant_reactor_win_t*)(uintptr_t)rx;
     short ev = 0;
-    if (events & UR_IO_READ) ev |= POLLIN;
-    if (events & UR_IO_WRITE) ev |= POLLOUT;
+    if (events & YANT_IO_READ) ev |= POLLIN;
+    if (events & YANT_IO_WRITE) ev |= POLLOUT;
     SOCKET s = (SOCKET)(uintptr_t)fd;
     for (int64_t i = 0; i < r->count; i++) {
         if (r->fds[i].fd == s) {
@@ -3523,16 +3523,16 @@ static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
             return 0;
         }
     }
-    if (r->count >= UR_REACTOR_MAX_FDS) return -1;
+    if (r->count >= YANT_REACTOR_MAX_FDS) return -1;
     r->fds[r->count].fd = s;
     r->fds[r->count].events = ev;
     r->fds[r->count].revents = 0;
     r->count++;
     return 0;
 }
-static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
+static inline int64_t yant_reactor_del(int64_t rx, int64_t fd) {
     if (rx <= 0 || fd < 0) return -1;
-    ur_reactor_win_t* r = (ur_reactor_win_t*)(uintptr_t)rx;
+    yant_reactor_win_t* r = (yant_reactor_win_t*)(uintptr_t)rx;
     SOCKET s = (SOCKET)(uintptr_t)fd;
     for (int64_t i = 0; i < r->count; i++) {
         if (r->fds[i].fd == s) {
@@ -3543,11 +3543,11 @@ static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
     }
     return -1;
 }
-static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
+static inline int64_t yant_reactor_poll(int64_t rx, int64_t timeout_ms) {
     if (rx <= 0) return -1;
-    ur_reactor_win_t* r = (ur_reactor_win_t*)(uintptr_t)rx;
+    yant_reactor_win_t* r = (yant_reactor_win_t*)(uintptr_t)rx;
     if (r->count == 0) {
-        if (timeout_ms > 0) ur_io_poll_sleep_ms(timeout_ms);
+        if (timeout_ms > 0) yant_io_poll_sleep_ms(timeout_ms);
         return 0;
     }
     int n = WSAPoll(r->fds, (ULONG)r->count, (INT)timeout_ms);
@@ -3560,30 +3560,30 @@ static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
     }
     return 0;
 }
-static inline void ur_reactor_close(int64_t rx) {
+static inline void yant_reactor_close(int64_t rx) {
     if (rx <= 0) return;
-    free((ur_reactor_win_t*)(uintptr_t)rx);
+    free((yant_reactor_win_t*)(uintptr_t)rx);
 }
 #elif defined(__linux__)
 #include <sys/epoll.h>
-static inline int64_t ur_reactor_new(void) {
+static inline int64_t yant_reactor_new(void) {
     int fd = epoll_create(16);
     return fd < 0 ? -1 : (int64_t)fd;
 }
-static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
+static inline int64_t yant_reactor_add(int64_t rx, int64_t fd, int64_t events) {
     if (rx < 0 || fd < 0) return -1;
     struct epoll_event ev;
     memset(&ev, 0, sizeof(ev));
-    if (events & UR_IO_READ) ev.events |= EPOLLIN;
-    if (events & UR_IO_WRITE) ev.events |= EPOLLOUT;
+    if (events & YANT_IO_READ) ev.events |= EPOLLIN;
+    if (events & YANT_IO_WRITE) ev.events |= EPOLLOUT;
     ev.data.fd = (int)fd;
     return epoll_ctl((int)rx, EPOLL_CTL_ADD, (int)fd, &ev) == 0 ? 0 : -1;
 }
-static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
+static inline int64_t yant_reactor_del(int64_t rx, int64_t fd) {
     if (rx < 0 || fd < 0) return -1;
     return epoll_ctl((int)rx, EPOLL_CTL_DEL, (int)fd, NULL) == 0 ? 0 : -1;
 }
-static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
+static inline int64_t yant_reactor_poll(int64_t rx, int64_t timeout_ms) {
     if (rx < 0) return -1;
     struct epoll_event ev;
     int n = epoll_wait((int)rx, &ev, 1, (int)timeout_ms);
@@ -3591,30 +3591,30 @@ static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
     if (n < 0) return -1;
     return (int64_t)ev.data.fd;
 }
-static inline void ur_reactor_close(int64_t rx) {
+static inline void yant_reactor_close(int64_t rx) {
     if (rx >= 0) close((int)rx);
 }
 #elif defined(__APPLE__) || defined(__FreeBSD__)
 #include <sys/event.h>
 #include <sys/time.h>
-static inline int64_t ur_reactor_new(void) {
+static inline int64_t yant_reactor_new(void) {
     int fd = kqueue();
     return fd < 0 ? -1 : (int64_t)fd;
 }
-static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) {
+static inline int64_t yant_reactor_add(int64_t rx, int64_t fd, int64_t events) {
     if (rx < 0 || fd < 0) return -1;
     struct kevent ch[2];
     int n = 0;
-    if (events & UR_IO_READ) {
+    if (events & YANT_IO_READ) {
         EV_SET(&ch[n++], (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
-    if (events & UR_IO_WRITE) {
+    if (events & YANT_IO_WRITE) {
         EV_SET(&ch[n++], (uintptr_t)fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     if (n == 0) return -1;
     return kevent((int)rx, ch, n, NULL, 0, NULL) == 0 ? 0 : -1;
 }
-static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
+static inline int64_t yant_reactor_del(int64_t rx, int64_t fd) {
     if (rx < 0 || fd < 0) return -1;
     struct kevent ch[2];
     EV_SET(&ch[0], (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
@@ -3623,7 +3623,7 @@ static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) {
     (void)kevent((int)rx, &ch[1], 1, NULL, 0, NULL);
     return 0;
 }
-static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
+static inline int64_t yant_reactor_poll(int64_t rx, int64_t timeout_ms) {
     if (rx < 0) return -1;
     struct kevent ev;
     struct timespec ts;
@@ -3638,13 +3638,13 @@ static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) {
     if (n < 0) return -1;
     return (int64_t)ev.ident;
 }
-static inline void ur_reactor_close(int64_t rx) {
+static inline void yant_reactor_close(int64_t rx) {
     if (rx >= 0) close((int)rx);
 }
 #else
-static inline int64_t ur_reactor_new(void) { return -1; }
-static inline int64_t ur_reactor_add(int64_t rx, int64_t fd, int64_t events) { (void)rx; (void)fd; (void)events; return -1; }
-static inline int64_t ur_reactor_del(int64_t rx, int64_t fd) { (void)rx; (void)fd; return -1; }
-static inline int64_t ur_reactor_poll(int64_t rx, int64_t timeout_ms) { (void)rx; (void)timeout_ms; return -1; }
-static inline void ur_reactor_close(int64_t rx) { (void)rx; }
+static inline int64_t yant_reactor_new(void) { return -1; }
+static inline int64_t yant_reactor_add(int64_t rx, int64_t fd, int64_t events) { (void)rx; (void)fd; (void)events; return -1; }
+static inline int64_t yant_reactor_del(int64_t rx, int64_t fd) { (void)rx; (void)fd; return -1; }
+static inline int64_t yant_reactor_poll(int64_t rx, int64_t timeout_ms) { (void)rx; (void)timeout_ms; return -1; }
+static inline void yant_reactor_close(int64_t rx) { (void)rx; }
 #endif

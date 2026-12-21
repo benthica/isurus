@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Loads a root `.ur` file and all transitively imported modules in topological DAG order.
-/// Enforces no circular imports (E211_CIRCULAR_IMPORT) and resolves `<name>.ur` relative
+/// Loads a root `.yant` file and all transitively imported modules in topological DAG order.
+/// Enforces no circular imports (E211_CIRCULAR_IMPORT) and resolves `<name>.yant` relative
 /// to the importing file's directory.
 pub fn load_module_dag(root_path: &str) -> Result<Module, Vec<Diagnostic>> {
     let root = PathBuf::from(root_path);
@@ -120,7 +120,7 @@ fn dfs_load(
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
     for imp in &module.imports {
-        let dep_path = base_dir.join(format!("{}.ur", imp.name));
+        let dep_path = base_dir.join(format!("{}.yant", imp.name));
         if !dep_path.exists() {
             diags.push(
                 Diagnostic::new(
@@ -134,7 +134,7 @@ fn dfs_load(
                         dep_path.display()
                     ),
                 )
-                .with_patch(format!("create '{}.ur' or fix import name", imp.name)),
+                .with_patch(format!("create '{}.yant' or fix import name", imp.name)),
             );
             continue;
         }
@@ -159,7 +159,7 @@ fn dfs_load(
                     format!("circular import detected: {}", cycle.join(" -> ")),
                 )
                 .with_patch(format!(
-                    "Ur requires a DAG module graph; break cycle: {}",
+                    "Yant requires a DAG module graph; break cycle: {}",
                     cycle.join(" -> ")
                 )),
             );

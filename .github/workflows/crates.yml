@@ -1,4 +1,4 @@
-name: Publish ur-lang
+name: Publish yant-lang
 on:
   workflow_dispatch:
 permissions:
