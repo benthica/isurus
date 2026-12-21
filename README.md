@@ -2,12 +2,12 @@
   <img src="assets/yant_banner.jpg" alt="Yant — AI-Native Systems Language" width="100%">
 </p>
 
-# Yant (`v2.4.0`)
+# Yant (`v2.5.1`)
 
 **Yant** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
 > **Docs (EN):** https://yantna.github.io/yant/ · **คู่มือภาษาไทย (TH):** https://yantna.github.io/yant/th/
-> [Download v2.4.0](https://github.com/yantna/yant/releases/latest) · [Browser Playground](https://yantna.github.io/yant/playground) · [Quick Start](https://yantna.github.io/yant/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/yant/SKILL.md)
+> [Download v2.5.1](https://github.com/yantna/yant/releases/latest) · [Browser Playground](https://yantna.github.io/yant/playground) · [Quick Start](https://yantna.github.io/yant/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/yant/SKILL.md)
 
 ---
 
