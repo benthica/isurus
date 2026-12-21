@@ -13,6 +13,8 @@ const VALID_CAPS: &[&str] = &[
     "Clock",
     "Proc",
     "FFI",
+    "Crypto.Rng",
+    "Crypto.KeyStore",
 ];
 
 fn is_integer_type(ty: &Type) -> bool {
@@ -266,6 +268,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             params: vec![],
             ret: Type::I64,
             uses: vec!["Clock".to_string()],
+        },
+    );
+    fns.insert(
+        "csprng_u64".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::U64,
+            uses: vec!["Crypto.Rng".to_string()],
         },
     );
     fns.insert(
@@ -1382,6 +1392,35 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Call { callee, args } => {
+                if callee == "csprng_bytes" && !self.fns.contains_key(callee) {
+                    if !args.is_empty() {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            "csprng_bytes() takes 0 arguments",
+                        );
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                    }
+                    if !self.allowed_caps.contains("Crypto.Rng") {
+                        self.err_patch(
+                            expr.span,
+                            "E204_MISSING_CAPABILITY",
+                            "call to 'csprng_bytes' requires capability 'Crypto.Rng'",
+                            "add 'Crypto.Rng' to caller signature: uses [Crypto.Rng]",
+                        );
+                    }
+                    if let Some(Type::Bytes(n)) = expected {
+                        return Some(Type::Bytes(*n));
+                    }
+                    self.err(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "csprng_bytes() requires a bytes[N] type context",
+                    );
+                    return Some(Type::Bytes(1));
+                }
                 if callee == "bytes_zero" && !self.fns.contains_key(callee) {
                     if !args.is_empty() {
                         self.err(

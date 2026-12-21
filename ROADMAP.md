@@ -79,7 +79,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 
 ## v1.6 — Crypto capabilities and audited primitives
 
-- [~] **7. `Crypto.Rng` and `Crypto.KeyStore` capabilities**
+- [x] **7. `Crypto.Rng` and `Crypto.KeyStore` capabilities**
   - Current `VALID_CAPS`: `IO`, `FS.Read`, `FS.Write`, `Net.Http`, `Net.Https`,
     `Net.Listen`, `Env`, `Clock`, `Proc`, `FFI`.
   - Add `Crypto.Rng` backed by OS CSPRNG (`BCryptGenRandom` / `getrandom`) and
