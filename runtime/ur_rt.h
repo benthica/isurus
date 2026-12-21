@@ -1041,7 +1041,8 @@ typedef struct {
     }
 
 /* Perceus-RC Vec template: vec[T] with unique in-place reuse & COW on shared rc > 1 */
-#define UR_DEFINE_VEC(NAME, ELEM_T, OPT_T) \
+#define UR_NOOP_RC(x) ((void)(x))
+#define UR_DEFINE_VEC(NAME, ELEM_T, OPT_T, ELEM_INC, ELEM_DEC) \
     typedef struct { \
         ur_rc_hdr hdr; \
         int64_t len; \
@@ -1068,6 +1069,7 @@ typedef struct {
         if (v->hdr.rc > 1) { \
             v->hdr.rc--; \
         } else { \
+            for (int64_t i = 0; i < v->len; i++) { ELEM_DEC(v->data[i]); } \
             free(v->data); \
             free(v); \
             ur_rc_live_allocs--; \
@@ -1085,6 +1087,7 @@ typedef struct {
             copy->data = (ELEM_T*)malloc((size_t)copy->cap * sizeof(ELEM_T)); \
             if (!copy->data) ur_oom(); \
             memcpy(copy->data, v->data, (size_t)v->len * sizeof(ELEM_T)); \
+            for (int64_t i = 0; i < copy->len; i++) { ELEM_INC(copy->data[i]); } \
         } \
         NAME##_dec(v); \
         return copy; \
@@ -1098,6 +1101,7 @@ typedef struct {
             v->data = ndata; \
             v->cap = ncap; \
         } \
+        ELEM_INC(elem); \
         v->data[v->len++] = elem; \
         return v; \
     } \
@@ -1705,7 +1709,7 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
 }
 
 /* Perceus-RC Map template: map[K, V] with unique in-place reuse & COW on shared rc > 1 */
-#define UR_DEFINE_MAP(NAME, K, V, OPT_V, EQ_FN) \
+#define UR_DEFINE_MAP(NAME, K, V, OPT_V, EQ_FN, KEY_INC, KEY_DEC, VAL_INC, VAL_DEC) \
     typedef struct { \
         K key; \
         V val; \
@@ -1736,6 +1740,7 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
         if (m->hdr.rc > 1) { \
             m->hdr.rc--; \
         } else { \
+            for (int64_t i = 0; i < m->len; i++) { KEY_DEC(m->entries[i].key); VAL_DEC(m->entries[i].val); } \
             free(m->entries); \
             free(m); \
             ur_rc_live_allocs--; \
@@ -1753,6 +1758,7 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
             copy->entries = (NAME##_entry*)malloc((size_t)copy->cap * sizeof(NAME##_entry)); \
             if (!copy->entries) ur_oom(); \
             memcpy(copy->entries, m->entries, (size_t)m->len * sizeof(NAME##_entry)); \
+            for (int64_t i = 0; i < copy->len; i++) { KEY_INC(copy->entries[i].key); VAL_INC(copy->entries[i].val); } \
         } \
         NAME##_dec(m); \
         return copy; \
@@ -1761,6 +1767,8 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
         m = NAME##_ensure_unique(m); \
         for (int64_t i = 0; i < m->len; i++) { \
             if (EQ_FN(m->entries[i].key, key)) { \
+                VAL_DEC(m->entries[i].val); \
+                VAL_INC(val); \
                 m->entries[i].val = val; \
                 return m; \
             } \
@@ -1772,6 +1780,8 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
             m->entries = ne; \
             m->cap = ncap; \
         } \
+        KEY_INC(key); \
+        VAL_INC(val); \
         m->entries[m->len].key = key; \
         m->entries[m->len].val = val; \
         m->len++; \
@@ -1801,6 +1811,7 @@ static inline bool ur_eq_str(ur_str a, ur_str b) {
                 m = NAME##_ensure_unique(m); \
                 *mp = m; \
                 V old = m->entries[i].val; \
+                KEY_DEC(m->entries[i].key); \
                 m->entries[i] = m->entries[m->len - 1]; \
                 m->len--; \
                 return OPT_V##_some(old); \

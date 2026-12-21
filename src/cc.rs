@@ -134,6 +134,12 @@ pub fn compile_c(
             #[cfg(not(windows))]
             cmd.arg("-pthread");
 
+            if let Ok(extra) = std::env::var("UR_CC_FLAGS") {
+                for flag in extra.split_whitespace() {
+                    cmd.arg(flag);
+                }
+            }
+
             cmd.arg(src_c)
                 .arg("-o")
                 .arg(&final_out);

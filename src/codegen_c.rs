@@ -239,9 +239,14 @@ impl<'a> CGen<'a> {
                 let name = self.c_type(ty);
                 let inner_c = self.c_type(inner);
                 let opt_c = self.c_type(&Type::Opt(inner.clone()));
+                let (e_inc, e_dec) = if inner.is_rc() {
+                    (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
+                } else {
+                    ("UR_NOOP_RC".to_string(), "UR_NOOP_RC".to_string())
+                };
                 self.out.push_str(&format!(
-                    "UR_DEFINE_VEC({}, {}, {})\n",
-                    name, inner_c, opt_c
+                    "UR_DEFINE_VEC({}, {}, {}, {}, {})\n",
+                    name, inner_c, opt_c, e_inc, e_dec
                 ));
                 if name == "ur_vec_f64" {
                     self.out.push_str(
@@ -340,9 +345,19 @@ impl<'a> CGen<'a> {
                     Type::Str => "ur_eq_str",
                     _ => "ur_eq_i64",
                 };
+                let (k_inc, k_dec) = if k.is_rc() {
+                    (format!("{}_inc", kc), format!("{}_dec", kc))
+                } else {
+                    ("UR_NOOP_RC".to_string(), "UR_NOOP_RC".to_string())
+                };
+                let (v_inc, v_dec) = if v.is_rc() {
+                    (format!("{}_inc", vc), format!("{}_dec", vc))
+                } else {
+                    ("UR_NOOP_RC".to_string(), "UR_NOOP_RC".to_string())
+                };
                 self.out.push_str(&format!(
-                    "UR_DEFINE_MAP({}, {}, {}, {}, {})\n",
-                    name, kc, vc, opt_c, eq_fn
+                    "UR_DEFINE_MAP({}, {}, {}, {}, {}, {}, {}, {}, {})\n",
+                    name, kc, vc, opt_c, eq_fn, k_inc, k_dec, v_inc, v_dec
                 ));
             }
             _ => {}
