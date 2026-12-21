@@ -341,6 +341,9 @@ impl<'a> CGen<'a> {
                 continue;
             }
             let sig = self.fn_sig_c(f);
+            if f.is_extern {
+                self.out.push_str("extern ");
+            }
             self.out.push_str(&sig);
             self.out.push_str(";\n");
         }
@@ -350,6 +353,9 @@ impl<'a> CGen<'a> {
 
         // 6. Function definitions
         for f in &self.module.functions {
+            if f.is_extern {
+                continue;
+            }
             self.rc_scopes.clear();
             self.rc_scopes.push(Vec::new());
             self.zeroize_scopes.clear();
@@ -359,11 +365,20 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!("#line {} \"{}.ur\"\n", f.span.line, self.module.name));
             }
             if f.name == "main" {
-                self.out.push_str("int main(int argc, char** argv) {\n  ur_init_args(argc, argv);\n");
+                self.out.push_str(&format!(
+                    "int main(int argc, char** argv) {{\n  ur_init_args(argc, argv);\n  ur_frame_push(\"main\", \"{}.ur\", {});\n",
+                    c_escape(&self.module.name),
+                    f.span.line
+                ));
             } else {
                 let sig = self.fn_sig_c(f);
                 self.out.push_str(&sig);
-                self.out.push_str(" {\n");
+                self.out.push_str(&format!(
+                    " {{\n    ur_frame_push(\"{}\", \"{}.ur\", {});\n",
+                    c_escape(&f.name),
+                    c_escape(&self.module.name),
+                    f.span.line
+                ));
             }
 
             // Pre-contract assertions
@@ -395,6 +410,7 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
             }
 
+            self.out.push_str("    ur_frame_pop();\n");
             if f.name == "main" && f.ret_ty == Type::Unit {
                 self.out.push_str("    return 0;\n");
             }
@@ -418,7 +434,11 @@ impl<'a> CGen<'a> {
         } else {
             params.join(", ")
         };
-        format!("{} ur_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
+        if f.is_extern {
+            format!("{} {}({})", self.c_type(&f.ret_ty), f.name, pstr)
+        } else {
+            format!("{} ur_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
+        }
     }
 
     fn emit_dec_all_scopes(&mut self, indent: usize, skip_var: Option<&str>) {
@@ -765,6 +785,7 @@ impl<'a> CGen<'a> {
                         self.out.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent + 1, moved_var);
+                    self.out.push_str(&format!("{}    ur_frame_pop();\n", pad));
                     self.out.push_str(&format!("{}    return __ur_ret;\n", pad));
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
@@ -773,6 +794,7 @@ impl<'a> CGen<'a> {
                         self.out.push_str(&format!("{}ur_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent, None);
+                    self.out.push_str(&format!("{}ur_frame_pop();\n", pad));
                     if f.name == "main" {
                         self.out.push_str(&format!("{}return 0;\n", pad));
                     } else {
@@ -1408,6 +1430,8 @@ impl<'a> CGen<'a> {
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
             format!("ur_{name}")
+        } else if self.module.functions.iter().any(|fun| fun.name == name && fun.is_extern) {
+            name.to_string()
         } else {
             format!("ur_fn_{name}")
         }

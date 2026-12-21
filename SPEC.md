@@ -127,3 +127,8 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - `path_join(a, b) -> str` (pure): cross-OS path joining handling `/` and `\`.
 - `stdin_read_line() -> opt[str]` (`uses [IO]`): reads one line from stdin, trimming trailing `\r`/`\n`.
 - `ur build --debug`: compiles with debug symbols (`-g -O0` on Unix, `/Zi /Od` on MSVC) and emits `#line` source-map directives referencing `.ur` lines.
+
+## Safe C FFI & Runtime Stack Traces (v1.9)
+
+- `extern fn <name>(<params>) -> <ret> uses [FFI]` declares a foreign C function linked directly by symbol name. Omitting `uses [FFI]` is rejected with `E210_MISSING_CAPABILITY`.
+- Non-hardened builds maintain a lightweight thread-local `.ur` call stack (`ur_frame_push` / `ur_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.

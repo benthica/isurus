@@ -136,8 +136,54 @@ static inline double ur_f64_abs(double x) {
 }
 
 /* Checked i64 arithmetic: overflow or division by zero traps with exit code 106. */
+/* === Call-stack trace for runtime traps (zero-oracle no-op under UR_HARDENED) === */
+#if defined(UR_HARDENED)
+static inline void ur_frame_push(const char* fn_name, const char* file, int line) {
+    (void)fn_name; (void)file; (void)line;
+}
+static inline void ur_frame_pop(void) {}
+static inline void ur_print_stacktrace(void) {}
+#else
+#define UR_MAX_FRAMES 64
+typedef struct {
+    const char* fn;
+    const char* file;
+    int line;
+} ur_frame_t;
+#if defined(_MSC_VER)
+static __declspec(thread) ur_frame_t ur_frames[UR_MAX_FRAMES];
+static __declspec(thread) int ur_frame_top = 0;
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+static _Thread_local ur_frame_t ur_frames[UR_MAX_FRAMES];
+static _Thread_local int ur_frame_top = 0;
+#else
+static __thread ur_frame_t ur_frames[UR_MAX_FRAMES];
+static __thread int ur_frame_top = 0;
+#endif
+static inline void ur_frame_push(const char* fn_name, const char* file, int line) {
+    if (ur_frame_top < UR_MAX_FRAMES) {
+        ur_frames[ur_frame_top].fn = fn_name;
+        ur_frames[ur_frame_top].file = file;
+        ur_frames[ur_frame_top].line = line;
+    }
+    ur_frame_top++;
+}
+static inline void ur_frame_pop(void) {
+    if (ur_frame_top > 0) ur_frame_top--;
+}
+static inline void ur_print_stacktrace(void) {
+    int n = ur_frame_top < UR_MAX_FRAMES ? ur_frame_top : UR_MAX_FRAMES;
+    if (n <= 0) return;
+    fprintf(stderr, "Stack trace:\n");
+    for (int i = n - 1; i >= 0; i--) {
+        fprintf(stderr, "  at %s (%s:%d)\n", ur_frames[i].fn, ur_frames[i].file, ur_frames[i].line);
+    }
+}
+#endif
+
 static inline void ur_arith_fail(const char* op) {
     fprintf(stderr, "UR ARITHMETIC FAILURE: i64 overflow or division by zero in '%s'\n", op);
+    ur_print_stacktrace();
     exit(106);
 }
 
@@ -448,6 +494,7 @@ static inline void ur_contract_fail(const char* kind, const char* fn_name, const
     fprintf(stderr, "UR CONTRACT FAILURE\n");
 #else
     fprintf(stderr, "UR CONTRACT FAILURE [%s] in %s (line %d): %s\n", kind, fn_name, line, expr);
+    ur_print_stacktrace();
 #endif
     exit(101);
 }
@@ -839,6 +886,7 @@ static inline int64_t ur_raw_http_serve_n(int64_t port, int64_t max_reqs, ur_str
 static inline void ur_bounds_fail(int64_t idx, int64_t len) {
     fprintf(stderr, "UR BOUNDS FAILURE: index %lld out of bounds for vec of len %lld\n",
             (long long)idx, (long long)len);
+    ur_print_stacktrace();
     exit(102);
 }
 
