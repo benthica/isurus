@@ -1,30 +1,26 @@
 ---
+layout: playground
 lang: en
 alt_url: /th/playground
-title: Playground
+alt_label: ไทย
+home: /
+download: /download
+docs: Documentation
+title: Yant Playground
+description: Edit a Yant program and run it in your browser. No installation required.
+example: Example
+hello: Hello, Yant
+loop: Countdown
+contract: Ticket pricing
+missing: Missing IO permission
+types: Wrong return type
+reset: Reset
+check: Check
+run: Run
+save: Save .yant
+output: Output
+local: Runs locally
+limits: What can I run?
+install: Install Yant
 ---
-<h1>Check a Yant program</h1>
-<p>Edit one file and check its types and capabilities. The compiler runs locally in your browser. It does not execute your program or evaluate runtime contracts.</p>
-<div class="lab">
-  <div class="lab-row">
-    <label for="sample">Example</label>
-    <select id="sample">
-      <option value="hello">Hello, Yant</option>
-      <option value="missing">Missing IO permission</option>
-      <option value="types">Wrong return type</option>
-    </select>
-  </div>
-  <label for="source">playground.yant</label>
-  <textarea id="source" autocomplete="off" autocapitalize="off" spellcheck="false" rows="10" maxlength="16384">mod hello
-
-pub fn main() uses [IO] {
-    print("Hello, Yant!")
-}</textarea>
-  <div class="lab-row">
-    <button id="check" type="button">Check code</button>
-    <button id="save" type="button">Save .yant</button>
-  </div>
-  <pre id="report" role="status" aria-live="polite">Ready to check.</pre>
-</div>
-<p>To run your file, <a href="{{ '/download' | relative_url }}">install Yant</a> and use <code>yant run playground.yant</code>.</p>
-<script src="{{ '/assets/playground.js' | relative_url }}" defer></script>
+Run one file up to 16 KiB. The WebAssembly interpreter supports integers, booleans, strings, functions, conditions, while loops, contracts and basic printing. Check uses the Yant compiler’s type and capability checks. For native builds, files, networking and other features, save your code and use <code>yant run playground.yant</code>.
