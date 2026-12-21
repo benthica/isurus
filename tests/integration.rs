@@ -2912,3 +2912,105 @@ fn v25_pkg_version_conflict() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_closures_and_capture_safety() {
+    let dir = std::env::temp_dir().join(format!("yant_closures_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Runnable non-capturing closure
+    let ok = dir.join("ok.yant");
+    std::fs::write(
+        &ok,
+        r#"mod closure_ok
+fn main() -> i64 uses [IO] {
+    let inc: fn(i64) -> i64 = fn(x: i64) -> i64 {
+        return x + 1
+    }
+    print_i64(inc(41))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let run = Command::new(yant_bin()).args(["run", ok.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+
+    // 2. E237: capturing an already-moved linear struct
+    let e237 = dir.join("e237.yant");
+    std::fs::write(
+        &e237,
+        r#"mod e237
+linear struct Token { id: i64 }
+fn consume(t: Token) -> i64 {
+    return t.id
+}
+fn main() -> i64 {
+    let tok = Token { id: 7 }
+    let _ = consume(tok)
+    let _ = fn() -> i64 {
+        return tok.id
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out237 = Command::new(yant_bin()).args(["check", e237.to_str().unwrap()]).output().unwrap();
+    assert!(!out237.status.success());
+    assert!(
+        String::from_utf8_lossy(&out237.stderr).contains("E237_CLOSURE_CAPTURE_MOVE"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out237.stderr)
+    );
+
+    // 3. E238: spawning a closure capturing non-Send vec
+    let e238 = dir.join("e238.yant");
+    std::fs::write(
+        &e238,
+        r#"mod e238
+fn main() -> i64 {
+    let v = [1, 2, 3]
+    let f = fn() -> i64 {
+        return v.len()
+    }
+    spawn f()
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out238 = Command::new(yant_bin()).args(["check", e238.to_str().unwrap()]).output().unwrap();
+    assert!(!out238.status.success());
+    assert!(
+        String::from_utf8_lossy(&out238.stderr).contains("E238_CLOSURE_NON_SEND_CAPTURE"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out238.stderr)
+    );
+
+    // 4. E239: closure capability exceeds enclosing function scope
+    let e239 = dir.join("e239.yant");
+    std::fs::write(
+        &e239,
+        r#"mod e239
+fn main() -> i64 {
+    let _ = fn() -> i64 uses [Net.Http] {
+        return 0
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out239 = Command::new(yant_bin()).args(["check", e239.to_str().unwrap()]).output().unwrap();
+    assert!(!out239.status.success());
+    assert!(
+        String::from_utf8_lossy(&out239.stderr).contains("E239_CLOSURE_CAP_ESCAPE"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out239.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
