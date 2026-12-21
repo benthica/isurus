@@ -1934,3 +1934,62 @@ max_steps = 20
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v21_cycle_check_and_arena_reclaim() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v21_mem");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // Direct self-cycle via opt[Node]
+    let f_cyc = tmp.join("cyc.ur");
+    fs::write(
+        &f_cyc,
+        r#"
+mod cyc_bad
+struct Node { val: i64, next: opt[Node] }
+fn main() -> unit {}
+"#,
+    ).unwrap();
+    let out = Command::new(ur_bin()).args(["check", f_cyc.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(d.contains("E227_CYCLIC_TYPE"), "expected E227, got:\n{d}");
+
+    // Mutual cycle A -> B -> A
+    let f_mut = tmp.join("mut.ur");
+    fs::write(
+        &f_mut,
+        r#"
+mod mut_bad
+struct A { b: opt[B] }
+struct B { a: vec[A] }
+fn main() -> unit {}
+"#,
+    ).unwrap();
+    let out = Command::new(ur_bin()).args(["check", f_mut.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(d.contains("E227_CYCLIC_TYPE"), "expected E227 mutual cycle, got:\n{d}");
+
+    // Valid acyclic types + arena_mark / arena_reset
+    let f_ok = tmp.join("arena_ok.ur");
+    fs::write(
+        &f_ok,
+        r#"
+mod arena_ok
+fn main() -> unit uses [IO] {
+    let m: u64 = arena_mark()
+    let s: str = str_replace("daemon-loop-ok", "loop", "req")
+    print(s)
+    arena_reset(m)
+}
+"#,
+    ).unwrap();
+    let run = Command::new(ur_bin()).args(["run", f_ok.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(stdout_norm(&run).trim(), "daemon-req-ok");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
