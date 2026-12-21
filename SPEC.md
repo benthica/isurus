@@ -235,3 +235,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `time_format_utc(ms: i64, fmt: str) -> str` formats Unix milliseconds since `1970-01-01T00:00:00Z` with `%Y` (4-digit year), `%y`, `%m`, `%d`, `%H`, `%M`, `%S`, `%s` (Unix seconds, floor), and `%%`; unknown directives are preserved; negative timestamps floor toward the prior second/day.
   - `time_parse_utc(s: str) -> res[i64, str]` parses `YYYY-MM-DD` optionally followed by `T`/`t`/space and `HH:MM:SS`, optional fractional seconds (millisecond precision, truncated), and optional `Z`/`z` or `±HH:MM` offset (no suffix means UTC); validates real calendar dates including Gregorian leap years and returns Unix milliseconds.
   - `clock_now_s() -> i64` and `clock_now_ns() -> i64` (`uses [Clock]`) read the wall clock at second/nanosecond precision and are trace-recorded for `yant run --record` / `yant replay` like `clock_now_ms`.
+- **Embedded FIPS-204 ML-DSA-65 Signatures** (vendored single-file C99 `mldsa-native` v2.1.0):
+  - `crypto_mldsa65_keygen() -> MlDsa65KeyPair` (`uses [Crypto.Rng]`): `{ public_key: bytes[1952], private_key: secret[bytes[4032]] }`.
+  - `crypto_mldsa65_sign(private_key: secret[bytes[4032]], msg: str) -> res[bytes[3309], str]` (`uses [Crypto.Rng]`).
+  - `crypto_mldsa65_verify(public_key: bytes[1952], msg: str, sig: bytes[3309]) -> bool` (pure, no capability required).

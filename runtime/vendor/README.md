@@ -22,3 +22,11 @@ and calls the X25519 functions from unmodified
 (commit `0d85f98c9d9b0227e42cf795cb527dff372b40a4`). The compiler inlines the
 upstream `monocypher.h` into `monocypher.c` for standalone generated C. See
 `monocypher.LICENCE` for the upstream terms.
+
+## Embedded ML-DSA-65 backend
+
+`mldsa_native.h` amalgamates the portable single compilation unit from
+[`mldsa-native` v2.1.0](https://github.com/pq-code-package/mldsa-native/tree/c9999d77599a9f0f0281ad745ad59a83f177b22c)
+(commit `c9999d77599a9f0f0281ad745ad59a83f177b22c`). `import_mldsa.py` inlines its
+portable FIPS-204 ML-DSA-65 source and headers using Yant's OS CSPRNG.
+See `mldsa_native.LICENSE` for upstream terms.

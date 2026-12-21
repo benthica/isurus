@@ -25,6 +25,7 @@ pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> Stri
         pqc_structs: &pqc_structs,
         emits_mlkem: false,
         emits_xwing: false,
+        emits_mldsa: false,
     };
     for s in module.structs.iter().chain(&pqc_structs) {
         gen.structs.insert(s.name.clone(), s);
@@ -51,6 +52,7 @@ struct CGen<'a> {
     pqc_structs: &'a [StructDecl],
     emits_mlkem: bool,
     emits_xwing: bool,
+    emits_mldsa: bool,
 }
 
 impl<'a> CGen<'a> {
@@ -60,8 +62,9 @@ impl<'a> CGen<'a> {
             && !self.fn_locals.contains(name)
         {
             let builtin = pqc::builtin(name)?;
-            self.emits_mlkem |= !builtin.xwing;
+            self.emits_mlkem |= !builtin.xwing && !builtin.mldsa;
             self.emits_xwing |= builtin.xwing;
+            self.emits_mldsa |= builtin.mldsa;
             Some(builtin)
         } else {
             None
@@ -633,6 +636,10 @@ impl<'a> CGen<'a> {
             ));
             pqc_sources.push_str(include_str!("../runtime/yant_xwing_core.h"));
             pqc_sources.push_str(include_str!("../runtime/yant_xwing.h"));
+        }
+        if self.emits_mldsa {
+            pqc_sources.push_str(include_str!("../runtime/vendor/mldsa_native.h"));
+            pqc_sources.push_str(include_str!("../runtime/yant_mldsa.h"));
         }
         self.out.insert_str(pqc_insert_pos, &pqc_sources);
     }
