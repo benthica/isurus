@@ -1,4 +1,6 @@
 ---
+lang: en
+alt_url: /th/changelog
 title: Changelog
 ---
 

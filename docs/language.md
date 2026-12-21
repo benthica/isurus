@@ -1,4 +1,6 @@
 ---
+lang: en
+alt_url: /th/language
 title: Language and stdlib
 ---
 
@@ -6,7 +8,8 @@ title: Language and stdlib
 
 ## Types and control flow
 
-- Primitives: `i64`, `bool`, `str`, `()`
+- Primitives: `i64`, `f64`, `bool`, `str`, `()`
+- Generic functions: `fn id[T](x: T) -> T` lowered via zero-cost compile-time monomorphization
 - Composite data: `struct` with field access, tagged `enum` lowered to C99 tagged unions
 - Exhaustive `match`: statement and expression forms (`E207_NON_EXHAUSTIVE_MATCH`)
 - Error propagation: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` (`E208_INVALID_TRY_OP`)
@@ -36,23 +39,25 @@ scope {
 }
 ```
 
-`spawn` is valid only inside a lexical `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`). All spawned POSIX threads join before exiting the scope.
+`spawn` is valid only inside a lexical `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`) and rejects non-`Send` Perceus RC handles (`vec[T]`, `map[K, V]`) at compile time (`E215_NON_SEND_SPAWN_ARG`). All spawned native threads (POSIX pthreads / Win32 threads) join before exiting the scope.
 
 ## Capability-gated standard library
 
 | Function | Signature | Capability |
 | --- | --- | --- |
-| `print`, `print_i64`, `print_bool` | `(str \| i64 \| bool) -> ()` | `IO` |
+| `print`, `print_i64`, `print_f64`, `print_bool` | `(str \| i64 \| f64 \| bool) -> ()` | `IO` |
 | `fs_read` | `(str) -> res[str, str]` | `FS.Read` |
-| `fs_write` | `(str, str) -> res[i64, str]` | `FS.Write` |
-| `env_get` | `(str) -> opt[str]` | `Env` |
+| `fs_write`, `fs_remove` | `(str, str) -> res[i64, str]` / `(str) -> res[i64, str]` | `FS.Write` |
+| `fs_exists` | `(str) -> bool` | `FS.Read` |
+| `env_get`, `args_len`, `args_get` | `(str) -> opt[str]` / `() -> i64` / `(i64) -> opt[str]` | `Env` |
 | `clock_now_ms` | `() -> i64` | `Clock` |
 | `http_get` | `(str) -> res[str, str]` | `Net.Http` |
 | `http_post` | `(str, str) -> res[str, str]` | `Net.Http` |
 | `proc_run` | `(str) -> res[str, str]` | `Proc` |
 | `proc_status` | `(str) -> res[i64, str]` | `Proc` |
-| `http_serve_once` | `(i64, str) -> res[str, str]` | `Net.Listen` |
-| `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str` | pure string utilities | pure |
+| `http_serve_once`, `http_serve_n` | `(i64, str) -> res[str, str]` / `(i64, i64, str) -> res[i64, str]` | `Net.Listen` |
+| `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `str_starts_with`, `str_slice` | pure string utilities | pure |
+| `i64_to_str`, `i64_to_f64`, `f64_to_i64`, `f64_to_str`, `f64_abs` | pure numeric conversions & math | pure |
 | `json_get` | `(str, str) -> opt[str]` | pure |
 | `assert`, `assert_eq`, `assert_str_eq` | unit test assertions | pure |
 

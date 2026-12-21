@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ page.lang | default: 'en' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,36 +7,62 @@
   <meta name="description" content="{{ page.description | default: site.description }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
 </head>
 <body>
+  {% assign is_th = false %}
+  {% if page.lang == 'th' %}{% assign is_th = true %}{% endif %}
   <div class="shell">
-    <aside class="rail" aria-label="Site navigation">
+    <aside class="rail" aria-label="{% if is_th %}เมนูนำทาง{% else %}Site navigation{% endif %}">
       <div class="brand">
-        <a class="brand-name" href="{{ '/' | relative_url }}">Ur</a>
+        <a class="brand-name" href="{% if is_th %}{{ '/th/' | relative_url }}{% else %}{{ '/' | relative_url }}{% endif %}">Ur</a>
         <span class="brand-ver">v1.3.1</span>
       </div>
-      <p class="brand-note">Systems language for the 90/10 workflow.</p>
+      <div class="lang-switch" role="navigation" aria-label="Language">
+        {% if is_th %}
+          <a href="{{ page.alt_url | default: '/' | relative_url }}">EN</a>
+          <span class="lang-active" aria-current="true">ไทย</span>
+        {% else %}
+          <span class="lang-active" aria-current="true">EN</span>
+          <a href="{{ page.alt_url | default: '/th/' | relative_url }}">ไทย</a>
+        {% endif %}
+      </div>
+      <p class="brand-note">{% if is_th %}ภาษา Systems สำหรับเวิร์กโฟลว์ 90/10{% else %}Systems language for the 90/10 workflow.{% endif %}</p>
       <nav class="nav">
-        <a href="{{ '/' | relative_url }}"{% if page.url == '/' or page.url == '/index.html' %} aria-current="page"{% endif %}>Overview</a>
-        <a href="{{ '/download' | relative_url }}"{% if page.url contains 'download' %} aria-current="page"{% endif %}>Download</a>
-        <a href="{{ '/playground' | relative_url }}"{% if page.url contains 'playground' %} aria-current="page"{% endif %}>Playground</a>
-        <a href="{{ '/getting-started' | relative_url }}"{% if page.url contains 'getting-started' %} aria-current="page"{% endif %}>Quick start</a>
-        <a href="{{ '/language' | relative_url }}"{% if page.url contains 'language' %} aria-current="page"{% endif %}>Language and stdlib</a>
-        <a href="{{ '/benchmark' | relative_url }}"{% if page.url contains 'benchmark' %} aria-current="page"{% endif %}>Self-repair benchmark</a>
-        <a href="{{ '/changelog' | relative_url }}"{% if page.url contains 'changelog' %} aria-current="page"{% endif %}>Changelog</a>
+        {% if is_th %}
+          <a href="{{ '/th/' | relative_url }}"{% if page.url == '/th/' or page.url == '/th/index.html' %} aria-current="page"{% endif %}>ภาพรวม</a>
+          <a href="{{ '/th/download' | relative_url }}"{% if page.url contains '/th/download' %} aria-current="page"{% endif %}>ดาวน์โหลด</a>
+          <a href="{{ '/th/playground' | relative_url }}"{% if page.url contains '/th/playground' %} aria-current="page"{% endif %}>สนามทดลอง (Playground)</a>
+          <a href="{{ '/th/getting-started' | relative_url }}"{% if page.url contains '/th/getting-started' %} aria-current="page"{% endif %}>เริ่มต้นใช้งาน</a>
+          <a href="{{ '/th/language' | relative_url }}"{% if page.url contains '/th/language' %} aria-current="page"{% endif %}>ภาษาและ Stdlib</a>
+          <a href="{{ '/th/benchmark' | relative_url }}"{% if page.url contains '/th/benchmark' %} aria-current="page"{% endif %}>ผลทดสอบ Self-Repair</a>
+          <a href="{{ '/th/changelog' | relative_url }}"{% if page.url contains '/th/changelog' %} aria-current="page"{% endif %}>บันทึกการเปลี่ยนแปลง</a>
+        {% else %}
+          <a href="{{ '/' | relative_url }}"{% if page.url == '/' or page.url == '/index.html' %} aria-current="page"{% endif %}>Overview</a>
+          <a href="{{ '/download' | relative_url }}"{% if page.url contains 'download' %} aria-current="page"{% endif %}>Download</a>
+          <a href="{{ '/playground' | relative_url }}"{% if page.url contains 'playground' %} aria-current="page"{% endif %}>Playground</a>
+          <a href="{{ '/getting-started' | relative_url }}"{% if page.url contains 'getting-started' %} aria-current="page"{% endif %}>Quick start</a>
+          <a href="{{ '/language' | relative_url }}"{% if page.url contains 'language' %} aria-current="page"{% endif %}>Language and stdlib</a>
+          <a href="{{ '/benchmark' | relative_url }}"{% if page.url contains 'benchmark' %} aria-current="page"{% endif %}>Self-repair benchmark</a>
+          <a href="{{ '/changelog' | relative_url }}"{% if page.url contains 'changelog' %} aria-current="page"{% endif %}>Changelog</a>
+        {% endif %}
       </nav>
       <div class="rail-links">
-        <a href="https://github.com/dek1billiontoken/ur">Source on GitHub</a>
-        <a href="https://github.com/dek1billiontoken/ur/releases">Releases</a>
+        <a href="https://github.com/dek1billiontoken/ur">{% if is_th %}ซอร์สโค้ดบน GitHub{% else %}Source on GitHub{% endif %}</a>
+        <a href="https://github.com/dek1billiontoken/ur/releases">{% if is_th %}ดาวน์โหลด Releases{% else %}Releases{% endif %}</a>
+        <a href="https://github.com/dek1billiontoken/ur/blob/main/AGENTS.md">AGENTS.md</a>
       </div>
     </aside>
 
     <main class="content">
       {{ content }}
       <footer class="foot">
-        <p>Ur v1.3.1. Zero-dependency Pure Rust compiler targeting C99 on Linux, macOS and Windows. MIT License.</p>
+        {% if is_th %}
+          <p>Ur v1.3.1 — คอมไพเลอร์ Pure Rust แบบไร้ dependency ที่คอมไพล์เป็น ISO C99 รองรับ Linux, macOS และ Windows (MIT License)</p>
+        {% else %}
+          <p>Ur v1.3.1. Zero-dependency Pure Rust compiler targeting C99 on Linux, macOS and Windows. MIT License.</p>
+        {% endif %}
       </footer>
     </main>
   </div>

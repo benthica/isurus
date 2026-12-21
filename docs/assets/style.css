@@ -7,7 +7,7 @@
   --cobalt-soft: #E8EFFD;
   --border: #D8E0E8;
   --code-bg: #EEF2F6;
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -342,3 +342,32 @@ blockquote {
 .lab #check, .primary-link { background: var(--cobalt); color: white; text-decoration: none; }
 .lab #check:disabled { opacity: .65; }
 .lab pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 0 12px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.lang-switch a, .lang-switch .lang-active {
+  padding: 3px 9px;
+  border-radius: 4px;
+  text-decoration: none;
+}
+.lang-switch a {
+  color: var(--muted);
+}
+.lang-switch a:hover {
+  color: var(--ink);
+  background: var(--code-bg);
+}
+.lang-switch .lang-active {
+  background: var(--cobalt);
+  color: #FFFFFF;
+}

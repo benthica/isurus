@@ -1,4 +1,6 @@
 ---
+lang: en
+alt_url: /th/benchmark
 title: Self-repair benchmark
 ---
 
