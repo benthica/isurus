@@ -1,6 +1,6 @@
 [package]
 name = "ur-lang"
-version = "2.1.0"
+version = "2.3.0"
 edition = "2021"
 description = "Ur systems language compiler with capability checks, contracts, C99 code generation, MCP and LSP"
 license = "MIT"

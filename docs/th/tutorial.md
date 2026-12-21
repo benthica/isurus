@@ -2,10 +2,10 @@
 lang: th
 alt_url: /tutorial
 title: บทเรียน (Tutorial)
-description: บทเรียน Ur v2.1.0 แบบลงมือทำจริง ครอบคลุมชนิดข้อมูล Contracts ระบบความปลอดภัย FFI และ Stdlib
+description: บทเรียน Ur v2.3.0 แบบลงมือทำจริง ครอบคลุมชนิดข้อมูล Contracts ระบบความปลอดภัย FFI และ Stdlib
 ---
 
-# บทเรียนภาษา Ur (`v2.1.0`)
+# บทเรียนภาษา Ur (`v2.3.0`)
 
 ตัวอย่างโค้ดทุกชิ้นในหน้านี้ผ่านการคอมไพล์และรันจริงด้วย `ur run` หากยังไม่ได้ติดตั้ง สามารถดูขั้นตอนได้ในหน้า [เริ่มต้นใช้งาน](./getting-started) หรือทดลองใน [สนามทดลอง (Playground)](./playground)
 
@@ -186,7 +186,7 @@ UR DECEPTION ALERT: tutorial-check
 
 ## 6. Safe C FFI (`extern fn`) และ Stdlib ใช้งานจริง
 
-เรียกฟังก์ชันภาษา C ภายนอกได้อย่างปลอดภัยภายใต้ `uses [FFI]` (หากลืมจะได้ `E210_MISSING_CAPABILITY`) พร้อมฟังก์ชัน stdlib ที่ใช้บ่อยอย่าง `str_replace`, `path_join` และ `stdin_read_line`
+เรียกฟังก์ชันภาษา C ภายนอกได้อย่างปลอดภัยภายใต้ `uses [FFI]` (หากลืมจะได้ `E204_MISSING_CAPABILITY`) พร้อมฟังก์ชัน stdlib ที่ใช้บ่อยอย่าง `str_replace`, `path_join` และ `stdin_read_line`
 
 ```ur
 mod ffi_stdlib
