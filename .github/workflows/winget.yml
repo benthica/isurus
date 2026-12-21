@@ -1,0 +1,35 @@
+name: Verify WinGet package
+on:
+  push:
+    paths: ['packaging/winget/**', '.github/workflows/winget.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and install on a disposable Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
+            Repair-WinGetPackageManager -Force -Latest
+          }
+          $manifest = 'packaging/winget/1.3.1'
+          winget validate --manifest $manifest --disable-interactivity
+          if ($LASTEXITCODE) { throw 'Manifest validation failed' }
+          winget settings --enable LocalManifestFiles
+          try {
+            winget install --manifest $manifest --scope user --disable-interactivity
+            if ($LASTEXITCODE) { throw 'WinGet install failed' }
+            $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\ur.exe'
+            if ((& $exe --version) -ne 'ur 1.3.1') { throw 'Wrong installed version' }
+            & $exe check examples/hello.ur
+            if ($LASTEXITCODE) { throw 'Check failed' }
+          } finally {
+            winget settings --disable LocalManifestFiles
+          }
