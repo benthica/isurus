@@ -137,3 +137,292 @@ pub fn generate_lockfile(
 
     Ok(locked)
 }
+
+fn is_valid_fnv1a64_hash(h: &str) -> bool {
+    let Some(hex) = h.strip_prefix("fnv1a64:") else {
+        return false;
+    };
+    hex.len() == 16 && hex.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn parse_toml_string(val: &str) -> Option<String> {
+    let t = val.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        Some(t[1..t.len() - 1].to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_toml_string_array(val: &str) -> Option<Vec<String>> {
+    let t = val.trim();
+    if !(t.starts_with('[') && t.ends_with(']')) {
+        return None;
+    }
+    let inner = t[1..t.len() - 1].trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for part in inner.split(',') {
+        out.push(parse_toml_string(part)?);
+    }
+    Some(out)
+}
+
+/// Parses a `yant.lock` file into `LockedDep` entries, rejecting malformed entries
+/// with `E243_PKG_INVALID_LOCKFILE`.
+pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
+    let lock_str = lock_path.to_string_lossy().to_string();
+    let mut entries = Vec::new();
+    let mut cur_name: Option<String> = None;
+    let mut cur_path: Option<String> = None;
+    let mut cur_hash: Option<String> = None;
+    let mut cur_caps: Vec<String> = Vec::new();
+    let mut in_dep = false;
+    let mut diags = Vec::new();
+
+    let flush = |entries: &mut Vec<LockedDep>,
+                 diags: &mut Vec<Diagnostic>,
+                 in_dep: bool,
+                 name: &mut Option<String>,
+                 path: &mut Option<String>,
+                 hash: &mut Option<String>,
+                 caps: &mut Vec<String>,
+                 line: usize| {
+        if !in_dep {
+            return;
+        }
+        let (Some(n), Some(pa), Some(h)) = (name.take(), path.take(), hash.take()) else {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                &lock_str,
+                line,
+                1,
+                "incomplete [[dependency]] entry in yant.lock (requires name, path, and hash)",
+            ));
+            caps.clear();
+            return;
+        };
+        if !is_valid_fnv1a64_hash(&h) {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                &lock_str,
+                line,
+                1,
+                format!("invalid checksum format '{}' for dependency '{}' in yant.lock", h, n),
+            ));
+            caps.clear();
+            return;
+        }
+        entries.push(LockedDep {
+            name: n,
+            path: pa,
+            hash: h,
+            capabilities: std::mem::take(caps),
+        });
+    };
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[[dependency]]" {
+            flush(
+                &mut entries,
+                &mut diags,
+                in_dep,
+                &mut cur_name,
+                &mut cur_path,
+                &mut cur_hash,
+                &mut cur_caps,
+                line_no,
+            );
+            in_dep = true;
+            continue;
+        }
+        if !in_dep {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                &lock_str,
+                line_no,
+                1,
+                format!("unexpected content outside [[dependency]] in yant.lock: '{}'", line),
+            ));
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                &lock_str,
+                line_no,
+                1,
+                format!("malformed key-value line in yant.lock: '{}'", line),
+            ));
+            continue;
+        };
+        match k.trim() {
+            "name" => match parse_toml_string(v) {
+                Some(s) => cur_name = Some(s),
+                None => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line_no,
+                    1,
+                    "dependency name in yant.lock must be a quoted string",
+                )),
+            },
+            "path" => match parse_toml_string(v) {
+                Some(s) => cur_path = Some(s),
+                None => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line_no,
+                    1,
+                    "dependency path in yant.lock must be a quoted string",
+                )),
+            },
+            "hash" => match parse_toml_string(v) {
+                Some(s) => cur_hash = Some(s),
+                None => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line_no,
+                    1,
+                    "dependency hash in yant.lock must be a quoted string",
+                )),
+            },
+            "capabilities" => match parse_toml_string_array(v) {
+                Some(arr) => cur_caps = arr,
+                None => diags.push(Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    line_no,
+                    1,
+                    "dependency capabilities in yant.lock must be a string array",
+                )),
+            },
+            other => diags.push(Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                &lock_str,
+                line_no,
+                1,
+                format!("unknown field '{}' in yant.lock", other),
+            )),
+        }
+    }
+    flush(
+        &mut entries,
+        &mut diags,
+        in_dep,
+        &mut cur_name,
+        &mut cur_path,
+        &mut cur_hash,
+        &mut cur_caps,
+        content.lines().count(),
+    );
+
+    if diags.is_empty() {
+        Ok(entries)
+    } else {
+        Err(diags)
+    }
+}
+
+/// Verifies that `yant.lock` matches the current manifest and on-disk dependency checksums
+/// without modifying the lockfile.
+pub fn verify_lockfile(
+    manifest_path: &Path,
+    manifest: &Manifest,
+) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
+    let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let lock_path = base_dir.join("yant.lock");
+    let lock_str = lock_path.to_string_lossy().to_string();
+    let content = fs::read_to_string(&lock_path).map_err(|e| {
+        vec![Diagnostic::new(
+            "E243_PKG_INVALID_LOCKFILE",
+            &lock_str,
+            0,
+            0,
+            format!("failed to read yant.lock: {}", e),
+        )
+        .with_patch("run `yant lock` to generate yant.lock")]
+    })?;
+    let locked = parse_lockfile(&lock_path, &content)?;
+    let mut diags = Vec::new();
+
+    for (dep_name, rel_path) in &manifest.dependencies {
+        let Some(entry) = locked.iter().find(|d| &d.name == dep_name) else {
+            diags.push(
+                Diagnostic::new(
+                    "E243_PKG_INVALID_LOCKFILE",
+                    &lock_str,
+                    1,
+                    1,
+                    format!("dependency '{}' in yant.toml is missing from yant.lock", dep_name),
+                )
+                .with_patch("run `yant lock` to update yant.lock"),
+            );
+            continue;
+        };
+        let full_path = if Path::new(rel_path).is_absolute() {
+            Path::new(rel_path).to_path_buf()
+        } else {
+            base_dir.join(rel_path)
+        };
+        let full_str = full_path.to_string_lossy().to_string();
+        let src = match fs::read_to_string(&full_path) {
+            Ok(s) => s,
+            Err(e) => {
+                diags.push(Diagnostic::new(
+                    "E240_PKG_FETCH_FAILED",
+                    &full_str,
+                    0,
+                    0,
+                    format!("locked dependency '{}' not found at '{}': {}", dep_name, full_str, e),
+                ));
+                continue;
+            }
+        };
+        let actual_hash = format!("fnv1a64:{:016x}", fnv1a_64(src.as_bytes()));
+        if actual_hash != entry.hash {
+            diags.push(
+                Diagnostic::new(
+                    "E241_PKG_CHECKSUM_MISMATCH",
+                    &full_str,
+                    1,
+                    1,
+                    format!(
+                        "checksum mismatch for dependency '{}': expected {}, got {}",
+                        dep_name, entry.hash, actual_hash
+                    ),
+                )
+                .with_patch("revert the unexpected change or run `yant lock` if the update is intentional"),
+            );
+        }
+        if let Some(allowed) = manifest.dep_caps.get(dep_name) {
+            for c in &entry.capabilities {
+                if !allowed.contains(c) {
+                    diags.push(Diagnostic::new(
+                        "E214_DEPENDENCY_CAP_EXCEEDED",
+                        &full_str,
+                        1,
+                        1,
+                        format!(
+                            "locked dependency '{}' declares capability '{}' exceeding [dep_caps] budget {:?}",
+                            dep_name, c, allowed
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    if diags.is_empty() {
+        Ok(locked)
+    } else {
+        Err(diags)
+    }
+}

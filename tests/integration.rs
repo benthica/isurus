@@ -2703,3 +2703,63 @@ fn main() -> i64 {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_lockfile_verify_checksums() {
+    let dir = std::env::temp_dir().join(format!("yant_lock_verify_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let dep = dir.join("helper.yant");
+    std::fs::write(&dep, "mod helper\n\npub fn add1(x: i64) -> i64 {\n    return x + 1\n}\n").unwrap();
+    let entry = dir.join("main.yant");
+    std::fs::write(&entry, "mod main\n\nfn main() -> i64 {\n    return 0\n}\n").unwrap();
+    let manifest = dir.join("yant.toml");
+    std::fs::write(
+        &manifest,
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n\n[dependencies]\nhelper = \"helper.yant\"\n",
+    )
+    .unwrap();
+
+    // 1. Generate yant.lock
+    let gen = Command::new(yant_bin())
+        .args(["lock", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(gen.status.success(), "lock failed: {}", String::from_utf8_lossy(&gen.stderr));
+
+    // 2. Verify passes cleanly
+    let ok = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "lock --check failed: {}", String::from_utf8_lossy(&ok.stderr));
+
+    // 3. Modify dep -> E241_PKG_CHECKSUM_MISMATCH
+    std::fs::write(&dep, "mod helper\n\npub fn add1(x: i64) -> i64 {\n    return x + 2\n}\n").unwrap();
+    let bad_sum = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bad_sum.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_sum.stderr).contains("E241_PKG_CHECKSUM_MISMATCH"),
+        "stderr: {}",
+        String::from_utf8_lossy(&bad_sum.stderr)
+    );
+
+    // 4. Corrupt yant.lock -> E243_PKG_INVALID_LOCKFILE
+    std::fs::write(dir.join("yant.lock"), "[[dependency]]\nname = \"helper\"\nhash = \"notahash\"\n").unwrap();
+    let bad_lock = Command::new(yant_bin())
+        .args(["lock", "--check", "--manifest", manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bad_lock.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_lock.stderr).contains("E243_PKG_INVALID_LOCKFILE"),
+        "stderr: {}",
+        String::from_utf8_lossy(&bad_lock.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
