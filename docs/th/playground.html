@@ -1,31 +1,26 @@
 ---
-title: สนามทดลอง (Playground)
+layout: playground
 lang: th
 alt_url: /playground
-description: ทดลองตรวจสอบ Type และ Capability ของภาษา Yant บนเบราว์เซอร์ได้ทันทีด้วย WebAssembly
+alt_label: English
+home: /th/
+download: /th/download
+docs: คู่มือ
+title: Yant Playground
+description: แก้ไขโค้ด Yant แล้วรันในเบราว์เซอร์ได้ทันทีโดยไม่ต้องติดตั้ง
+example: ตัวอย่าง
+hello: Hello, Yant
+loop: นับถอยหลัง
+contract: คำนวณราคาตั๋ว
+missing: ขาดสิทธิ์ IO
+types: คืนค่าผิดชนิด
+reset: คืนค่า
+check: ตรวจโค้ด
+run: รัน
+save: บันทึก .yant
+output: ผลลัพธ์
+local: ทำงานบนเครื่องคุณ
+limits: รันอะไรได้บ้าง
+install: ติดตั้ง Yant
 ---
-<h1>ทดลองตรวจสอบโค้ด Yant</h1>
-<p>แก้ไขโค้ดแล้วกดตรวจสอบ Type และ Capability ได้ทันที คอมไพเลอร์ทำงานในเบราว์เซอร์ของคุณผ่าน WebAssembly (WASM) โดยไม่ได้รันโปรแกรมจริงหรือส่งโค้ดออกไปนอกเครื่อง</p>
-<div class="lab">
-  <div class="lab-row">
-    <label for="sample">ตัวอย่างโค้ด</label>
-    <select id="sample">
-      <option value="hello">Hello, Yant (ผ่าน)</option>
-      <option value="missing">ลืมประกาศสิทธิ์ IO (E204)</option>
-      <option value="types">Return type ไม่ตรง</option>
-    </select>
-  </div>
-  <label for="source">playground.yant</label>
-  <textarea id="source" autocomplete="off" autocapitalize="off" spellcheck="false" rows="10" maxlength="16384">mod hello
-
-pub fn main() uses [IO] {
-    print("Hello, Yant!")
-}</textarea>
-  <div class="lab-row">
-    <button id="check" type="button">ตรวจสอบโค้ด</button>
-    <button id="save" type="button">บันทึก .yant</button>
-  </div>
-  <pre id="report" role="status" aria-live="polite">พร้อมตรวจสอบโค้ด</pre>
-</div>
-<p>หากต้องการคอมไพล์และรันไฟล์จริง ให้<a href="{{ '/th/download' | relative_url }}">ติดตั้ง Yant</a> แล้วรันคำสั่ง <code>yant run playground.yant</code></p>
-<script src="{{ '/assets/playground.js' | relative_url }}" defer></script>
+รันได้ครั้งละหนึ่งไฟล์ ขนาดไม่เกิน 16 KiB ตัวรัน WebAssembly รองรับจำนวนเต็ม ค่าตรรกะ ข้อความ ฟังก์ชัน เงื่อนไข ลูป while สัญญาของฟังก์ชัน และการพิมพ์ผลลัพธ์ ปุ่มตรวจโค้ดใช้คอมไพเลอร์ Yant ตรวจชนิดข้อมูลและสิทธิ์ หากต้องการใช้ไฟล์ เครือข่าย หรือฟีเจอร์อื่น ให้บันทึกโค้ดแล้วใช้ <code>yant run playground.yant</code> บนเครื่อง

@@ -1,0 +1,114 @@
+* { box-sizing: border-box }
+:root {
+  --accent: #204fd1;
+  --muted: #51617b;
+  --border: #d5dfec;
+  --mono: "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  color: #14213b;
+  font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+  background: #f4f7fc;
+}
+body, h1, h2, p, pre { margin: 0 }
+header { background: white; border-bottom: 1px solid var(--border) }
+main, nav { width: min(1140px, 92%); margin: auto }
+nav, .brand, .toolbar, .bar, .actions, button, h2, .foot, .below {
+  display: flex; align-items: center; gap: 10px;
+}
+nav { flex-wrap: wrap; min-height: 68px; gap: 28px; font-size: .92rem }
+a { text-decoration: none; color: var(--accent); font-weight: 600 }
+nav a { color: #33435f }
+a:hover, summary:hover { text-decoration: underline; text-underline-offset: 4px }
+.brand { margin-right: auto; font-size: 1.45rem; font-weight: 750; letter-spacing: -.04em; color: #14213b }
+.brand svg { width: 32px; height: 32px; color: var(--accent); stroke: none }
+.lang { border-left: 1px solid var(--border); padding-left: 24px; color: var(--accent) }
+.intro { position: relative; padding: 36px 0 28px }
+@media (min-width: 951px) { .intro p { max-width: calc(100% - 310px) } }
+.art { stroke: none; width: 300px; height: 116px; position: absolute; right: 0; top: 16px }
+h1 { font-size: clamp(2rem, 4vw, 2.65rem); letter-spacing: -.045em; line-height: 1.18 }
+p { margin-top: 9px; color: var(--muted); font-size: 1.03rem }
+.workspace { background: white; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: 0 8px 28px #253c6c0c }
+.toolbar { padding: 15px 20px; border-bottom: 1px solid var(--border); font-size: .94rem; font-weight: 600 }
+.toolbar label { color: var(--muted); margin-right: 3px }
+select, button { color: inherit; font: inherit; font-weight: 600; cursor: pointer; background: transparent; border: 0; border-radius: 7px; min-height: 40px; padding: 0 12px; justify-content: center; gap: 8px }
+select, #check { border: 1px solid #acbbd1 }
+select { width: 225px; max-width: 100% }
+button:hover, select:hover { background: #eef3ff }
+button:disabled { cursor: wait; opacity: .6 }
+:focus-visible { outline: 3px solid #618cf7; outline-offset: 2px }
+.actions { margin-left: auto }
+.actions button { min-width: 106px }
+#run { background: var(--accent); color: white }
+#run:hover { background: #123ba8 }
+#reset, #save { color: var(--muted) }
+svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.panes { display: grid; grid-template-columns: minmax(0, 58fr) minmax(0, 42fr) }
+.bar, .foot, .below { justify-content: space-between }
+.bar { min-height: 50px; padding: 0 20px; background: #f8faff; border-bottom: 1px solid var(--border); font: 600 .89rem/1.5 var(--mono) }
+.bar label span { color: var(--accent); margin-right: 6px; font: bold 1.05rem system-ui }
+#save, #state { font: 600 .85rem/1.5 "Segoe UI", system-ui, sans-serif }
+#save { margin-right: -10px }
+.code { height: clamp(365px, 48vh, 530px); position: relative }
+.code pre, textarea, #report { font: 1rem/1.65 var(--mono); tab-size: 4; font-variant-ligatures: none }
+.code pre, textarea { position: absolute; inset: 0 0 0 3.4rem; padding: 19px 14px 24px 0; white-space: pre; overflow: hidden; border: 0; margin: 0 }
+#lines { left: 0; right: auto; width: 3.4rem; text-align: right; color: #68778e; user-select: none; padding-right: 1.1rem }
+textarea { overflow: auto; background: transparent; color: transparent; caret-color: #163467; resize: none; width: calc(100% - 3.4rem); border-radius: 0 }
+textarea::selection { background: #83acff65 }
+textarea:focus { outline: none }
+.code:focus-within { box-shadow: inset 0 0 0 2px #618cf7 }
+.kw { color: #7736bb }
+.fn { color: #184fd3 }
+.str { color: #007257 }
+.num { color: #ad4500 }
+.comment { color: #63728b }
+.terminal { background: #111d33; color: #f1f6ff; min-width: 0 }
+.terminal .bar { background: #1b2b46; border-color: #374763 }
+h2 { font: inherit }
+h2 svg { color: #91b7ff }
+#state { color: #c3d1ed }
+#state[data-kind="ok"] { color: #6af0c2 }
+#state[data-kind="bad"], [data-kind="bad"] #report { color: #ffb6a7 }
+#report { padding: 20px 22px 0; min-height: 6rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 310px; overflow: auto }
+#exit { padding: 12px 22px 22px; font: .86rem/1.6 var(--mono); color: #b5c3dc }
+.foot { padding: 12px 20px; border-top: 1px solid var(--border); font-size: .84rem; color: var(--muted) }
+kbd { font: .8rem var(--mono); border: 1px solid var(--border); padding: 2px 5px; border-radius: 4px; background: #f7f9fc }
+.below { align-items: baseline; margin: 20px 0 36px; font-size: .95rem; gap: 16px }
+.below a { flex: none }
+summary { cursor: pointer; color: var(--muted); font-weight: 600 }
+details p { font-size: .95rem; line-height: 1.7; max-width: 75ch }
+@media (max-width: 950px) { .art { display: none } }
+@media (max-width: 790px) {
+  nav { gap: 14px; font-size: .85rem; min-height: 60px }
+  .lang { padding-left: 12px }
+  .intro { padding: 24px 0 20px }
+  .panes { grid-template-columns: minmax(0, 1fr) }
+  .toolbar { flex-wrap: wrap; padding: 12px; gap: 8px }
+  .toolbar label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .keys { display: none }
+  select { flex: 1; width: auto; min-width: 0; padding: 0 6px }
+  .bar, .foot { padding: 0 14px }
+  .foot { min-height: 42px }
+  .code { height: 19rem }
+  #lines { width: 2.55rem; padding-right: .7rem }
+  .code pre, textarea { padding-top: 12px; line-height: 1.48 }
+  #highlight, textarea { left: 2.55rem }
+  textarea { width: calc(100% - 2.55rem) }
+  #report { padding: 14px 16px 0; min-height: 4.2rem }
+  #exit { padding: 8px 16px 16px }
+}
+@media (max-width: 560px) {
+  .actions { width: 100% }
+  .actions button { flex: 1 }
+  nav { gap: 10px; font-size: .8rem }
+  .lang { padding-left: 8px }
+  .brand { gap: 5px; font-size: 1.16rem }
+  .brand svg { width: 26px }
+  .below { flex-wrap: wrap }
+  #reset { padding: 0 6px }
+  #save { padding: 0 5px; margin-right: 0 }
+  .bar, #save { font-size: .8rem }
+  .bar, .foot { flex-wrap: wrap }
+}
+@media (forced-colors: active) {
+  #highlight { visibility: hidden }
+  textarea { color: CanvasText }
+}

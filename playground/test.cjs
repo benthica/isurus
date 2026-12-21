@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const mod = new WebAssembly.Module(fs.readFileSync('docs/assets/check.wasm'));
-function check(src) {
+function check(src, action = 'check') {
   const api = new WebAssembly.Instance(mod).exports;
   const bytes = Buffer.from(src);
   new Uint8Array(api.memory.buffer, api.input(), bytes.length).set(bytes);
-  const offset = api.check(bytes.length);
+  const offset = api[action](bytes.length);
   const out = Buffer.from(api.memory.buffer);
   return JSON.parse(out.toString('utf8', offset, out.indexOf(0, offset)));
 }
@@ -14,3 +14,23 @@ assert.equal(check(fs.readFileSync('examples/bad_cap.yant')).diagnostics[0].code
 assert.equal(check('mod a import b').diagnostics[0].code, 'PLAYGROUND_IMPORT');
 assert.equal(check('mod x fn f() -> i64 { return false }').ok, false);
 console.log('4 browser checker tests passed');
+const run = src => check(src, 'run');
+const samples = require('node:vm').runInNewContext(fs.readFileSync('docs/assets/samples.js', 'utf8') + '\nsamples');
+assert.deepEqual(WebAssembly.Module.imports(mod), []);
+assert.equal(run(samples.hello).stdout, 'Hello, Yant!\n49\n');
+assert.equal(run(samples.hello.replace('= 7', '= 12')).stdout, 'Hello, Yant!\n144\n');
+assert.equal(run(samples.loop).stdout, '5\n4\n3\n2\n1\nLiftoff!\n');
+assert.equal(run(samples.contract).stdout, '60\n');
+assert.equal(run(samples.contract.replace('price(3)', 'price(0)')).diagnostics[0].code, 'E234_PRECONDITION_VIOLATED');
+assert.match(run(samples.contract.replace('price(3)', 'price(str_len(""))')).runtime, /Precondition failed/);
+assert.equal(run(samples.contract.replace('total >= 0', 'total < 0')).diagnostics[0].code, 'E235_POSTCONDITION_VIOLATED');
+assert.match(run(samples.contract.replace('total >= 0', 'total < 50')).runtime, /Postcondition failed/);
+assert.equal(run(samples.missing).diagnostics[0].code, 'E204_MISSING_CAPABILITY');
+assert.equal(run(samples.types).ok, false);
+assert.equal(run(fs.readFileSync('examples/contracts.yant')).stdout, '8080\n55\n');
+assert.equal(run(fs.readFileSync('examples/hello.yant')).exit, '0');
+assert.match(run('mod a pub fn main() { while true {} }').runtime, /limit/);
+assert.match(run(samples.hello.replace('= 7', '= 4000000000')).runtime, /overflow/);
+assert.match(run('mod a pub fn main() uses [Env] { let x = env_get("PATH") }').runtime, /subset/);
+assert.match(run('mod a pub fn main() uses [IO] { while true { print("test") } }').runtime, /Output limit/);
+console.log('Browser runner and examples passed');

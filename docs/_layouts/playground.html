@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="{{ page.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title }}</title>
+  <meta name="description" content="{{ page.description }}">
+  <link rel="stylesheet" href="{{ '/assets/playground.css' | relative_url }}">
+  <script src="{{ '/assets/samples.js' | relative_url }}" defer></script>
+  <script src="{{ '/assets/playground.js' | relative_url }}?v=2.5.1-run1" defer></script>
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="brand" href="{{ page.home | relative_url }}">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path fill="white" d="M5 7h6l5 8 5-8h6l-8.5 13v6h-5v-6z"/></svg>Yant
+      </a>
+      <a href="{{ page.home | relative_url }}">{{ page.docs }}</a>
+      <a href="https://github.com/yantna/yant">GitHub ↗</a>
+      <a class="lang" href="{{ page.alt_url | relative_url }}">{{ page.alt_label }}</a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>{{ page.title }}</h1>
+      <p>{{ page.description }}</p>
+      <svg class="art" viewBox="0 0 320 120" aria-hidden="true">
+        <defs>
+          <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r="1" fill="#b7c8ec"/></pattern>
+          <path id="y" d="M80 34l28-14 46 23 46-23 28 14-60 30v23l-28 14V64z"/>
+        </defs>
+        <rect width="320" height="120" fill="url(#dots)"/>
+        <g stroke="#2459db" stroke-linejoin="round" stroke-width="1.5">
+          <use href="#y" y="12" fill="#c9dbff"/><use href="#y" y="5" fill="#e3edff"/>
+          <use href="#y" y="-2" fill="#fff"/><use href="#y" y="-9" fill="#3166ee"/>
+        </g>
+      </svg>
+    </section>
+    <noscript>Enable JavaScript to run Yant.</noscript>
+    <div class="workspace">
+      <div class="toolbar">
+        <label for="sample">{{ page.example }}</label>
+        <select id="sample">
+          <option value="hello">{{ page.hello }}</option>
+          <option value="loop">{{ page.loop }}</option>
+          <option value="contract">{{ page.contract }}</option>
+          <option value="missing">{{ page.missing }}</option>
+          <option value="types">{{ page.types }}</option>
+        </select>
+        <button id="reset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7M3 4v7h7"/></svg>{{ page.reset }}</button>
+        <div class="actions">
+          <button id="check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>{{ page.check }}</button>
+          <button id="run" aria-keyshortcuts="Control+Enter Meta+Enter"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 4v16l14-8z"/></svg>{{ page.run }}</button>
+        </div>
+      </div>
+      <div class="panes">
+        <div class="editor">
+          <div class="bar">
+            <label for="source"><span aria-hidden="true">Y</span> playground.yant</label>
+            <button id="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>{{ page.save }}</button>
+          </div>
+          <div class="code">
+            <pre id="lines" aria-hidden="true"></pre>
+            <pre id="highlight" aria-hidden="true"></pre>
+            <textarea spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off" id="source" maxlength="16384"></textarea>
+          </div>
+        </div>
+        <section class="terminal" aria-labelledby="output">
+          <div class="bar">
+            <h2 id="output"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m10-1h8"/></svg>{{ page.output }}</h2>
+            <span id="state"></span>
+          </div>
+          <div role="status" aria-live="polite" aria-atomic="true">
+            <pre id="report"></pre>
+            <div id="exit"></div>
+          </div>
+        </section>
+      </div>
+      <div class="foot">
+        <span>{{ page.local }} · WebAssembly</span>
+        <span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> &nbsp;{{ page.run }}</span>
+      </div>
+    </div>
+    <div class="below">
+      <details><summary>{{ page.limits }}</summary><p>{{ content }}</p></details>
+      <a href="{{ page.download | relative_url }}">{{ page.install }} →</a>
+    </div>
+  </main>
+</body>
+</html>

@@ -6,8 +6,12 @@
 
 **Yant** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
+**[▶ Run Yant in your browser](https://yantna.github.io/yant/playground) · [ทดลองรัน Yant (ภาษาไทย)](https://yantna.github.io/yant/th/playground)**
+
+Change `7` to `12` and press **Run** to see the square change from `49` to `144`. Try **Missing IO permission** to see the compiler catch a capability error. The playground checks code locally and interprets a single-file subset in WebAssembly. No installation required.
+
 > **Docs (EN):** https://yantna.github.io/yant/ · **คู่มือภาษาไทย (TH):** https://yantna.github.io/yant/th/
-> [Download v2.5.1](https://github.com/yantna/yant/releases/latest) · [Browser Playground](https://yantna.github.io/yant/playground) · [Quick Start](https://yantna.github.io/yant/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/yant/SKILL.md)
+> [Download v2.5.1](https://github.com/yantna/yant/releases/latest) · [Quick Start](https://yantna.github.io/yant/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/yant/SKILL.md)
 
 ---
 
