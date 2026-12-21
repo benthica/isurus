@@ -3,10 +3,10 @@ mod v07_proc_http
 pub fn check_proc() -> res[str, str]
     uses [Proc]
 {
-    let out = proc_run("printf 'ur-proc-ok'")?
-    let code = proc_status("true")?
+    let out = proc_run("echo ur-proc-ok")?
+    let code = proc_status("echo ok")?
     if code == 0 {
-        return Ok(out)
+        return Ok(str_trim(out))
     }
     return Err("non-zero status")
 }

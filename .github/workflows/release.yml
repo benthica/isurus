@@ -11,28 +11,56 @@ permissions:
 jobs:
   build-release:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset: ur-linux-x86_64
-          - os: macos-14
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: ur-linux-arm64
+            archive: tar.gz
+          - os: macos-latest
             target: aarch64-apple-darwin
             asset: ur-macos-arm64
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: ur-macos-x86_64
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: ur-windows-x86_64
+            archive: zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - name: Build release binary
-        run: cargo build --release
-      - name: Package binary and runtime header
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package Unix binary and runtime header
+        if: matrix.archive == 'tar.gz'
+        shell: bash
         run: |
           mkdir -p dist
-          cp target/release/ur dist/ur
+          cp "target/${{ matrix.target }}/release/ur" dist/ur
           cp runtime/ur_rt.h dist/ur_rt.h
           tar -czf "${{ matrix.asset }}.tar.gz" -C dist ur ur_rt.h
+      - name: Package Windows binary and runtime header
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\ur.exe" dist\ur.exe
+          Copy-Item runtime\ur_rt.h dist\ur_rt.h
+          Compress-Archive -Path dist\ur.exe, dist\ur_rt.h -DestinationPath "${{ matrix.asset }}.zip" -Force
       - name: Upload release asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
-          gh release upload "${GITHUB_REF_NAME}" "${{ matrix.asset }}.tar.gz" --clobber
+          gh release upload "${GITHUB_REF_NAME}" "${{ matrix.asset }}.${{ matrix.archive }}" --clobber

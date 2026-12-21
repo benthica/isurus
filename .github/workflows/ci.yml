@@ -8,22 +8,33 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build ur compiler
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Run integration test suite
-        run: cargo test --release
+        timeout-minutes: 6
+        run: cargo test --release --locked -- --nocapture
       - name: Verify formatting, manifest, and audit
+        shell: bash
         run: |
-          ./target/release/ur fmt --check examples/v02_modeling.ur
-          ./target/release/ur fmt --check examples/v03_opt_res_vec.ur
-          ./target/release/ur fmt --check examples/v04_stdlib_concurrency.ur
-          ./target/release/ur fmt --check examples/v06_app_map.ur
-          ./target/release/ur fmt --check examples/v07_proc_http.ur
-          ./target/release/ur check --manifest examples/ur_project/ur.toml
-          ./target/release/ur audit examples/v07_proc_http.ur
-      - name: Run AI Self-Repair Benchmark
+          UR_BIN="./target/release/ur"
+          if [ -f "./target/release/ur.exe" ]; then
+            UR_BIN="./target/release/ur.exe"
+          fi
+          "$UR_BIN" fmt --check examples/v02_modeling.ur
+          "$UR_BIN" fmt --check examples/v03_opt_res_vec.ur
+          "$UR_BIN" fmt --check examples/v04_stdlib_concurrency.ur
+          "$UR_BIN" fmt --check examples/v06_app_map.ur
+          "$UR_BIN" fmt --check examples/v07_proc_http.ur
+          "$UR_BIN" check --manifest examples/ur_project/ur.toml
+          "$UR_BIN" audit examples/v07_proc_http.ur
+      - name: Run AI Self-Repair Benchmark (Linux)
+        if: matrix.os == 'ubuntu-latest'
         run: python3 bench/self_repair_bench.py

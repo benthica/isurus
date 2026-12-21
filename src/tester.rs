@@ -132,29 +132,15 @@ static void ur_test_contract_fail(const char* kind, const char* fn_name, const c
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp_c = env::temp_dir().join(format!("ur_test_{}_{}.c", pid, ts));
-    let tmp_bin = env::temp_dir().join(format!("ur_test_{}_{}", pid, ts));
+    let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("ur_test_{}_{}", pid, ts)));
 
     fs::write(&tmp_c, &base_c).map_err(|e| format!("failed to write test harness: {}", e))?;
 
-    let cc = Command::new("cc")
-        .arg("-std=c99")
-        .arg("-O1")
-        .arg("-pthread")
-        .arg("-I")
-        .arg(rt_dir)
-        .arg(&tmp_c)
-        .arg("-o")
-        .arg(&tmp_bin)
-        .output()
-        .map_err(|e| format!("failed to invoke cc: {}", e))?;
-
+    let cc = crate::cc::compile_c(&tmp_c, &tmp_bin, rt_dir, crate::cc::OptLevel::O1);
     let _ = fs::remove_file(&tmp_c);
-    if !cc.status.success() {
+    if let Err(err) = cc {
         let _ = fs::remove_file(&tmp_bin);
-        return Err(format!(
-            "test harness C compilation failed:\n{}",
-            String::from_utf8_lossy(&cc.stderr)
-        ));
+        return Err(format!("test harness C compilation failed:\n{}", err));
     }
 
     let run = Command::new(&tmp_bin)

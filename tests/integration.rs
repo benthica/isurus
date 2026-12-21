@@ -5,6 +5,10 @@ fn ur_bin() -> &'static str {
     env!("CARGO_BIN_EXE_ur")
 }
 
+fn stdout_norm(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+}
+
 #[test]
 fn run_v01_examples() {
     let out = Command::new(ur_bin())
@@ -12,14 +16,14 @@ fn run_v01_examples() {
         .output()
         .expect("run hello.ur");
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello from Ur v0.1");
+    assert_eq!(stdout_norm(&out).trim(), "hello from Ur v0.1");
 
     let out = Command::new(ur_bin())
         .args(["run", "examples/contracts.ur"])
         .output()
         .expect("run contracts.ur");
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "8080\n55");
+    assert_eq!(stdout_norm(&out).trim(), "8080\n55");
 }
 
 #[test]
@@ -30,7 +34,7 @@ fn run_v02_modeling() {
         .expect("run v02_modeling.ur");
     assert!(out.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
+        stdout_norm(&out).trim(),
         "7\nport ok:\n8080"
     );
 }
@@ -47,7 +51,7 @@ fn run_v03_opt_res_vec_and_perceus_rc() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
+        stdout_norm(&out).trim(),
         "150100\n0\ntrue\n42\nmust be positive\n20\nempty"
     );
 }
@@ -163,6 +167,7 @@ fn run_v04_stdlib_and_structured_concurrency() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = stdout.lines().collect();
+    let _ = std::fs::remove_file("ur_v04_test.txt");
     assert_eq!(lines[0], "true");
     assert_eq!(lines[1], "true");
     assert_eq!(lines[2], "hello-ur-v04");
@@ -237,7 +242,7 @@ fn run_v06_dag_import_and_perceus_map() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
+        stdout_norm(&out).trim(),
         "55\n1008095\n0\ntrue"
     );
 }
@@ -265,14 +270,14 @@ fn run_v07_proc_and_live_local_http_and_policy_deny() {
         .env("UR_TEST_HTTP_URL", &url)
         .output()
         .expect("run v07_proc_http.ur");
-    srv.join().expect("join http server");
     assert!(
         out.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    srv.join().expect("join http server");
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
+        stdout_norm(&out).trim(),
         "ur-proc-ok\nhello-from-ur-http"
     );
 
@@ -312,7 +317,7 @@ fn manifest_ur_toml_check_run_fuzz_policy_and_init() {
         .output()
         .expect("run --manifest");
     assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "0\n42");
+    assert_eq!(stdout_norm(&run).trim(), "0\n42");
 
     let fz = Command::new(ur_bin())
         .args(["fuzz", "--ai", "--manifest", "examples/ur_project/ur.toml"])
@@ -386,7 +391,8 @@ fn run_v08_test_runner_str_json_and_net_listen() {
         .expect("spawn v08_http_server");
 
     let mut resp = String::new();
-    for _ in 0..40 {
+    // First-time C compiler setup can exceed two seconds on a cold runner.
+    for _ in 0..600 {
         if let Ok(mut stream) = TcpStream::connect("127.0.0.1:18088") {
             let _ = stream.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n");
             let _ = stream.read_to_string(&mut resp);
@@ -400,7 +406,7 @@ fn run_v08_test_runner_str_json_and_net_listen() {
         "stderr: {}",
         String::from_utf8_lossy(&srv_out.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&srv_out.stdout).trim(), "/health");
+    assert_eq!(stdout_norm(&srv_out).trim(), "/health");
     assert!(resp.contains("\"status\":\"ok\""), "resp: {}", resp);
 }
 
@@ -434,7 +440,7 @@ fn v09_lockfile_dep_cap_budget_scoped_policy_and_lsp() {
         .output()
         .expect("ur run scoped path");
     assert!(scoped.status.success(), "stderr: {}", String::from_utf8_lossy(&scoped.stderr));
-    assert_eq!(String::from_utf8_lossy(&scoped.stdout).trim(), "blocked-by-scope");
+    assert_eq!(stdout_norm(&scoped).trim(), "blocked-by-scope");
 
     // 3. Dependency exceeding [dep_caps] fails with E214_DEPENDENCY_CAP_EXCEEDED
     fs::write(
@@ -515,9 +521,9 @@ fn run_v10_self_hosted_healthcheck() {
         .env("UR_HEALTH_URL", &url)
         .output()
         .expect("run ur_healthcheck.ur");
-    srv.join().unwrap();
     assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "HEALTHY: ok");
+    srv.join().unwrap();
+    assert_eq!(stdout_norm(&run).trim(), "HEALTHY: ok");
 }
 
 #[test]
@@ -528,7 +534,7 @@ fn v11_cli_args_fs_and_string_stdlib() {
     fs::create_dir_all(&tmp).unwrap();
     let probe = tmp.join("probe.txt");
     let src = tmp.join("app.ur");
-    let bin = tmp.join("app_bin");
+    let bin = tmp.join(if cfg!(windows) { "app_bin.exe" } else { "app_bin" });
 
     let code = format!(
         r#"mod app
@@ -866,7 +872,7 @@ pub fn main() uses [IO, Net.Listen, Net.Http] {{
         let mut replies = Vec::new();
         for _ in 0..2 {
             let mut connected = None;
-            for _ in 0..40 {
+            for _ in 0..600 {
                 if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
                     connected = Some(s);
                     break;
