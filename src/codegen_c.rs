@@ -274,6 +274,7 @@ impl<'a> CGen<'a> {
             
                 if name == "yant_res_str_str" {
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_fs_read(yant_str path) { char* b = yant_raw_fs_read(path); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"fs_read failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_fs_list_dir(yant_str path) { char* b = yant_raw_fs_list_dir(path); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"fs_list_dir failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_proc_run(yant_str cmd) { char* b = yant_raw_proc_run(cmd); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"proc_run failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_get(yant_str url) { char* b = yant_raw_http_get(url); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_get failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_post(yant_str url, yant_str body) { char* b = yant_raw_http_post(url, body); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_post failed\"); }\n");
@@ -1676,6 +1677,7 @@ impl<'a> CGen<'a> {
                     "fs_write" => "yant_stdlib_fs_write".to_string(),
                     "fs_exists" => "yant_fs_exists".to_string(),
                     "fs_remove" => "yant_stdlib_fs_remove".to_string(),
+                    "fs_list_dir" => "yant_stdlib_fs_list_dir".to_string(),
                     "env_get" => "yant_stdlib_env_get".to_string(),
                     "args_len" => "yant_args_len".to_string(),
                     "args_get" => "yant_stdlib_args_get".to_string(),
@@ -1730,7 +1732,12 @@ impl<'a> CGen<'a> {
                     "clock_now_s" => "yant_clock_now_s".to_string(),
                     "clock_now_ns" => "yant_clock_now_ns".to_string(),
                     "csv_parse_field" => "yant_stdlib_csv_parse_field".to_string(),
+                    "csv_escape_field" => "yant_csv_escape_field".to_string(),
                     "toml_get" => "yant_stdlib_toml_get".to_string(),
+                    "toml_encode_str" => "yant_toml_encode_str".to_string(),
+                    "time_format_tz" => "yant_time_format_tz".to_string(),
+                    "http_route_match" => "yant_http_route_match".to_string(),
+                    "ws_accept_key" => "yant_ws_accept_key".to_string(),
                     other => {
                         if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()

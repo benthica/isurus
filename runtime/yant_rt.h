@@ -45,6 +45,7 @@ static inline void yant_net_init(void) {
 }
 #else
 #include <pthread.h>
+#include <dirent.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -4683,4 +4684,304 @@ static inline int64_t yant_clock_now_ns(void) {
         }
         return now_ns;
     }
+}
+
+/* ---- Remaining Practical Stdlib Helpers (fs_list_dir, CSV/TOML encoders, TZ, HTTP router, WebSocket) ---- */
+
+static int yant_cstr_ptr_cmp(const void* a, const void* b) {
+    const char* sa = *(const char* const*)a;
+    const char* sb = *(const char* const*)b;
+    return strcmp(sa, sb);
+}
+
+static inline char* yant_raw_fs_list_dir(yant_str path) {
+    if (!path || path[0] == '\0' || !yant_policy_path_allowed(path)) return NULL;
+    char** names = NULL;
+    size_t count = 0U, cap = 0U;
+    size_t total_len = 0U;
+#ifdef _WIN32
+    size_t plen = strlen(path);
+    int need_sep = (plen > 0U && path[plen - 1U] != '\\' && path[plen - 1U] != '/');
+    char* pat = (char*)malloc(plen + (need_sep ? 2U : 1U) + 1U);
+    if (!pat) yant_oom();
+    memcpy(pat, path, plen);
+    size_t pos = plen;
+    if (need_sep) pat[pos++] = '\\';
+    pat[pos++] = '*';
+    pat[pos] = '\0';
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    free(pat);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    do {
+        const char* name = fd.cFileName;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        size_t nlen = strlen(name);
+        char* dup = (char*)malloc(nlen + 1U);
+        if (!dup) yant_oom();
+        memcpy(dup, name, nlen + 1U);
+        if (count == cap) {
+            cap = cap == 0U ? 16U : cap * 2U;
+            char** nn = (char**)realloc(names, cap * sizeof(char*));
+            if (!nn) yant_oom();
+            names = nn;
+        }
+        names[count++] = dup;
+        total_len += nlen + 1U;
+    } while (FindNextFileA(h, &fd) != 0);
+    FindClose(h);
+#else
+    DIR* dir = opendir(path);
+    if (!dir) return NULL;
+    struct dirent* ent;
+    while ((ent = readdir(dir)) != NULL) {
+        const char* name = ent->d_name;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        size_t nlen = strlen(name);
+        char* dup = (char*)malloc(nlen + 1U);
+        if (!dup) yant_oom();
+        memcpy(dup, name, nlen + 1U);
+        if (count == cap) {
+            cap = cap == 0U ? 16U : cap * 2U;
+            char** nn = (char**)realloc(names, cap * sizeof(char*));
+            if (!nn) yant_oom();
+            names = nn;
+        }
+        names[count++] = dup;
+        total_len += nlen + 1U;
+    }
+    closedir(dir);
+#endif
+    if (count > 1U) {
+        qsort(names, count, sizeof(char*), yant_cstr_ptr_cmp);
+    }
+    char* out = (char*)yant_arena_track(malloc(total_len + 1U));
+    if (!out) yant_oom();
+    size_t j = 0U;
+    for (size_t i = 0U; i < count; i++) {
+        size_t nlen = strlen(names[i]);
+        if (i > 0U) out[j++] = '\n';
+        memcpy(out + j, names[i], nlen);
+        j += nlen;
+        free(names[i]);
+    }
+    out[j] = '\0';
+    free(names);
+    return out;
+}
+
+static inline yant_str yant_csv_escape_field(yant_str field) {
+    const char* s = field ? field : "";
+    bool needs_quote = false;
+    size_t len = 0U, extra = 0U;
+    for (const char* p = s; *p; p++) {
+        len++;
+        if (*p == ',' || *p == '\n' || *p == '\r') needs_quote = true;
+        if (*p == '"') { needs_quote = true; extra++; }
+    }
+    if (!needs_quote) {
+        char* out = (char*)yant_arena_track(malloc(len + 1U));
+        if (!out) yant_oom();
+        memcpy(out, s, len + 1U);
+        return out;
+    }
+    char* out = (char*)yant_arena_track(malloc(len + extra + 3U));
+    if (!out) yant_oom();
+    size_t j = 0U;
+    out[j++] = '"';
+    for (const char* p = s; *p; p++) {
+        if (*p == '"') out[j++] = '"';
+        out[j++] = *p;
+    }
+    out[j++] = '"';
+    out[j] = '\0';
+    return out;
+}
+
+static inline yant_str yant_toml_encode_str(yant_str val) {
+    static const char hex[] = "0123456789abcdef";
+    const unsigned char* s = (const unsigned char*)(val ? val : "");
+    size_t cap = 2U;
+    for (const unsigned char* p = s; *p; p++) {
+        if (*p == '\\' || *p == '"' || *p == '\n' || *p == '\r' || *p == '\t' || *p == '\b' || *p == '\f') cap += 2U;
+        else if (*p < 0x20U || *p == 0x7FU) cap += 6U;
+        else cap += 1U;
+    }
+    char* out = (char*)yant_arena_track(malloc(cap + 1U));
+    if (!out) yant_oom();
+    size_t j = 0U;
+    out[j++] = '"';
+    for (const unsigned char* p = s; *p; p++) {
+        switch (*p) {
+            case '\\': out[j++] = '\\'; out[j++] = '\\'; break;
+            case '"':  out[j++] = '\\'; out[j++] = '"';  break;
+            case '\n': out[j++] = '\\'; out[j++] = 'n';  break;
+            case '\r': out[j++] = '\\'; out[j++] = 'r';  break;
+            case '\t': out[j++] = '\\'; out[j++] = 't';  break;
+            case '\b': out[j++] = '\\'; out[j++] = 'b';  break;
+            case '\f': out[j++] = '\\'; out[j++] = 'f';  break;
+            default:
+                if (*p < 0x20U || *p == 0x7FU) {
+                    out[j++] = '\\'; out[j++] = 'u';
+                    out[j++] = '0'; out[j++] = '0';
+                    out[j++] = hex[(*p >> 4U) & 0x0FU];
+                    out[j++] = hex[*p & 0x0FU];
+                } else {
+                    out[j++] = (char)*p;
+                }
+                break;
+        }
+    }
+    out[j++] = '"';
+    out[j] = '\0';
+    return out;
+}
+
+static inline yant_str yant_time_format_tz(int64_t epoch_s, int64_t offset_minutes) {
+    if (offset_minutes < -1439 || offset_minutes > 1439) return "";
+    int64_t adj = epoch_s + offset_minutes * 60LL;
+    int64_t days = yant_floor_div_i64(adj, 86400LL);
+    int64_t rem = adj - days * 86400LL;
+    int64_t y = 0;
+    unsigned mo = 0U, da = 0U;
+    yant_civil_from_days(days, &y, &mo, &da);
+    unsigned hh = (unsigned)(rem / 3600LL);
+    unsigned mi = (unsigned)((rem / 60LL) % 60LL);
+    unsigned ss = (unsigned)(rem % 60LL);
+    char* out = (char*)yant_arena_track(malloc(40U));
+    if (!out) yant_oom();
+    size_t j = 0U;
+    if (y >= 0 && y <= 9999) {
+        yant_write_4d(out + j, (unsigned)y);
+        j += 4U;
+    } else {
+        int w = snprintf(out + j, 40U - j, "%lld", (long long)y);
+        if (w > 0) j += (size_t)w;
+    }
+    out[j++] = '-'; yant_write_2d(out + j, mo); j += 2U;
+    out[j++] = '-'; yant_write_2d(out + j, da); j += 2U;
+    out[j++] = 'T'; yant_write_2d(out + j, hh); j += 2U;
+    out[j++] = ':'; yant_write_2d(out + j, mi); j += 2U;
+    out[j++] = ':'; yant_write_2d(out + j, ss); j += 2U;
+    if (offset_minutes == 0) {
+        out[j++] = 'Z';
+    } else {
+        int64_t abs_off = offset_minutes < 0 ? -offset_minutes : offset_minutes;
+        out[j++] = offset_minutes < 0 ? '-' : '+';
+        yant_write_2d(out + j, (unsigned)(abs_off / 60LL)); j += 2U;
+        out[j++] = ':';
+        yant_write_2d(out + j, (unsigned)(abs_off % 60LL)); j += 2U;
+    }
+    out[j] = '\0';
+    return out;
+}
+
+static inline bool yant_http_route_match(yant_str pattern, yant_str path) {
+    if (!pattern || !path) return false;
+    const char* p = pattern;
+    const char* s = path;
+    while (*p == '/') p++;
+    while (*s == '/') s++;
+    for (;;) {
+        const char* p_end = p;
+        while (*p_end && *p_end != '/') p_end++;
+        size_t plen = (size_t)(p_end - p);
+        const char* s_end = s;
+        while (*s_end && *s_end != '/' && *s_end != '?') s_end++;
+        size_t slen = (size_t)(s_end - s);
+        if (plen == 1U && p[0] == '*') {
+            return true;
+        }
+        if (plen == 0U && slen == 0U) {
+            return true;
+        }
+        if (plen == 0U || slen == 0U) {
+            return false;
+        }
+        if (p[0] != ':') {
+            if (plen != slen || memcmp(p, s, plen) != 0) return false;
+        }
+        p = (*p_end == '/') ? p_end + 1 : p_end;
+        s = (*s_end == '/') ? s_end + 1 : s_end;
+        if (*s == '?') {
+            while (*s) s++;
+        }
+        if (*p == '\0' && *s == '\0') return true;
+    }
+}
+
+static inline uint32_t yant_sha1_rotl(uint32_t x, unsigned n) {
+    return (x << n) | (x >> (32U - n));
+}
+
+static inline void yant_sha1(const uint8_t* msg, size_t len, uint8_t out[20]) {
+    uint32_t h0 = 0x67452301U, h1 = 0xEFCDAB89U, h2 = 0x98BADCFEU, h3 = 0x10325476U, h4 = 0xC3D2E1F0U;
+    size_t padded_len = ((len + 9U + 63U) / 64U) * 64U;
+    uint8_t* buf = (uint8_t*)calloc(padded_len, 1U);
+    if (!buf) yant_oom();
+    if (len > 0U) memcpy(buf, msg, len);
+    buf[len] = 0x80U;
+    uint64_t bit_len = (uint64_t)len * 8ULL;
+    for (int i = 0; i < 8; i++) {
+        buf[padded_len - 1U - (size_t)i] = (uint8_t)(bit_len >> (unsigned)(i * 8));
+    }
+    for (size_t off = 0U; off < padded_len; off += 64U) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; i++) {
+            size_t k = off + (size_t)i * 4U;
+            w[i] = ((uint32_t)buf[k] << 24U) | ((uint32_t)buf[k + 1U] << 16U)
+                 | ((uint32_t)buf[k + 2U] << 8U) | (uint32_t)buf[k + 3U];
+        }
+        for (int i = 16; i < 80; i++) {
+            w[i] = yant_sha1_rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1U);
+        }
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; i++) {
+            uint32_t f, k;
+            if (i < 20)      { f = (b & c) | ((~b) & d);           k = 0x5A827999U; }
+            else if (i < 40) { f = b ^ c ^ d;                      k = 0x6ED9EBA1U; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d);    k = 0x8F1BBCDCU; }
+            else             { f = b ^ c ^ d;                      k = 0xCA62C1D6U; }
+            uint32_t tmp = yant_sha1_rotl(a, 5U) + f + e + k + w[i];
+            e = d; d = c; c = yant_sha1_rotl(b, 30U); b = a; a = tmp;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    free(buf);
+    uint32_t hs[5] = { h0, h1, h2, h3, h4 };
+    for (int i = 0; i < 5; i++) {
+        out[i * 4 + 0] = (uint8_t)(hs[i] >> 24U);
+        out[i * 4 + 1] = (uint8_t)(hs[i] >> 16U);
+        out[i * 4 + 2] = (uint8_t)(hs[i] >> 8U);
+        out[i * 4 + 3] = (uint8_t)(hs[i]);
+    }
+}
+
+static inline yant_str yant_ws_accept_key(yant_str client_key) {
+    static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const char* key = client_key ? client_key : "";
+    size_t klen = strlen(key);
+    size_t glen = sizeof(guid) - 1U;
+    uint8_t* combined = (uint8_t*)malloc(klen + glen);
+    if (!combined) yant_oom();
+    if (klen > 0U) memcpy(combined, key, klen);
+    memcpy(combined + klen, guid, glen);
+    uint8_t digest[20];
+    yant_sha1(combined, klen + glen, digest);
+    free(combined);
+    char* out = (char*)yant_arena_track(malloc(32U));
+    if (!out) yant_oom();
+    size_t j = 0U;
+    for (size_t i = 0U; i < 20U; i += 3U) {
+        uint32_t v = ((uint32_t)digest[i]) << 16U;
+        if (i + 1U < 20U) v |= ((uint32_t)digest[i + 1U]) << 8U;
+        if (i + 2U < 20U) v |= (uint32_t)digest[i + 2U];
+        out[j++] = b64[(v >> 18U) & 0x3FU];
+        out[j++] = b64[(v >> 12U) & 0x3FU];
+        out[j++] = (i + 1U < 20U) ? b64[(v >> 6U) & 0x3FU] : '=';
+        out[j++] = (i + 2U < 20U) ? b64[v & 0x3FU] : '=';
+    }
+    out[j] = '\0';
+    return out;
 }
