@@ -186,6 +186,57 @@ already tracked under v1.4 item 2.)
   - Incremental module compilation / build caching and single-command
     cross-compilation targets.
 
+## v2.0 — AI-native, ML integration, and bounded autonomy
+
+Why: make AI and ML first-class citizens inside Ur programs while letting AI
+operate autonomously 90–99% of the time within compiler-verified boundaries —
+reserving human attention for high-impact goals, policies, and out-of-bounds
+escalations rather than constant manual approvals.
+
+- [ ] **26. Typed AI inference & contract-checked outputs (`ai.infer[T]`)**
+  - Invoke local or remote models with a Ur `struct`/`enum` as the target output
+    type; the compiler generates the structured schema and validates `post`
+    contracts automatically, returning `res[T, AiError]`.
+  - Model outputs enter as `untrusted[T]` by default so prompt-injected or
+    hallucinated data cannot reach privileged sinks (`Proc`, `FS.Write`, `Net.*`)
+    without passing a contract-verified validator; `secret[T]` values cannot flow
+    into external prompts without explicit `declassify`.
+- [ ] **27. AI capabilities, model allowlists, and cost/token budgets**
+  - Add `AI.Infer`, `AI.Embed`, and `AI.Tool` capabilities separate from raw
+    `Net.Http`/`Net.Https`.
+  - Enforce `allow_models`, `local_only`, `max_tokens`, and `max_cost` policies
+    in `ur.toml` and `ur.lock` (proposed `E227_AI_POLICY_EXCEEDED`).
+- [ ] **28. Native ML tensors & local inference bridge**
+  - Add numeric/tensor primitives (`f32`, shaped `tensor[T]` with static/checked
+    dimensions) and safe C99 FFI bindings for local ML runtimes (e.g. ONNX
+    Runtime, `llama.cpp`, SIMD/GPU kernels) without heavy Python glue.
+- [ ] **29. Risk-tiered bounded autonomy (`Full Auto` → `Guarded Auto` → `Escalate`)**
+  - **Level 0 (Full Auto)**: pure logic, scoped reads, bounded `AI.Infer`, and
+    automated `ur check --ai` / `ur test` / `ur fuzz` self-repair run to
+    completion without interrupting humans.
+  - **Level 1 (Guarded Auto)**: side-effecting actions within `ur.toml` quotas
+    and `pre`/`post` bounds (e.g. scoped file edits, allowlisted APIs, spend
+    caps) execute autonomously with structured audit logging and automatic
+    rollback on contract/runtime failure.
+  - **Level 2 (Escalate via `uses [Human.Approve]`)**: pause and present a
+    concise semantic summary (diff, capabilities, impact) to a human *only* when
+    an action exceeds autonomous quotas, requests new capabilities, or touches
+    irreversible critical resources.
+- [ ] **30. Self-healing agent loops & automatic fallback**
+  - Built-in policy-driven retry/self-repair (`max_retries`, `max_steps`,
+    `timeout`, fallback to secondary/local model) when an AI call violates its
+    output schema or `post` contract — keeping autonomous workflows running
+    without stalling on transient model errors.
+- [ ] **31. Automated verification & capability-safe auto-approval**
+  - Extend `ur audit --diff` + `ur test` + `ur fuzz` with a machine-readable
+    autonomy gate: changes produced by AI that add zero new capabilities,
+    preserve existing contracts, and pass tests/fuzzing can auto-approve and
+    ship without manual line-by-line review.
+- [ ] **32. Compiler-assisted context packing (`ur mcp` + minimal exact context)**
+  - Add a context-packing endpoint in `ur mcp` and CLI that emits the minimal
+    exact slice of signatures, types, contracts, and diagnostic patches needed
+    for an AI agent to implement or repair a target function in one pass.
+
 ## Later — tooling and execution
 
 - [ ] Cranelift fast dev backend.
