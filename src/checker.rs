@@ -833,7 +833,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         if f.is_extern {
             if !f.uses.iter().any(|c| split_cap(c).0 == "FFI") {
                 diags.push(Diagnostic::new(
-                    "E210_MISSING_CAPABILITY",
+                    "E204_MISSING_CAPABILITY",
                     file,
                     f.span.line,
                     f.span.col,
@@ -2998,7 +2998,7 @@ fn check_type_cycles(
                     1 => {
                         let sp = spans.get(node).copied().unwrap_or(Span { line: 1, col: 1 });
                         diags.push(Diagnostic::new(
-                            "E227_CYCLIC_TYPE",
+                            "E228_CYCLIC_TYPE",
                             file,
                             sp.line,
                             sp.col,

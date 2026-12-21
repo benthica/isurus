@@ -628,7 +628,6 @@ impl<'a> CGen<'a> {
                     self.out.push_str(" else {\n");
                     self.rc_scopes.push(Vec::new());
                     self.zeroize_scopes.push(Vec::new());
-                self.zeroize_scopes.push(Vec::new());
                     for s in else_body {
                         self.emit_stmt(s, f, indent + 1);
                     }
@@ -729,7 +728,6 @@ impl<'a> CGen<'a> {
                     }
                     self.rc_scopes.push(Vec::new());
                     self.zeroize_scopes.push(Vec::new());
-                self.zeroize_scopes.push(Vec::new());
                     for s in &arm.body {
                         self.emit_stmt(s, f, indent + 2);
                     }
@@ -1553,14 +1551,26 @@ impl<'a> CGen<'a> {
                 let ret_c = self.c_type(&f.ret_ty);
                 prelude.push_str(&format!("{}{} {} = {};\n", pad, inner_c, ttmp, ic));
 
-                // Collect RC dec statements for early return
+                // Collect scope joins, zeroize, RC dec, and frame pop for early return
                 let mut dec_lines = String::new();
+                for sv in self.scope_stack.iter().rev() {
+                    dec_lines.push_str(&format!("{}    ur_scope_join(&{});\n", pad, sv));
+                }
+                for scope in self.zeroize_scopes.iter().rev() {
+                    for vname in scope.iter().rev() {
+                        dec_lines.push_str(&format!(
+                            "{}    ur_zeroize(&{}, sizeof({}));\n",
+                            pad, vname, vname
+                        ));
+                    }
+                }
                 for scope in self.rc_scopes.iter().rev() {
                     for (vname, cty) in scope.iter().rev() {
                         dec_lines
                             .push_str(&format!("{}    {}_dec({});\n", pad, cty, vname));
                     }
                 }
+                dec_lines.push_str(&format!("{}    ur_frame_pop();\n", pad));
 
                 match inner_ty {
                     Type::Opt(_) => {

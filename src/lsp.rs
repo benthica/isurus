@@ -225,8 +225,9 @@ pub fn run_lsp_server() {
             "initialize" => {
                 if let Some(id_str) = id {
                     let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true}},\"serverInfo\":{{\"name\":\"ur-lsp\",\"version\":\"1.1.0\"}}}}}}",
-                        id_str
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true}},\"serverInfo\":{{\"name\":\"ur-lsp\",\"version\":\"{}\"}}}}}}",
+                        id_str,
+                        env!("CARGO_PKG_VERSION")
                     );
                     let _ = write_lsp_message(&mut writer, &resp);
                 }

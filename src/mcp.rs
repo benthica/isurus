@@ -475,8 +475,9 @@ pub fn run_mcp_server() {
 
         let response = match method {
             "initialize" => format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"ur-mcp\",\"version\":\"2.0.0\"}}}}}}\n",
-                id_raw
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"ur-mcp\",\"version\":\"{}\"}}}}}}\n",
+                id_raw,
+                env!("CARGO_PKG_VERSION")
             ),
             "ping" => format!(
                 "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}\n",

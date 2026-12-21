@@ -929,7 +929,7 @@ fn main() -> i64 uses [IO] {
         .args(["run", tmp.to_str().unwrap()])
         .output()
         .expect("run v14 arithmetic");
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
     assert!(
         out.status.success(),
         "stderr: {}",
@@ -978,7 +978,7 @@ fn v14_i64_overflow_and_division_traps() {
             .args(["run", tmp.to_str().unwrap()])
             .output()
             .expect("run v14 trap");
-        let _ = fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&tmp);
         assert_eq!(
             out.status.code(),
             Some(106),
@@ -1006,7 +1006,7 @@ fn v14_wrapping_builtin_types_are_checked() {
         .args(["check", "--ai", tmp.to_str().unwrap()])
         .output()
         .expect("check badwrap");
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
     assert_eq!(out.status.code(), Some(1));
     let json = stdout_norm(&out);
     assert!(json.contains("E205_ARITY_MISMATCH"), "{json}");
@@ -1021,7 +1021,7 @@ fn v14_wrapping_builtin_types_are_checked() {
         .args(["check", "--ai", tmp.to_str().unwrap()])
         .output()
         .expect("check badwrapt");
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
     assert_eq!(out.status.code(), Some(1));
     let json = stdout_norm(&out);
     assert!(json.contains("E202_TYPE_MISMATCH"), "{json}");
@@ -1500,7 +1500,7 @@ fn main() -> unit {
         String::from_utf8_lossy(&check.stderr)
     );
     assert!(
-        diag.contains("E210_MISSING_CAPABILITY") || diag.contains("FFI"),
+        diag.contains("E204_MISSING_CAPABILITY") && diag.contains("FFI"),
         "unexpected diag:\n{diag}"
     );
 
@@ -1561,7 +1561,7 @@ fn main() -> unit {
     assert!(stderr.contains("at inner (st_test.ur:"), "expected inner frame, got:\n{stderr}");
     assert!(stderr.contains("at outer (st_test.ur:"), "expected outer frame, got:\n{stderr}");
     assert!(stderr.contains("at main (st_test.ur:"), "expected main frame, got:\n{stderr}");
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
 }
 
 #[test]
@@ -1898,7 +1898,7 @@ max_steps = 20
         .unwrap();
     assert!(!chk_pol.status.success());
     let dp = format!("{}{}", String::from_utf8_lossy(&chk_pol.stdout), String::from_utf8_lossy(&chk_pol.stderr));
-    assert!(dp.contains("E227_AI_POLICY_EXCEEDED"), "expected E227, got:\n{dp}");
+    assert!(dp.contains("E227_AI_POLICY_EXCEEDED"), "expected E228, got:\n{dp}");
 
     // 4. Autonomy Gate (--diff --autonomy-gate) + Context Packing (ur context)
     let f_old = tmp.join("old.ur");
@@ -1955,7 +1955,7 @@ fn main() -> unit {}
     let out = Command::new(ur_bin()).args(["check", f_cyc.to_str().unwrap()]).output().unwrap();
     assert!(!out.status.success());
     let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(d.contains("E227_CYCLIC_TYPE"), "expected E227, got:\n{d}");
+    assert!(d.contains("E228_CYCLIC_TYPE"), "expected E228, got:\n{d}");
 
     // Mutual cycle A -> B -> A
     let f_mut = tmp.join("mut.ur");
@@ -1971,7 +1971,7 @@ fn main() -> unit {}
     let out = Command::new(ur_bin()).args(["check", f_mut.to_str().unwrap()]).output().unwrap();
     assert!(!out.status.success());
     let d = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(d.contains("E227_CYCLIC_TYPE"), "expected E227 mutual cycle, got:\n{d}");
+    assert!(d.contains("E228_CYCLIC_TYPE"), "expected E228 mutual cycle, got:\n{d}");
 
     // Valid acyclic types + arena_mark / arena_reset
     let f_ok = tmp.join("arena_ok.ur");
@@ -2016,7 +2016,7 @@ fn main() -> unit uses [IO] {
     let out = stdout_norm(&run);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, vec!["false", "true", "false", "a\\\"b\\nc"]);
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
 }
 
 #[test]
@@ -2089,7 +2089,7 @@ fn main() -> unit uses [IO] {
     let out = stdout_norm(&run);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, vec!["12", "12"]);
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
 }
 
 #[test]
@@ -2115,5 +2115,81 @@ fn main() -> unit uses [Net.Listen, IO] {
     let out = stdout_norm(&run);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, vec!["true", "true"]);
-    let _ = fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+}
+
+#[test]
+fn v23_codegen_hygiene_and_error_code_uniqueness() {
+    use std::collections::HashMap;
+    // 1. Verify no duplicate E2xx numeric prefixes across src/*.rs
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for entry in std::fs::read_dir("src").expect("read src dir") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read rs file");
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i + 5 < bytes.len() {
+            if bytes[i] == b'"'
+                && bytes[i + 1] == b'E'
+                && bytes[i + 2].is_ascii_digit()
+                && bytes[i + 3].is_ascii_digit()
+                && bytes[i + 4].is_ascii_digit()
+                && bytes[i + 5] == b'_'
+            {
+                let start = i + 1;
+                let mut end = start + 4;
+                while end < bytes.len() && bytes[end] != b'"' {
+                    end += 1;
+                }
+                let full = &text[start..end];
+                let prefix = text[start..start + 4].to_string();
+                if let Some(prev) = seen.get(&prefix) {
+                    assert_eq!(
+                        prev, full,
+                        "duplicate error code prefix {prefix}: {prev} vs {full}"
+                    );
+                } else {
+                    seen.insert(prefix, full.to_string());
+                }
+                i = end;
+            }
+            i += 1;
+        }
+    }
+
+    // 2. Verify ? early-return emits ur_frame_pop() and ur_zeroize() in generated C
+    let src = r#"
+mod hygiene_try
+fn helper(flag: bool) -> res[i64, str] {
+    if flag {
+        return Ok(42)
+    }
+    return Err("boom")
+}
+fn run(flag: bool) -> res[i64, str] {
+    let key: bytes[8] = bytes_zero()
+    let v: i64 = helper(flag)?
+    return Ok(v)
+}
+pub fn main() uses [IO] {
+    match run(false) {
+        Ok(x) => print_i64(x),
+        Err(e) => print(e),
+    }
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("ur_v23_hygiene_{}.ur", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let emit = Command::new(ur_bin()).args(["emit-c", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(emit.status.success(), "emit-c failed: {}", String::from_utf8_lossy(&emit.stderr));
+    let c = String::from_utf8_lossy(&emit.stdout);
+    assert!(c.contains("ur_zeroize(&key, sizeof(key));"), "expected ur_zeroize on ? early return");
+    assert!(c.contains("ur_frame_pop();"), "expected ur_frame_pop on ? early return");
+    let run_out = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run_out.status.success(), "run failed: {}", String::from_utf8_lossy(&run_out.stderr));
+    assert_eq!(stdout_norm(&run_out).trim(), "boom");
+    let _ = std::fs::remove_file(&tmp);
 }
