@@ -424,6 +424,16 @@ impl<'a> CGen<'a> {
         }
 
         // 5. Forward declarations
+        for im in &self.module.impls {
+            let tm = im.target_ty.c_mangled();
+            for m in &im.methods {
+                let mut fclone = m.clone();
+                fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, m.name);
+                let sig = self.fn_sig_c(&fclone).replace(&format!("ur_fn___trait_{}_{}_{}", im.trait_name, tm, m.name), &format!("ur_trait_{}_{}_{}", im.trait_name, tm, m.name));
+                self.out.push_str(&sig);
+                self.out.push_str(";\n");
+            }
+        }
         for f in &self.module.functions {
             if f.name == "main" {
                 continue;
@@ -440,6 +450,42 @@ impl<'a> CGen<'a> {
         let tramp_insert_pos = self.out.len();
 
         // 6. Function definitions
+        for im in &self.module.impls {
+            let tm = im.target_ty.c_mangled();
+            for f in &im.methods {
+                self.rc_scopes.clear();
+                self.rc_scopes.push(Vec::new());
+                self.zeroize_scopes.clear();
+                self.zeroize_scopes.push(Vec::new());
+                let cname = format!("ur_trait_{}_{}_{}", im.trait_name, tm, f.name);
+                let mut fclone = f.clone();
+                fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, f.name);
+                let sig = self.fn_sig_c(&fclone).replace(&format!("ur_fn___trait_{}_{}_{}", im.trait_name, tm, f.name), &cname);
+                self.out.push_str(&sig);
+                self.out.push_str(&format!(
+                    " {{\n    ur_frame_push(\"{}\", \"{}.ur\", {});\n",
+                    c_escape(&cname),
+                    c_escape(&self.module.name),
+                    f.span.line
+                ));
+                for s in &f.body {
+                    self.emit_stmt(s, f, 1);
+                }
+                let top_z = self.zeroize_scopes.pop().unwrap_or_default();
+                for vname in top_z.into_iter().rev() {
+                    self.out.push_str(&format!("    ur_zeroize(&{}, sizeof({}));\n", vname, vname));
+                }
+                let top_rc = self.rc_scopes.pop().unwrap_or_default();
+                for (vname, cty) in top_rc.into_iter().rev() {
+                    self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
+                }
+                if matches!(f.ret_ty, Type::Unit) {
+                    self.out.push_str("    ur_frame_pop();\n}\n\n");
+                } else {
+                    self.out.push_str("    ur_frame_pop();\n    return 0;\n}\n\n");
+                }
+            }
+        }
         for f in &self.module.functions {
             if f.is_extern {
                 continue;
@@ -1530,7 +1576,17 @@ impl<'a> CGen<'a> {
                         let arg_c = self.emit_expr(&args[0], f, indent, prelude);
                         format!("{}_push({}, {})", self.c_type(&recv_ty), rc, arg_c)
                     }
-                    _ => "0".to_string(),
+                    _ => {
+                        if let Some(mangled) = self.type_info.resolved_methods.get(&expr.span).cloned() {
+                            let mut call_args = vec![rc];
+                            for a in args {
+                                call_args.push(self.emit_expr(a, f, indent, prelude));
+                            }
+                            format!("{}({})", mangled, call_args.join(", "))
+                        } else {
+                            "0".to_string()
+                        }
+                    }
                 }
             }
             ExprKind::Index { object, index } => {

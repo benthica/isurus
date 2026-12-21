@@ -117,6 +117,8 @@ impl<'a> Parser<'a> {
 
         let mut structs = Vec::new();
         let mut enums = Vec::new();
+        let mut traits = Vec::new();
+        let mut impls = Vec::new();
         let mut functions = Vec::new();
 
         while !matches!(self.peek().kind, TokenKind::Eof) {
@@ -151,6 +153,18 @@ impl<'a> Parser<'a> {
                         functions.push(f);
                     }
                 }
+                TokenKind::Ident(ref s) if s == "trait" => {
+                    self.advance();
+                    if let Some(t) = self.parse_trait(is_pub, span) {
+                        traits.push(t);
+                    }
+                }
+                TokenKind::Ident(ref s) if s == "impl" => {
+                    self.advance();
+                    if let Some(im) = self.parse_impl(span) {
+                        impls.push(im);
+                    }
+                }
                 TokenKind::Fn => {
                     if let Some(f) = self.parse_fn(is_pub, false, span) {
                         functions.push(f);
@@ -178,8 +192,44 @@ impl<'a> Parser<'a> {
             imports,
             structs,
             enums,
+            traits,
+            impls,
             functions,
         }
+    }
+
+    fn parse_trait(&mut self, is_pub: bool, span: Span) -> Option<TraitDecl> {
+        let (name, _) = self.expect_ident("trait name")?;
+        self.expect(TokenKind::LBrace, "'{'");
+        let mut methods = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+            let mspan = self.peek().span;
+            if let Some(m) = self.parse_fn(true, true, mspan) {
+                methods.push(m);
+            } else {
+                self.advance();
+            }
+        }
+        self.expect(TokenKind::RBrace, "'}'");
+        Some(TraitDecl { is_pub, name, methods, span })
+    }
+
+    fn parse_impl(&mut self, span: Span) -> Option<ImplDecl> {
+        let (trait_name, _) = self.expect_ident("trait name")?;
+        self.expect(TokenKind::For, "'for'");
+        let target_ty = self.parse_type()?;
+        self.expect(TokenKind::LBrace, "'{'");
+        let mut methods = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+            let mspan = self.peek().span;
+            if let Some(m) = self.parse_fn(true, false, mspan) {
+                methods.push(m);
+            } else {
+                self.advance();
+            }
+        }
+        self.expect(TokenKind::RBrace, "'}'");
+        Some(ImplDecl { trait_name, target_ty, methods, span })
     }
 
     fn parse_struct(&mut self, is_pub: bool, is_linear: bool, span: Span) -> Option<StructDecl> {

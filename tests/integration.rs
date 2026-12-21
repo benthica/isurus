@@ -2518,3 +2518,58 @@ pub fn main() uses [IO, Net.Listen] {
     assert_eq!(lines, vec!["0", "0", "0"]);
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn v24_static_traits_and_errors() {
+    let ok_src = r#"
+mod traits_ok
+struct User {
+    name: str,
+}
+trait Greet {
+    fn greet(self: User) -> str
+}
+impl Greet for User {
+    fn greet(self: User) -> str {
+        return self.name
+    }
+}
+pub fn main() uses [IO] {
+    let u = User { name: "Ada" }
+    print(u.greet())
+}
+"#;
+    let tmp_ok = std::env::temp_dir().join(format!("ur_v24_trait_ok_{}.ur", std::process::id()));
+    std::fs::write(&tmp_ok, ok_src).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp_ok.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(stdout_norm(&run).trim(), "Ada");
+    let _ = std::fs::remove_file(&tmp_ok);
+
+    let err_cases = [
+        (
+            "missing",
+            "mod t_miss\nstruct A { x: i64 }\ntrait Foo { fn bar(a: A) -> i64 }\nimpl Foo for A {}\npub fn main() {}\n",
+            "E229_MISSING_TRAIT_IMPL",
+        ),
+        (
+            "sig_mismatch",
+            "mod t_sig\nstruct A { x: i64 }\ntrait Foo { fn bar(a: A) -> i64 }\nimpl Foo for A { fn bar(a: A) -> str { return \"no\" } }\npub fn main() {}\n",
+            "E230_TRAIT_SIG_MISMATCH",
+        ),
+        (
+            "dup_impl",
+            "mod t_dup\nstruct A { x: i64 }\ntrait Foo { fn bar(a: A) -> i64 }\nimpl Foo for A { fn bar(a: A) -> i64 { return a.x } }\nimpl Foo for A { fn bar(a: A) -> i64 { return a.x } }\npub fn main() {}\n",
+            "E231_DUPLICATE_TRAIT_IMPL",
+        ),
+    ];
+    for (name, src, expected) in err_cases {
+        let tmp = std::env::temp_dir().join(format!("ur_v24_trait_{name}_{}.ur", std::process::id()));
+        std::fs::write(&tmp, src).unwrap();
+        let chk = Command::new(ur_bin()).args(["check", tmp.to_str().unwrap()]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&chk.stderr);
+        assert!(!chk.status.success(), "{name}: expected failure");
+        assert!(stderr.contains(expected), "{name}: expected {expected}, got:\n{stderr}");
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
