@@ -458,6 +458,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "hwkey_seal".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
+        "hwkey_unseal".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Crypto.HardwareKey".to_string()],
+        },
+    );
+    fns.insert(
         "json_obj_get".to_string(),
         FnSig {
             params: vec![Type::Str, Type::Str],

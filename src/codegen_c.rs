@@ -279,6 +279,8 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_get(yant_str url) { char* b = yant_raw_http_get(url); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_get failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_post(yant_str url, yant_str body) { char* b = yant_raw_http_post(url, body); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_post failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_serve_once(int64_t port, yant_str body) { char* p = yant_raw_http_serve_once(port, body); return p ? yant_res_str_str_ok(p) : yant_res_str_str_err(\"http_serve_once failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_seal(yant_str data) { char* b = yant_raw_hwkey_seal(data); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"hwkey_seal failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_unseal(yant_str blob_hex) { char* b = yant_raw_hwkey_unseal(blob_hex); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"hwkey_unseal failed\"); }\n");
                 } else if name == "yant_res_i64_str" {
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_remove(yant_str path) { int64_t r = yant_raw_fs_remove(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_remove failed\"); }\n");
@@ -1694,6 +1696,8 @@ impl<'a> CGen<'a> {
                     "http_post" => "yant_stdlib_http_post".to_string(),
                     "http_serve_once" => "yant_stdlib_http_serve_once".to_string(),
                     "http_serve_n" => "yant_stdlib_http_serve_n".to_string(),
+                    "hwkey_seal" => "yant_stdlib_hwkey_seal".to_string(),
+                    "hwkey_unseal" => "yant_stdlib_hwkey_unseal".to_string(),
                     "assert" => "yant_assert".to_string(),
                     "assert_eq" => "yant_assert_eq".to_string(),
                     "assert_str_eq" => "yant_assert_str_eq".to_string(),

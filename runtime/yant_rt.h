@@ -26,9 +26,11 @@
 #include <windows.h>
 #include <process.h>
 #include <bcrypt.h>
+#include <wincrypt.h>
 #ifdef _MSC_VER
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "crypt32.lib")
 #endif
 typedef SOCKET yant_sock_t;
 typedef int yant_io_len_t;
@@ -3990,6 +3992,142 @@ static inline char* yant_raw_hwkey_pubkey(int64_t handle) {
 static inline void yant_hwkey_close(int64_t handle) {
     (void)handle;
 }
+
+/* Native hardware-bound key sealing/unsealing under Crypto.HardwareKey.
+ * On Windows, uses real DPAPI (CryptProtectData / CryptUnprotectData).
+ * On Unix (Linux/macOS), uses a portable host-keyed XChaCha20-Poly1305 AEAD fallback;
+ * macOS Keychain / Linux Kernel Keyring backends can swap in at this boundary. */
+#ifdef _WIN32
+static inline char* yant_raw_hwkey_seal(yant_str data) {
+    const char* src = data ? data : "";
+    size_t len = strlen(src);
+    if (len > (size_t)0x7FFFFFFFU) return NULL;
+    DATA_BLOB in_blob;
+    DATA_BLOB out_blob;
+    in_blob.cbData = (DWORD)len;
+    in_blob.pbData = (BYTE*)src;
+    out_blob.cbData = 0;
+    out_blob.pbData = NULL;
+    if (!CryptProtectData(&in_blob, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_blob)) {
+        return NULL;
+    }
+    char* hex = (char*)yant_bytes_to_hex(out_blob.pbData, (size_t)out_blob.cbData);
+    LocalFree(out_blob.pbData);
+    return hex;
+}
+
+static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
+    uint8_t* raw = NULL;
+    size_t raw_len = 0;
+    if (!yant_hex_decode(blob_hex, &raw, &raw_len) || raw_len == 0 || raw_len > (size_t)0x7FFFFFFFU) {
+        free(raw);
+        return NULL;
+    }
+    DATA_BLOB in_blob;
+    DATA_BLOB out_blob;
+    in_blob.cbData = (DWORD)raw_len;
+    in_blob.pbData = raw;
+    out_blob.cbData = 0;
+    out_blob.pbData = NULL;
+    BOOL ok = CryptUnprotectData(&in_blob, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_blob);
+    free(raw);
+    if (!ok) return NULL;
+    char* pt = (char*)malloc((size_t)out_blob.cbData + 1U);
+    if (!pt) {
+        LocalFree(out_blob.pbData);
+        yant_oom();
+    }
+    if (out_blob.cbData > 0) memcpy(pt, out_blob.pbData, (size_t)out_blob.cbData);
+    pt[out_blob.cbData] = '\0';
+    yant_zeroize(out_blob.pbData, (size_t)out_blob.cbData);
+    LocalFree(out_blob.pbData);
+    return pt;
+}
+#else
+static inline void yant_hwkey_derive_host_key(uint8_t key[32]) {
+    static const char domain[] = "yant-hwkey-v1";
+    char host[256];
+    uint8_t material[512];
+    size_t mlen = 0;
+    unsigned long uid = (unsigned long)getuid();
+    const char* home = getenv("HOME");
+    memset(host, 0, sizeof(host));
+    (void)gethostname(host, sizeof(host) - 1U);
+    host[sizeof(host) - 1U] = '\0';
+
+    size_t hlen = strlen(host);
+    if (hlen > 200U) hlen = 200U;
+    memcpy(material + mlen, host, hlen);
+    mlen += hlen;
+    material[mlen++] = ':';
+
+    int n = snprintf((char*)(material + mlen), sizeof(material) - mlen, "%lu:", uid);
+    if (n > 0) {
+        size_t add = (size_t)n;
+        if (add > sizeof(material) - mlen) add = sizeof(material) - mlen;
+        mlen += add;
+    }
+
+    if (home && mlen < sizeof(material)) {
+        size_t homelen = strlen(home);
+        if (homelen > sizeof(material) - mlen) homelen = sizeof(material) - mlen;
+        memcpy(material + mlen, home, homelen);
+        mlen += homelen;
+    }
+
+    yant_blake2b_256(key, material, mlen, (const uint8_t*)domain, sizeof(domain) - 1U);
+    yant_zeroize(material, sizeof(material));
+}
+
+static inline char* yant_raw_hwkey_seal(yant_str data) {
+    uint8_t key[32];
+    uint8_t nonce[24];
+    yant_hwkey_derive_host_key(key);
+    yant_csprng_fill(nonce, sizeof(nonce));
+    yant_str nonce_hex = yant_bytes_to_hex(nonce, sizeof(nonce));
+    yant_str ct_hex = yant_crypto_aead_encrypt_raw(key, nonce, data ? data : "");
+    size_t nlen = strlen(nonce_hex);
+    size_t clen = strlen(ct_hex);
+    char* out = (char*)malloc(nlen + clen + 1U);
+    if (!out) {
+        free((void*)nonce_hex);
+        free((void*)ct_hex);
+        yant_zeroize(key, sizeof(key));
+        yant_zeroize(nonce, sizeof(nonce));
+        yant_oom();
+    }
+    memcpy(out, nonce_hex, nlen);
+    memcpy(out + nlen, ct_hex, clen);
+    out[nlen + clen] = '\0';
+    free((void*)nonce_hex);
+    free((void*)ct_hex);
+    yant_zeroize(key, sizeof(key));
+    yant_zeroize(nonce, sizeof(nonce));
+    return out;
+}
+
+static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
+    if (!blob_hex) return NULL;
+    size_t hlen = strlen(blob_hex);
+    if (hlen < 48U + 32U) return NULL;
+    char nonce_hex[49];
+    memcpy(nonce_hex, blob_hex, 48U);
+    nonce_hex[48] = '\0';
+    uint8_t* nonce_raw = NULL;
+    size_t nonce_len = 0;
+    if (!yant_hex_decode(nonce_hex, &nonce_raw, &nonce_len) || nonce_len != 24U) {
+        free(nonce_raw);
+        return NULL;
+    }
+    uint8_t key[32];
+    yant_hwkey_derive_host_key(key);
+    char* pt = yant_crypto_aead_decrypt_raw(key, nonce_raw, blob_hex + 48U);
+    yant_zeroize(key, sizeof(key));
+    yant_zeroize(nonce_raw, nonce_len);
+    free(nonce_raw);
+    return pt;
+}
+#endif
 
 /* ============================================================================
  * v2.6 Practical Standard Library: JSON, CLI flags, UTC time (Strict C99)
