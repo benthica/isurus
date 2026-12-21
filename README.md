@@ -140,8 +140,8 @@ yant test [--ai] [<file.yant>]                                # Run built-in tes
 yant fuzz [--ai] [--iters N] [<file.yant>]                    # Fuzz pre/post contracts for counterexamples
 yant prove [--emit-smt2 | --ai] [--fn <name>] <file.yant>     # Formally prove pure pre/post contracts via SMT-LIB2 / Z3
 yant fmt [--check | --stdout] <file.yant>                     # Canonical formatter
-yant lock [--ai] [--manifest yant.toml]                       # Generate deterministic capability lockfile (yant.lock)
-yant build [--release | --hardened | --debug] <file.yant>     # Compile native binary via ISO C99
+yant lock [--ai] [--manifest yant.toml] [--check]           # Generate or verify yant.lock (SHA-256 checksums + git pins + capability budgets)
+yant build [--release | --hardened | --debug] [--no-cache] <file.yant>  # Compile native binary via ISO C99 (cached in .yant/cache/)
 yant run [--record <trace.ytrace>] [<file.yant>] [-- <args...>] # Build and execute (optionally record capability trace)
 yant replay <trace.ytrace> [<file.yant>] [-- <args...>]         # Deterministically replay Clock/Rng/AI.Infer offline
 yant emit-c <file.yant>                                       # Print standalone C99 source (embedded runtime)
@@ -150,6 +150,8 @@ yant lsp                                                    # Start Language Ser
 ```
 
 **Built-in `yant mcp` Tools (12):** `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`, `yant_prove`, `yant_replay`, `yant_trace_diff`.
+
+**Packages & Incremental Builds:** `yant.toml` supports path dependencies (`dep = "path/to/dep.yant"`) and pinned git dependencies (`dep = { git = "https://host/repo.git", tag = "v1.2.3" }`, or `branch` / `rev`). `yant lock` fetches git deps into `.yant/deps/<name>`, pins the exact commit `rev` and a deterministic `checksum = "sha256:..."` in `yant.lock` alongside `[dep_caps]` budgets, and works offline from the cache once pinned. `yant lock --check`, `yant build`, and `yant check` verify locked checksums (`E249_PKG_CHECKSUM_MISMATCH`). `yant build` caches compiled artifacts in `.yant/cache/` keyed by all inputs (sources, manifest/lock, policy, flags, target, output path) and skips C compilation on a hit; disable with `--no-cache` or `YANT_NO_CACHE=1`.
 
 ---
 

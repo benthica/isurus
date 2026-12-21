@@ -180,11 +180,35 @@ already tracked under v1.4 item 2.)
     boundary (SQLite, zlib, TLS/crypto libraries, OS/GPU APIs), strictly gated
     by `uses [FFI]`.
   - Keep FFI boundaries visible in `yant audit` and `yant.lock` capability budgets.
-- [ ] **25. Package management and incremental builds**
+- [~] **25. Package management and incremental builds**
   - Git/registry dependency fetching, semver resolution, and content checksums in
     `yant.lock` alongside existing capability budgets.
+    - Shipped (v2.5.1): declarative git dependencies
+      `dep = { git = "<url>", tag|branch|rev = "<ref>" }` in `yant.toml`
+      (`tag`/`branch`/`rev` resolve to a pinned 40-hex commit `rev`; annotated and
+      lightweight tags supported); fetch into project-local `.yant/deps/<name>`
+      using `git` argument vectors (no shell); pin `git`/`rev`/`reference` plus
+      deterministic SHA-256 content `checksum = "sha256:..."` (sorted relative
+      paths + bytes, pure-Rust SHA-256) in `yant.lock`; offline `yant lock` /
+      `yant lock --check` reuse and verify the cached checkout; tampering reports
+      `E249_PKG_CHECKSUM_MISMATCH` (legacy lockfiles without `checksum` remain
+      readable); `yant build` / `yant check` preflight-verify `yant.lock` when
+      present; `[dep_caps]` budgets (`E214`) apply to fetched git deps too.
+    - Remaining: package registry client, semver range resolution / version
+      selection, transitive dependency graph resolution and automatic import
+      injection into the module loader, and signed registry provenance.
   - Incremental module compilation / build caching and single-command
     cross-compilation targets.
+    - Shipped: project-local `.yant/cache/` build cache keyed by SHA-256 over
+      compiler version, root + imported module sources, path dependency trees,
+      `yant.toml`/`yant.lock` content, effective policy, build flags
+      (`--release`/`--hardened`/`--debug`), target triple, and output path;
+      cache hits copy the cached binary atomically and skip C compilation
+      (`yant: cached build -> <out>` on stderr); temp-then-rename writes; disable
+      with `--no-cache` or `YANT_NO_CACHE=1`.
+    - Remaining: per-module incremental C compilation, content-addressed cache
+      eviction/GC, and a single-command multi-target cross-compilation matrix
+      (`--target` already supports one triple per invocation).
 
 ## v2.0 — AI-native, ML integration, and bounded autonomy
 
