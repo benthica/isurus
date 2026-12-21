@@ -306,7 +306,7 @@ static inline char* ur_raw_http_serve_once(int64_t port, ur_str body) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
     addr.sin_port = htons((uint16_t)port);
     if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
         ur_close_sock(sfd);
@@ -372,7 +372,7 @@ static inline int64_t ur_raw_http_serve_n(int64_t port, int64_t max_reqs, ur_str
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
     addr.sin_port = htons((uint16_t)port);
     if (bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
         ur_close_sock(sfd);

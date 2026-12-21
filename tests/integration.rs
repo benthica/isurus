@@ -270,12 +270,12 @@ fn run_v07_proc_and_live_local_http_and_policy_deny() {
         .env("UR_TEST_HTTP_URL", &url)
         .output()
         .expect("run v07_proc_http.ur");
-    srv.join().expect("join http server");
     assert!(
         out.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    srv.join().expect("join http server");
     assert_eq!(
         stdout_norm(&out).trim(),
         "ur-proc-ok\nhello-from-ur-http"
@@ -521,8 +521,8 @@ fn run_v10_self_hosted_healthcheck() {
         .env("UR_HEALTH_URL", &url)
         .output()
         .expect("run ur_healthcheck.ur");
-    srv.join().unwrap();
     assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
+    srv.join().unwrap();
     assert_eq!(stdout_norm(&run).trim(), "HEALTHY: ok");
 }
 
