@@ -126,9 +126,41 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "fs_exists".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Bool,
+            uses: vec!["FS.Read".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_remove".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
         "env_get".to_string(),
         FnSig {
             params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec!["Env".to_string()],
+        },
+    );
+    fns.insert(
+        "args_len".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec!["Env".to_string()],
+        },
+    );
+    fns.insert(
+        "args_get".to_string(),
+        FnSig {
+            params: vec![Type::I64],
             ret: Type::Opt(Box::new(Type::Str)),
             uses: vec!["Env".to_string()],
         },
@@ -242,6 +274,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::Str, Type::Str],
             ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_starts_with".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_slice".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64, Type::I64],
+            ret: Type::Str,
             uses: vec![],
         },
     );

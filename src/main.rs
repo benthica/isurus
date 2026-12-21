@@ -95,7 +95,7 @@ fn find_runtime_dir() -> PathBuf {
     PathBuf::from("runtime")
 }
 
-fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy) -> i32 {
+fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolicy, release: bool) -> i32 {
     let (module, type_info) = match load_and_check_with_policy(src_path, pol) {
         Ok(m) => m,
         Err(diags) => {
@@ -114,6 +114,12 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     if !pol.allow_paths.is_empty() {
         pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_PATHS \"{}\"\n", pol.allow_paths.join(",")));
     }
+    if !pol.allow_cmds.is_empty() {
+        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_CMDS \"{}\"\n", pol.allow_cmds.join(",")));
+    }
+    if !pol.allow_env.is_empty() {
+        pol_hdr.push_str(&format!("#define UR_POLICY_ALLOW_ENV \"{}\"\n", pol.allow_env.join(",")));
+    }
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
     }
@@ -124,9 +130,14 @@ fn compile_to_bin(src_path: &str, out_path: &Path, pol: &policy::CapabilityPolic
     }
 
     let rt_dir = find_runtime_dir();
-    let status = Command::new("cc")
-        .arg("-std=c99")
-        .arg("-O2")
+    let mut cmd = Command::new("cc");
+    cmd.arg("-std=c99");
+    if release {
+        cmd.arg("-O3").arg("-DNDEBUG");
+    } else {
+        cmd.arg("-O2");
+    }
+    let status = cmd
         .arg("-pthread")
         .arg("-I")
         .arg(&rt_dir)
@@ -152,9 +163,11 @@ struct ParsedArgs {
     deny: Option<String>,
     manifest_opt: Option<String>,
     ai_mode: bool,
+    release: bool,
     out_opt: Option<String>,
     iters_opt: Option<usize>,
     positional: Vec<String>,
+    pass_args: Vec<String>,
 }
 
 fn parse_common_args(args: &[String]) -> ParsedArgs {
@@ -162,13 +175,20 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut deny: Option<String> = None;
     let mut manifest_opt: Option<String> = None;
     let mut ai_mode = false;
+    let mut release = false;
     let mut out_opt: Option<String> = None;
     let mut iters_opt: Option<usize> = None;
     let mut positional = Vec::new();
+    let mut pass_args = Vec::new();
     let mut i = 0;
     while i < args.len() {
+        if args[i] == "--" {
+            pass_args.extend_from_slice(&args[i + 1..]);
+            break;
+        }
         match args[i].as_str() {
             "--ai" => ai_mode = true,
+            "--release" => release = true,
             "--allow" if i + 1 < args.len() => {
                 allow = Some(args[i + 1].clone());
                 i += 1;
@@ -198,9 +218,11 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         deny,
         manifest_opt,
         ai_mode,
+        release,
         out_opt,
         iters_opt,
         positional,
+        pass_args,
     }
 }
 
@@ -417,10 +439,13 @@ fn main() {
         }
         "audit" => {
             let mut diff_mode = false;
+            let mut sarif_mode = false;
             let mut rest = Vec::new();
             for arg in &args[2..] {
                 if arg == "--diff" {
                     diff_mode = true;
+                } else if arg == "--sarif" {
+                    sarif_mode = true;
                 } else {
                     rest.push(arg.clone());
                 }
@@ -465,13 +490,31 @@ fn main() {
                         exit(1);
                     }
                 };
-                match load_and_check_with_policy(&path, &pol) {
-                    Ok((m, _)) => print!("{}", audit::render_audit(&m)),
-                    Err(diags) => {
-                        for d in &diags {
-                            eprintln!("{}", d.format_human());
+                if sarif_mode {
+                    let (_, m) = match load_and_parse(&path) {
+                        Ok(v) => v,
+                        Err(diags) => {
+                            for d in &diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                            exit(1);
                         }
+                    };
+                    let mut all_diags = checker::check_module(&path, &m).diags;
+                    all_diags.extend(policy::check_policy(&path, &m, &pol));
+                    println!("{}", audit::render_sarif(&path, &m, &all_diags));
+                    if !all_diags.is_empty() {
                         exit(1);
+                    }
+                } else {
+                    match load_and_check_with_policy(&path, &pol) {
+                        Ok((m, _)) => print!("{}", audit::render_audit(&m)),
+                        Err(diags) => {
+                            for d in &diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                            exit(1);
+                        }
                     }
                 }
             }
@@ -607,7 +650,7 @@ fn main() {
                     )
                 }
             });
-            let code = compile_to_bin(&path, &out, &pol);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release);
             exit(code);
         }
         "run" => {
@@ -622,12 +665,12 @@ fn main() {
                 }
             };
             let out = env::temp_dir().join(format!("ur_run_{}", std::process::id()));
-            let code = compile_to_bin(&path, &out, &pol);
+            let code = compile_to_bin(&path, &out, &pol, parsed.release);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);
             }
-            let run_status = Command::new(&out).status();
+            let run_status = Command::new(&out).args(&parsed.pass_args).status();
             let _ = fs::remove_file(&out);
             match run_status {
                 Ok(s) => exit(s.code().unwrap_or(0)),

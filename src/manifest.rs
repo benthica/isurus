@@ -14,6 +14,8 @@ pub struct Manifest {
     pub deny: Vec<String>,
     pub allow_hosts: Vec<String>,
     pub allow_paths: Vec<String>,
+    pub allow_cmds: Vec<String>,
+    pub allow_env: Vec<String>,
     pub fuzz_iters: Option<usize>,
     pub dependencies: BTreeMap<String, String>,
     pub dep_caps: BTreeMap<String, Vec<String>>,
@@ -43,6 +45,8 @@ impl Manifest {
         let mut deny: Vec<String> = Vec::new();
         let mut allow_hosts: Vec<String> = Vec::new();
         let mut allow_paths: Vec<String> = Vec::new();
+        let mut allow_cmds: Vec<String> = Vec::new();
+        let mut allow_env: Vec<String> = Vec::new();
         let mut fuzz_iters: Option<usize> = None;
         let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
         let mut dep_caps: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -94,6 +98,12 @@ impl Manifest {
                 ("policy", "allow_paths") => {
                     allow_paths = parse_toml_string_array(path_str, line_no, val)?;
                 }
+                ("policy", "allow_cmds") => {
+                    allow_cmds = parse_toml_string_array(path_str, line_no, val)?;
+                }
+                ("policy", "allow_env") => {
+                    allow_env = parse_toml_string_array(path_str, line_no, val)?;
+                }
                 ("dependencies", k) => {
                     dependencies.insert(k.to_string(), parse_toml_string(path_str, line_no, val)?);
                 }
@@ -138,6 +148,8 @@ impl Manifest {
             deny,
             allow_hosts,
             allow_paths,
+            allow_cmds,
+            allow_env,
             fuzz_iters,
             dependencies,
             dep_caps,
@@ -181,6 +193,8 @@ impl Manifest {
             deny,
             allow_hosts: self.allow_hosts.clone(),
             allow_paths: self.allow_paths.clone(),
+            allow_cmds: self.allow_cmds.clone(),
+            allow_env: self.allow_env.clone(),
         }
     }
 

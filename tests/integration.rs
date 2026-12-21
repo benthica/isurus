@@ -519,3 +519,169 @@ fn run_v10_self_hosted_healthcheck() {
     assert!(run.status.success(), "stderr: {}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "HEALTHY: ok");
 }
+
+#[test]
+fn v11_cli_args_fs_and_string_stdlib() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v11_std_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let probe = tmp.join("probe.txt");
+    let src = tmp.join("app.ur");
+    let bin = tmp.join("app_bin");
+
+    let code = format!(
+        r#"mod app
+
+pub fn main() uses [IO, Env, FS.Read, FS.Write] {{
+  let n: i64 = args_len()
+  print_i64(n)
+  let a1: str = match args_get(1) {{
+    Some(v) => v,
+    None => "missing",
+  }}
+  print(a1)
+  print_bool(str_starts_with(a1, "ur-"))
+  print(str_slice(a1, 3, 7))
+  let p: str = "{}"
+  print_bool(fs_exists(p))
+  let _w: res[i64, str] = fs_write(p, "ok")
+  print_bool(fs_exists(p))
+  let _r: res[i64, str] = fs_remove(p)
+  print_bool(fs_exists(p))
+}}
+"#,
+        probe.to_string_lossy().replace('\\', "/")
+    );
+    fs::write(&src, code).unwrap();
+
+    // 1. ur run with forwarded CLI args after --
+    let out = Command::new(ur_bin())
+        .args(["run", src.to_str().unwrap(), "--", "ur-v110-ok", "extra"])
+        .output()
+        .expect("ur run v11");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines, vec!["3", "ur-v110-ok", "true", "v110", "false", "true", "false"]);
+
+    // 2. ur build --release succeeds
+    let build = Command::new(ur_bin())
+        .args(["build", "--release", src.to_str().unwrap(), "-o", bin.to_str().unwrap()])
+        .output()
+        .expect("ur build --release");
+    assert!(build.status.success(), "stderr: {}", String::from_utf8_lossy(&build.stderr));
+    assert!(bin.exists());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v11_scoped_allow_cmds_and_allow_env_policy() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v11_pol_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("src")).unwrap();
+
+    fs::write(
+        tmp.join("ur.toml"),
+        r#"[package]
+name = "scoped_v11"
+version = "1.1.0"
+entry = "src/main.ur"
+
+[policy]
+allow = ["IO", "Env", "Proc"]
+allow_cmds = ["echo"]
+allow_env = ["UR_ALLOWED"]
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("src/main.ur"),
+        r#"mod main
+
+pub fn main() uses [IO, Env, Proc] {
+  let ok_env: str = match env_get("UR_ALLOWED") {
+    Some(v) => v,
+    None => "denied",
+  }
+  let bad_env: str = match env_get("UR_BLOCKED") {
+    Some(v) => v,
+    None => "denied",
+  }
+  let ok_cmd: str = match proc_run("echo hi") {
+    Ok(v) => str_trim(v),
+    Err(_) => "blocked",
+  }
+  let bad_cmd: str = match proc_run("uname") {
+    Ok(v) => str_trim(v),
+    Err(_) => "blocked",
+  }
+  print(ok_env)
+  print(bad_env)
+  print(ok_cmd)
+  print(bad_cmd)
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(ur_bin())
+        .args(["run", "--manifest", tmp.join("ur.toml").to_str().unwrap()])
+        .env("UR_ALLOWED", "yes")
+        .env("UR_BLOCKED", "secret")
+        .output()
+        .expect("ur run scoped policy v11");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines, vec!["yes", "denied", "hi", "blocked"]);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v11_audit_sarif_and_lsp_definition_formatting() {
+    // 1. ur audit --sarif with policy violation
+    let sarif = Command::new(ur_bin())
+        .args(["audit", "--sarif", "--deny", "Proc", "examples/v07_proc_http.ur"])
+        .output()
+        .expect("ur audit --sarif");
+    let sarif_out = String::from_utf8_lossy(&sarif.stdout);
+    assert!(sarif_out.contains("\"version\":\"2.1.0\""), "sarif: {}", sarif_out);
+    assert!(sarif_out.contains("\"ruleId\":\"E210_POLICY_DENIED_CAPABILITY\""), "sarif: {}", sarif_out);
+
+    // 2. ur lsp definition + formatting
+    use std::process::Stdio;
+    let mut child = Command::new(ur_bin())
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn ur lsp");
+
+    let frame = |s: &str| format!("Content-Length: {}\r\n\r\n{}", s.len(), s);
+    let doc = "mod d\npub fn helper(x: i64) -> i64 { return x }\npub fn main() uses [IO] { let v: i64 = helper(1)\nprint_i64(v) }\n";
+    let doc_esc = doc.replace('\n', "\\n");
+    let payload = format!(
+        "{}{}{}{}{}{}",
+        frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#),
+        frame(&format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"file:///v11.ur","text":"{}"}}}}}}"#,
+            doc_esc
+        )),
+        frame(r#"{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///v11.ur"},"position":{"line":2,"character":41}}}"#),
+        frame(r#"{"jsonrpc":"2.0","id":3,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///v11.ur"},"options":{"tabSize":2,"insertSpaces":true}}}"#),
+        frame(r#"{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}"#),
+        frame(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#)
+    );
+    child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+    drop(child.stdin.take());
+    let lsp_out = child.wait_with_output().expect("wait ur lsp v11");
+    assert!(lsp_out.status.success());
+    let lsp_stdout = String::from_utf8_lossy(&lsp_out.stdout);
+    assert!(lsp_stdout.contains("\"definitionProvider\":true"), "lsp: {}", lsp_stdout);
+    assert!(lsp_stdout.contains("\"documentFormattingProvider\":true"), "lsp: {}", lsp_stdout);
+    assert!(lsp_stdout.contains("\"line\":1"), "definition should jump to line 1: {}", lsp_stdout);
+    assert!(lsp_stdout.contains("\"newText\":"), "formatting should return TextEdit: {}", lsp_stdout);
+}

@@ -136,6 +136,43 @@ static inline bool ur_str_eq(ur_str a, ur_str b) {
     return strcmp(a, b) == 0;
 }
 
+static inline bool ur_str_starts_with(ur_str s, ur_str prefix) {
+    if (!s || !prefix) return false;
+    size_t plen = strlen(prefix);
+    return strncmp(s, prefix, plen) == 0;
+}
+
+static inline ur_str ur_str_slice(ur_str s, int64_t start, int64_t end) {
+    if (!s) return "";
+    int64_t slen = (int64_t)strlen(s);
+    if (start < 0) start = 0;
+    if (end > slen) end = slen;
+    if (start >= end) return "";
+    size_t n = (size_t)(end - start);
+    char* out = (char*)malloc(n + 1);
+    if (!out) ur_oom();
+    memcpy(out, s + start, n);
+    out[n] = '\0';
+    return out;
+}
+
+static int ur_g_argc = 0;
+static char** ur_g_argv = NULL;
+
+static inline void ur_init_args(int argc, char** argv) {
+    ur_g_argc = argc;
+    ur_g_argv = argv;
+}
+
+static inline int64_t ur_args_len(void) {
+    return (int64_t)ur_g_argc;
+}
+
+static inline ur_str ur_raw_args_get(int64_t idx) {
+    if (idx < 0 || idx >= (int64_t)ur_g_argc || !ur_g_argv) return NULL;
+    return ur_g_argv[idx];
+}
+
 static inline ur_str ur_i64_to_str(int64_t n) {
     char* buf = (char*)malloc(32);
     if (!buf) ur_oom();
@@ -492,14 +529,74 @@ static inline int64_t ur_raw_fs_write(ur_str path, ur_str content) {
     return (int64_t)written;
 }
 
+static inline bool ur_policy_env_allowed(const char* key) {
+#ifdef UR_POLICY_ALLOW_ENV
+    const char* list = UR_POLICY_ALLOW_ENV;
+    if (!list || list[0] == '\0') return true;
+    if (!key) return false;
+    const char* p = list;
+    while (*p) {
+        const char* comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (strlen(key) == len && strncmp(key, p, len) == 0) return true;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return false;
+#else
+    (void)key;
+    return true;
+#endif
+}
+
+static inline bool ur_policy_cmd_allowed(const char* cmd) {
+#ifdef UR_POLICY_ALLOW_CMDS
+    const char* list = UR_POLICY_ALLOW_CMDS;
+    if (!list || list[0] == '\0') return true;
+    if (!cmd || cmd[0] == '\0') return false;
+    for (const char* c = cmd; *c; c++) {
+        if (*c == ';' || *c == '|' || *c == '&' || *c == '`' || *c == '$' || *c == '\n' || *c == '\r') {
+            return false;
+        }
+    }
+    const char* p = list;
+    while (*p) {
+        const char* comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len > 0 && strncmp(cmd, p, len) == 0 && (cmd[len] == '\0' || cmd[len] == ' ' || cmd[len] == '\t')) {
+            return true;
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return false;
+#else
+    (void)cmd;
+    return true;
+#endif
+}
+
+static inline bool ur_fs_exists(ur_str path) {
+    if (!path || !ur_policy_path_allowed(path)) return false;
+    FILE* fp = fopen(path, "rb");
+    if (!fp) return false;
+    fclose(fp);
+    return true;
+}
+
+static inline int64_t ur_raw_fs_remove(ur_str path) {
+    if (!path || !ur_policy_path_allowed(path)) return -1;
+    return remove(path) == 0 ? 0 : -1;
+}
+
 static inline ur_str ur_raw_env_get(ur_str key) {
-    if (!key) return NULL;
+    if (!key || !ur_policy_env_allowed(key)) return NULL;
     return getenv(key);
 }
 
 /* Proc stdlib helpers (requires uses [Proc]) */
 static inline char* ur_raw_proc_run(ur_str cmd) {
-    if (!cmd) return NULL;
+    if (!cmd || !ur_policy_cmd_allowed(cmd)) return NULL;
     FILE* fp = popen(cmd, "r");
     if (!fp) return NULL;
     size_t cap = 256;
@@ -527,7 +624,7 @@ static inline char* ur_raw_proc_run(ur_str cmd) {
 }
 
 static inline int64_t ur_raw_proc_status(ur_str cmd) {
-    if (!cmd) return -1;
+    if (!cmd || !ur_policy_cmd_allowed(cmd)) return -1;
     FILE* fp = popen(cmd, "r");
     if (!fp) return -1;
     char sink[256];
