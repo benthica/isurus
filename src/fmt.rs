@@ -45,8 +45,13 @@ pub fn format_module(module: &Module) -> String {
             format!(" -> {}", f.ret_ty.display())
         };
         let has_clauses = !f.uses.is_empty() || !f.pre.is_empty() || !f.post.is_empty();
+        let tp = if f.type_params.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", f.type_params.join(", "))
+        };
         if has_clauses {
-            out.push_str(&format!("{} {}({}){}\n", vis, f.name, params.join(", "), ret));
+            out.push_str(&format!("{} {}{}({}){}\n", vis, f.name, tp, params.join(", "), ret));
             if !f.uses.is_empty() {
                 out.push_str(&format!("    uses [{}]\n", f.uses.join(", ")));
             }
@@ -63,9 +68,10 @@ pub fn format_module(module: &Module) -> String {
             out.push_str("{\n");
         } else {
             out.push_str(&format!(
-                "{} {}({}){} {{\n",
+                "{} {}{}({}){} {{\n",
                 vis,
                 f.name,
+                tp,
                 params.join(", "),
                 ret
             ));

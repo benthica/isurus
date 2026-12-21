@@ -94,6 +94,46 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "print_f64".to_string(),
+        FnSig {
+            params: vec![Type::F64],
+            ret: Type::Unit,
+            uses: vec!["IO".to_string()],
+        },
+    );
+    fns.insert(
+        "i64_to_f64".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::F64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "f64_to_i64".to_string(),
+        FnSig {
+            params: vec![Type::F64],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "f64_to_str".to_string(),
+        FnSig {
+            params: vec![Type::F64],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "f64_abs".to_string(),
+        FnSig {
+            params: vec![Type::F64],
+            ret: Type::F64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "rc_live".to_string(),
         FnSig {
             params: vec![],
@@ -210,6 +250,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::I64, Type::Str],
             ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "http_serve_n".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
             uses: vec!["Net.Listen".to_string()],
         },
     );
@@ -404,7 +452,7 @@ fn validate_type(
     diags: &mut Vec<Diagnostic>,
 ) {
     match ty {
-        Type::I64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
         Type::Named(name) => {
             if !structs.contains_key(name) && !enums.contains_key(name) {
                 diags.push(Diagnostic::new(
@@ -707,6 +755,18 @@ impl<'a> FnChecker<'a> {
                                         actual.display()
                                     ),
                                 );
+                            } else if !self.is_send_type(&actual) {
+                                self.err_patch(
+                                    arg.span,
+                                    "E215_NON_SEND_SPAWN_ARG",
+                                    format!(
+                                        "arg {} of spawned '{}' has non-Send type '{}' (non-atomic Perceus RC cannot cross threads safely)",
+                                        i + 1,
+                                        callee,
+                                        actual.display()
+                                    ),
+                                    "pass Send value types (i64, f64, bool, str, or Send structs/enums) into 'spawn'",
+                                );
                             }
                         }
                     }
@@ -948,9 +1008,28 @@ impl<'a> FnChecker<'a> {
         ty
     }
 
+    fn is_send_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::I64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => true,
+            Type::Vec(_) | Type::Map(_, _) => false,
+            Type::Opt(inner) => self.is_send_type(inner),
+            Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
+            Type::Named(name) => {
+                if let Some(sd) = self.structs.get(name) {
+                    sd.fields.iter().all(|fd| self.is_send_type(&fd.ty))
+                } else if let Some(ed) = self.enums.get(name) {
+                    ed.variants.iter().all(|vd| vd.payload.as_ref().map(|t| self.is_send_type(t)).unwrap_or(true))
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
     fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> Option<Type> {
         match &expr.kind {
             ExprKind::Int(_) => Some(Type::I64),
+            ExprKind::Float(_) => Some(Type::F64),
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Str(_) => Some(Type::Str),
             ExprKind::Ident(name) => {
@@ -969,14 +1048,18 @@ impl<'a> FnChecker<'a> {
                 let t = self.check_expr(inner, None)?;
                 match op {
                     UnaryOp::Neg => {
-                        if t != Type::I64 {
+                        if t == Type::F64 {
+                            Some(Type::F64)
+                        } else if t == Type::I64 {
+                            Some(Type::I64)
+                        } else {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
-                                format!("unary '-' requires i64, got {}", t.display()),
+                                format!("unary '-' requires i64 or f64, got {}", t.display()),
                             );
+                            Some(Type::I64)
                         }
-                        Some(Type::I64)
                     }
                     UnaryOp::Not => {
                         if t != Type::Bool {
@@ -995,27 +1078,31 @@ impl<'a> FnChecker<'a> {
                 let rt = self.check_expr(right, Some(&lt))?;
                 match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                        if lt != Type::I64 || rt != Type::I64 {
+                        if lt == Type::F64 && rt == Type::F64 && !matches!(op, BinOp::Mod) {
+                            Some(Type::F64)
+                        } else if lt == Type::I64 && rt == Type::I64 {
+                            Some(Type::I64)
+                        } else {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
                                 format!(
-                                    "operator '{}' requires (i64, i64), got ({}, {})",
+                                    "operator '{}' requires matching numeric types (i64 or f64), got ({}, {})",
                                     op.symbol(),
                                     lt.display(),
                                     rt.display()
                                 ),
                             );
+                            Some(lt)
                         }
-                        Some(Type::I64)
                     }
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if lt != Type::I64 || rt != Type::I64 {
+                        if !((lt == Type::I64 && rt == Type::I64) || (lt == Type::F64 && rt == Type::F64)) {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
                                 format!(
-                                    "operator '{}' requires (i64, i64), got ({}, {})",
+                                    "operator '{}' requires matching numeric types (i64 or f64), got ({}, {})",
                                     op.symbol(),
                                     lt.display(),
                                     rt.display()

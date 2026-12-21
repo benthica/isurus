@@ -685,3 +685,213 @@ fn v11_audit_sarif_and_lsp_definition_formatting() {
     assert!(lsp_stdout.contains("\"line\":1"), "definition should jump to line 1: {}", lsp_stdout);
     assert!(lsp_stdout.contains("\"newText\":"), "formatting should return TextEdit: {}", lsp_stdout);
 }
+
+#[test]
+fn v12_f64_arithmetic_and_math_stdlib() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v12_f64_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("math.ur");
+    fs::write(
+        &src,
+        r#"mod math_v12
+
+pub fn main() uses [IO] {
+  let a: f64 = 3.5
+  let b: f64 = i64_to_f64(2)
+  let c: f64 = (a * b) - 10.0
+  print_f64(f64_abs(c))
+  print_i64(f64_to_i64(a + b))
+  print_bool(a > b)
+  print(f64_to_str(2.5))
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(ur_bin())
+        .args(["run", src.to_str().unwrap()])
+        .output()
+        .expect("ur run f64");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines[0], "3");
+    assert_eq!(lines[1], "5");
+    assert_eq!(lines[2], "true");
+    assert_eq!(lines[3], "2.5");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v12_generic_functions_monomorphization() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v12_gen_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("gen.ur");
+    fs::write(
+        &src,
+        r#"mod gen_v12
+
+pub struct Boxed { val: i64 }
+
+pub fn id[T](x: T) -> T {
+  return x
+}
+
+pub fn first[A, B](a: A, b: B) -> A {
+  return a
+}
+
+pub fn main() uses [IO] {
+  let n: i64 = id(42)
+  let s: str = id("ur-generic")
+  let f: f64 = id(1.25)
+  let b: Boxed = id(Boxed { val: 99 })
+  let k: str = first("win", 123)
+  print_i64(n)
+  print(s)
+  print_f64(f)
+  print_i64(b.val)
+  print(k)
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(ur_bin())
+        .args(["run", src.to_str().unwrap()])
+        .output()
+        .expect("ur run generics");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines, vec!["42", "ur-generic", "1.25", "99", "win"]);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v12_static_data_race_safety_non_send_spawn() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v12_send_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("race.ur");
+    fs::write(
+        &src,
+        r#"mod race_v12
+
+pub fn worker(xs: vec[i64]) uses [IO] {
+  print_i64(xs.len())
+}
+
+pub fn main() uses [IO] {
+  let xs: vec[i64] = [1, 2, 3]
+  scope {
+    spawn worker(xs)
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(ur_bin())
+        .args(["check", "--ai", src.to_str().unwrap()])
+        .output()
+        .expect("ur check non-send spawn");
+    assert!(!out.status.success(), "non-Send vec spawn must fail compile-time check");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("E215_NON_SEND_SPAWN_ARG"), "stdout: {}", stdout);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v12_multi_request_http_serve_n_and_https_policy() {
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::Duration;
+
+    let tmp = std::env::temp_dir().join(format!("ur_v12_net_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("src")).unwrap();
+
+    // Pick a free ephemeral port
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    fs::write(
+        tmp.join("ur.toml"),
+        r#"[package]
+name = "net_v12"
+version = "1.2.0"
+entry = "src/main.ur"
+
+[policy]
+allow = ["IO", "Net.Listen", "Net.Http"]
+allow_hosts = ["127.0.0.1"]
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        tmp.join("src/main.ur"),
+        format!(
+            r#"mod net_v12
+
+pub fn main() uses [IO, Net.Listen, Net.Http] {{
+  let blocked: str = match http_get("https://evil.example.com/secret") {{
+    Ok(v) => v,
+    Err(_) => "https_blocked",
+  }}
+  print(blocked)
+  let served: i64 = match http_serve_n({}, 2, "OK_V12") {{
+    Ok(n) => n,
+    Err(_) => -1,
+  }}
+  print_i64(served)
+}}
+"#,
+            port
+        ),
+    )
+    .unwrap();
+
+    let client = thread::spawn(move || {
+        let mut replies = Vec::new();
+        for _ in 0..2 {
+            let mut connected = None;
+            for _ in 0..40 {
+                if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
+                    connected = Some(s);
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            let mut stream = connected.expect("connect to http_serve_n");
+            let _ = stream.write_all(b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+            let mut buf = String::new();
+            let _ = stream.read_to_string(&mut buf);
+            replies.push(buf);
+        }
+        replies
+    });
+
+    let out = Command::new(ur_bin())
+        .args(["run", "--manifest", tmp.join("ur.toml").to_str().unwrap()])
+        .output()
+        .expect("ur run net_v12");
+    let replies = client.join().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines, vec!["https_blocked", "2"]);
+    assert!(replies[0].contains("OK_V12"));
+    assert!(replies[1].contains("OK_V12"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
