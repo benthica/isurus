@@ -36,4 +36,27 @@ With Rust installed, build [ur-lang](https://crates.io/crates/ur-lang) from the 
 cargo install --locked ur-lang
 ```
 
+## Homebrew on macOS and Linux
+
+```sh
+brew install dek1billiontoken/tap/ur-lang
+ur --version
+```
+
+The [Homebrew tap](https://github.com/dek1billiontoken/homebrew-tap) supports Intel and ARM64.
+
+## WinGet on Windows x64
+
+[Microsoft's catalog review](https://github.com/microsoft/winget-pkgs/pull/512738) is pending. Use the Windows ZIP above or Cargo until the package is listed. Once available, install it with `winget install --id UrLang.Ur --exact`.
+
+## Visual Studio Code
+
+Download the [Ur extension](https://github.com/dek1billiontoken/ur/releases/download/v1.3.1/ur-lang-1.3.1.vsix) and compare its digest with the [VSIX checksum](https://github.com/dek1billiontoken/ur/releases/download/v1.3.1/ur-lang-1.3.1.vsix.sha256). From the download directory, run the following command or select **Extensions → Install from VSIX** in VS Code.
+
+```sh
+code --install-extension ur-lang-1.3.1.vsix
+```
+
+Open a `.ur` file for highlighting and snippets. Install the compiler separately for diagnostics, hover, F12 and formatting. In a trusted workspace, set `ur.executablePath` to the absolute executable path if Ur is outside PATH. Run **Ur: Restart Language Server**, then try **Ur: Check Current File** or **Ur: Audit Current File**.
+
 [Create your first project](./getting-started)

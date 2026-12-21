@@ -34,4 +34,3 @@ jobs:
           } finally {
             winget settings --disable LocalManifestFiles
           }
-

@@ -29,12 +29,35 @@ ur run hello.ur
 
 **การคอมไพล์เป็น Native Binary** ต้องมี C compiler ติดตั้งในเครื่อง — เช่น GCC หรือ Clang บน Linux, Xcode Command Line Tools บน macOS และ Clang, GCC, MSVC หรือ Zig (`zig cc`) บน Windows สามารถกำหนดตัวแปร `CC` เพื่อเลือกคอมไพเลอร์ได้ โดย C runtime (`ur_rt.h`) ฝังมากับตัว `ur` เรียบร้อยแล้ว
 
-## ติดตั้งจาก GitHub ด้วย Cargo
+## ติดตั้งจาก crates.io ด้วย Cargo
 
-หากมี Rust และ Git ติดตั้งอยู่แล้ว สามารถติดตั้งจากซอร์สโค้ดได้ทันที:
+เมื่อติดตั้ง Rust แล้ว ให้ติดตั้ง [ur-lang](https://crates.io/crates/ur-lang) ด้วยคำสั่งนี้
 
 ```sh
-cargo install --locked --git https://github.com/dek1billiontoken/ur.git --tag v1.3.1 ur-lang
+cargo install --locked ur-lang
 ```
+
+## Homebrew สำหรับ macOS และ Linux
+
+```sh
+brew install dek1billiontoken/tap/ur-lang
+ur --version
+```
+
+[Homebrew tap ของ Ur](https://github.com/dek1billiontoken/homebrew-tap) รองรับทั้ง Intel และ ARM64
+
+## WinGet สำหรับ Windows x64
+
+[Microsoft กำลังตรวจคำขอเพิ่มแพ็กเกจ](https://github.com/microsoft/winget-pkgs/pull/512738) ระหว่างนี้ให้ใช้ไฟล์ ZIP หรือ Cargo เมื่อแพ็กเกจเข้าแค็ตตาล็อกแล้วจึงใช้ `winget install --id UrLang.Ur --exact` ได้
+
+## Visual Studio Code
+
+ดาวน์โหลด [ส่วนขยาย Ur](https://github.com/dek1billiontoken/ur/releases/download/v1.3.1/ur-lang-1.3.1.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/dek1billiontoken/ur/releases/download/v1.3.1/ur-lang-1.3.1.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
+
+```sh
+code --install-extension ur-lang-1.3.1.vsix
+```
+
+เปิดไฟล์ `.ur` เพื่อใช้การเน้นสีและโค้ดตัวอย่าง หากต้องการตรวจข้อผิดพลาด ดูข้อมูลเมื่อวางเมาส์ กด F12 หรือจัดรูปแบบ ให้ติดตั้งคอมไพเลอร์แยกด้วย ในพื้นที่ทำงานที่เชื่อถือได้ หาก Ur อยู่นอก PATH ให้ตั้ง `ur.executablePath` เป็นพาธเต็มไปยังไฟล์โปรแกรม แล้วเลือก **Ur: Restart Language Server** จากนั้นลอง **Ur: Check Current File** หรือ **Ur: Audit Current File**
 
 [สร้างโปรเจกต์แรกของคุณ →](./getting-started)
