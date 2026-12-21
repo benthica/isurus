@@ -2056,3 +2056,38 @@ fn v21_incremental_build_cache() {
     assert_eq!(stdout_norm(&run).trim(), "cached-ok");
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v22_first_class_fn_pointers_callbacks() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v22_fnptr.ur");
+    fs::write(
+        &tmp,
+        r#"
+mod fnptr_test
+
+fn double(x: i64) -> i64 {
+    return x * 2
+}
+
+fn inc(x: i64) -> i64 {
+    return x + 1
+}
+
+fn apply_twice(x: i64, cb: fn(i64) -> i64) -> i64 {
+    return cb(cb(x))
+}
+
+fn main() -> unit uses [IO] {
+    print_i64(apply_twice(3, double))
+    print_i64(apply_twice(10, inc))
+}
+"#,
+    ).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["12", "12"]);
+    let _ = fs::remove_file(&tmp);
+}

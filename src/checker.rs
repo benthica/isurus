@@ -894,6 +894,12 @@ fn validate_type(
                 ));
             }
         }
+        Type::Fn(params, ret) => {
+            for p in params {
+                validate_type(file, p, span, structs, enums, diags);
+            }
+            validate_type(file, ret, span, structs, enums, diags);
+        }
         Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
@@ -1515,6 +1521,7 @@ impl<'a> FnChecker<'a> {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Vec(_) | Type::Map(_, _) => false,
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) => self.is_send_type(inner),
+            Type::Fn(_, _) => true,
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
             Type::Named(name) => {
                 if let Some(sd) = self.structs.get(name) {
@@ -1571,6 +1578,8 @@ impl<'a> FnChecker<'a> {
                         }
                     }
                     Some(info.ty)
+                } else if let Some(sig) = self.fns.get(name) {
+                    Some(Type::Fn(sig.params.clone(), Box::new(sig.ret.clone())))
                 } else {
                     self.err(
                         expr.span,
@@ -1769,6 +1778,29 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Call { callee, args } => {
+                if let Some(info) = self.lookup_var(callee) {
+                    if let Type::Fn(param_tys, ret_ty) = info.ty {
+                        if args.len() != param_tys.len() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                format!("function value '{}' expects {} argument(s), got {}", callee, param_tys.len(), args.len()),
+                            );
+                        }
+                        for (arg, exp_ty) in args.iter().zip(param_tys.iter()) {
+                            if let Some(act_ty) = self.check_expr(arg, Some(exp_ty)) {
+                                if act_ty != *exp_ty {
+                                    self.err(
+                                        arg.span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!("expected {}, got {}", exp_ty.display(), act_ty.display()),
+                                    );
+                                }
+                            }
+                        }
+                        return Some(*ret_ty);
+                    }
+                }
                 if callee == "csprng_bytes" && !self.fns.contains_key(callee) {
                     if !args.is_empty() {
                         self.err(
