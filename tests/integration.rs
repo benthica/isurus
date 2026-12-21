@@ -3014,3 +3014,55 @@ fn main() -> i64 {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v25_smt_prove_emit_and_verify() {
+    let dir = std::env::temp_dir().join(format!("yant_v25_prove_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+
+    let f = dir.join("clamp.yant");
+    std::fs::write(
+        &f,
+        r#"mod clamp
+pub fn clamp_port(port: i64) -> i64
+    pre port >= 0
+    post (out) => out >= 1 && out <= 65535
+{
+    if port < 1 {
+        return 1
+    }
+    if port > 65535 {
+        return 65535
+    }
+    return port
+}
+fn main() -> i64 { return 0 }
+"#,
+    )
+    .unwrap();
+
+    // 1. Emit SMT-LIB2 proof obligation (works without Z3 installed)
+    let smt = Command::new(yant_bin())
+        .args(["prove", "--emit-smt2", "--fn", "clamp_port", f.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(smt.status.success(), "stderr:\n{}", String::from_utf8_lossy(&smt.stderr));
+    let smt_out = String::from_utf8_lossy(&smt.stdout);
+    assert!(smt_out.contains("(declare-const v_port Int)"), "smt:\n{smt_out}");
+    assert!(smt_out.contains("(assert (>= v_port 0))"), "smt:\n{smt_out}");
+    assert!(smt_out.contains("(ite (< v_port 1) 1 (ite (> v_port 65535) 65535 v_port))"), "smt:\n{smt_out}");
+    assert!(smt_out.contains("(assert (not (and (>= __yant_result 1) (<= __yant_result 65535))))"), "smt:\n{smt_out}");
+    assert!(smt_out.contains("(check-sat)"));
+
+    // 2. JSON mode (--ai) runs cleanly whether Z3 is installed ("proved") or absent ("skipped")
+    let ai = Command::new(yant_bin())
+        .args(["prove", "--ai", f.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(ai.status.success(), "stderr:\n{}", String::from_utf8_lossy(&ai.stderr));
+    let ai_out = String::from_utf8_lossy(&ai.stdout);
+    assert!(ai_out.contains("\"function\":\"clamp_port\""), "ai:\n{ai_out}");
+    assert!(ai_out.contains("\"ok\":true"), "ai:\n{ai_out}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

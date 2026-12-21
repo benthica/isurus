@@ -15,6 +15,7 @@ mod mcp;
 mod mono;
 mod parser;
 mod policy;
+mod prove;
 mod tester;
 
 use std::env;
@@ -36,6 +37,7 @@ fn print_usage() {
     eprintln!("  yant context <file.yant> [<fn_name>]");
     eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
+    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] <file.yant>");
     eprintln!("  yant emit-c <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [<file.yant>] [-o <out>]");
     eprintln!("  yant run [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
@@ -357,6 +359,57 @@ fn main() {
                     }
                     exit(1);
                 }
+            }
+        }
+        "prove" => {
+            let mut emit_smt2 = false;
+            let mut ai_mode = false;
+            let mut fn_opt: Option<String> = None;
+            let mut file_opt: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--emit-smt2" => emit_smt2 = true,
+                    "--ai" => ai_mode = true,
+                    "--fn" => {
+                        if i + 1 < args.len() {
+                            fn_opt = Some(args[i + 1].clone());
+                            i += 1;
+                        }
+                    }
+                    other => file_opt = Some(other.to_string()),
+                }
+                i += 1;
+            }
+            let Some(path) = file_opt else {
+                print_usage();
+                exit(1);
+            };
+            let (m, _) = match load_and_check(&path) {
+                Ok(v) => v,
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
+            };
+            let results = prove::prove_module(&m, fn_opt.as_deref(), emit_smt2);
+            if emit_smt2 {
+                for r in &results {
+                    if !r.smt2.is_empty() {
+                        print!("{}", r.smt2);
+                    }
+                }
+            } else if ai_mode {
+                println!("{}", prove::render_prove_json(&results));
+            } else {
+                for r in &results {
+                    println!("[{}] {}: {}", r.status.to_uppercase(), r.fn_name, r.detail);
+                }
+            }
+            if results.iter().any(|r| r.status == "counterexample") {
+                exit(1);
             }
         }
         "lsp" => {
