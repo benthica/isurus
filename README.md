@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="Yant — AI-Native Systems Language" width="100%">
+  <img src="assets/yant_banner.jpg" alt="Yant — AI-Native Systems Language" width="100%">
 </p>
 
 <p align="center">
