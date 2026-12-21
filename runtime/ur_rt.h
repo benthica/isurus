@@ -3225,3 +3225,256 @@ static inline int ur_raw_time_parse_iso8601(const char* s, int64_t* out_epoch) {
 }
 
 #endif /* UR_RT_H */
+
+/* ============================================================================
+ * v2.4 Data Stdlib: Strict JSON / CSV / TOML (Zero-dep iterative ISO C99)
+ * ============================================================================ */
+
+static inline int ur_raw_json_parse_i64(ur_str s, int64_t* out) {
+    if (!s || !out) return 0;
+    const char* p = s;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; }
+    if (*p < '0' || *p > '9') return 0;
+    if (*p == '0' && p[1] >= '0' && p[1] <= '9') return 0; /* RFC 8259: no leading zero */
+    uint64_t acc = 0;
+    uint64_t limit = neg ? ((uint64_t)INT64_MAX + 1u) : (uint64_t)INT64_MAX;
+    while (*p >= '0' && *p <= '9') {
+        uint64_t d = (uint64_t)(*p - '0');
+        if (acc > (limit - d) / 10u) return 0;
+        acc = acc * 10u + d;
+        p++;
+    }
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p != '\0') return 0;
+    if (neg) {
+        if (acc == (uint64_t)INT64_MAX + 1u) *out = INT64_MIN;
+        else *out = -(int64_t)acc;
+    } else {
+        *out = (int64_t)acc;
+    }
+    return 1;
+}
+
+static inline const char* ur_json_skip_ws(const char* p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    return p;
+}
+
+static inline const char* ur_json_skip_string(const char* p) {
+    if (*p != '"') return NULL;
+    p++;
+    while (*p) {
+        if (*p == '\\') {
+            if (!p[1]) return NULL;
+            p += 2;
+        } else if (*p == '"') {
+            return p + 1;
+        } else {
+            p++;
+        }
+    }
+    return NULL;
+}
+
+static inline const char* ur_json_skip_value(const char* p) {
+    int depth = 0;
+    p = ur_json_skip_ws(p);
+    if (!*p) return NULL;
+    if (*p == '"') return ur_json_skip_string(p);
+    if (*p == '{' || *p == '[') {
+        do {
+            if (*p == '"') {
+                p = ur_json_skip_string(p);
+                if (!p) return NULL;
+                continue;
+            }
+            if (*p == '{' || *p == '[') {
+                depth++;
+                if (depth > 64) return NULL;
+            } else if (*p == '}' || *p == ']') {
+                depth--;
+            }
+            p++;
+        } while (*p && depth > 0);
+        return depth == 0 ? p : NULL;
+    }
+    while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
+    return p;
+}
+
+static inline ur_str ur_raw_json_obj_get(ur_str json, ur_str key) {
+    if (!json || !key) return NULL;
+    size_t klen = strlen(key);
+    const char* p = ur_json_skip_ws(json);
+    if (*p != '{') return NULL;
+    p++;
+    for (;;) {
+        p = ur_json_skip_ws(p);
+        if (*p == '}') return NULL;
+        if (*p != '"') return NULL;
+        const char* ks = p + 1;
+        const char* ke_after = ur_json_skip_string(p);
+        if (!ke_after) return NULL;
+        size_t cur_klen = (size_t)((ke_after - 1) - ks);
+        p = ur_json_skip_ws(ke_after);
+        if (*p != ':') return NULL;
+        p = ur_json_skip_ws(p + 1);
+        const char* vs = p;
+        const char* ve = ur_json_skip_value(p);
+        if (!ve) return NULL;
+        if (cur_klen == klen && memcmp(ks, key, klen) == 0) {
+            if (*vs == '"' && ve >= vs + 2) {
+                size_t len = (size_t)((ve - 1) - (vs + 1));
+                char* out = (char*)malloc(len + 1);
+                if (!out) ur_oom();
+                memcpy(out, vs + 1, len);
+                out[len] = '\0';
+                return out;
+            } else {
+                size_t len = (size_t)(ve - vs);
+                char* out = (char*)malloc(len + 1);
+                if (!out) ur_oom();
+                memcpy(out, vs, len);
+                out[len] = '\0';
+                return out;
+            }
+        }
+        p = ur_json_skip_ws(ve);
+        if (*p == ',') p++;
+        else if (*p == '}') return NULL;
+        else return NULL;
+    }
+}
+
+static inline ur_str ur_raw_csv_parse_field(ur_str row, int64_t col_idx) {
+    if (!row || col_idx < 0) return NULL;
+    const char* p = row;
+    int64_t col = 0;
+    for (;;) {
+        if (col == col_idx) {
+            if (*p == '"') {
+                p++;
+                size_t cap = 64, len = 0;
+                char* out = (char*)malloc(cap);
+                if (!out) ur_oom();
+                while (*p) {
+                    if (*p == '"') {
+                        if (p[1] == '"') {
+                            if (len + 1 >= cap) { cap *= 2; out = (char*)realloc(out, cap); if (!out) ur_oom(); }
+                            out[len++] = '"';
+                            p += 2;
+                        } else {
+                            p++;
+                            break;
+                        }
+                    } else {
+                        if (len + 1 >= cap) { cap *= 2; out = (char*)realloc(out, cap); if (!out) ur_oom(); }
+                        out[len++] = *p++;
+                    }
+                }
+                out[len] = '\0';
+                return out;
+            } else {
+                const char* s = p;
+                while (*p && *p != ',' && *p != '\r' && *p != '\n') p++;
+                size_t len = (size_t)(p - s);
+                char* out = (char*)malloc(len + 1);
+                if (!out) ur_oom();
+                memcpy(out, s, len);
+                out[len] = '\0';
+                return out;
+            }
+        }
+        if (*p == '"') {
+            p++;
+            while (*p) {
+                if (*p == '"') {
+                    if (p[1] == '"') p += 2;
+                    else { p++; break; }
+                } else {
+                    p++;
+                }
+            }
+        } else {
+            while (*p && *p != ',' && *p != '\r' && *p != '\n') p++;
+        }
+        if (*p == ',') {
+            p++;
+            col++;
+        } else {
+            return NULL;
+        }
+    }
+}
+
+static inline ur_str ur_raw_toml_get(ur_str doc, ur_str section, ur_str key) {
+    if (!doc || !section || !key) return NULL;
+    size_t slen = strlen(section);
+    size_t klen = strlen(key);
+    int in_target = (slen == 0);
+    const char* p = doc;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+        if (*p == '\n') { p++; continue; }
+        if (*p == '#') {
+            while (*p && *p != '\n') p++;
+            continue;
+        }
+        if (*p == '[') {
+            p++;
+            while (*p == ' ' || *p == '\t') p++;
+            const char* ss = p;
+            while (*p && *p != ']' && *p != '\n') p++;
+            const char* se = p;
+            while (se > ss && (se[-1] == ' ' || se[-1] == '\t')) se--;
+            if (*p == ']') {
+                size_t clen = (size_t)(se - ss);
+                in_target = (clen == slen && (slen == 0 || memcmp(ss, section, slen) == 0));
+            }
+            while (*p && *p != '\n') p++;
+            continue;
+        }
+        if (in_target) {
+            const char* ks = p;
+            while (*p && *p != '=' && *p != '\n' && *p != '#') p++;
+            if (*p == '=') {
+                const char* ke = p;
+                while (ke > ks && (ke[-1] == ' ' || ke[-1] == '\t')) ke--;
+                size_t cklen = (size_t)(ke - ks);
+                p++;
+                while (*p == ' ' || *p == '\t') p++;
+                if (cklen == klen && memcmp(ks, key, klen) == 0) {
+                    if (*p == '"' || *p == '\'') {
+                        char q = *p++;
+                        const char* vs = p;
+                        while (*p && *p != q && *p != '\n') {
+                            if (q == '"' && *p == '\\' && p[1]) p += 2;
+                            else p++;
+                        }
+                        size_t len = (size_t)(p - vs);
+                        char* out = (char*)malloc(len + 1);
+                        if (!out) ur_oom();
+                        memcpy(out, vs, len);
+                        out[len] = '\0';
+                        return out;
+                    } else {
+                        const char* vs = p;
+                        while (*p && *p != '\n' && *p != '\r' && *p != '#') p++;
+                        const char* ve = p;
+                        while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+                        size_t len = (size_t)(ve - vs);
+                        char* out = (char*)malloc(len + 1);
+                        if (!out) ur_oom();
+                        memcpy(out, vs, len);
+                        out[len] = '\0';
+                        return out;
+                    }
+                }
+            }
+        }
+        while (*p && *p != '\n') p++;
+    }
+    return NULL;
+}

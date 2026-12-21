@@ -288,6 +288,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "json_parse_i64".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "json_obj_get".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "csv_parse_field".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "toml_get".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "arena_reset".to_string(),
         FnSig {
             params: vec![Type::U64],

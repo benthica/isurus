@@ -2262,3 +2262,67 @@ pub fn main() uses [IO] {
     ]);
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn v24_json_csv_toml_stdlib() {
+    let src = r##"
+mod data_stdlib_v24
+pub fn main() uses [IO] {
+    match json_parse_i64("-42") {
+        Ok(n) => print_i64(n),
+        Err(_) => print("bad"),
+    }
+    match json_parse_i64("01") {
+        Ok(_) => print("bad_leading_zero"),
+        Err(_) => print("reject_01"),
+    }
+    match json_parse_i64("42abc") {
+        Ok(_) => print("bad_trail"),
+        Err(_) => print("reject_trail"),
+    }
+    match json_obj_get("{\"nested\":{\"name\":\"inner\"},\"name\":\"top\"}", "name") {
+        Some(v) => print(v),
+        None => print("missing"),
+    }
+    match csv_parse_field("alice,\"bob, jr.\",\"a\"\"b\",99", 1) {
+        Some(v) => print(v),
+        None => print("missing"),
+    }
+    match csv_parse_field("alice,\"bob, jr.\",\"a\"\"b\",99", 2) {
+        Some(v) => print(v),
+        None => print("missing"),
+    }
+    let cfg: str = "# comment\ntitle = \"ur\"\n[server]\nhost = \"127.0.0.1\"\nport = 8080 # inline\n"
+    match toml_get(cfg, "", "title") {
+        Some(v) => print(v),
+        None => print("missing"),
+    }
+    match toml_get(cfg, "server", "port") {
+        Some(v) => print(v),
+        None => print("missing"),
+    }
+    match toml_get(cfg, "server", "missing") {
+        Some(_) => print("bad_missing"),
+        None => print("none_ok"),
+    }
+}
+"##;
+    let tmp = std::env::temp_dir().join(format!("ur_v24_data_{}.ur", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(ur_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec![
+        "-42",
+        "reject_01",
+        "reject_trail",
+        "top",
+        "bob, jr.",
+        "a\"b",
+        "ur",
+        "8080",
+        "none_ok",
+    ]);
+    let _ = std::fs::remove_file(&tmp);
+}
