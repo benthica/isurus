@@ -93,7 +93,7 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 
 ## v1.7 — Modern attack defenses
 
-- [~] **11. Scoped (attenuated) capabilities**
+- [x] **11. Scoped (attenuated) capabilities** (shipped: static scopes + `E221_CAPABILITY_SCOPE_EXCEEDED`)
   - Runtime policies `allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`
     already exist in `ur.toml` / `ur.lock`.
   - Remaining: static target scopes in the language, e.g.

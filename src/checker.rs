@@ -2,6 +2,55 @@ use crate::ast::*;
 use crate::diag::Diagnostic;
 use std::collections::{HashMap, HashSet};
 
+pub fn split_cap(cap: &str) -> (&str, Option<&str>) {
+    if cap.ends_with("\")") {
+        if let Some(idx) = cap.find("(\"") {
+            return (&cap[..idx], Some(&cap[idx + 2..cap.len() - 2]));
+        }
+    }
+    (cap, None)
+}
+
+pub fn scope_matches(pattern: &str, target: &str) -> bool {
+    if pattern == "*" || pattern == target {
+        return true;
+    }
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        return target.starts_with(prefix);
+    }
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        return target == suffix
+            || (target.len() > suffix.len()
+                && target.ends_with(suffix)
+                && target.as_bytes()[target.len() - suffix.len() - 1] == b'.');
+    }
+    false
+}
+
+fn extract_url_host(url: &str) -> &str {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let end = rest
+        .find(|c| c == '/' || c == '?' || c == '#' || c == ':')
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+fn cap_satisfies(allowed: &str, req: &str) -> bool {
+    let (a_base, a_scope) = split_cap(allowed);
+    let (r_base, r_scope) = split_cap(req);
+    if a_base != r_base {
+        return false;
+    }
+    match (a_scope, r_scope) {
+        (None, _) => true,
+        (Some(ap), Some(rp)) => scope_matches(ap, rp),
+        (Some(_), None) => false,
+    }
+}
+
 const VALID_CAPS: &[&str] = &[
     "IO",
     "FS.Read",
@@ -490,7 +539,8 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         validate_type(file, &f.ret_ty, f.span, &structs, &enums, &mut diags);
 
         for cap in &f.uses {
-            if !VALID_CAPS.contains(&cap.as_str()) {
+            let (base, _) = split_cap(cap);
+            if !VALID_CAPS.contains(&base) {
                 diags.push(
                     Diagnostic::new(
                         "E206_UNKNOWN_CAPABILITY",
@@ -515,7 +565,10 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
 
     // Type + capability check each function body and contracts
     for f in &module.functions {
-        let is_lure = f.uses.iter().any(|c| c == "Deception.Alert" || c == "Deception.Tarpit");
+        let is_lure = f.uses.iter().any(|c| {
+            let (base, _) = split_cap(c);
+            base == "Deception.Alert" || base == "Deception.Tarpit"
+        });
         if is_lure {
             for p in &f.params {
                 if matches!(p.ty, Type::Secret(_)) {
@@ -529,8 +582,9 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 }
             }
             for cap in &f.uses {
+                let (base, _) = split_cap(cap);
                 if matches!(
-                    cap.as_str(),
+                    base,
                     "FS.Read" | "FS.Write" | "Proc" | "Crypto.KeyStore" | "Crypto.HardwareKey" | "FFI"
                 ) {
                     diags.push(Diagnostic::new(
@@ -544,7 +598,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             }
         }
         if f.is_extern {
-            if !f.uses.iter().any(|c| c == "FFI") {
+            if !f.uses.iter().any(|c| split_cap(c).0 == "FFI") {
                 diags.push(Diagnostic::new(
                     "E210_MISSING_CAPABILITY",
                     file,
@@ -986,13 +1040,23 @@ impl<'a> FnChecker<'a> {
                     }
                 }
                 for req in &sig.uses {
-                    if !self.allowed_caps.contains(req) {
-                        self.err_patch(
-                            *span,
-                            "E204_MISSING_CAPABILITY",
-                            format!("spawn of '{}' requires capability '{}'", callee, req),
-                            format!("add '{}' to caller signature: uses [{}]", req, req),
-                        );
+                    if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                        let (req_base, _) = split_cap(req);
+                        if self.allowed_caps.iter().any(|a| split_cap(a).0 == req_base) {
+                            self.err_patch(
+                                *span,
+                                "E221_CAPABILITY_SCOPE_EXCEEDED",
+                                format!("spawn of '{}' requires '{}' which exceeds caller's '{}' scope", callee, req, req_base),
+                                format!("widen caller uses [...] to include '{}'", req),
+                            );
+                        } else {
+                            self.err_patch(
+                                *span,
+                                "E204_MISSING_CAPABILITY",
+                                format!("spawn of '{}' requires capability '{}'", callee, req),
+                                format!("add '{}' to caller signature: uses [{}]", req, req),
+                            );
+                        }
                     }
                 }
             }
@@ -1835,13 +1899,114 @@ impl<'a> FnChecker<'a> {
                 }
 
                 for req in &sig.uses {
-                    if !self.allowed_caps.contains(req) {
-                        self.err_patch(
-                            expr.span,
-                            "E204_MISSING_CAPABILITY",
-                            format!("call to '{}' requires capability '{}'", callee, req),
-                            format!("add '{}' to caller signature: uses [{}]", req, req),
-                        );
+                    let is_scoped_builtin = matches!(
+                        callee.as_str(),
+                        "http_get"
+                            | "http_post"
+                            | "fs_read"
+                            | "fs_write"
+                            | "fs_exists"
+                            | "fs_remove"
+                            | "proc_run"
+                            | "proc_status"
+                            | "env_get"
+                    );
+                    let raw_lit = args.first().and_then(|a| match &a.kind {
+                        ExprKind::Str(s) => Some(s.as_str()),
+                        ExprKind::Call { callee: c, args: ca } if c == "trust" => {
+                            ca.first().and_then(|inner| match &inner.kind {
+                                ExprKind::Str(s) => Some(s.as_str()),
+                                _ => None,
+                            })
+                        }
+                        _ => None,
+                    });
+                    let (req_base, _) = split_cap(req);
+                    let is_https_call = matches!(callee.as_str(), "http_get" | "http_post")
+                        && raw_lit.map(|s| s.starts_with("https://")).unwrap_or(false);
+                    let matches_base = |c: &str| {
+                        let (b, _) = split_cap(c);
+                        b == req_base || (is_https_call && req_base == "Net.Http" && b == "Net.Https")
+                    };
+
+                    if is_scoped_builtin {
+                        let has_unscoped = self
+                            .allowed_caps
+                            .iter()
+                            .any(|c| matches_base(c) && split_cap(c).1.is_none());
+                        if !has_unscoped {
+                            let scoped_patterns: Vec<&str> = self
+                                .allowed_caps
+                                .iter()
+                                .filter(|c| matches_base(c))
+                                .filter_map(|c| split_cap(c).1)
+                                .collect();
+                            if scoped_patterns.is_empty() {
+                                self.err_patch(
+                                    expr.span,
+                                    "E204_MISSING_CAPABILITY",
+                                    format!("call to '{}' requires capability '{}'", callee, req),
+                                    format!("add '{}' to caller signature: uses [{}]", req, req),
+                                );
+                            } else {
+                                let target_val = raw_lit.map(|s| {
+                                    if matches!(callee.as_str(), "http_get" | "http_post") {
+                                        extract_url_host(s)
+                                    } else {
+                                        s
+                                    }
+                                });
+                                let ok = target_val
+                                    .map(|t| scoped_patterns.iter().any(|p| scope_matches(p, t)))
+                                    .unwrap_or(false);
+                                if !ok {
+                                    let detail = match target_val {
+                                        Some(t) => format!(
+                                            "call to '{}' target '{}' exceeds declared '{}' scope ({})",
+                                            callee,
+                                            t,
+                                            req_base,
+                                            scoped_patterns.join(", ")
+                                        ),
+                                        None => format!(
+                                            "call to '{}' with dynamic target cannot be statically verified against '{}' scope ({})",
+                                            callee,
+                                            req_base,
+                                            scoped_patterns.join(", ")
+                                        ),
+                                    };
+                                    self.err_patch(
+                                        expr.span,
+                                        "E221_CAPABILITY_SCOPE_EXCEEDED",
+                                        detail,
+                                        format!("widen '{}' scope in uses [...] or use a matching literal target", req_base),
+                                    );
+                                }
+                            }
+                        }
+                    } else if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                        let same_base = self
+                            .allowed_caps
+                            .iter()
+                            .any(|a| split_cap(a).0 == req_base);
+                        if same_base {
+                            self.err_patch(
+                                expr.span,
+                                "E221_CAPABILITY_SCOPE_EXCEEDED",
+                                format!(
+                                    "call to '{}' requires '{}' which exceeds caller's '{}' scope",
+                                    callee, req, req_base
+                                ),
+                                format!("widen caller uses [...] to include '{}'", req),
+                            );
+                        } else {
+                            self.err_patch(
+                                expr.span,
+                                "E204_MISSING_CAPABILITY",
+                                format!("call to '{}' requires capability '{}'", callee, req),
+                                format!("add '{}' to caller signature: uses [{}]", req, req),
+                            );
+                        }
                     }
                 }
 

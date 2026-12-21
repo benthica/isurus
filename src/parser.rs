@@ -350,6 +350,20 @@ impl<'a> Parser<'a> {
             cap.push('.');
             cap.push_str(&second);
         }
+        if self.peek().kind == TokenKind::LParen {
+            self.advance();
+            if let TokenKind::Str(scope) = self.peek().kind.clone() {
+                self.advance();
+                self.expect(TokenKind::RParen, "')'");
+                cap.push_str("(\"");
+                cap.push_str(&scope);
+                cap.push_str("\")");
+            } else {
+                let sp = self.peek().span;
+                self.err(sp, "expected string literal scope in capability");
+                return None;
+            }
+        }
         Some(cap)
     }
 
