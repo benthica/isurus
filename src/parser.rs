@@ -139,8 +139,14 @@ impl<'a> Parser<'a> {
                         enums.push(e);
                     }
                 }
+                TokenKind::Ident(ref s) if s == "extern" => {
+                    self.advance();
+                    if let Some(f) = self.parse_fn(is_pub, true, span) {
+                        functions.push(f);
+                    }
+                }
                 TokenKind::Fn => {
-                    if let Some(f) = self.parse_fn(is_pub, span) {
+                    if let Some(f) = self.parse_fn(is_pub, false, span) {
                         functions.push(f);
                     }
                 }
@@ -334,7 +340,7 @@ impl<'a> Parser<'a> {
         Some(cap)
     }
 
-    fn parse_fn(&mut self, is_pub: bool, span: Span) -> Option<FnDecl> {
+    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, span: Span) -> Option<FnDecl> {
         if !self.expect(TokenKind::Fn, "'fn'") {
             return None;
         }
@@ -444,10 +450,18 @@ impl<'a> Parser<'a> {
             }
         }
 
-        let body = self.parse_block()?;
+        let body = if is_extern {
+            if self.peek().kind == TokenKind::Semi {
+                self.advance();
+            }
+            Vec::new()
+        } else {
+            self.parse_block()?
+        };
 
         Some(FnDecl {
             is_pub,
+            is_extern,
             name,
             type_params,
             params,

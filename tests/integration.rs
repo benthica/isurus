@@ -1469,3 +1469,97 @@ pub fn main() uses [IO] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v19_extern_ffi_and_cap_gate() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v19_ffi");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let bad = tmp.join("bad_ffi.ur");
+    fs::write(
+        &bad,
+        r#"
+mod bad_ffi
+extern fn strlen(s: str) -> u64
+fn main() -> unit {
+    let _ = strlen("hello")
+}
+"#,
+    )
+    .unwrap();
+    let check = Command::new(ur_bin())
+        .args(["check", bad.to_str().unwrap()])
+        .output()
+        .expect("ur check bad_ffi");
+    assert!(!check.status.success(), "expected missing FFI capability failure");
+    let diag = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(
+        diag.contains("E210_MISSING_CAPABILITY") || diag.contains("FFI"),
+        "unexpected diag:\n{diag}"
+    );
+
+    let good = tmp.join("good_ffi.ur");
+    fs::write(
+        &good,
+        r#"
+mod good_ffi
+extern fn strlen(s: str) -> u64 uses [FFI]
+fn main() -> unit uses [FFI, IO] {
+    let n: u64 = strlen("hello-ur-ffi")
+    print_u64(n)
+}
+"#,
+    )
+    .unwrap();
+    let run = Command::new(ur_bin())
+        .args(["run", good.to_str().unwrap()])
+        .output()
+        .expect("ur run good_ffi");
+    assert!(
+        run.status.success(),
+        "expected extern fn llabs run ok, stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "12");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v19_stacktrace_on_contract_fail() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("ur_v19_stacktrace.ur");
+    fs::write(
+        &tmp,
+        r#"
+mod st_test
+fn inner(x: i64) -> i64 pre x > 0 {
+    return x
+}
+fn outer() -> i64 {
+    return inner(-5)
+}
+fn main() -> unit {
+    let _ = outer()
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(ur_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .expect("ur run stacktrace");
+    assert_eq!(output.status.code(), Some(101), "expected exit 101");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Stack trace:"), "expected stack trace header, got:\n{stderr}");
+    assert!(stderr.contains("at inner (st_test.ur:"), "expected inner frame, got:\n{stderr}");
+    assert!(stderr.contains("at outer (st_test.ur:"), "expected outer frame, got:\n{stderr}");
+    assert!(stderr.contains("at main (st_test.ur:"), "expected main frame, got:\n{stderr}");
+    let _ = fs::remove_file(&tmp);
+}

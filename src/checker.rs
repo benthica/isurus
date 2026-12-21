@@ -495,6 +495,18 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
 
     // Type + capability check each function body and contracts
     for f in &module.functions {
+        if f.is_extern {
+            if !f.uses.iter().any(|c| c == "FFI") {
+                diags.push(Diagnostic::new(
+                    "E210_MISSING_CAPABILITY",
+                    file,
+                    f.span.line,
+                    f.span.col,
+                    format!("extern fn '{}' must declare 'uses [FFI]'", f.name),
+                ));
+            }
+            continue;
+        }
         let mut checker = FnChecker {
             file,
             fns: &fns,

@@ -170,12 +170,12 @@ already tracked under v1.4 item 2.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
     helpers, datetime/timezone formatting, and async I/O (`epoll`/`kqueue`/`IOCP`)
     so servers scale without spawning one OS thread per connection.
-- [~] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi` and `#line` source maps shipped)
+- [x] **23. Debugging, source maps, and stack traces** (`--debug` `-g`/`/Zi`, `#line` source maps, and `.ur` runtime stack traces shipped)
   - Emit C line directives (`#line`) mapping generated C99 back to `.ur` source
     lines and support debug-symbol builds (`-g`).
   - Report readable `.ur` stack traces on contract failures, arithmetic traps,
     and bounds failures; explore DAP/GDB/LLDB integration.
-- [ ] **24. Safe C FFI (`extern fn`)**
+- [~] **24. Safe C FFI (`extern fn`)** (`extern fn` declarations gated by `uses [FFI]` and direct C99 linking shipped)
   - Explicit `extern fn` declarations with safe type marshaling across the C99
     boundary (SQLite, zlib, TLS/crypto libraries, OS/GPU APIs), strictly gated
     by `uses [FFI]`.
