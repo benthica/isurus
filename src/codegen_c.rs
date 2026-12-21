@@ -291,7 +291,7 @@ impl<'a> CGen<'a> {
                 let name = self.c_type(ty);
                 let inner_c = self.c_type(inner);
                 let opt_c = self.c_type(&Type::Opt(inner.clone()));
-                let (e_inc, e_dec) = if inner.is_rc() {
+                let (e_inc, e_dec) = if inner.is_rc() || **inner == Type::Str {
                     (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
                 } else {
                     ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
@@ -408,12 +408,12 @@ impl<'a> CGen<'a> {
                     Type::Str => "yant_eq_str",
                     _ => "yant_eq_i64",
                 };
-                let (k_inc, k_dec) = if k.is_rc() {
+                let (k_inc, k_dec) = if k.is_rc() || **k == Type::Str {
                     (format!("{}_inc", kc), format!("{}_dec", kc))
                 } else {
                     ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
                 };
-                let (v_inc, v_dec) = if v.is_rc() {
+                let (v_inc, v_dec) = if v.is_rc() || **v == Type::Str {
                     (format!("{}_inc", vc), format!("{}_dec", vc))
                 } else {
                     ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
@@ -663,12 +663,47 @@ impl<'a> CGen<'a> {
         }
     }
 
-    fn emit_dec_all_scopes(&mut self, indent: usize, skip_var: Option<&str>) {
+    fn collect_returned_vars(expr: &Expr, out: &mut Vec<String>) {
+        match &expr.kind {
+            ExprKind::Ident(v) => out.push(v.clone()),
+            ExprKind::OptSome(inner) | ExprKind::ResOk(inner) | ExprKind::ResErr(inner) => {
+                Self::collect_returned_vars(inner, out);
+            }
+            ExprKind::StructLit { fields, .. } => {
+                for (_, fval) in fields {
+                    Self::collect_returned_vars(fval, out);
+                }
+            }
+            ExprKind::EnumLit {
+                payload: Some(p), ..
+            } => {
+                Self::collect_returned_vars(p, out);
+            }
+            ExprKind::VecLit { elems, .. } => {
+                for e in elems {
+                    Self::collect_returned_vars(e, out);
+                }
+            }
+            ExprKind::MatchExpr { arms, .. } => {
+                for arm in arms {
+                    Self::collect_returned_vars(&arm.expr, out);
+                }
+            }
+            ExprKind::Call { callee, args } if callee == "uncertain" => {
+                for a in args {
+                    Self::collect_returned_vars(a, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn emit_dec_all_scopes(&mut self, indent: usize, skip_vars: &[String]) {
         let pad = "    ".repeat(indent);
         let mut to_dec = Vec::new();
         for scope in self.rc_scopes.iter().rev() {
             for (vname, cty) in scope.iter().rev() {
-                if skip_var.map(|s| s == vname.as_str()).unwrap_or(false) {
+                if skip_vars.iter().any(|s| s == vname) {
                     continue;
                 }
                 to_dec.push((vname.clone(), cty.clone()));
@@ -677,7 +712,7 @@ impl<'a> CGen<'a> {
         let mut to_zero = Vec::new();
         for scope in self.zeroize_scopes.iter().rev() {
             for vname in scope.iter().rev() {
-                if skip_var.map(|s| s == vname.as_str()).unwrap_or(false) {
+                if skip_vars.iter().any(|s| s == vname) {
                     continue;
                 }
                 to_zero.push(vname.clone());
@@ -743,8 +778,14 @@ impl<'a> CGen<'a> {
                     self.fn_locals.insert(name.clone());
                 }
                 self.out.push_str(&prelude);
-                // If aliasing an existing RC vec variable, increment refcount (Perceus RC)
-                if resolved_ty.is_rc() && matches!(value.kind, ExprKind::Ident(_)) {
+                // If aliasing an existing RC vec/map/str variable or borrowing a str field/index, increment refcount (Perceus RC)
+                let needs_inc = (resolved_ty.is_rc() && matches!(value.kind, ExprKind::Ident(_)))
+                    || (resolved_ty == Type::Str
+                        && matches!(
+                            value.kind,
+                            ExprKind::Ident(_) | ExprKind::FieldAccess { .. } | ExprKind::Index { .. }
+                        ));
+                if needs_inc {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
                         pad, ct, name, ct, val_c
@@ -758,7 +799,7 @@ impl<'a> CGen<'a> {
                         zscope.push(name.clone());
                     }
                 }
-                if resolved_ty.is_rc() {
+                if resolved_ty.is_rc() || resolved_ty == Type::Str {
                     if let Some(scope) = self.rc_scopes.last_mut() {
                         scope.push((name.clone(), ct));
                     }
@@ -768,8 +809,28 @@ impl<'a> CGen<'a> {
                 let mut prelude = String::new();
                 let val_c = self.emit_expr(value, f, indent, &mut prelude);
                 self.out.push_str(&prelude);
-                self.out
-                    .push_str(&format!("{}{} = {};\n", pad, name, val_c));
+                let is_str_rc = self
+                    .rc_scopes
+                    .iter()
+                    .rev()
+                    .flat_map(|s| s.iter())
+                    .find(|(vn, _)| vn == name)
+                    .map(|(_, ct)| ct == "yant_str")
+                    .unwrap_or(false);
+                if is_str_rc {
+                    let rhs_c = if matches!(value.kind, ExprKind::Ident(_)) {
+                        format!("yant_str_inc({})", val_c)
+                    } else {
+                        val_c
+                    };
+                    self.out.push_str(&format!(
+                        "{}{{ yant_str _yant_next_s = {}; yant_str_dec({}); {} = _yant_next_s; }}\n",
+                        pad, rhs_c, name, name
+                    ));
+                } else {
+                    self.out
+                        .push_str(&format!("{}{} = {};\n", pad, name, val_c));
+                }
             }
             Stmt::If {
                 cond,
@@ -1014,11 +1075,25 @@ impl<'a> CGen<'a> {
             Stmt::Return { value, .. } => match value {
                 Some(expr) => {
                     let mut prelude = String::new();
-                    let val_c = self.emit_expr(expr, f, indent, &mut prelude);
+                    let raw_val_c = self.emit_expr(expr, f, indent, &mut prelude);
                     self.out.push_str(&prelude);
-                    let moved_var = match &expr.kind {
-                        ExprKind::Ident(v) if f.ret_ty.is_rc() => Some(v.as_str()),
-                        _ => None,
+                    let mut moved_vars = Vec::new();
+                    Self::collect_returned_vars(expr, &mut moved_vars);
+                    let in_rc_scope = |v: &str| {
+                        self.rc_scopes
+                            .iter()
+                            .any(|sc| sc.iter().any(|(vn, _)| vn == v))
+                    };
+                    let val_c = match &expr.kind {
+                        ExprKind::Ident(v) if f.ret_ty == Type::Str && !in_rc_scope(v) => {
+                            format!("yant_str_inc({})", raw_val_c)
+                        }
+                        ExprKind::FieldAccess { .. } | ExprKind::Index { .. }
+                            if f.ret_ty == Type::Str =>
+                        {
+                            format!("yant_str_inc({})", raw_val_c)
+                        }
+                        _ => raw_val_c,
                     };
                     let rt = if f.name == "main" {
                         "int".to_string()
@@ -1048,7 +1123,7 @@ impl<'a> CGen<'a> {
                     for sv in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sv));
                     }
-                    self.emit_dec_all_scopes(indent + 1, moved_var);
+                    self.emit_dec_all_scopes(indent + 1, &moved_vars);
                     self.out.push_str(&format!("{}    yant_frame_pop();\n", pad));
                     self.out.push_str(&format!("{}    return __yant_ret;\n", pad));
                     self.out.push_str(&format!("{}}}\n", pad));
@@ -1057,7 +1132,7 @@ impl<'a> CGen<'a> {
                     for sv in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}yant_scope_join(&{});\n", pad, sv));
                     }
-                    self.emit_dec_all_scopes(indent, None);
+                    self.emit_dec_all_scopes(indent, &[]);
                     self.out.push_str(&format!("{}yant_frame_pop();\n", pad));
                     if f.name == "main" {
                         self.out.push_str(&format!("{}return 0;\n", pad));
@@ -1673,6 +1748,7 @@ impl<'a> CGen<'a> {
                     "f64_abs" => "yant_f64_abs".to_string(),
                     "rc_live" => "yant_rc_live".to_string(),
                     "rc_reuses" => "yant_rc_reuses".to_string(),
+                    "str_rc_live" => "yant_str_rc_live".to_string(),
                     "fs_read" => "yant_stdlib_fs_read".to_string(),
                     "fs_write" => "yant_stdlib_fs_write".to_string(),
                     "fs_exists" => "yant_fs_exists".to_string(),

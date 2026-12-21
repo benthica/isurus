@@ -522,6 +522,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "str_rc_live".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "arena_reset".to_string(),
         FnSig {
             params: vec![Type::U64],
