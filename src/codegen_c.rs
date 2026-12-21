@@ -1210,6 +1210,9 @@ impl<'a> CGen<'a> {
                         | "tcp_write_all_timeout"
                         | "time_parse_iso8601"
                         | "json_parse_i64"
+                        | "hwkey_open"
+                        | "hwkey_sign"
+                        | "hwkey_pubkey"
                         | "ai_infer_retry"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
@@ -1293,6 +1296,40 @@ impl<'a> CGen<'a> {
                     prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_json_parse_i64({a0}, &{val_tmp});\n"));
                     return format!(
                         "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"invalid JSON integer\"))"
+                    );
+                }
+                if is_intrinsic && callee == "hwkey_open" {
+                    let pad = "    ".repeat(indent);
+                    let ok_tmp = self.fresh_tmp("hk_ok");
+                    let val_tmp = self.fresh_tmp("hk_val");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!("{pad}int64_t {val_tmp} = -1;
+"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_hwkey_open({a0}, &{val_tmp});
+"));
+                    return format!(
+                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled\"))"
+                    );
+                }
+                if is_intrinsic && callee == "hwkey_sign" {
+                    let pad = "    ".repeat(indent);
+                    let raw_tmp = self.fresh_tmp("hk_sig");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_hwkey_sign({a0}, {a1});
+"));
+                    return format!(
+                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(\"E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled\"))"
+                    );
+                }
+                if is_intrinsic && callee == "hwkey_pubkey" {
+                    let pad = "    ".repeat(indent);
+                    let raw_tmp = self.fresh_tmp("hk_pub");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_hwkey_pubkey({a0});
+"));
+                    return format!(
+                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(\"E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled\"))"
                     );
                 }
                 if is_intrinsic && callee == "time_parse_iso8601" {
@@ -1769,7 +1806,7 @@ impl<'a> CGen<'a> {
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
