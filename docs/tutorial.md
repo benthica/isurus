@@ -2,10 +2,10 @@
 lang: en
 alt_url: /th/tutorial
 title: Tutorial
-description: Step-by-step hands-on tutorial for Ur v2.1.0 covering types, contracts, security taint tracking, FFI, and stdlib.
+description: Step-by-step hands-on tutorial for Ur v2.3.0 covering types, contracts, security taint tracking, FFI, and stdlib.
 ---
 
-# Ur Tutorial (`v2.1.0`)
+# Ur Tutorial (`v2.3.0`)
 
 Every example in this tutorial has been compiled and executed with `ur run`. If you have not installed Ur yet, see [Quick start](./getting-started) or try snippets in the [Playground](./playground).
 
@@ -188,7 +188,7 @@ UR DECEPTION ALERT: tutorial-check
 
 ## 6. Safe C FFI (`extern fn`) & Practical Stdlib
 
-Call external C functions safely behind `uses [FFI]` (`E210_MISSING_CAPABILITY` if omitted), alongside practical stdlib helpers like `str_replace`, `path_join`, and `stdin_read_line`.
+Call external C functions safely behind `uses [FFI]` (`E204_MISSING_CAPABILITY` if omitted), alongside practical stdlib helpers like `str_replace`, `path_join`, and `stdin_read_line`.
 
 ```ur
 mod ffi_stdlib
