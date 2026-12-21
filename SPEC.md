@@ -98,3 +98,13 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - From higher to lower precedence: unary, multiplicative, additive, shift, relational, equality, `&`, `^`, `|`, `&&`, `||`.
 - **Fixed-size bytes**: `bytes[N]`, where `N` is a decimal integer literal from `1` to `1048576`, stores `N` bytes inline and copies by value. `bytes_zero()` needs an expected `bytes[N]` type and initializes every byte to zero. `.len()` returns `i64`; `.get(i)` and `[i]` return `u8`; `.set(i, value)` requires a mutable variable and a `u8` value. Indices are zero-based `i64` values, with bounds failures exiting `102`. `==` and `!=` compare contents of arrays of the same length.
 - **Runtime exit codes**: `101` contract, `102` bounds, `103` OOM, `104` concurrency, `105` assertion, `106` arithmetic.
+
+## v1.5 Secrets and Memory Hygiene
+
+- `secret[T]`: wraps any value `T` with compile-time taint tracking (`secret(x)` to wrap, `declassify(x)` to explicitly unwrap).
+- `ct_eq(a, b) -> bool`: constant-time comparison for `secret[T]`, `bytes[N]`, `str`, and primitives.
+- Zeroize on drop: `ur_zeroize` wipes `secret[T]` and `bytes[N]` locals on scope exit and early returns (`SecureZeroMemory` on Windows, volatile byte wipe + compiler barrier on Unix).
+- Diagnostics:
+  - `E216_SECRET_LEAK`: secret value passed to an I/O, formatting, network, filesystem, or process sink.
+  - `E217_SECRET_IN_CONTROL_FLOW`: secret value used in `if`/`while` condition, `match` scrutinee, ordering comparison, or collection index.
+  - `E220_MISSING_DECLASSIFY`: secret value mixed with non-secret `T` or returned where `T` is expected without explicit `declassify(...)`.

@@ -271,6 +271,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Bytes(n))
                 }
+                "secret" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'secret'");
+                    let inner = self.parse_type().unwrap_or(Type::I64);
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Secret(Box::new(inner)))
+                }
                 "opt" => {
                     self.expect(TokenKind::LBracket, "'[' after 'opt'");
                     let inner = self.parse_type().unwrap_or(Type::I64);

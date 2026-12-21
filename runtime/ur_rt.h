@@ -754,6 +754,47 @@ static inline bool ur_bytes_eq(const uint8_t* a, const uint8_t* b, int64_t len) 
     return diff == 0;
 }
 
+/* Secret hygiene: constant-time memory equality and zeroize-on-drop */
+static inline bool ur_ct_eq_mem(const void* a, const void* b, size_t len) {
+    const uint8_t* pa = (const uint8_t*)a;
+    const uint8_t* pb = (const uint8_t*)b;
+    volatile uint8_t diff = 0;
+    for (size_t i = 0; i < len; i++) {
+        diff = (uint8_t)(diff | (uint8_t)(pa[i] ^ pb[i]));
+    }
+    return diff == 0;
+}
+
+static inline bool ur_ct_eq_str(ur_str a, ur_str b) {
+    const uint8_t* sa = (const uint8_t*)(a ? a : "");
+    const uint8_t* sb = (const uint8_t*)(b ? b : "");
+    size_t la = strlen((const char*)sa);
+    size_t lb = strlen((const char*)sb);
+    size_t max_len = la > lb ? la : lb;
+    volatile size_t diff = la ^ lb;
+    for (size_t i = 0; i < max_len; i++) {
+        uint8_t ba = i < la ? sa[i] : 0;
+        uint8_t bb = i < lb ? sb[i] : 0;
+        diff = diff | (size_t)(ba ^ bb);
+    }
+    return diff == 0;
+}
+
+static inline void ur_zeroize(void* ptr, size_t len) {
+    if (!ptr || len == 0) return;
+#ifdef _WIN32
+    SecureZeroMemory(ptr, len);
+#else
+    volatile unsigned char* p = (volatile unsigned char*)ptr;
+    while (len--) {
+        *p++ = 0;
+    }
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" : : "r"(ptr) : "memory");
+#endif
+#endif
+}
+
 static inline void ur_oom(void) {
     fprintf(stderr, "UR OOM: allocation failed\n");
     exit(103);

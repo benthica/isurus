@@ -1153,3 +1153,125 @@ fn main() -> i64 {
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn v15_secret_ct_eq_declassify_and_zeroize_emit() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v15_ok_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("secrets.ur");
+    fs::write(
+        &src,
+        r#"mod secrets_demo
+
+pub fn verify_token(expected: secret[str], given: secret[str]) -> bool {
+    return ct_eq(expected, given)
+}
+
+pub fn reveal_num(x: secret[i64]) -> i64 {
+    return declassify(x)
+}
+
+pub fn main() uses [IO] {
+    let a: secret[str] = secret("top-secret-token")
+    let b: secret[str] = secret("top-secret-token")
+    let c: secret[str] = secret("wrong-token")
+    print_bool(verify_token(a, b))
+    print_bool(verify_token(a, c))
+    print_bool(a == b)
+    print_bool(a != c)
+    let k: secret[i64] = secret(42)
+    print_i64(reveal_num(k))
+    print_bool(ct_eq("abc", "abc"))
+}
+"#,
+    )
+    .unwrap();
+
+    // Run end-to-end
+    let out = Command::new(ur_bin())
+        .args(["run", src.to_str().unwrap()])
+        .output()
+        .expect("ur run v15");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let out_str = stdout_norm(&out);
+    let lines: Vec<&str> = out_str.lines().collect();
+    assert_eq!(lines, vec!["true", "false", "true", "true", "42", "true"]);
+
+    // Verify generated C uses constant-time comparison and zeroize-on-drop
+    let emitted = Command::new(ur_bin())
+        .args(["emit-c", src.to_str().unwrap()])
+        .output()
+        .expect("ur emit-c v15");
+    assert!(emitted.status.success());
+    let c_code = String::from_utf8_lossy(&emitted.stdout);
+    assert!(c_code.contains("ur_ct_eq_str"), "missing ur_ct_eq_str");
+    assert!(c_code.contains("ur_zeroize(&a, sizeof(a))"), "missing zeroize on secret local a");
+    assert!(c_code.contains("ur_zeroize(&k, sizeof(k))"), "missing zeroize on secret local k");
+
+    // Verify ur audit highlights secret boundaries and declassify sites
+    let audit = Command::new(ur_bin())
+        .args(["audit", src.to_str().unwrap()])
+        .output()
+        .expect("ur audit v15");
+    assert!(audit.status.success());
+    let audit_out = String::from_utf8_lossy(&audit.stdout);
+    assert!(audit_out.contains("secrets: boundary=true, declassify_sites=1"), "audit: {}", audit_out);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v15_secret_taint_errors_e216_e217_e220() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("ur_v15_err_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // E216: leak secret to print
+    let leak_src = tmp.join("leak.ur");
+    fs::write(
+        &leak_src,
+        "mod leak\npub fn main() uses [IO] {\n    let s: secret[str] = secret(\"pw\")\n    print(s)\n}\n",
+    )
+    .unwrap();
+    let leak = Command::new(ur_bin())
+        .args(["check", "--ai", leak_src.to_str().unwrap()])
+        .output()
+        .expect("ur check leak");
+    assert!(!leak.status.success());
+    assert!(String::from_utf8_lossy(&leak.stdout).contains("E216_SECRET_LEAK"));
+
+    // E217: secret in control flow (if + index)
+    let cf_src = tmp.join("cf.ur");
+    fs::write(
+        &cf_src,
+        "mod cf\npub fn f(flag: secret[bool], idx: secret[i64]) -> i64 {\n    let v: vec[i64] = [1, 2, 3]\n    if flag { return 1 }\n    return v[idx]\n}\n",
+    )
+    .unwrap();
+    let cf = Command::new(ur_bin())
+        .args(["check", "--ai", cf_src.to_str().unwrap()])
+        .output()
+        .expect("ur check cf");
+    assert!(!cf.status.success());
+    let cf_out = String::from_utf8_lossy(&cf.stdout);
+    assert!(cf_out.contains("E217_SECRET_IN_CONTROL_FLOW"), "cf: {}", cf_out);
+
+    // E220: missing declassify on return and mixed ==
+    let dec_src = tmp.join("dec.ur");
+    fs::write(
+        &dec_src,
+        "mod dec\npub fn f(x: secret[i64]) -> i64 {\n    let _b: bool = x == 42\n    return x\n}\n",
+    )
+    .unwrap();
+    let dec = Command::new(ur_bin())
+        .args(["check", "--ai", dec_src.to_str().unwrap()])
+        .output()
+        .expect("ur check dec");
+    assert!(!dec.status.success());
+    let dec_out = String::from_utf8_lossy(&dec.stdout);
+    assert!(dec_out.contains("E220_MISSING_DECLASSIFY"), "dec: {}", dec_out);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
