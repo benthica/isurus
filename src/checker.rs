@@ -4010,7 +4010,7 @@ fn check_type_cycles(
                 }
                 match color.get(d).copied().unwrap_or(0) {
                     1 => {
-                        let sp = spans.get(node).copied().unwrap_or(Span { line: 1, col: 1 });
+                        let sp = spans.get(node).copied().unwrap_or(Span { file_id: 0, line: 1, col: 1 });
                         diags.push(Diagnostic::new(
                             "E228_CYCLIC_TYPE",
                             file,

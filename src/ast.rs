@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
+    pub file_id: u32,
     pub line: usize,
     pub col: usize,
 }
