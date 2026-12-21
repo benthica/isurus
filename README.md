@@ -1,13 +1,17 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/dek1billiontoken/yant/main/assets/banner.jpg" alt="Yant — AI-Native Systems Language" width="100%">
+  <img src="assets/banner.jpg" alt="Yant — AI-Native Systems Language" width="100%">
 </p>
 
-# Yant (`v2.0.0`)
+<p align="center">
+  <img src="assets/logo.jpg" alt="Yant Pixel Yantra Logo" width="88" height="88">
+</p>
+
+# Yant (`v2.4.0`)
 
 **Yant** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
-> **Docs (EN):** https://dek1billiontoken.github.io/yant/ · **คู่มือภาษาไทย (TH):** https://dek1billiontoken.github.io/yant/th/
-> [Download v2.0.0](https://github.com/dek1billiontoken/yant/releases/latest) · [Browser Playground](https://dek1billiontoken.github.io/yant/playground) · [Quick Start](https://dek1billiontoken.github.io/yant/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md)
+> **Docs (EN):** https://yantna.github.io/yant/ · **คู่มือภาษาไทย (TH):** https://yantna.github.io/yant/th/
+> [Download v2.4.0](https://github.com/yantna/yant/releases/latest) · [Browser Playground](https://yantna.github.io/yant/playground) · [Quick Start](https://yantna.github.io/yant/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/yant/SKILL.md)
 
 ---
 
@@ -88,7 +92,7 @@ pub fn summarize_and_act(prompt: str, step: i64) -> unit
 
 ## Install
 
-Download a prebuilt binary from [GitHub Releases](https://github.com/dek1billiontoken/yant/releases/latest) and add it to your `PATH`, or install via Cargo / Homebrew:
+Download a prebuilt binary from [GitHub Releases](https://github.com/yantna/yant/releases/latest) and add it to your `PATH`, or install via Cargo / Homebrew:
 
 ```sh
 # Cargo (crates.io)
@@ -99,7 +103,7 @@ brew install dek1billiontoken/tap/yant-lang
 ```
 
 - **C Compiler:** Native builds (`yant build`, `yant run`, `yant test`, `yant fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`yant check`, `yant audit`, `yant fmt`, `yant context`, `yant lsp`) require no C compiler.
-- **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/dek1billiontoken/yant/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
+- **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/yantna/yant/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
 
 ### Quick Start
 ```sh

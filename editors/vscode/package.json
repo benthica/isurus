@@ -21,12 +21,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/dek1billiontoken/yant.git",
+    "url": "https://github.com/yantna/yant.git",
     "directory": "editors/vscode"
   },
-  "homepage": "https://dek1billiontoken.github.io/yant/",
+  "homepage": "https://yantna.github.io/yant/",
   "bugs": {
-    "url": "https://github.com/dek1billiontoken/yant/issues"
+    "url": "https://github.com/yantna/yant/issues"
   },
   "main": "./extension.js",
   "capabilities": {
