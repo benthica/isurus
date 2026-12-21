@@ -66,7 +66,16 @@ ur run [--allow <caps>] [--deny <caps>] <file.ur>
 - **User-Defined Generic Functions (`fn id[T](x: T) -> T`)**:
   - Zero-cost compile-time monomorphization (`src/mono.rs`) inferring type arguments at call sites and emitting specialized C99 functions with full type & capability checking
 - **Compile-Time Data-Race Safety (`E215_NON_SEND_SPAWN_ARG`)**:
-  - Static `Send` check on `spawn` arguments rejects non-atomic Perceus RC handles (`vec[T]`, `map[K, V]`, or structs/enums containing them) from crossing POSIX thread boundaries
+  - Static `Send` check on `spawn` arguments rejects non-atomic Perceus RC handles (`vec[T]`, `map[K, V]`, or structs/enums containing them) from crossing native thread boundaries
 - **Production Networking (`https://` TLS & Multi-Request Server)**:
   - `http_get` / `http_post` support `https://` TLS via zero-shell `fork`/`execvp` (`curl`), strictly gated by `allow_hosts`
   - `http_serve_n(port: i64, max_reqs: i64, body: str) -> res[i64, str]` (`Net.Listen`) serves `max_reqs` sequential HTTP/1.1 requests with `SO_REUSEADDR`
+
+## v1.3.0 and v1.3.1 toolchain changes
+
+The language syntax is unchanged. Native execution uses Windows threads and Winsock on Windows, and pthreads and POSIX sockets on macOS and Linux.
+
+- `ur --version` and `ur -V` print the installed compiler version.
+- `ur emit-c` includes the runtime source. Compiling the generated C no longer requires a separate `ur_rt.h`.
+- `ur build`, `ur run`, `ur test` and `ur fuzz` use a host C compiler. Set `CC` to an executable path or name such as `zig`. Ur adds the `cc` subcommand for Zig.
+- `ur check`, `ur audit` and `ur lsp` work without a C compiler. The browser playground checks a single file without executing it.

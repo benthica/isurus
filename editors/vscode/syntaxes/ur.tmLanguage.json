@@ -1,0 +1,60 @@
+{
+  "name": "Ur",
+  "scopeName": "source.ur",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.ur",
+      "match": "//.*$"
+    },
+    {
+      "name": "string.quoted.double.ur",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.ur",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "match": "\\b(fn|struct|enum|mod|import)\\s+([a-zA-Z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.ur"
+        },
+        "2": {
+          "name": "entity.name.function.ur"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.ur",
+      "match": "\\b(if|else|while|for|in|match|return|scope|spawn|pre|post|uses)\\b"
+    },
+    {
+      "name": "storage.modifier.ur",
+      "match": "\\b(let|mut|pub)\\b"
+    },
+    {
+      "name": "storage.type.ur",
+      "match": "\\b(i64|f64|bool|str|unit|opt|res|vec|map)\\b"
+    },
+    {
+      "name": "constant.language.ur",
+      "match": "\\b(true|false|Some|None|Ok|Err)\\b"
+    },
+    {
+      "name": "support.type.ur",
+      "match": "\\b(IO|FS\\.(Read|Write)|Net\\.(Http|Listen)|Env|Clock|Proc|FFI)\\b"
+    },
+    {
+      "name": "constant.numeric.ur",
+      "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+    },
+    {
+      "name": "support.function.ur",
+      "match": "\\b[a-zA-Z_]\\w*(?=\\s*\\()"
+    }
+  ]
+}
