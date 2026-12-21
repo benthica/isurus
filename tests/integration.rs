@@ -3714,3 +3714,316 @@ fn v25_build_cache_hit_miss_and_invalidation() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v26_practical_stdlib_json_cli_time() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_v26_stdlib_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let src = tmp.join("practical.yant");
+
+    let code = r#"mod practical
+
+fn main() -> unit uses [IO, Env, Clock] {
+  // --- JSON strict validation ---
+  print_bool(json_is_valid("{\"a\":[1,2,{\"b\":null}],\"c\":\"x\"}"))
+  print_bool(json_is_valid(""))
+  print_bool(json_is_valid("{"))
+  print_bool(json_is_valid("[1,]"))
+  print_bool(json_is_valid("{\"a\":1,}"))
+  print_bool(json_is_valid("{\"a\":01}"))
+  print_bool(json_is_valid("{\"a\":1} extra"))
+  print_bool(json_is_valid("\"unterminated"))
+  print_bool(json_is_valid("tru"))
+  print_bool(json_is_valid(" 42 "))
+
+  // --- typed accessors + missing/wrong-type keys ---
+  let j = "{\"s\":\"a\\\"b\\\\c\\/d\\t\\n\\r\\b\\f\",\"u\":\"caf\\u00e9\",\"emoji\":\"\\ud83d\\ude00\",\"lone\":\"\\ud800\",\"n\":-42,\"max\":9223372036854775807,\"min\":-9223372036854775808,\"over\":9223372036854775808,\"flt\":1.5,\"exp\":1e3,\"ok\":true,\"no\":false,\"strbool\":\"true\",\"obj\":{\"inner\":1},\"arr\":[1, \"two\", false]}"
+  print_bool(json_is_valid(j))
+  print_bool(json_has_key(j, "n"))
+  print_bool(json_has_key(j, "missing"))
+  print_bool(json_has_key(j, "inner"))
+  match json_get_str(j, "s") { Some(v) => print(v), None => print("none") }
+  match json_get_str(j, "u") { Some(v) => print(v), None => print("none") }
+  match json_get_str(j, "emoji") { Some(v) => print(v), None => print("none") }
+  match json_get_str(j, "lone") { Some(v) => print(v), None => print("none") }
+  match json_get_str(j, "n") { Some(v) => print(v), None => print("none") }
+  match json_get_i64(j, "n") { Some(v) => print_i64(v), None => print("none") }
+  match json_get_i64(j, "max") { Some(v) => print(i64_to_str(v)), None => print("none") }
+  match json_get_i64(j, "min") { Some(v) => print(i64_to_str(v)), None => print("none") }
+  match json_get_i64(j, "over") { Some(v) => print_i64(v), None => print("none") }
+  match json_get_i64(j, "flt") { Some(v) => print_i64(v), None => print("none") }
+  match json_get_i64(j, "exp") { Some(v) => print_i64(v), None => print("none") }
+  match json_get_i64(j, "s") { Some(v) => print_i64(v), None => print("none") }
+  match json_get_bool(j, "ok") { Some(v) => print_bool(v), None => print("none") }
+  match json_get_bool(j, "no") { Some(v) => print_bool(v), None => print("none") }
+  match json_get_bool(j, "strbool") { Some(v) => print_bool(v), None => print("none") }
+  match json_get_bool(j, "n") { Some(v) => print_bool(v), None => print("none") }
+
+  // --- JSON arrays ---
+  match json_array_len("[1, \"two\", false, {\"a\": [2]}]") { Some(v) => print_i64(v), None => print("none") }
+  match json_array_len("[]") { Some(v) => print_i64(v), None => print("none") }
+  match json_array_len("{}") { Some(v) => print_i64(v), None => print("none") }
+  match json_array_at("[1, \"two\", {\"a\": 2}]", 1) { Some(v) => print(v), None => print("none") }
+  match json_array_at("[1, \"two\", {\"a\": 2}]", 2) { Some(v) => print(v), None => print("none") }
+  match json_array_at("[1, \"two\"]", 5) { Some(v) => print(v), None => print("none") }
+  match json_array_at("[1, \"two\"]", -1) { Some(v) => print(v), None => print("none") }
+
+  // --- encoder helpers ---
+  print(json_quote("a\"b\nc"))
+  match json_get_str(j, "s") { Some(v) => print(json_escape(v)), None => print("none") }
+  match json_get_str("{\"k\":\"\\u0001\\b\\f\"}", "k") { Some(v) => print(json_quote(v)), None => print("none") }
+  print(json_encode_bool(true))
+  print(json_encode_bool(false))
+  let mut empty_items: vec[str] = vec[str]()
+  print(json_array_build(empty_items))
+  let mut items: vec[str] = vec[str]()
+  items.push(json_quote("hi"))
+  items.push(i64_to_str(7))
+  items.push(json_encode_bool(false))
+  print(json_array_build(items))
+  let mut empty_keys: vec[str] = vec[str]()
+  let mut empty_vals: vec[str] = vec[str]()
+  print(json_object_build(empty_keys, empty_vals))
+  let mut ks: vec[str] = vec[str]()
+  ks.push("k\"1")
+  ks.push("n")
+  let mut vs: vec[str] = vec[str]()
+  vs.push(json_quote("v1"))
+  vs.push(i64_to_str(9))
+  let built = json_object_build(ks, vs)
+  print(built)
+  print_bool(json_is_valid(built))
+  print_bool(json_has_key(built, "k\"1"))
+  match json_get_i64(built, "n") { Some(v) => print_i64(v), None => print("none") }
+
+  // --- CLI flags ---
+  match cli_flag("port") { Some(v) => print(v), None => print("none") }
+  match cli_flag("--port") { Some(v) => print(v), None => print("none") }
+  match cli_flag("name") { Some(v) => print(v), None => print("none") }
+  match cli_flag("verbose") { Some(v) => print(v), None => print("none") }
+  match cli_flag("missing") { Some(v) => print(v), None => print("none") }
+  match cli_flag("por") { Some(v) => print(v), None => print("none") }
+  print_bool(cli_has_flag("port"))
+  print_bool(cli_has_flag("--verbose"))
+  print_bool(cli_has_flag("missing"))
+
+  // --- UTC time format / parse ---
+  print(time_format_utc(0, "%Y-%m-%dT%H:%M:%SZ"))
+  print(time_format_utc(-1, "%Y-%m-%dT%H:%M:%S"))
+  print(time_format_utc(1709209845000, "%Y-%m-%d %H:%M:%S"))
+  print(time_format_utc(1709209845000, "%y/%m/%d %% %s"))
+  print(time_format_utc(951782400000, "%Y-%m-%dT%H:%M:%SZ"))
+  print(time_format_utc(-62135596800000, "%Y-%m-%dT%H:%M:%SZ"))
+  print(time_format_utc(253402300799000, "%Y-%m-%dT%H:%M:%SZ"))
+  match time_parse_utc("2024-02-29T12:30:45Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2000-02-29T00:00:00Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01T02:00:00+02:00") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01T00:00:00-05:30") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01T00:00:00.5Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01T00:00:00.1234Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("0001-01-01T00:00:00Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("9999-12-31T23:59:59Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2023-02-29T12:30:45Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("1900-02-29T00:00:00Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-13-01T00:00:00Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-04-31T00:00:00Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01T25:00:00Z") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("2024-01-01T00:00:00+25:00") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  match time_parse_utc("not-a-time") { Ok(v) => print_i64(v), Err(e) => print(e) }
+  print_bool(clock_now_s() > 0)
+  print_bool(clock_now_ns() > clock_now_s() * 1000000000)
+}
+"#;
+    fs::write(&src, code).unwrap();
+
+    let out = Command::new(yant_bin())
+        .args([
+            "run",
+            src.to_str().unwrap(),
+            "--",
+            "--port=8080",
+            "--name",
+            "demo",
+            "--verbose",
+        ])
+        .output()
+        .expect("yant run v26 practical stdlib");
+    assert!(
+        out.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = stdout_norm(&out);
+    let lines: Vec<&str> = stdout.lines().collect();
+    let expected: Vec<&str> = vec![
+        "true",
+        "false",
+        "false",
+        "false",
+        "false",
+        "false",
+        "false",
+        "false",
+        "false",
+        "true",
+        "true",
+        "true",
+        "false",
+        "false",
+        "a\"b\\c/d\t",
+        "\r\u{8}\u{c}",
+        "caf\u{e9}",
+        "\u{1F600}",
+        "\u{fffd}",
+        "none",
+        "-42",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "none",
+        "none",
+        "none",
+        "none",
+        "true",
+        "false",
+        "none",
+        "none",
+        "4",
+        "0",
+        "none",
+        "\"two\"",
+        "{\"a\": 2}",
+        "none",
+        "none",
+        "\"a\\\"b\\nc\"",
+        "a\\\"b\\\\c/d\\t\\n\\r\\b\\f",
+        "\"\\u0001\\b\\f\"",
+        "true",
+        "false",
+        "[]",
+        "[\"hi\",7,false]",
+        "{}",
+        "{\"k\\\"1\":\"v1\",\"n\":9}",
+        "true",
+        "true",
+        "9",
+        "8080",
+        "8080",
+        "demo",
+        "",
+        "none",
+        "none",
+        "true",
+        "true",
+        "false",
+        "1970-01-01T00:00:00Z",
+        "1969-12-31T23:59:59",
+        "2024-02-29 12:30:45",
+        "24/02/29 % 1709209845",
+        "2000-02-29T00:00:00Z",
+        "0001-01-01T00:00:00Z",
+        "9999-12-31T23:59:59Z",
+        "1709209845000",
+        "951782400000",
+        "1704067200000",
+        "1704087000000",
+        "1704067200500",
+        "1704067200123",
+        "1704067200000",
+        "-62135596800000",
+        "253402300799000",
+        "invalid UTC timestamp",
+        "invalid UTC timestamp",
+        "invalid UTC timestamp",
+        "invalid UTC timestamp",
+        "invalid UTC timestamp",
+        "invalid UTC timestamp",
+        "invalid UTC timestamp",
+        "true",
+        "true",
+    ];
+    assert_eq!(lines, expected);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v26_practical_stdlib_capability_gates() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_v26_caps_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let no_env = tmp.join("no_env.yant");
+    fs::write(
+        &no_env,
+        r#"mod no_env
+fn main() -> unit uses [IO] {
+    let _ = cli_flag("port")
+    let _ = cli_has_flag("verbose")
+    print("x")
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(yant_bin())
+        .args(["check", no_env.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("E204_MISSING_CAPABILITY"),
+        "expected E204 for cli_flag without Env:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let no_clock = tmp.join("no_clock.yant");
+    fs::write(
+        &no_clock,
+        r#"mod no_clock
+fn main() -> unit uses [IO] {
+    print_i64(clock_now_s())
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(yant_bin())
+        .args(["check", no_clock.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("E204_MISSING_CAPABILITY"),
+        "expected E204 for clock_now_s without Clock:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Pure time format/parse and JSON helpers require no capability.
+    let pure = tmp.join("pure.yant");
+    fs::write(
+        &pure,
+        r#"mod pure
+fn main() -> unit uses [IO] {
+    print(time_format_utc(0, "%Y-%m-%d"))
+    match time_parse_utc("1970-01-01") {
+        Ok(v) => print_i64(v),
+        Err(e) => print(e),
+    }
+    print_bool(json_is_valid("[1]"))
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(yant_bin())
+        .args(["check", pure.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "pure helpers should not require capabilities:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}

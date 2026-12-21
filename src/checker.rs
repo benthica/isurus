@@ -1043,6 +1043,105 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec![],
         },
     );
+    // v2.6 practical stdlib: typed JSON access, JSON encoder helpers, CLI flags, UTC time.
+    for (name, params, ret) in [
+        (
+            "json_is_valid",
+            vec![Type::Str],
+            Type::Bool,
+        ),
+        (
+            "json_has_key",
+            vec![Type::Str, Type::Str],
+            Type::Bool,
+        ),
+        (
+            "json_get_str",
+            vec![Type::Str, Type::Str],
+            Type::Opt(Box::new(Type::Str)),
+        ),
+        (
+            "json_get_i64",
+            vec![Type::Str, Type::Str],
+            Type::Opt(Box::new(Type::I64)),
+        ),
+        (
+            "json_get_bool",
+            vec![Type::Str, Type::Str],
+            Type::Opt(Box::new(Type::Bool)),
+        ),
+        (
+            "json_array_len",
+            vec![Type::Str],
+            Type::Opt(Box::new(Type::I64)),
+        ),
+        (
+            "json_array_at",
+            vec![Type::Str, Type::I64],
+            Type::Opt(Box::new(Type::Str)),
+        ),
+        ("json_quote", vec![Type::Str], Type::Str),
+        ("json_encode_bool", vec![Type::Bool], Type::Str),
+        (
+            "json_array_build",
+            vec![Type::Vec(Box::new(Type::Str))],
+            Type::Str,
+        ),
+        (
+            "json_object_build",
+            vec![
+                Type::Vec(Box::new(Type::Str)),
+                Type::Vec(Box::new(Type::Str)),
+            ],
+            Type::Str,
+        ),
+        (
+            "time_format_utc",
+            vec![Type::I64, Type::Str],
+            Type::Str,
+        ),
+        (
+            "time_parse_utc",
+            vec![Type::Str],
+            Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+        ),
+    ] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params,
+                ret,
+                uses: vec![],
+            },
+        );
+    }
+    for (name, params, ret) in [
+        (
+            "cli_flag",
+            vec![Type::Str],
+            Type::Opt(Box::new(Type::Str)),
+        ),
+        ("cli_has_flag", vec![Type::Str], Type::Bool),
+    ] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params,
+                ret,
+                uses: vec!["Env".to_string()],
+            },
+        );
+    }
+    for (name, ret) in [("clock_now_s", Type::I64), ("clock_now_ns", Type::I64)] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params: vec![],
+                ret,
+                uses: vec!["Clock".to_string()],
+            },
+        );
+    }
 
     // Collect function signatures
     for f in &module.functions {
