@@ -185,7 +185,7 @@ memory management, abstraction mechanisms, stdlib breadth, debugging, FFI, and
 dependency tooling. (Low-level numeric/byte types and bitwise operators are
 already tracked under v1.4 item 2.)
 
-- [~] **20. Full memory management coverage** (`check_type_cycles` + immortal static string RC elision shipped)
+- [~] **20. Full memory management coverage** (`check_type_cycles` + immortal static string RC elision + borrowed wrapper unwrap retain / `yant_str_dec` hardening `#101` shipped; dynamic `str` Perceus RC remaining)
   - Extend Perceus RC and leak-free reclamation beyond `vec[T]` / `map[K, V]` to
     all heap-allocated values (including dynamically constructed `str` from
     concatenation, formatting, and file/network reads; `runtime/yant_rt.h` still
@@ -205,7 +205,7 @@ already tracked under v1.4 item 2.)
     `Send` spawn checks in `src/checker.rs`.
   - Shipped: `trait` and `impl` declarations with signature/completeness checks
     (`E229_MISSING_TRAIT_IMPL`, `E230_TRAIT_SIG_MISMATCH`, `E231_DUPLICATE_TRAIT_IMPL`).
-- [~] **22. Practical standard library** (`str_replace`, `path_join`, `stdin_read_line`, strict JSON, `regex_match`, `csv_parse_field`, `toml_get`, CLI flags, UTC/ISO-8601 datetime, `SIGINT`/`SIGTERM`, TCP, and `epoll`/`kqueue`/`WSAPoll` reactor shipped)
+- [~] **22. Practical standard library** (`str_replace`, `str_split`/`str_join` `#105`, `path_join`, `stdin_read_line`, strict JSON, `regex_match`, `csv_parse_field`, `toml_get`, `CLI`-gated flags `#103`, UTC/ISO-8601 datetime, `SIGINT`/`SIGTERM`, TCP incl. `tcp_connect_timeout` `#104`, durable FS/WAL `#97`, and `epoll`/`kqueue`/`WSAPoll` reactor shipped)
   - Text & serialization: full UTF-8 helpers, string formatting, JSON/CSV/TOML
     parsing & encoding, and regex. (Shipped: strict RFC 8259 JSON validation, typed
     accessors with full escape/surrogate decoding, array access, `json_quote`,
@@ -214,8 +214,8 @@ already tracked under v1.4 item 2.)
     CSV/TOML encoders and broader string formatting.)
   - Filesystem & OS: directory traversal, cross-OS path manipulation, streaming
     stdin/stdout, CLI flag parsing, and signal handling (`SIGINT`/`SIGTERM`). (Shipped:
-    `cli_flag`/`cli_has_flag` for `--name=value`, `--name value`, and bare flags under
-    `Env`; `stdin_read_line`; `path_join`; `signal_trap_int`/`signal_interrupted`
+    `args_len`/`args_get`/`cli_flag`/`cli_has_flag` for `--name=value`, `--name value`, and bare flags under
+    `CLI` (`#103`; adopted in `yantna/sonar#6`, `yantna/seabox#11`); `stdin_read_line`; `path_join`; `signal_trap_int`/`signal_interrupted`
     handling both `SIGINT` and `SIGTERM`. Remaining: directory traversal and
     streaming stdout.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
@@ -223,7 +223,7 @@ already tracked under v1.4 item 2.)
     so servers scale without spawning one OS thread per connection. (Shipped: pure
     proleptic-Gregorian UTC `time_format_utc`/`time_parse_utc`,
     `time_format_iso8601`/`time_parse_iso8601`, `Clock`-gated `clock_now_ms`/
-    `clock_now_s`/`clock_now_ns`, `tcp_listen`/`tcp_accept_timeout`/
+    `clock_now_s`/`clock_now_ns`, `tcp_listen`/`tcp_connect_timeout`/`tcp_accept_timeout`/
     `tcp_read_timeout`/`tcp_write_all_timeout`/`tcp_close`, and
     `reactor_new`/`reactor_add`/`reactor_del`/`reactor_poll`/`reactor_close`
     backed by `epoll`/`kqueue`/`WSAPoll`. Remaining: timezone conversion,
