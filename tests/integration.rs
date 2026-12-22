@@ -5579,6 +5579,60 @@ pub fn main() uses [IO] {
         .output()
         .unwrap();
     let _ = std::fs::remove_file(&tmp);
+
+fn v28_loader_private_helpers_no_collision() {
+    let dir = std::env::temp_dir().join(format!("yant_v28_loader_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    std::fs::write(
+        dir.join("lib_a.yant"),
+        r#"mod lib_a
+struct Boxed { v: i64 }
+fn helper(x: i64) -> i64 {
+    let b: Boxed = Boxed { v: x + 1 }
+    return b.v
+}
+pub fn run_a(x: i64) -> i64 {
+    return helper(x)
+}
+"#,
+    )
+    .unwrap();
+
+    std::fs::write(
+        dir.join("lib_b.yant"),
+        r#"mod lib_b
+struct Boxed { v: i64 }
+fn helper(x: i64) -> i64 {
+    let b: Boxed = Boxed { v: x * 10 }
+    return b.v
+}
+pub fn run_b(x: i64) -> i64 {
+    return helper(x)
+}
+"#,
+    )
+    .unwrap();
+
+    let main_ok = dir.join("main.yant");
+    std::fs::write(
+        &main_ok,
+        r#"mod app
+import lib_a
+import lib_b
+pub fn main() uses [IO] {
+    print_i64(run_a(5))
+    print_i64(run_b(5))
+}
+"#,
+    )
+    .unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", main_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
     assert!(
         run.status.success(),
         "stderr:\n{}",
@@ -5587,4 +5641,29 @@ pub fn main() uses [IO] {
     let out = stdout_norm(&run);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines, vec!["34", "20", "6", "3", "0", "0"], "out:\n{out}");
+
+    assert_eq!(stdout_norm(&run).trim(), "6
+50");
+
+    // Root module must still NOT be able to call private helper directly
+    let main_bad = dir.join("bad.yant");
+    std::fs::write(
+        &main_bad,
+        r#"mod bad
+import lib_a
+pub fn main() uses [IO] {
+    print_i64(helper(5))
+}
+"#,
+    )
+    .unwrap();
+    let bad = Command::new(yant_bin())
+        .args(["check", "--ai", main_bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let bad_out = stdout_norm(&bad);
+    assert!(bad_out.contains("E201_UNKNOWN_SYMBOL"), "out:\n{bad_out}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

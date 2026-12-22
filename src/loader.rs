@@ -1,4 +1,4 @@
-use crate::ast::Module;
+use crate::ast::{Expr, ExprKind, MatchArm, MatchExprArm, Module, Pattern, Stmt, Type};
 use crate::diag::Diagnostic;
 use crate::lexer;
 use crate::lockfile::LockedDep;
@@ -125,7 +125,9 @@ pub fn load_module_dag_with_context(
         )]);
     };
 
-    // Merge only public declarations from dependencies before root declarations
+    // Merge public declarations and deterministically mangled private helpers
+    // from dependencies before root declarations so pub fns can call private helpers
+    // without E201_UNKNOWN_SYMBOL or cross-module symbol collisions.
     let mut structs = Vec::new();
     let mut enums = Vec::new();
     let mut functions = Vec::new();
@@ -133,19 +135,20 @@ pub fn load_module_dag_with_context(
     let mut seen_enums: HashMap<String, ()> = HashMap::new();
     let mut seen_fns: HashMap<String, ()> = HashMap::new();
 
-    for (_, dep) in loaded {
+    for (dep_path, mut dep) in loaded {
+        mangle_and_rewrite_dep(&dep_path, &mut dep);
         for s in dep.structs {
-            if s.is_pub && seen_structs.insert(s.name.clone(), ()).is_none() {
+            if seen_structs.insert(s.name.clone(), ()).is_none() {
                 structs.push(s);
             }
         }
         for e in dep.enums {
-            if e.is_pub && seen_enums.insert(e.name.clone(), ()).is_none() {
+            if seen_enums.insert(e.name.clone(), ()).is_none() {
                 enums.push(e);
             }
         }
         for f in dep.functions {
-            if f.is_pub && f.name != "main" && seen_fns.insert(f.name.clone(), ()).is_none() {
+            if f.name != "main" && seen_fns.insert(f.name.clone(), ()).is_none() {
                 functions.push(f);
             }
         }
@@ -295,4 +298,344 @@ fn dfs_load(
     visiting.pop();
     visited.insert(key.clone());
     loaded.push((key, module));
+}
+
+
+#[derive(Default)]
+struct RenameMap {
+    structs: HashMap<String, String>,
+    enums: HashMap<String, String>,
+    fns: HashMap<String, String>,
+}
+
+fn sanitize_mod_stem(stem: &str) -> String {
+    let mut out = String::new();
+    for ch in stem.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        out.push_str("mod");
+    }
+    out
+}
+
+fn mangle_and_rewrite_dep(path: &Path, dep: &mut Module) {
+    let canon = canonical_or_raw(path);
+    let stem = canon
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("mod");
+    let hash = crate::sha256::sha256_hex(canon.to_string_lossy().as_bytes());
+    let mod_tag = format!("__m_{}_{}", sanitize_mod_stem(stem), &hash[..12]);
+
+    let mut map = RenameMap::default();
+    for s in &mut dep.structs {
+        if !s.is_pub {
+            let new_name = format!("{}__{}", s.name, mod_tag);
+            map.structs.insert(s.name.clone(), new_name.clone());
+            s.name = new_name;
+        }
+    }
+    for e in &mut dep.enums {
+        if !e.is_pub {
+            let new_name = format!("{}__{}", e.name, mod_tag);
+            map.enums.insert(e.name.clone(), new_name.clone());
+            e.name = new_name;
+        }
+    }
+    for f in &mut dep.functions {
+        if !f.is_pub && f.name != "main" {
+            let new_name = format!("{}__{}", f.name, mod_tag);
+            map.fns.insert(f.name.clone(), new_name.clone());
+            f.name = new_name;
+        }
+    }
+
+    if map.structs.is_empty() && map.enums.is_empty() && map.fns.is_empty() {
+        return;
+    }
+
+    for s in &mut dep.structs {
+        for field in &mut s.fields {
+            rewrite_type(&mut field.ty, &map);
+        }
+    }
+    for e in &mut dep.enums {
+        for v in &mut e.variants {
+            if let Some(ref mut ty) = v.payload {
+                rewrite_type(ty, &map);
+            }
+        }
+    }
+    for f in &mut dep.functions {
+        let mut scopes: Vec<HashSet<String>> = vec![HashSet::new()];
+        for p in &mut f.params {
+            rewrite_type(&mut p.ty, &map);
+            scopes[0].insert(p.name.clone());
+        }
+        rewrite_type(&mut f.ret_ty, &map);
+        for c in &mut f.pre {
+            rewrite_expr(&mut c.expr, &map, &mut scopes);
+        }
+        for c in &mut f.post {
+            scopes.push(HashSet::from([c.result_name.clone()]));
+            rewrite_expr(&mut c.expr, &map, &mut scopes);
+            scopes.pop();
+        }
+        rewrite_block(&mut f.body, &map, &mut scopes);
+    }
+}
+
+fn is_shadowed(name: &str, scopes: &[HashSet<String>]) -> bool {
+    scopes.iter().rev().any(|s| s.contains(name))
+}
+
+fn rewrite_type(ty: &mut Type, map: &RenameMap) {
+    match ty {
+        Type::Named(n) => {
+            if let Some(new_n) = map.structs.get(n).or_else(|| map.enums.get(n)) {
+                *n = new_n.clone();
+            }
+        }
+        Type::Opt(inner)
+        | Type::Vec(inner)
+        | Type::Tensor(inner, _)
+        | Type::Secret(inner)
+        | Type::Untrusted(inner)
+        | Type::Canary(inner)
+        | Type::Uncertain(inner) => rewrite_type(inner, map),
+        Type::Res(ok, err) | Type::Map(ok, err) => {
+            rewrite_type(ok, map);
+            rewrite_type(err, map);
+        }
+        Type::Fn(params, ret, _) => {
+            for p in params {
+                rewrite_type(p, map);
+            }
+            rewrite_type(ret, map);
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_pattern(pat: &mut Pattern, map: &RenameMap, scope: &mut HashSet<String>) {
+    match pat {
+        Pattern::EnumVariant {
+            enum_name,
+            binding,
+            ..
+        } => {
+            if let Some(new_e) = map.enums.get(enum_name) {
+                *enum_name = new_e.clone();
+            }
+            if let Some(b) = binding {
+                scope.insert(b.clone());
+            }
+        }
+        Pattern::OptSome(Some(b)) | Pattern::ResOk(Some(b)) | Pattern::ResErr(Some(b)) => {
+            scope.insert(b.clone());
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_block(stmts: &mut [Stmt], map: &RenameMap, scopes: &mut Vec<HashSet<String>>) {
+    scopes.push(HashSet::new());
+    for s in stmts {
+        rewrite_stmt(s, map, scopes);
+    }
+    scopes.pop();
+}
+
+fn rewrite_stmt(stmt: &mut Stmt, map: &RenameMap, scopes: &mut Vec<HashSet<String>>) {
+    match stmt {
+        Stmt::Let {
+            name, ty, value, ..
+        } => {
+            if let Some(t) = ty {
+                rewrite_type(t, map);
+            }
+            rewrite_expr(value, map, scopes);
+            if let Some(cur) = scopes.last_mut() {
+                cur.insert(name.clone());
+            }
+        }
+        Stmt::Assign { value, .. } => rewrite_expr(value, map, scopes),
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+            ..
+        } => {
+            rewrite_expr(cond, map, scopes);
+            rewrite_block(then_body, map, scopes);
+            rewrite_block(else_body, map, scopes);
+        }
+        Stmt::While { cond, body, .. } => {
+            rewrite_expr(cond, map, scopes);
+            rewrite_block(body, map, scopes);
+        }
+        Stmt::For {
+            var, iter, body, ..
+        } => {
+            rewrite_expr(iter, map, scopes);
+            let mut fscope = HashSet::new();
+            fscope.insert(var.clone());
+            scopes.push(fscope);
+            for s in body {
+                rewrite_stmt(s, map, scopes);
+            }
+            scopes.pop();
+        }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            rewrite_expr(scrutinee, map, scopes);
+            for arm in arms {
+                rewrite_match_arm(arm, map, scopes);
+            }
+        }
+        Stmt::Scope { body, .. } => rewrite_block(body, map, scopes),
+        Stmt::Spawn { callee, args, .. } => {
+            if !is_shadowed(callee, scopes) {
+                if let Some(new_f) = map.fns.get(callee) {
+                    *callee = new_f.clone();
+                }
+            }
+            for a in args {
+                rewrite_expr(a, map, scopes);
+            }
+        }
+        Stmt::Return { value: Some(v), .. } => rewrite_expr(v, map, scopes),
+        Stmt::Return { value: None, .. } => {}
+        Stmt::Expr { expr, .. } => rewrite_expr(expr, map, scopes),
+    }
+}
+
+fn rewrite_match_arm(arm: &mut MatchArm, map: &RenameMap, scopes: &mut Vec<HashSet<String>>) {
+    let mut ascope = HashSet::new();
+    rewrite_pattern(&mut arm.pattern, map, &mut ascope);
+    scopes.push(ascope);
+    for s in &mut arm.body {
+        rewrite_stmt(s, map, scopes);
+    }
+    scopes.pop();
+}
+
+fn rewrite_match_expr_arm(
+    arm: &mut MatchExprArm,
+    map: &RenameMap,
+    scopes: &mut Vec<HashSet<String>>,
+) {
+    let mut ascope = HashSet::new();
+    rewrite_pattern(&mut arm.pattern, map, &mut ascope);
+    scopes.push(ascope);
+    rewrite_expr(&mut arm.expr, map, scopes);
+    scopes.pop();
+}
+
+fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<String>>) {
+    match &mut expr.kind {
+        ExprKind::Ident(n) => {
+            if !is_shadowed(n, scopes) {
+                if let Some(new_f) = map.fns.get(n) {
+                    *n = new_f.clone();
+                }
+            }
+        }
+        ExprKind::Unary { expr: inner, .. }
+        | ExprKind::OptSome(inner)
+        | ExprKind::ResOk(inner)
+        | ExprKind::ResErr(inner)
+        | ExprKind::Try(inner) => rewrite_expr(inner, map, scopes),
+        ExprKind::Binary { left, right, .. } => {
+            rewrite_expr(left, map, scopes);
+            rewrite_expr(right, map, scopes);
+        }
+        ExprKind::Call { callee, args } => {
+            if !is_shadowed(callee, scopes) {
+                if let Some(new_f) = map.fns.get(callee) {
+                    *callee = new_f.clone();
+                }
+            }
+            for a in args {
+                rewrite_expr(a, map, scopes);
+            }
+        }
+        ExprKind::StructLit { name, fields } => {
+            if let Some(new_s) = map.structs.get(name) {
+                *name = new_s.clone();
+            }
+            for (_, val) in fields {
+                rewrite_expr(val, map, scopes);
+            }
+        }
+        ExprKind::EnumLit {
+            enum_name, payload, ..
+        } => {
+            if let Some(new_e) = map.enums.get(enum_name) {
+                *enum_name = new_e.clone();
+            }
+            if let Some(p) = payload {
+                rewrite_expr(p, map, scopes);
+            }
+        }
+        ExprKind::FieldAccess { object, .. } => rewrite_expr(object, map, scopes),
+        ExprKind::MethodCall { receiver, args, .. } => {
+            rewrite_expr(receiver, map, scopes);
+            for a in args {
+                rewrite_expr(a, map, scopes);
+            }
+        }
+        ExprKind::Index { object, index } => {
+            rewrite_expr(object, map, scopes);
+            rewrite_expr(index, map, scopes);
+        }
+        ExprKind::VecLit { elem_ty, elems } => {
+            if let Some(t) = elem_ty {
+                rewrite_type(t, map);
+            }
+            for e in elems {
+                rewrite_expr(e, map, scopes);
+            }
+        }
+        ExprKind::MapLit { key_ty, val_ty } => {
+            rewrite_type(key_ty, map);
+            rewrite_type(val_ty, map);
+        }
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            rewrite_expr(scrutinee, map, scopes);
+            for arm in arms {
+                rewrite_match_expr_arm(arm, map, scopes);
+            }
+        }
+        ExprKind::Closure {
+            params,
+            ret_ty,
+            body,
+            ..
+        } => {
+            let mut cscope = HashSet::new();
+            for p in params {
+                rewrite_type(&mut p.ty, map);
+                cscope.insert(p.name.clone());
+            }
+            rewrite_type(ret_ty, map);
+            scopes.push(cscope);
+            for s in body {
+                rewrite_stmt(s, map, scopes);
+            }
+            scopes.pop();
+        }
+        ExprKind::Int(_)
+        | ExprKind::UInt(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::OptNone => {}
+    }
 }
