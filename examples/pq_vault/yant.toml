@@ -1,0 +1,7 @@
+[package]
+name = "pq_vault"
+version = "0.1.0"
+entry = "src/main.yant"
+
+[policy]
+deny = ["Proc", "Net.Http", "Net.Https", "FFI"]
