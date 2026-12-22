@@ -3653,7 +3653,13 @@ fn v27_registry_transitive_import_offline_and_tamper() {
             ),
             (
                 "lib.yant",
-                "mod mid\n\nimport leaf\n\npub fn mid_value() -> i64 {\n    return leaf_value() + 2\n}\n",
+                // `import mid` must resolve to the sibling mid.yant inside this
+                // package, not to the root project's dependency alias `mid`.
+                "mod mid\n\nimport leaf\nimport mid\n\npub fn mid_value() -> i64 {\n    return leaf_value() + mid_bonus()\n}\n",
+            ),
+            (
+                "mid.yant",
+                "mod mid_helper\n\npub fn mid_bonus() -> i64 {\n    return 2\n}\n",
             ),
         ],
     );
