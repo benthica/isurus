@@ -53,7 +53,20 @@ pub fn main() uses [IO] {
 - **หน่วยความจำแบบ Perceus Reference Counting**: `vec[T]` และ `map[K, V]` ใช้หน่วยความจำซ้ำแบบ in-place เมื่อถือครองคนเดียว (`rc == 1`), ทำ copy-on-write เมื่อแชร์ (`rc > 1`) และคืนหน่วยความจำตรงเวลาโดยไม่รั่วไหล
 - **Structured Concurrency ที่ปลอดภัยจาก Data Race**: `scope { spawn fn(args...) }` รันบน native thread (POSIX pthreads / Win32 threads) และ join อัตโนมัติก่อนออกจากบล็อก (`E209_SPAWN_OUTSIDE_SCOPE`) พร้อมบล็อก handle ที่ไม่ `Send` ตั้งแต่ตอนคอมไพล์ (`E215_NON_SEND_SPAWN_ARG`)
 - **Fuzzing อัตโนมัติจาก Contract**: `yant fuzz` สร้าง C99 harness สำหรับฟังก์ชันบริสุทธิ์ที่มี `pre`/`post` และรายงานค่าตัวอย่างที่ทำให้เงื่อนไขล้มเหลว (counterexample) ทันที
-- **MCP Server และ LSP ในตัว**: `yant mcp` เปิด 8 เครื่องมือ JSON-RPC 2.0 (`yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`) พร้อม `yant lsp` สำหรับตัวช่วยเขียนโค้ด AI และ IDE
+- **เข้ารหัสหลังยุคควอนตัมและเสริมความปลอดภัย**: ฝัง NIST FIPS-203 ML-KEM-768 / X-Wing hybrid KEM และ FIPS-204 ML-DSA-65, ตรวจ taint `secret[T]`, `yant_secret_barrier` และโหมด `--hardened` MTD
+- **พิสูจน์สัญญาและฟีเจอร์ AI (`v2.7.0`)**: ตรวจสัญญาผ่าน `yant prove --emit-smt2` / Z3, รองรับ `f32`, `tensor[T, ...]` แบบ static shape, WebSocket frames และ streaming stdout
+- **MCP Server ในตัว (12 เครื่องมือ)**: `yant mcp` เปิดเครื่องมือ JSON-RPC 2.0 ทั้ง 12 ตัว (`yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_prove`, `yant_context_pack`, `yant_replay`, `yant_trace_diff`) พร้อม `yant lsp` ในตัว
+
+## ระบบนิเวศ Yantna
+
+| Repository | บทบาท | จุดเด่นหลัก |
+| :--- | :--- | :--- |
+| **[`yantna/yant`](https://github.com/yantna/yant)** | ภาษาและคอมไพเลอร์หลัก (`v2.7.0`) | Pure Rust ไร้ dependency → ISO C99, capabilities, PQC, MCP 12 เครื่องมือ |
+| **[`yantna/kala`](https://github.com/yantna/kala)** | เอนจิน ML แบบ deterministic และพิสูจน์ได้ | Pure `uses []`, สัญญา SGD `pre`/`post`, checkpoint BLAKE2b-256 |
+| **[`yantna/seabox`](https://github.com/yantna/seabox)** | ระบบนิเวศ ML อัตโนมัติ (`v0.8.0`) | Scout/Healer/Guardian, Dream Mode, Multi-Pod Ocean, Aquarium + WebSocket daemon |
+| **[`yantna/sonar`](https://github.com/yantna/sonar)** | ภาษาสื่อสารเสียงเข้ารหัส (`v0.2.0`) | ซอง X-Wing + ML-DSA-65, Honey Encryption decoy, ratchet |
+| **[`yantna/showcase`](https://github.com/yantna/showcase)** | แอปอ้างอิงระดับโปรดักชัน | Zero-Trust AI Agent Sandbox และ Honey Encryption Deception Vault |
+| **[`yantna/homebrew-tap`](https://github.com/yantna/homebrew-tap)** | ตัวติดตั้ง Homebrew ทางการ | `brew install yantna/tap/yant` |
 
 ## ผลทดสอบ AI Self-Repair
 

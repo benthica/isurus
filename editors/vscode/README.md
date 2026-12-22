@@ -4,7 +4,7 @@ Open a `.yant` file for syntax highlighting, bracket matching and the `urmain`, 
 
 ## Enable language features
 
-Install the [Yant compiler](https://dek1billiontoken.github.io/yant/download) and make sure `yant --version` works in your terminal. Alternatively, set **Yant › Executable Path** to the absolute path of `yant` or `yant.exe`.
+Install the [Yant compiler](https://yantna.github.io/yant/download) and make sure `yant --version` works in your terminal. Alternatively, set **Yant › Executable Path** to the absolute path of `yant` or `yant.exe`.
 
 In a trusted workspace the extension starts `yant lsp` over standard input and output. Use the Problems panel for diagnostics, hover over a declaration, press F12 to find a definition, or run **Format Document**. The language server checks individual open files. Use **Yant: Check Current File** for imports and project policy checks.
 
@@ -26,4 +26,4 @@ pub fn main() uses [IO] {
 }
 ```
 
-[Language guide](https://dek1billiontoken.github.io/yant/language) · [Playground](https://dek1billiontoken.github.io/yant/playground) · [Report issues](https://github.com/dek1billiontoken/yant/issues)
+[Language guide](https://yantna.github.io/yant/language) · [Playground](https://yantna.github.io/yant/playground) · [Report issues](https://github.com/yantna/yant/issues)

@@ -27,7 +27,7 @@ function restart() {
     vscode.window.showWarningMessage('Could not start yant lsp. Install Yant or set yant.executablePath, then restart the language server.',
       'Settings', 'Download Yant').then(choice => {
       if (choice === 'Settings') vscode.commands.executeCommand('workbench.action.openSettings', 'yant.executablePath');
-      if (choice === 'Download Yant') vscode.env.openExternal(vscode.Uri.parse('https://dek1billiontoken.github.io/yant/download'));
+      if (choice === 'Download Yant') vscode.env.openExternal(vscode.Uri.parse('https://yantna.github.io/yant/download'));
     });
   });
   return pending;

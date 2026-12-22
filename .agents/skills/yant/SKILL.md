@@ -1,6 +1,6 @@
 ---
 name: yant
-description: Author, verify, audit, fuzz, and build Yant (.yant) programs using the Yant compiler CLI and 9-tool MCP server. Use when writing or reviewing .yant code, checking capability policies, or running verifiable C99 native builds.
+description: Author, verify, audit, fuzz, and build Yant (.yant) programs using the Yant compiler CLI and 12-tool MCP server. Use when writing or reviewing .yant code, checking capability policies, or running verifiable C99 native builds.
 ---
 
 # Yant AI Agent Skill
@@ -39,4 +39,4 @@ yant build --debug path/to/file.yant -o app_debug
 - **Capabilities (`uses [...]`)**: Every side effect is statically gated (`IO`, `FS.Read`, `FS.Write`, `Net.Http`, `Net.Https`, `Net.Listen`, `Env`, `Clock`, `Proc`, `FFI`, `Crypto.Rng`, `Crypto.KeyStore`, `Crypto.HardwareKey`, `Deception.Alert`, `Deception.Tarpit`, `AI.Infer`, `AI.Embed`, `AI.Tool`, `Human.Approve`). Use static scopes like `Net.Https("api.service.internal")` or `FS.Read("./public/*")` whenever possible.
 - **Secrets & Taint**: Wrap sensitive values in `secret(x)` (constant-time `ct_eq`, auto `zeroize`, no print/log leaks `E216`, no secret-dependent branching `E217`). Wrap external/AI outputs in `untrusted(x)` and validate before `trust(x)` (`E223`).
 - **Audited Crypto**: Prefer built-in `csprng_bytes()`, `crypto_blake2b`, `crypto_blake2b_keyed`, `crypto_kdf`, `crypto_aead_encrypt`/`crypto_aead_decrypt` (XChaCha20-Poly1305), and `honey_encrypt`/`honey_decrypt`.
-- **MCP Server**: Run `yant mcp` for stdio JSON-RPC 2.0 access to all 9 tools (`yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`).
+- **MCP Server**: Run `yant mcp` for stdio JSON-RPC 2.0 access to all 12 tools (`yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_context_pack`).
