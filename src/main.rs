@@ -45,21 +45,22 @@ fn print_usage() {
     eprintln!("  yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
     eprintln!("  yant mcp");
     eprintln!("  yant lsp");
-    eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
-    eprintln!("  yant fetch [--ai] [--manifest <yant.toml>]");
+    eprintln!("  yant doctor [--ai] [--manifest <yant.toml>] [--no-manifest]");
+    eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--no-manifest] [--check]");
+    eprintln!("  yant fetch [--ai] [--manifest <yant.toml>] [--no-manifest]");
     eprintln!("  yant fmt [--check | --stdout] <file.yant>");
     eprintln!("  yant doc <file.yant> [--out <path>]");
-    eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant audit [--manifest <yant.toml>] [--sarif] [<file.yant>]");
+    eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant audit [--manifest <yant.toml>] [--no-manifest] [--sarif] [<file.yant>]");
     eprintln!("  yant audit --diff [--ai | --autonomy-gate] <old.yant> <new.yant>");
     eprintln!("  yant context <file.yant> [<fn_name>]");
-    eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
-    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] <file.yant>");
+    eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--no-manifest] [--iters N] [<file.yant>]");
+    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] [--no-manifest] <file.yant>");
     eprintln!("  yant emit-c [--debug] [--hardened] <file.yant>");
-    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.yant>] [-o <out>]");
-    eprintln!("  yant run [--backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [<file.yant>]");
+    eprintln!("  yant build [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.yant>] [-o <out>]");
+    eprintln!("  yant run [--backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [--no-manifest] [<file.yant>]");
     eprintln!("  yant cache gc [--manifest <yant.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
 
@@ -326,6 +327,7 @@ struct ParsedArgs {
     deny: Option<String>,
     manifest_opt: Option<String>,
     backend_opt: Option<Backend>,
+    no_manifest: bool,
     ai_mode: bool,
     release: bool,
     hardened: bool,
@@ -410,6 +412,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut deny: Option<String> = None;
     let mut manifest_opt: Option<String> = None;
     let mut backend_opt: Option<Backend> = None;
+    let mut no_manifest = false;
     let mut ai_mode = false;
     let mut release = false;
     let mut hardened = false;
@@ -433,6 +436,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--hardened" => hardened = true,
             "--debug" => debug = true,
             "--no-cache" => no_cache = true,
+            "--no-manifest" => no_manifest = true,
             "--allow" if i + 1 < args.len() => {
                 allow = Some(args[i + 1].clone());
                 i += 1;
@@ -529,6 +533,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         deny,
         manifest_opt,
         backend_opt,
+        no_manifest,
         ai_mode,
         release,
         hardened,
@@ -543,21 +548,46 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     }
 }
 
+fn normalize_path_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Walks upward from `start_dir` looking for the nearest `yant.toml`.
+fn discover_manifest(start_dir: &Path) -> Option<PathBuf> {
+    let abs = if start_dir.is_absolute() {
+        start_dir.to_path_buf()
+    } else if start_dir.as_os_str().is_empty() {
+        env::current_dir().ok()?
+    } else {
+        env::current_dir().ok()?.join(start_dir)
+    };
+    let mut dir = normalize_path_lexical(&abs);
+    loop {
+        let candidate = dir.join("yant.toml");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
 fn resolve_target_and_policy(
     parsed: &ParsedArgs,
 ) -> Result<(String, policy::CapabilityPolicy, Option<manifest::Manifest>), Vec<diag::Diagnostic>> {
-    let manifest_path: Option<PathBuf> = if let Some(mp) = &parsed.manifest_opt {
-        Some(PathBuf::from(mp))
-    } else if parsed.positional.is_empty() {
-        let local = PathBuf::from("yant.toml");
-        if local.exists() {
-            Some(local)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let manifest_path = resolve_manifest_path(parsed);
 
     if let Some(mp) = manifest_path {
         let m = manifest::Manifest::load(&mp).map_err(|d| vec![d])?;
@@ -577,7 +607,7 @@ fn resolve_target_and_policy(
             "yant.toml",
             0,
             0,
-            "no input file specified and no yant.toml found in current directory",
+            "no input file specified and no yant.toml found in current or parent directories",
         )
         .with_patch("pass a <file.yant> argument or create a yant.toml with 'yant init'")])
     }
@@ -586,12 +616,23 @@ fn resolve_target_and_policy(
 /// Mirrors `resolve_target_and_policy` manifest discovery so build-cache keys
 /// and lockfile preflight checks can locate `yant.toml`.
 fn resolve_manifest_path(parsed: &ParsedArgs) -> Option<PathBuf> {
+    if parsed.no_manifest {
+        return None;
+    }
     if let Some(mp) = &parsed.manifest_opt {
-        Some(PathBuf::from(mp))
-    } else if parsed.positional.is_empty() && Path::new("yant.toml").exists() {
-        Some(PathBuf::from("yant.toml"))
+        return Some(PathBuf::from(mp));
+    }
+    if let Some(f) = parsed.positional.first() {
+        let p = Path::new(f);
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            env::current_dir().ok()?.join(p)
+        };
+        let parent = abs.parent()?;
+        discover_manifest(parent)
     } else {
-        None
+        discover_manifest(&env::current_dir().ok()?)
     }
 }
 
@@ -1086,6 +1127,269 @@ fn cmd_registry(args: &[String]) -> i32 {
     }
 }
 
+struct DoctorCheck {
+    name: &'static str,
+    status: &'static str,
+    detail: String,
+}
+
+fn cmd_doctor(args: &[String]) -> i32 {
+    let mut ai_mode = false;
+    let mut manifest_opt: Option<String> = None;
+    let mut no_manifest = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--ai" => ai_mode = true,
+            "--no-manifest" => no_manifest = true,
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            other => {
+                eprintln!("unknown argument '{}' for yant doctor", other);
+                print_usage();
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let version = env!("CARGO_PKG_VERSION");
+    let git_sha = env!("YANT_GIT_SHA");
+    let build_date = env!("YANT_BUILD_DATE");
+    let binary = env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+
+    let mut checks: Vec<DoctorCheck> = Vec::new();
+    checks.push(DoctorCheck {
+        name: "yant",
+        status: "ok",
+        detail: format!("v{} ({} {}) at {}", version, git_sha, build_date, binary),
+    });
+
+    // C99 toolchain probe routed strictly through src/cc.rs.
+    let (compiler, kind) = cc::detect_compiler();
+    let pid = std::process::id();
+    let tmp_c = env::temp_dir().join(format!("yant_doctor_{}.c", pid));
+    let tmp_out = env::temp_dir().join(format!("yant_doctor_{}", pid));
+    let tmp_exe = cc::exe_path(&tmp_out);
+    let cc_ok = match fs::write(&tmp_c, "int main(void){return 0;}\n") {
+        Ok(()) => {
+            let res = cc::compile_c(&tmp_c, &tmp_out, cc::OptLevel::O1);
+            let _ = fs::remove_file(&tmp_c);
+            match res {
+                Ok(actual_out) => {
+                    let _ = fs::remove_file(&actual_out);
+                    let _ = fs::remove_file(&tmp_exe);
+                    checks.push(DoctorCheck {
+                        name: "cc",
+                        status: "ok",
+                        detail: format!("{} ({:?}) compiled C99 probe", compiler, kind),
+                    });
+                    true
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp_exe);
+                    checks.push(DoctorCheck {
+                        name: "cc",
+                        status: "fail",
+                        detail: format!("{} failed: {}", compiler, e.trim()),
+                    });
+                    false
+                }
+            }
+        }
+        Err(e) => {
+            checks.push(DoctorCheck {
+                name: "cc",
+                status: "fail",
+                detail: format!("failed to write C99 probe file: {}", e),
+            });
+            false
+        }
+    };
+
+    // Manifest, lockfile, and package cache checks.
+    let mut manifest_ok = true;
+    let mut lock_ok = true;
+    let manifest_path: Option<PathBuf> = if no_manifest {
+        None
+    } else if let Some(mp) = manifest_opt {
+        Some(PathBuf::from(mp))
+    } else {
+        env::current_dir().ok().and_then(|d| discover_manifest(&d))
+    };
+    let manifest_json_val = match &manifest_path {
+        Some(mp) => format!("\"{}\"", diag::json_escape(&mp.display().to_string())),
+        None => "null".to_string(),
+    };
+
+    if no_manifest {
+        checks.push(DoctorCheck {
+            name: "manifest",
+            status: "skip",
+            detail: "skipped (--no-manifest)".to_string(),
+        });
+        checks.push(DoctorCheck {
+            name: "lockfile",
+            status: "skip",
+            detail: "skipped (--no-manifest)".to_string(),
+        });
+        checks.push(DoctorCheck {
+            name: "packages",
+            status: "skip",
+            detail: "skipped (--no-manifest)".to_string(),
+        });
+    } else if let Some(mp) = manifest_path {
+        match manifest::Manifest::load(&mp) {
+            Ok(m) => {
+                checks.push(DoctorCheck {
+                    name: "manifest",
+                    status: "ok",
+                    detail: format!("{} (package '{}' v{})", mp.display(), m.name, m.version),
+                });
+                let base = mp
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let lock_path = base.join("yant.lock");
+                if lock_path.is_file() {
+                    match lockfile::verify_lockfile(&mp, &m) {
+                        Ok(deps) => {
+                            checks.push(DoctorCheck {
+                                name: "lockfile",
+                                status: "ok",
+                                detail: format!(
+                                    "{} verified ({} locked dep(s))",
+                                    lock_path.display(),
+                                    deps.len()
+                                ),
+                            });
+                        }
+                        Err(diags) => {
+                            lock_ok = false;
+                            let msg = diags
+                                .iter()
+                                .map(|d| d.message.as_str())
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            checks.push(DoctorCheck {
+                                name: "lockfile",
+                                status: "fail",
+                                detail: format!("{} invalid: {}", lock_path.display(), msg),
+                            });
+                        }
+                    }
+                } else if !m.dependencies.is_empty() {
+                    checks.push(DoctorCheck {
+                        name: "lockfile",
+                        status: "warn",
+                        detail: format!(
+                            "{} missing ({} dependency(ies) declared; run `yant lock`)",
+                            lock_path.display(),
+                            m.dependencies.len()
+                        ),
+                    });
+                } else {
+                    checks.push(DoctorCheck {
+                        name: "lockfile",
+                        status: "skip",
+                        detail: "no yant.lock (no dependencies declared)".to_string(),
+                    });
+                }
+
+                let pkg_dir = base.join(".yant").join("packages");
+                if pkg_dir.is_dir() {
+                    let count = fs::read_dir(&pkg_dir)
+                        .map(|rd| rd.filter_map(Result::ok).count())
+                        .unwrap_or(0);
+                    checks.push(DoctorCheck {
+                        name: "packages",
+                        status: "ok",
+                        detail: format!("{} present ({} item(s))", pkg_dir.display(), count),
+                    });
+                } else {
+                    checks.push(DoctorCheck {
+                        name: "packages",
+                        status: "skip",
+                        detail: format!("{} not present", pkg_dir.display()),
+                    });
+                }
+            }
+            Err(d) => {
+                manifest_ok = false;
+                checks.push(DoctorCheck {
+                    name: "manifest",
+                    status: "fail",
+                    detail: format!("{}: {}", mp.display(), d.message),
+                });
+                checks.push(DoctorCheck {
+                    name: "lockfile",
+                    status: "skip",
+                    detail: "skipped (manifest failed to parse)".to_string(),
+                });
+                checks.push(DoctorCheck {
+                    name: "packages",
+                    status: "skip",
+                    detail: "skipped (manifest failed to parse)".to_string(),
+                });
+            }
+        }
+    } else {
+        checks.push(DoctorCheck {
+            name: "manifest",
+            status: "skip",
+            detail: "no yant.toml found in current or parent directories".to_string(),
+        });
+        checks.push(DoctorCheck {
+            name: "lockfile",
+            status: "skip",
+            detail: "skipped (no manifest)".to_string(),
+        });
+        checks.push(DoctorCheck {
+            name: "packages",
+            status: "skip",
+            detail: "skipped (no manifest)".to_string(),
+        });
+    }
+
+    let ok = cc_ok && manifest_ok && lock_ok;
+    if ai_mode {
+        let items: Vec<String> = checks
+            .iter()
+            .map(|c| {
+                format!(
+                    "{{\"name\":\"{}\",\"status\":\"{}\",\"detail\":\"{}\"}}",
+                    diag::json_escape(c.name),
+                    diag::json_escape(c.status),
+                    diag::json_escape(&c.detail)
+                )
+            })
+            .collect();
+        println!(
+            "{{\"ok\":{},\"version\":\"{}\",\"git_sha\":\"{}\",\"build_date\":\"{}\",\"binary\":\"{}\",\"cc_ok\":{},\"manifest\":{},\"checks\":[{}]}}",
+            ok,
+            diag::json_escape(version),
+            diag::json_escape(git_sha),
+            diag::json_escape(build_date),
+            diag::json_escape(&binary),
+            cc_ok,
+            manifest_json_val,
+            items.join(",")
+        );
+    } else {
+        println!("yant doctor");
+        for c in &checks {
+            let tag = format!("[{}]", c.status);
+            println!("  {:<6} {}: {}", tag, c.name, c.detail);
+        }
+    }
+
+    if ok { 0 } else { 1 }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1095,7 +1399,15 @@ fn main() {
 
     match args[1].as_str() {
         "--version" | "-V" => {
-            println!("yant {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "yant {} ({} {})",
+                env!("CARGO_PKG_VERSION"),
+                env!("YANT_GIT_SHA"),
+                env!("YANT_BUILD_DATE")
+            );
+        }
+        "doctor" => {
+            exit(cmd_doctor(&args[2..]));
         }
         "--help" | "-h" => {
             print_usage();
@@ -1124,6 +1436,7 @@ fn main() {
         "prove" => {
             let mut emit_smt2 = false;
             let mut ai_mode = false;
+            let mut no_manifest = false;
             let mut fn_opt: Option<String> = None;
             let mut file_opt: Option<String> = None;
             let mut manifest_opt: Option<String> = None;
@@ -1132,6 +1445,7 @@ fn main() {
                 match args[i].as_str() {
                     "--emit-smt2" => emit_smt2 = true,
                     "--ai" => ai_mode = true,
+                    "--no-manifest" => no_manifest = true,
                     "--fn" => {
                         if i + 1 < args.len() {
                             fn_opt = Some(args[i + 1].clone());
@@ -1152,9 +1466,23 @@ fn main() {
                 print_usage();
                 exit(1);
             };
-            let load_ctx = match manifest_opt {
+            let resolved_manifest = if no_manifest {
+                None
+            } else if let Some(mp) = manifest_opt {
+                Some(PathBuf::from(mp))
+            } else {
+                let p = Path::new(&path);
+                let abs = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    env::current_dir()
+                        .unwrap_or_else(|_| PathBuf::from("."))
+                        .join(p)
+                };
+                abs.parent().and_then(discover_manifest)
+            };
+            let load_ctx = match resolved_manifest {
                 Some(mp) => {
-                    let mp = PathBuf::from(mp);
                     let m = match manifest::Manifest::load(&mp) {
                         Ok(m) => m,
                         Err(d) => {
@@ -1213,10 +1541,25 @@ fn main() {
                 .cloned()
                 .collect();
             let parsed = parse_common_args(&filtered);
-            let mp = parsed
-                .manifest_opt
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("yant.toml"));
+            let mp = if parsed.no_manifest {
+                print_diags(
+                    &[diag::Diagnostic::new(
+                        "E213_INVALID_MANIFEST",
+                        "yant.toml",
+                        0,
+                        0,
+                        "yant lock requires a manifest, but --no-manifest was passed",
+                    )],
+                    parsed.ai_mode,
+                );
+                exit(1);
+            } else {
+                parsed
+                    .manifest_opt
+                    .map(PathBuf::from)
+                    .or_else(|| env::current_dir().ok().and_then(|d| discover_manifest(&d)))
+                    .unwrap_or_else(|| PathBuf::from("yant.toml"))
+            };
             let m = match manifest::Manifest::load(&mp) {
                 Ok(m) => m,
                 Err(d) => {
@@ -1257,10 +1600,25 @@ fn main() {
         }
         "fetch" => {
             let parsed = parse_common_args(&args[2..]);
-            let mp = parsed
-                .manifest_opt
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("yant.toml"));
+            let mp = if parsed.no_manifest {
+                print_diags(
+                    &[diag::Diagnostic::new(
+                        "E213_INVALID_MANIFEST",
+                        "yant.toml",
+                        0,
+                        0,
+                        "yant fetch requires a manifest, but --no-manifest was passed",
+                    )],
+                    parsed.ai_mode,
+                );
+                exit(1);
+            } else {
+                parsed
+                    .manifest_opt
+                    .map(PathBuf::from)
+                    .or_else(|| env::current_dir().ok().and_then(|d| discover_manifest(&d)))
+                    .unwrap_or_else(|| PathBuf::from("yant.toml"))
+            };
             let m = match manifest::Manifest::load(&mp) {
                 Ok(m) => m,
                 Err(d) => {

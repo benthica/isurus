@@ -9,7 +9,7 @@ homepage = "https://yantna.github.io/yant/"
 readme = "README.md"
 keywords = ["compiler", "language", "capabilities", "cli", "mcp"]
 categories = ["compilers", "command-line-utilities"]
-include = ["src/**", "runtime/**", "examples/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
+include = ["build.rs", "src/**", "runtime/**", "examples/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
 
 [[bin]]
 name = "yant"

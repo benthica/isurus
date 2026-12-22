@@ -5680,7 +5680,7 @@ fn v28_cli_cap_decoupled_from_env() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("yant.toml"),
-        r#"[project]
+        r#"[package]
 name = "cli_daemon"
 version = "0.1.0"
 entry = "main.yant"
@@ -6959,4 +6959,188 @@ pub fn main() -> unit uses [IO] {
     assert_eq!(stdout_norm(&run_asan).trim(), expected);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn version_includes_git_sha_and_build_date() {
+    let out = Command::new(yant_bin())
+        .arg("--version")
+        .output()
+        .expect("yant --version");
+    assert!(out.status.success());
+    let s = stdout_norm(&out);
+    let trimmed = s.trim();
+    let pkg_ver = env!("CARGO_PKG_VERSION");
+    let prefix = format!("yant {} (", pkg_ver);
+    assert!(
+        trimmed.starts_with(&prefix) && trimmed.ends_with(')'),
+        "unexpected --version output: '{}'",
+        trimmed
+    );
+    let inner = &trimmed[prefix.len()..trimmed.len() - 1];
+    let parts: Vec<&str> = inner.split_whitespace().collect();
+    assert_eq!(parts.len(), 2, "expected '<sha> <date>' in '{}'", inner);
+    assert!(!parts[0].is_empty(), "empty git sha in '{}'", trimmed);
+    assert!(!parts[1].is_empty(), "empty build date in '{}'", trimmed);
+}
+
+#[test]
+fn doctor_ai_and_human_output() {
+    let out = Command::new(yant_bin())
+        .args(["doctor", "--ai", "--no-manifest"])
+        .output()
+        .expect("yant doctor --ai");
+    assert!(
+        out.status.success(),
+        "doctor --ai failed: stdout={} stderr={}",
+        stdout_norm(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json = stdout_norm(&out);
+    assert!(json.contains("\"ok\":true"), "{}", json);
+    assert!(json.contains("\"cc_ok\":true"), "{}", json);
+    assert!(
+        json.contains(&format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"))),
+        "{}",
+        json
+    );
+    assert!(json.contains("\"git_sha\":\""), "{}", json);
+    assert!(json.contains("\"build_date\":\""), "{}", json);
+    assert!(json.contains("\"manifest\":null"), "{}", json);
+    assert!(json.contains("\"checks\":["), "{}", json);
+
+    let human = Command::new(yant_bin())
+        .args(["doctor", "--no-manifest"])
+        .output()
+        .expect("yant doctor");
+    assert!(human.status.success());
+    let h = stdout_norm(&human);
+    assert!(h.contains("yant doctor"), "{}", h);
+    assert!(h.contains("[ok]   cc:"), "{}", h);
+}
+
+#[test]
+fn manifest_autodiscovery_and_no_manifest_flag() {
+    let tmp = std::env::temp_dir().join(format!("yant_dx_autodisc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let src_dir = tmp.join("src");
+    std::fs::create_dir_all(&src_dir).unwrap();
+
+    // Policy denies Proc so we can prove the manifest was auto-discovered
+    // both from the project root and from inside src/.
+    std::fs::write(
+        tmp.join("yant.toml"),
+        r#"[package]
+name = "dx_demo"
+version = "0.1.0"
+entry = "src/main.yant"
+
+[policy]
+allow = ["IO"]
+deny = ["Proc"]
+"#,
+    )
+    .unwrap();
+
+    std::fs::write(
+        src_dir.join("main.yant"),
+        "mod dx_demo\npub fn main() uses [IO] {\n  print(\"ok\")\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src_dir.join("uses_proc.yant"),
+        "mod uses_proc\npub fn check_proc() -> res[str, str] uses [Proc] {\n  return proc_run(\"echo ok\")\n}\npub fn main() uses [IO, Proc] {\n  match check_proc() {\n    Ok(s) => print(s),\n    Err(e) => print(e),\n  }\n}\n",
+    )
+    .unwrap();
+
+    // 1. From project root, `yant check src/uses_proc.yant` auto-discovers yant.toml -> denied.
+    let denied_root = Command::new(yant_bin())
+        .current_dir(&tmp)
+        .args(["check", "--ai", "src/uses_proc.yant"])
+        .output()
+        .expect("check src/uses_proc.yant");
+    assert!(
+        !denied_root.status.success(),
+        "expected policy denial via auto-discovery: {}",
+        stdout_norm(&denied_root)
+    );
+    assert!(
+        stdout_norm(&denied_root).contains("Proc"),
+        "unexpected diagnostic: {}",
+        stdout_norm(&denied_root)
+    );
+
+    // 2. From src/, `yant check` with no file argument walks up and checks entry.
+    let ok_src = Command::new(yant_bin())
+        .current_dir(&src_dir)
+        .args(["check", "--ai"])
+        .output()
+        .expect("check from src/");
+    assert!(
+        ok_src.status.success(),
+        "expected success from src/: stdout={} stderr={}",
+        stdout_norm(&ok_src),
+        String::from_utf8_lossy(&ok_src.stderr)
+    );
+
+    // 3. From src/, `yant check uses_proc.yant` also discovers parent yant.toml -> denied.
+    let denied_src = Command::new(yant_bin())
+        .current_dir(&src_dir)
+        .args(["check", "--ai", "uses_proc.yant"])
+        .output()
+        .expect("check uses_proc.yant from src/");
+    assert!(
+        !denied_src.status.success(),
+        "expected policy denial from src/: {}",
+        stdout_norm(&denied_src)
+    );
+    assert!(
+        stdout_norm(&denied_src).contains("Proc"),
+        "unexpected diagnostic: {}",
+        stdout_norm(&denied_src)
+    );
+
+    // 4. `--no-manifest` skips auto-discovery so uses_proc.yant passes type/cap check.
+    let skipped = Command::new(yant_bin())
+        .current_dir(&tmp)
+        .args(["check", "--ai", "--no-manifest", "src/uses_proc.yant"])
+        .output()
+        .expect("check --no-manifest");
+    assert!(
+        skipped.status.success(),
+        "expected --no-manifest to bypass yant.toml policy: stdout={} stderr={}",
+        stdout_norm(&skipped),
+        String::from_utf8_lossy(&skipped.stderr)
+    );
+
+    // 5. `yant lock` from src/ discovers parent yant.toml and writes yant.lock at project root.
+    let lock_out = Command::new(yant_bin())
+        .current_dir(&src_dir)
+        .args(["lock"])
+        .output()
+        .expect("lock from src/");
+    assert!(
+        lock_out.status.success(),
+        "lock from src/ failed: {}",
+        String::from_utf8_lossy(&lock_out.stderr)
+    );
+    assert!(tmp.join("yant.lock").is_file(), "expected yant.lock at project root");
+
+    // 6. `yant doctor --ai` from src/ discovers yant.toml and verifies yant.lock.
+    let doc_out = Command::new(yant_bin())
+        .current_dir(&src_dir)
+        .args(["doctor", "--ai"])
+        .output()
+        .expect("doctor from src/");
+    assert!(
+        doc_out.status.success(),
+        "doctor from src/ failed: {}",
+        stdout_norm(&doc_out)
+    );
+    let doc_json = stdout_norm(&doc_out);
+    assert!(doc_json.contains("\"ok\":true"), "{}", doc_json);
+    assert!(doc_json.contains("\"manifest\":\""), "{}", doc_json);
+    assert!(doc_json.contains("verified"), "{}", doc_json);
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }
