@@ -582,6 +582,201 @@ pub fn main() uses [IO, Env, FS.Read, FS.Write] {{
 }
 
 #[test]
+fn v11_fs_append_and_atomic_rename() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_v11_wal_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let wal = tmp.join("wal.log");
+    let staging = tmp.join("wal.tmp");
+    let src = tmp.join("app.yant");
+
+    let code = format!(
+        r#"mod app
+
+pub fn main() uses [IO, FS.Read, FS.Write] {{
+  let wal: str = "{}"
+  let staging: str = "{}"
+  let _a: res[i64, str] = fs_append(wal, "one\n")
+  let _b: res[i64, str] = fs_append(wal, "two\n")
+  match fs_read(wal) {{
+    Ok(s) => print_bool(str_eq(str_trim(s), "one\ntwo")),
+    Err(e) => print(e),
+  }}
+  let _w: res[i64, str] = fs_append(staging, "three\n")
+  let _r: res[i64, str] = fs_rename(staging, wal)
+  print_bool(fs_exists(staging))
+  match fs_read(wal) {{
+    Ok(s) => print_bool(str_eq(str_trim(s), "three")),
+    Err(e) => print(e),
+  }}
+  let _wa: res[i64, str] = fs_write_atomic(wal, "four\n")
+  match fs_read(wal) {{
+    Ok(s) => print_bool(str_eq(str_trim(s), "four")),
+    Err(e) => print(e),
+  }}
+  let _sy: res[i64, str] = fs_sync(wal)
+  print_bool(fs_exists(wal))
+}}
+"#,
+        wal.to_string_lossy().replace('\\', "/"),
+        staging.to_string_lossy().replace('\\', "/")
+    );
+    fs::write(&src, code).unwrap();
+
+    let out = Command::new(yant_bin())
+        .args(["run", src.to_str().unwrap()])
+        .output()
+        .expect("yant run fs wal");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines, vec!["true", "false", "true", "true", "true"]);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn kv_wal_package_end_to_end() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!("yant_kvwal_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let store_dir = tmp.join("store");
+    let pkg = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packages/kv_wal/lib.yant");
+
+    fs::write(
+        tmp.join("yant.toml"),
+        format!(
+            "[package]\nname = \"kvwal_app\"\nversion = \"0.1.0\"\nentry = \"app.yant\"\n\n[policy]\nallow = [\"IO\", \"FS.Read\", \"FS.Write\"]\n\n[dependencies]\nkv_wal = \"{}\"\n",
+            pkg.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    let code = format!(
+        r#"mod app
+import kv_wal
+
+fn exercise(dir: str) -> res[i64, str]
+    uses [IO, FS.Read, FS.Write]
+{{
+    let mut st: KvStore = kv_init(dir)?
+    st = kv_put(st, "alpha", "one")?
+    st = kv_put(st, "beta", "two")?
+    st = kv_put(st, "alpha", "one-updated")?
+    st = kv_del(st, "beta")?
+    print_bool(kv_has(st, "alpha"))
+    print_bool(kv_has(st, "beta"))
+    print_bool(kv_verify(st))
+    match kv_record_proof(st, 3) {{
+        Some(p) => {{
+            match kv_record_leaf(st, 3) {{
+                Some(l) => print_bool(kv_merkle_verify(l, p, kv_root(st))),
+                None => print_bool(false),
+            }}
+        }}
+        None => print_bool(false),
+    }}
+    st = kv_compact(st)?
+    st = kv_put(st, "gamma", "three")?
+    let st2: KvStore = kv_open(dir)?
+    print_bool(kv_verify(st2))
+    print_bool(match kv_get(st2, "alpha") {{ Some(v) => str_eq(v, "one-updated"), None => false }})
+    print_bool(match kv_get(st2, "beta") {{ Some(_) => true, None => false }})
+    print_bool(match kv_get(st2, "gamma") {{ Some(v) => str_eq(v, "three"), None => false }})
+    print_bool(kv_torn_tail(st2))
+    return Ok(0)
+}}
+
+pub fn main() -> i64
+    uses [IO, FS.Read, FS.Write]
+{{
+    let dir: str = "{}"
+    match exercise(dir) {{
+        Ok(c) => {{ return c }}
+        Err(e) => {{ print(e); return 1 }}
+    }}
+}}
+"#,
+        store_dir.to_string_lossy().replace('\\', "/")
+    );
+    fs::write(tmp.join("app.yant"), code).unwrap();
+
+    let lock = Command::new(yant_bin())
+        .args(["lock", "--manifest", tmp.join("yant.toml").to_str().unwrap()])
+        .output()
+        .expect("yant lock kv_wal");
+    assert!(lock.status.success(), "stderr: {}", String::from_utf8_lossy(&lock.stderr));
+
+    let out = Command::new(yant_bin())
+        .args(["run", "--manifest", tmp.join("yant.toml").to_str().unwrap()])
+        .output()
+        .expect("yant run kv_wal");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(
+        lines,
+        vec!["true", "false", "true", "true", "true", "true", "false", "true", "false"]
+    );
+
+    // Crash simulation: chop the tail of the last WAL record, then verify that
+    // recovery reports the torn tail, drops the incomplete record, and repairs
+    // the log before the next append.
+    let wal = store_dir.join("wal.log");
+    let len = fs::metadata(&wal).unwrap().len();
+    assert!(len > 5, "expected a non-empty WAL");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&wal)
+        .unwrap()
+        .set_len(len - 5)
+        .unwrap();
+
+    fs::write(
+        tmp.join("recover.yant"),
+        format!(
+            r#"mod app
+import kv_wal
+
+fn run(dir: str) -> res[i64, str]
+    uses [IO, FS.Read, FS.Write]
+{{
+    let st: KvStore = kv_open(dir)?
+    print_bool(kv_torn_tail(st))
+    print_bool(kv_has(st, "gamma"))
+    let st2: KvStore = kv_put(st, "delta", "four")?
+    let st3: KvStore = kv_open(dir)?
+    print_bool(kv_verify(st3))
+    print_bool(kv_has(st3, "delta"))
+    return Ok(0)
+}}
+
+pub fn main() -> i64
+    uses [IO, FS.Read, FS.Write]
+{{
+    match run("{}") {{
+        Ok(c) => {{ return c }}
+        Err(e) => {{ print(e); return 1 }}
+    }}
+}}
+"#,
+            store_dir.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    let out2 = Command::new(yant_bin())
+        .args(["run", "--manifest", tmp.join("yant.toml").to_str().unwrap(), tmp.join("recover.yant").to_str().unwrap()])
+        .output()
+        .expect("yant run kv_wal recovery");
+    assert!(out2.status.success(), "stderr: {}", String::from_utf8_lossy(&out2.stderr));
+    let lines2: Vec<&str> = std::str::from_utf8(&out2.stdout).unwrap().lines().collect();
+    assert_eq!(lines2, vec!["true", "false", "true", "true"]);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn v11_scoped_allow_cmds_and_allow_env_policy() {
     use std::fs;
     let tmp = std::env::temp_dir().join(format!("yant_v11_pol_{}", std::process::id()));

@@ -5,3 +5,6 @@ entry = "src/main.yant"
 
 [policy]
 deny = ["Proc", "Net.Http", "Net.Https", "FFI"]
+
+[dependencies]
+kv_wal = "../../packages/kv_wal/lib.yant"

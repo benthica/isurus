@@ -370,6 +370,11 @@ impl<'a> CGen<'a> {
                 } else if name == "yant_res_i64_str" {
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_remove(yant_str path) { int64_t r = yant_raw_fs_remove(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_remove failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_mkdir(yant_str path) { int64_t r = yant_raw_fs_mkdir(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_mkdir failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_append(yant_str path, yant_str content) { int64_t n = yant_raw_fs_append(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_append failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_rename(yant_str from, yant_str to) { int64_t r = yant_raw_fs_rename(from, to); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_rename failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_sync(yant_str path) { int64_t r = yant_raw_fs_sync(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_sync failed\"); }\n");
+                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write_atomic(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write_atomic(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write_atomic failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_proc_status(yant_str cmd) { int64_t st = yant_raw_proc_status(cmd); return st >= 0 ? yant_res_i64_str_ok(st) : yant_res_i64_str_err(\"proc_status failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) { int64_t n = yant_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"http_serve_n failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_time_parse_utc(yant_str s) { int64_t v = 0; return yant_raw_time_parse_utc(s, &v) ? yant_res_i64_str_ok(v) : yant_res_i64_str_err(\"invalid UTC timestamp\"); }\n");
@@ -1968,6 +1973,11 @@ impl<'a> CGen<'a> {
                     "fs_write" => "yant_stdlib_fs_write".to_string(),
                     "fs_exists" => "yant_fs_exists".to_string(),
                     "fs_remove" => "yant_stdlib_fs_remove".to_string(),
+                    "fs_mkdir" => "yant_stdlib_fs_mkdir".to_string(),
+                    "fs_append" => "yant_stdlib_fs_append".to_string(),
+                    "fs_rename" => "yant_stdlib_fs_rename".to_string(),
+                    "fs_sync" => "yant_stdlib_fs_sync".to_string(),
+                    "fs_write_atomic" => "yant_stdlib_fs_write_atomic".to_string(),
                     "fs_list_dir" => "yant_stdlib_fs_list_dir".to_string(),
                     "env_get" => "yant_stdlib_env_get".to_string(),
                     "args_len" => "yant_args_len".to_string(),

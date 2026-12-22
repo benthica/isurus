@@ -760,6 +760,46 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "fs_mkdir".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_append".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_rename".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_sync".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
+        "fs_write_atomic".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+            uses: vec!["FS.Write".to_string()],
+        },
+    );
+    fns.insert(
         "env_get".to_string(),
         FnSig {
             params: vec![Type::Str],
@@ -3369,6 +3409,8 @@ impl<'a> FnChecker<'a> {
                                         | "print_bool"
                                         | "str_concat"
                                         | "fs_write"
+                                        | "fs_append"
+                                        | "fs_write_atomic"
                                         | "http_get"
                                         | "http_post"
                                         | "proc_run"
@@ -3410,6 +3452,11 @@ impl<'a> FnChecker<'a> {
                                         | "fs_read"
                                         | "fs_write"
                                         | "fs_remove"
+                                        | "fs_mkdir"
+                                        | "fs_append"
+                                        | "fs_rename"
+                                        | "fs_sync"
+                                        | "fs_write_atomic"
                                         | "http_get"
                                         | "http_post"
                                 );
@@ -3477,6 +3524,11 @@ impl<'a> FnChecker<'a> {
                             | "fs_write"
                             | "fs_exists"
                             | "fs_remove"
+                            | "fs_mkdir"
+                            | "fs_append"
+                            | "fs_rename"
+                            | "fs_sync"
+                            | "fs_write_atomic"
                             | "proc_run"
                             | "proc_status"
                             | "env_get"
@@ -3631,7 +3683,7 @@ impl<'a> FnChecker<'a> {
                 if matches!(callee.as_str(), "ai_infer" | "ai_infer_retry") {
                     self.ai_ratchet_latched = true;
                 } else if self.ai_ratchet_latched
-                    && matches!(callee.as_str(), "proc_run" | "proc_status" | "fs_write" | "fs_remove")
+                    && matches!(callee.as_str(), "proc_run" | "proc_status" | "fs_write" | "fs_remove" | "fs_mkdir" | "fs_append" | "fs_rename" | "fs_sync" | "fs_write_atomic")
                     && !self.allowed_caps.iter().any(|c| split_cap(c).0 == "Human.Approve")
                 {
                     self.err_patch(

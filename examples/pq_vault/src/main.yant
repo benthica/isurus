@@ -179,6 +179,7 @@ fn print_usage()
     print("  get    --vault <path> --pass <pw> --name <key>   (zero-oracle: wrong pass returns decoy)")
     print("  list   --vault <path>")
     print("  verify --vault <path>")
+    print("  compact --vault <path>")
     print("  serve  --vault <path> --port <port>")
 }
 
@@ -255,6 +256,18 @@ fn main() -> i64
             }
             Err(e) => {
                 print(str_concat("verify error: ", e))
+                return 1
+            }
+        }
+    }
+    if str_eq(cmd, "compact") {
+        match compact_vault(vault_path) {
+            Ok(seq) => {
+                print(str_concat("compacted vault at seq=", i64_to_str(seq)))
+                return 0
+            }
+            Err(e) => {
+                print(str_concat("compact error: ", e))
                 return 1
             }
         }
