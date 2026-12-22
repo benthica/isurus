@@ -48,7 +48,7 @@ yant run [--allow <caps>] [--deny <caps>] <file.yant>
 
 ## v1.1.0 Additions (Backward-Compatible `1.x`)
 - **CLI Args, FS & String Stdlib**:
-  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [Env]`; `yant run <file.yant> -- <args...>` forwards CLI arguments)
+  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [CLI]`; `yant run <file.yant> -- <args...>` forwards CLI arguments)
   - `fs_exists(path: str) -> bool` (`FS.Read`) and `fs_remove(path: str) -> res[i64, str]` (`FS.Write`), both enforced by `allow_paths`
   - Pure `str_starts_with(s: str, prefix: str) -> bool` and `str_slice(s: str, start: i64, end: i64) -> str`
 - **4-Pillar Scoped Runtime Capability Sandbox**:
