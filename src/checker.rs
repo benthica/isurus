@@ -279,6 +279,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "tcp_listen_addr".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
         "tcp_accept_timeout".to_string(),
         FnSig {
             params: vec![Type::I64, Type::I64],

@@ -59,6 +59,7 @@ scope {
 | `proc_run` | `(str) -> res[str, str]` | `Proc` |
 | `proc_status` | `(str) -> res[i64, str]` | `Proc` |
 | `http_serve_once`, `http_serve_n` | `(i64, str) -> res[str, str]` / `(i64, i64, str) -> res[i64, str]` | `Net.Listen` |
+| `tcp_listen`, `tcp_listen_addr` | `(i64) -> i64` / `(str, i64) -> i64` (bind loopback, or an explicit IPv4 literal such as `0.0.0.0`) | `Net.Listen` |
 | `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `str_starts_with`, `str_slice` | pure string utilities | pure |
 | `i64_to_str`, `i64_to_f64`, `f64_to_i64`, `f64_to_str`, `f64_abs` | pure numeric conversions & math | pure |
 | `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` | `(i64, i64) -> i64` / `(i64) -> i64` explicit wrapping arithmetic | pure |

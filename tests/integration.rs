@@ -2321,6 +2321,31 @@ fn main() -> unit uses [Net.Listen, IO] {
 }
 
 #[test]
+fn v27_tcp_listen_addr_binds_explicit_interface() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join("yant_v27_tcp_addr.yant");
+    fs::write(
+        &tmp,
+        r#"
+mod tcp_addr
+fn main() -> unit uses [Net.Listen, IO] {
+    let l: i64 = tcp_listen_addr("127.0.0.1", 0)
+    print_bool(l >= 0)
+    let bad: i64 = tcp_listen_addr("not-an-ip", 0)
+    print_bool(bad == -1)
+    if l >= 0 { tcp_close(l) }
+}
+"#,
+    ).unwrap();
+    let run = Command::new(yant_bin()).args(["run", tmp.to_str().unwrap()]).output().unwrap();
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["true", "true"]);
+    let _ = std::fs::remove_file(&tmp);
+}
+
+#[test]
 fn v23_codegen_hygiene_and_error_code_uniqueness() {
     use std::collections::HashMap;
     // 1. Verify no duplicate E2xx numeric prefixes across src/*.rs
