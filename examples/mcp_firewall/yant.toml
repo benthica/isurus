@@ -1,0 +1,19 @@
+[package]
+name = "mcp_firewall"
+version = "0.1.0"
+entry = "src/main.yant"
+
+[policy]
+allow = ["IO", "Proc", "Crypto.HardwareKey"]
+deny = ["FS.Write", "Net.Http", "Net.Https", "Net.Listen", "FFI"]
+allow_cmds = ["echo", "git status", "ping"]
+allow_env = []
+allow_paths = []
+allow_hosts = []
+
+[ai]
+local_only = true
+max_steps = 16
+
+[fuzz]
+iters = 200
