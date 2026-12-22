@@ -36,18 +36,42 @@ With Rust installed, build [yant-lang](https://crates.io/crates/yant-lang) from 
 cargo install --locked yant-lang
 ```
 
+## One-line installers & GitHub Action
+
+Using [`yantna/setup-yant`](https://github.com/yantna/setup-yant) with automatic SHA-256 verification:
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/yantna/setup-yant/main/install.ps1 | iex
+```
+
+In GitHub Actions: `uses: yantna/setup-yant@v1`.
+
 ## Homebrew on macOS and Linux
 
 ```sh
-brew install dek1billiontoken/tap/yant-lang
+brew install yantna/tap/yant
 yant --version
 ```
 
-The [Homebrew tap](https://github.com/dek1billiontoken/homebrew-tap) supports Intel and ARM64.
+The [Homebrew tap](https://github.com/yantna/homebrew-tap) supports Intel and ARM64.
+
+## Scoop on Windows
+
+```powershell
+scoop bucket add yant https://github.com/yantna/scoop-bucket
+scoop install yant/yant
+yant --version
+```
 
 ## WinGet on Windows x64
 
-[Microsoft's catalog review](https://github.com/microsoft/winget-pkgs/pull/512738) is pending. Use the Windows ZIP above or Cargo until the package is listed. Once available, install it with `winget install --id YantLang.Yant --exact`.
+The `2.7.0` manifest lives under `packaging/winget/2.7.0/` and is validated in CI. Once published to the catalog, install it with `winget install --id YantLang.Yant --exact`.
 
 ## Visual Studio Code
 

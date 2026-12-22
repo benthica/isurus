@@ -98,16 +98,28 @@ pub fn summarize_and_act(prompt: str, step: i64) -> unit
 
 ## Install
 
-Download a prebuilt binary from [GitHub Releases](https://github.com/yantna/yant/releases/latest) and add it to your `PATH`, or install via Cargo / Homebrew:
+Download a prebuilt binary from [GitHub Releases](https://github.com/yantna/yant/releases/latest) and add it to your `PATH`, or install via one-line installer, Cargo, Homebrew, or Scoop:
 
 ```sh
-# Cargo (crates.io)
-cargo install --locked yant-lang
+# One-line installer (macOS / Linux)
+curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh
+
+# One-line installer (Windows PowerShell)
+irm https://raw.githubusercontent.com/yantna/setup-yant/main/install.ps1 | iex
 
 # Homebrew (macOS / Linux)
 brew install yantna/tap/yant
+
+# Scoop (Windows)
+scoop bucket add yant https://github.com/yantna/scoop-bucket
+scoop install yant/yant
+
+# Cargo (crates.io)
+cargo install --locked yant-lang
 ```
 
+- **GitHub Actions CI:** Use [`yantna/setup-yant@v1`](https://github.com/yantna/setup-yant) to install Yant with SHA-256 verification and run `yant check`, `yant audit --sarif`, or `yant audit --diff --autonomy-gate`.
+- **WinGet (Windows):** Manifest `2.7.0` is available under `packaging/winget/2.7.0/` and verified via CI.
 - **C Compiler:** Native builds (`yant build`, `yant run`, `yant test`, `yant fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`yant check`, `yant audit`, `yant fmt`, `yant context`, `yant lsp`) require no C compiler.
 - **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/yantna/yant/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
 
