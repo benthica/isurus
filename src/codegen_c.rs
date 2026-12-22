@@ -840,6 +840,16 @@ impl<'a> CGen<'a> {
         }
     }
 
+    fn is_borrowed_alias(kind: &ExprKind) -> bool {
+        match kind {
+            ExprKind::Ident(_) | ExprKind::FieldAccess { .. } | ExprKind::Index { .. } => true,
+            ExprKind::Call { callee, .. } => {
+                matches!(callee.as_str(), "trust" | "declassify" | "settle")
+            }
+            _ => false,
+        }
+    }
+
     fn collect_returned_vars(expr: &Expr, out: &mut Vec<String>) {
         match &expr.kind {
             ExprKind::Ident(v) => out.push(v.clone()),
@@ -866,7 +876,12 @@ impl<'a> CGen<'a> {
                     Self::collect_returned_vars(&arm.expr, out);
                 }
             }
-            ExprKind::Call { callee, args } if callee == "uncertain" => {
+            ExprKind::Call { callee, args }
+                if matches!(
+                    callee.as_str(),
+                    "uncertain" | "secret" | "untrusted" | "canary" | "trust" | "declassify" | "settle"
+                ) =>
+            {
                 for a in args {
                     Self::collect_returned_vars(a, out);
                 }
@@ -960,12 +975,8 @@ impl<'a> CGen<'a> {
                 }
                 self.out.push_str(&prelude);
                 // If aliasing an existing RC vec/map/str variable or borrowing a str field/index, increment refcount (Perceus RC)
-                let needs_inc = (resolved_ty.is_rc() && matches!(value.kind, ExprKind::Ident(_)))
-                    || (resolved_ty == Type::Str
-                        && matches!(
-                            value.kind,
-                            ExprKind::Ident(_) | ExprKind::FieldAccess { .. } | ExprKind::Index { .. }
-                        ));
+                let needs_inc = (resolved_ty.is_rc() || resolved_ty == Type::Str)
+                    && Self::is_borrowed_alias(&value.kind);
                 if needs_inc {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
@@ -999,7 +1010,7 @@ impl<'a> CGen<'a> {
                     .map(|(_, ct)| ct == "yant_str")
                     .unwrap_or(false);
                 if is_str_rc {
-                    let rhs_c = if matches!(value.kind, ExprKind::Ident(_)) {
+                    let rhs_c = if Self::is_borrowed_alias(&value.kind) {
                         format!("yant_str_inc({})", val_c)
                     } else {
                         val_c
@@ -1272,14 +1283,22 @@ impl<'a> CGen<'a> {
                             .iter()
                             .any(|sc| sc.iter().any(|(vn, _)| vn == v))
                     };
+                    let ret_is_managed = f.ret_ty == Type::Str || f.ret_ty.is_rc();
                     let val_c = match &expr.kind {
-                        ExprKind::Ident(v) if f.ret_ty == Type::Str && !in_rc_scope(v) => {
-                            format!("yant_str_inc({})", raw_val_c)
+                        ExprKind::Ident(v) if ret_is_managed && !in_rc_scope(v) => {
+                            let ct = self.c_type(&f.ret_ty);
+                            format!("{}_inc({})", ct, raw_val_c)
                         }
-                        ExprKind::FieldAccess { .. } | ExprKind::Index { .. }
-                            if f.ret_ty == Type::Str =>
+                        ExprKind::FieldAccess { .. } | ExprKind::Index { .. } if ret_is_managed => {
+                            let ct = self.c_type(&f.ret_ty);
+                            format!("{}_inc({})", ct, raw_val_c)
+                        }
+                        ExprKind::Call { callee, .. }
+                            if ret_is_managed
+                                && matches!(callee.as_str(), "trust" | "declassify" | "settle") =>
                         {
-                            format!("yant_str_inc({})", raw_val_c)
+                            let ct = self.c_type(&f.ret_ty);
+                            format!("{}_inc({})", ct, raw_val_c)
                         }
                         _ => raw_val_c,
                     };

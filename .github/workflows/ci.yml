@@ -62,3 +62,5 @@ jobs:
           cargo test --release --locked --test integration v23_codegen_hygiene_and_error_code_uniqueness -- --nocapture
           cargo test --release --locked --test integration run_v03_opt_res_vec_and_perceus_rc -- --nocapture
           cargo test --release --locked --test integration run_v06_dag_import_and_perceus_map -- --nocapture
+          cargo test --release --locked --test integration v26_str_perceus_rc -- --nocapture
+          cargo test --release --locked --test integration v27_wrapper_unwrap_rc_hygiene -- --nocapture
