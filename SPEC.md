@@ -248,3 +248,17 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `crypto_mldsa65_keygen() -> MlDsa65KeyPair` (`uses [Crypto.Rng]`): `{ public_key: bytes[1952], private_key: secret[bytes[4032]] }`.
   - `crypto_mldsa65_sign(private_key: secret[bytes[4032]], msg: str) -> res[bytes[3309], str]` (`uses [Crypto.Rng]`).
   - `crypto_mldsa65_verify(public_key: bytes[1952], msg: str, sig: bytes[3309]) -> bool` (pure, no capability required).
+
+## Native `f32` and Shaped Tensors (`tensor[T, ...]`)
+
+- **`f32` primitive** (`float` in C99): float literals adopt `f32` when an expected `f32` type context is present. Supports unary `-`, binary `+`/`-`/`*`/`/` and comparisons, plus pure conversions `i64_to_f32`, `f32_to_i64`, `f32_to_f64` (widen), `f64_to_f32` (narrow), `f32_to_str`, and `f32_abs`. `print_f32(x: f32) -> unit` requires `IO`.
+- **Static shaped tensors**: `tensor[T, D0, D1, ...]` where `T` is `f32`, `f64`, or `i64`, rank is `1..8`, each dimension is a positive integer literal `1..=1048576`, and the total element count is at most `1048576`. Tensors store fixed-size data inline (no RC), copy by value, and are `Send` when their element type is `Send`.
+- **Contextual constructors**:
+  - `tensor_zeros()` requires an expected `tensor[E, ...]` type and fills all elements with zero.
+  - `tensor_fill(value)` requires an expected tensor type and fills all elements with `value`.
+  - `tensor_from_vec(v: vec[E])` requires an expected tensor type; when `v` is a vector literal with a statically known length, a length mismatch is rejected at compile time (`E202_TYPE_MISMATCH`), otherwise it is checked at runtime (exit `102`).
+- **Methods**:
+  - Shape metadata: `.rank() -> i64`, `.len() -> i64` (total element count), `.dim(axis: i64) -> i64` (axis bounds exit `102`).
+  - Element access: `.get(i0, ..., in) -> E` and `.set(i0, ..., in, value)` (requires a mutable variable receiver, `E203_IMMUTABLE_ASSIGN` otherwise); one index per dimension, all zero-based `i64` with bounds failures exiting `102`. Rank-1 tensors also support `t[i]` indexing.
+  - Elementwise/math: `.add(other)`, `.sub(other)` (same shape), `.scale(s: E)`, `.relu()`, `.sum() -> E`, `.to_vec() -> vec[E]`.
+  - Linear algebra: `.matmul(other)` requires rank-2 tensors with matching inner dimensions and returns the statically computed rank-2 shape; `.matvec(v)` requires a rank-2 tensor and rank-1 vector with matching dimension and returns a rank-1 tensor. Shape mismatches are rejected at compile time (`E202_TYPE_MISMATCH`).

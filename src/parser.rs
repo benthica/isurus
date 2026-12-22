@@ -343,10 +343,40 @@ impl<'a> Parser<'a> {
                 "u8" | "byte" => Some(Type::U8),
                 "u32" => Some(Type::U32),
                 "u64" => Some(Type::U64),
+                "f32" => Some(Type::F32),
                 "f64" => Some(Type::F64),
                 "bool" => Some(Type::Bool),
                 "str" => Some(Type::Str),
                 "unit" => Some(Type::Unit),
+                "tensor" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'tensor'");
+                    let elem = self.parse_type().unwrap_or(Type::F32);
+                    let mut dims = Vec::new();
+                    while self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                        let dtok = self.peek().clone();
+                        match dtok.kind {
+                            TokenKind::Int(v @ 1..=1_048_576) => {
+                                dims.push(v as usize);
+                                self.advance();
+                            }
+                            TokenKind::Int(_) | TokenKind::UInt(_) => {
+                                self.err(dtok.span, "tensor dimension must be between 1 and 1048576");
+                                dims.push(1);
+                                self.advance();
+                            }
+                            _ => {
+                                self.err(dtok.span, "tensor[f32, 2, 3] requires positive integer literal dimensions");
+                                dims.push(1);
+                            }
+                        }
+                    }
+                    self.expect(TokenKind::RBracket, "']'");
+                    if dims.is_empty() {
+                        self.err(tok.span, "tensor[T, ...] requires at least one static dimension");
+                    }
+                    Some(Type::Tensor(Box::new(elem), dims))
+                }
                 "bytes" if self.peek().kind == TokenKind::LBracket => {
                     self.expect(TokenKind::LBracket, "'[' after 'bytes'");
                     let ltok = self.peek().clone();

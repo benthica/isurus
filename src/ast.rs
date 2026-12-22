@@ -12,11 +12,13 @@ pub enum Type {
     U8,
     U32,
     U64,
+    F32,
     F64,
     Bool,
     Str,
     Unit,
     Bytes(usize),
+    Tensor(Box<Type>, Vec<usize>),
     Secret(Box<Type>),
     Untrusted(Box<Type>),
     Canary(Box<Type>),
@@ -36,11 +38,16 @@ impl Type {
             Type::U8 => "u8".to_string(),
             Type::U32 => "u32".to_string(),
             Type::U64 => "u64".to_string(),
+            Type::F32 => "f32".to_string(),
             Type::F64 => "f64".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
             Type::Bytes(n) => format!("bytes[{}]", n),
+            Type::Tensor(elem, dims) => {
+                let ds: Vec<String> = dims.iter().map(|d| d.to_string()).collect();
+                format!("tensor[{}, {}]", elem.display(), ds.join(", "))
+            }
             Type::Secret(inner) => format!("secret[{}]", inner.display()),
             Type::Untrusted(inner) => format!("untrusted[{}]", inner.display()),
             Type::Canary(inner) => format!("canary[{}]", inner.display()),
@@ -67,11 +74,20 @@ impl Type {
             Type::U8 => "u8".to_string(),
             Type::U32 => "u32".to_string(),
             Type::U64 => "u64".to_string(),
+            Type::F32 => "f32".to_string(),
             Type::F64 => "f64".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
             Type::Bytes(n) => format!("bytes_{}", n),
+            Type::Tensor(elem, dims) => {
+                let ds: Vec<String> = dims.iter().map(|d| d.to_string()).collect();
+                if ds.is_empty() {
+                    format!("tensor_{}", elem.c_mangled())
+                } else {
+                    format!("tensor_{}_{}", elem.c_mangled(), ds.join("_"))
+                }
+            }
             Type::Secret(inner) => format!("secret_{}", inner.c_mangled()),
             Type::Untrusted(inner) => format!("untrusted_{}", inner.c_mangled()),
             Type::Canary(inner) => format!("canary_{}", inner.c_mangled()),
@@ -94,6 +110,16 @@ impl Type {
 
     pub fn is_rc(&self) -> bool {
         matches!(self, Type::Vec(_) | Type::Map(_, _))
+    }
+
+    /// Total number of scalar elements for a static tensor shape, if valid.
+    pub fn tensor_elems(&self) -> Option<usize> {
+        match self {
+            Type::Tensor(_, dims) if !dims.is_empty() => {
+                dims.iter().try_fold(1usize, |acc, d| acc.checked_mul(*d))
+            }
+            _ => None,
+        }
     }
 }
 
