@@ -50,7 +50,7 @@ fn print_usage() {
     eprintln!("  yant context <file.yant> [<fn_name>]");
     eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
-    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] <file.yant>");
+    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] <file.yant>");
     eprintln!("  yant emit-c <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [--no-cache] [<file.yant>] [-o <out>]");
     eprintln!("  yant run [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
@@ -801,6 +801,7 @@ fn main() {
             let mut ai_mode = false;
             let mut fn_opt: Option<String> = None;
             let mut file_opt: Option<String> = None;
+            let mut manifest_opt: Option<String> = None;
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -812,6 +813,12 @@ fn main() {
                             i += 1;
                         }
                     }
+                    "--manifest" => {
+                        if i + 1 < args.len() {
+                            manifest_opt = Some(args[i + 1].clone());
+                            i += 1;
+                        }
+                    }
                     other => file_opt = Some(other.to_string()),
                 }
                 i += 1;
@@ -820,7 +827,29 @@ fn main() {
                 print_usage();
                 exit(1);
             };
-            let (m, _) = match load_and_check(&path) {
+            let load_ctx = match manifest_opt {
+                Some(mp) => {
+                    let mp = PathBuf::from(mp);
+                    let m = match manifest::Manifest::load(&mp) {
+                        Ok(m) => m,
+                        Err(d) => {
+                            eprintln!("{}", d.format_human());
+                            exit(1);
+                        }
+                    };
+                    match verify_lock_preflight(&mp, &m) {
+                        Ok(ctx) => Some(ctx),
+                        Err(diags) => {
+                            for d in &diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                            exit(1);
+                        }
+                    }
+                }
+                None => None,
+            };
+            let (m, _) = match load_and_check_ctx(&path, load_ctx.as_ref()) {
                 Ok(v) => v,
                 Err(diags) => {
                     for d in &diags {

@@ -71,9 +71,10 @@ impl LoadContext {
         let canon = fs::canonicalize(importer).unwrap_or_else(|_| importer.to_path_buf());
         for binding in &self.bindings {
             if canon.starts_with(&binding.canonical_root) {
-                if let Some(target) = binding.aliases.get(alias) {
-                    return Some(target.clone());
-                }
+                // The innermost package binding owns this file. Do not fall
+                // through to an outer package's aliases (a nested dependency
+                // checkout lives under the root project directory).
+                return binding.aliases.get(alias).cloned();
             }
         }
         None
