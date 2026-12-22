@@ -403,6 +403,15 @@ pub fn verify_registry(
                 failures.push(format!("{}: missing [signature] section boundary", file.display()));
                 continue;
             };
+            // Records are signed over LF bytes; a Windows checkout may have
+            // converted them to CRLF, so normalize before verifying.
+            let normalized;
+            let payload = if payload.contains("\r\n") {
+                normalized = payload.replace("\r\n", "\n");
+                normalized.as_str()
+            } else {
+                payload
+            };
             let pk = match hex_decode(&sig.public_key) {
                 Ok(v) => v,
                 Err(e) => {
