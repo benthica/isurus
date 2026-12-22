@@ -10,7 +10,7 @@ description: คู่มือติดตั้ง สร้างโปรเ
 [ดาวน์โหลด Yant](./download) แล้วเพิ่มไฟล์ปฏิบัติการลงใน `PATH` หรือหากต้องการคอมไพล์จากซอร์สโค้ด ให้ติดตั้ง Rust และ C compiler แล้วรันคำสั่งต่อไปนี้:
 
 ```bash
-git clone https://github.com/dek1billiontoken/yant.git
+git clone https://github.com/yantna/yant.git
 cd yant
 cargo test --locked --release
 cargo install --locked --path .
@@ -81,4 +81,4 @@ yant fuzz --ai
 }
 ```
 
-เครื่องมือที่เปิดผ่าน `yant mcp`: `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c` และ `yant_run` (ดูแนวทางสำหรับ AI Agent เพิ่มเติมได้ใน [`AGENTS.md`](https://github.com/dek1billiontoken/yant/blob/main/AGENTS.md))
+เครื่องมือที่เปิดผ่าน `yant mcp`: `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c` และ `yant_run` (ดูแนวทางสำหรับ AI Agent เพิ่มเติมได้ใน [`AGENTS.md`](https://github.com/yantna/yant/blob/main/AGENTS.md))

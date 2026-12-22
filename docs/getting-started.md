@@ -9,7 +9,7 @@ title: Quick start
 [Download Yant](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands.
 
 ```bash
-git clone https://github.com/dek1billiontoken/yant.git
+git clone https://github.com/yantna/yant.git
 cd yant
 cargo test --locked --release
 cargo install --locked --path .

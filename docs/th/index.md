@@ -57,7 +57,7 @@ pub fn main() uses [IO] {
 
 ## ผลทดสอบ AI Self-Repair
 
-รันทดสอบจริงเทียบระหว่าง `yant mcp` กับ `rustc --error-format=json` บน 10 โจทย์ใน [`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/yant/blob/main/bench/self_repair_bench.py):
+รันทดสอบจริงเทียบระหว่าง `yant mcp` กับ `rustc --error-format=json` บน 10 โจทย์ใน [`bench/self_repair_bench.py`](https://github.com/yantna/yant/blob/main/bench/self_repair_bench.py):
 
 | ตัวชี้วัด | Yant (`yant mcp`) | `rustc` |
 | --- | --- | --- |

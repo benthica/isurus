@@ -2,10 +2,10 @@
 lang: th
 alt_url: /tutorial
 title: บทเรียน (Tutorial)
-description: บทเรียน Yant v2.5.0 แบบลงมือทำจริง ครอบคลุมชนิดข้อมูล Contracts ระบบความปลอดภัย FFI และ Stdlib
+description: บทเรียน Yant v2.7.0 แบบลงมือทำจริง ครอบคลุมชนิดข้อมูล Contracts ระบบความปลอดภัย FFI และ Stdlib
 ---
 
-# บทเรียนภาษา Yant (`v2.5.0`)
+# บทเรียนภาษา Yant (`v2.7.0`)
 
 ตัวอย่างโค้ดทุกชิ้นในหน้านี้ผ่านการคอมไพล์และรันจริงด้วย `yant run` หากยังไม่ได้ติดตั้ง สามารถดูขั้นตอนได้ในหน้า [เริ่มต้นใช้งาน](./getting-started) หรือทดลองใน [สนามทดลอง (Playground)](./playground)
 

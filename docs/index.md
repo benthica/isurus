@@ -56,7 +56,7 @@ pub fn main() uses [IO] {
 
 ## Measured self-repair results
 
-Run live against `yant mcp` and `rustc --error-format=json` across 10 tasks in [`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/yant/blob/main/bench/self_repair_bench.py):
+Run live against `yant mcp` and `rustc --error-format=json` across 10 tasks in [`bench/self_repair_bench.py`](https://github.com/yantna/yant/blob/main/bench/self_repair_bench.py):
 
 | Metric | Yant (`yant mcp`) | `rustc` |
 | --- | --- | --- |

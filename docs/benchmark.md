@@ -6,7 +6,7 @@ title: Self-repair benchmark
 
 # AI self-repair benchmark
 
-[`bench/self_repair_bench.py`](https://github.com/dek1billiontoken/yant/blob/main/bench/self_repair_bench.py) runs a deterministic repair loop against `yant mcp` (JSON-RPC 2.0) and `rustc --error-format=json` on 10 common defects in generated systems code. GitHub Actions runs this harness on every commit to `main`.
+[`bench/self_repair_bench.py`](https://github.com/yantna/yant/blob/main/bench/self_repair_bench.py) runs a deterministic repair loop against `yant mcp` (JSON-RPC 2.0) and `rustc --error-format=json` on 10 common defects in generated systems code. GitHub Actions runs this harness on every commit to `main`.
 
 ## Results on v1.0.0
 

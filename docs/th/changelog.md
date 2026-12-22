@@ -2,12 +2,26 @@
 title: บันทึกการเปลี่ยนแปลง
 lang: th
 alt_url: /changelog
-description: ประวัติการพัฒนาและเวอร์ชันทั้งหมดของภาษา Yant ตั้งแต่ v0.1.0 จนถึง v2.5.0
+description: ประวัติการพัฒนาและเวอร์ชันทั้งหมดของภาษา Yant ตั้งแต่ v0.1.0 จนถึง v2.7.0
 ---
 
 # บันทึกการเปลี่ยนแปลง (Changelog)
 
-สามารถดูแท็กและไฟล์ดาวน์โหลดของทุกเวอร์ชันได้ที่ [GitHub Releases](https://github.com/dek1billiontoken/yant/releases)
+สามารถดูแท็กและไฟล์ดาวน์โหลดของทุกเวอร์ชันได้ที่ [GitHub Releases](https://github.com/yantna/yant/releases)
+
+## v2.7.0
+- เพิ่มชนิดข้อมูล `f32` และ `tensor[T, ...]` แบบ static shape
+- เพิ่มรองรับ WebSocket frames, streaming stdout และ `Crypto.HardwareKey` แบบ native
+- เสริมความปลอดภัยด้วย `yant_secret_barrier` และ `--hardened` MTD layout randomization
+- เพิ่ม Perceus RC สำหรับคืนหน่วยความจำอัตโนมัติของ `str` แบบ dynamic
+- เพิ่ม stdlib: `fs_list_dir`, ตัวเข้ารหัส CSV/TOML, `time_format_tz`, `http_route_match` และ `ws_accept_key`
+
+## v2.6.0
+- ฝัง NIST FIPS-203 ML-KEM-768 + X-Wing hybrid KEM แบบ vendored C99 ใน runtime
+- ฝังลายเซ็นหลังยุคควอนตัม NIST FIPS-204 ML-DSA-65 (`mldsa-native v2.1.0`)
+- เพิ่ม Hybrid PQC KEM/Sign envelopes, `sleep_ms` และ MCP 12 เครื่องมือ (`yant_replay`, `yant_trace_diff`)
+- เพิ่มตัวช่วย JSON แบบเข้มงวด, การอ่าน CLI flags และฟังก์ชันเวลา UTC
+- เพิ่มการตรวจ SHA-256 ของ dependencies, Git dependencies และ incremental build cache
 
 ## v2.5.0
 ปิดครบทั้ง registry `E228`–`E246` (19/19 diagnostics) ภายใต้ `yantna/yant`
@@ -32,49 +46,49 @@ release แรกอย่างเป็นทางการภายใต้
 - เพิ่ม `yant --version` และรองรับ `zig cc`
 - เพิ่ม [สนามทดลอง (Playground) บนเบราว์เซอร์ผ่าน WebAssembly](./playground) และรองรับเว็บไซต์ภาษาไทย
 
-## [v1.3.0](https://github.com/dek1billiontoken/yant/releases/tag/v1.3.0)
+## [v1.3.0](https://github.com/yantna/yant/releases/tag/v1.3.0)
 - รองรับทุกระบบปฏิบัติการอย่างสมบูรณ์: Linux (`x86_64`, `arm64`), macOS (`arm64`, `x86_64`) และ Windows (`x86_64`)
 - ตัวขับเคลื่อน C99 ข้ามระบบปฏิบัติการ (`src/cc.rs`) รองรับ `cc`, `clang`, `gcc` และ MSVC `cl`
 - อัปเกรด `runtime/yant_rt.h` รองรับทั้ง POSIX และ Win32 (Winsock2, Win32 threads, `CreateProcessA` สำหรับ `curl.exe`)
 
-## [v1.2.0](https://github.com/dek1billiontoken/yant/releases/tag/v1.2.0)
+## [v1.2.0](https://github.com/yantna/yant/releases/tag/v1.2.0)
 - เพิ่มชนิดเลขทศนิยม `f64` และฟังก์ชันคณิตศาสตร์/การแปลงชนิด
 - เพิ่มฟังก์ชัน Generic แบบ compile-time monomorphization (`src/mono.rs`)
 - เพิ่มการตรวจความปลอดภัย data race ตอนคอมไพล์ (`E215_NON_SEND_SPAWN_ARG`)
 - รองรับ `https://` TLS ใน `http_get`/`http_post` และเซิร์ฟเวอร์หลายรีเควสต์ `http_serve_n`
 
-## [v1.1.0](https://github.com/dek1billiontoken/yant/releases/tag/v1.1.0)
+## [v1.1.0](https://github.com/yantna/yant/releases/tag/v1.1.0)
 - เพิ่ม CLI args (`args_len`, `args_get`), ระบบไฟล์ (`fs_exists`, `fs_remove`) และสตริง (`str_starts_with`, `str_slice`)
 - เพิ่ม Sandbox 4 ด้าน (`allow_cmds`, `allow_env` ร่วมกับ `allow_hosts`, `allow_paths`)
 - เพิ่ม `yant audit --sarif` (SARIF 2.1.0), `yant lsp` definition/formatting และ `yant build --release`
 
-## [v1.0.0](https://github.com/dek1billiontoken/yant/releases/tag/v1.0.0)
+## [v1.0.0](https://github.com/yantna/yant/releases/tag/v1.0.0)
 - ล็อกสเปก `SPEC.md` 1.0 พร้อมรับประกันความเข้ากันได้ตลอดสาย `1.x`
 - เพิ่มตัวอย่าง CLI self-hosted (`examples/yant_healthcheck.yant`) และชุดทดสอบ AI self-repair 10 โจทย์
 
-## [v0.9.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.9.0)
+## [v0.9.0](https://github.com/yantna/yant/releases/tag/v0.9.0)
 - เพิ่ม scoped policy (`allow_hosts`, `allow_paths`), `yant lock` (`yant.lock` + `[dep_caps]`) และ `yant lsp`
 
-## [v0.8.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.8.0)
+## [v0.8.0](https://github.com/yantna/yant/releases/tag/v0.8.0)
 - เพิ่ม stdlib สตริงและ JSON, ยูนิตเทสต์ `yant test` + MCP tool ที่ 8 (`yant_test`) และ `Net.Listen` (`http_serve_once`)
 
-## [v0.7.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.7.0)
+## [v0.7.0](https://github.com/yantna/yant/releases/tag/v0.7.0)
 - เพิ่ม `Net.Http` (`http_get`, `http_post`), `Proc` (`proc_run`, `proc_status`), `yant.toml` และ `yant init`
 
-## [v0.6.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.6.0)
+## [v0.6.0](https://github.com/yantna/yant/releases/tag/v0.6.0)
 - เพิ่มระบบโมดูลหลายไฟล์แบบ DAG (`import`) และ `map[K, V]` แบบ Perceus RC
 
-## [v0.5.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.5.0)
+## [v0.5.0](https://github.com/yantna/yant/releases/tag/v0.5.0)
 - เพิ่มนโยบาย Capability (`--allow`/`--deny`), `yant audit --diff` และ `yant fuzz`
 
-## [v0.4.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.4.0)
+## [v0.4.0](https://github.com/yantna/yant/releases/tag/v0.4.0)
 - เพิ่ม MCP server (`yant mcp`), stdlib พื้นฐาน (`fs_read`, `fs_write`, `env_get`, `clock_now_ms`) และ `scope { spawn ... }`
 
-## [v0.3.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.3.0)
+## [v0.3.0](https://github.com/yantna/yant/releases/tag/v0.3.0)
 - เพิ่ม `opt[T]`, `res[T, E]`, `?`, Perceus RC `vec[T]` และตัวจัดรูปแบบ `yant fmt`
 
-## [v0.2.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.2.0)
+## [v0.2.0](https://github.com/yantna/yant/releases/tag/v0.2.0)
 - เพิ่ม `struct`, tagged `enum` และ exhaustive `match`
 
-## [v0.1.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.1.0)
+## [v0.1.0](https://github.com/yantna/yant/releases/tag/v0.1.0)
 - คอมไพเลอร์ Pure Rust รุ่นแรกพร้อมระบบตรวจสอบ Type/Capability, `pre`/`post` contracts, `yant audit` และ backend ISO C99
