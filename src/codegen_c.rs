@@ -2014,6 +2014,7 @@ impl<'a> CGen<'a> {
                     "http_post" => "yant_stdlib_http_post".to_string(),
                     "http_serve_once" => "yant_stdlib_http_serve_once".to_string(),
                     "http_serve_n" => "yant_stdlib_http_serve_n".to_string(),
+                    "tcp_connect_timeout" => "yant_tcp_connect_timeout".to_string(),
                     "hwkey_seal" => "yant_stdlib_hwkey_seal".to_string(),
                     "hwkey_unseal" => "yant_stdlib_hwkey_unseal".to_string(),
                     "assert" => "yant_assert".to_string(),

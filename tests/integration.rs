@@ -5622,6 +5622,18 @@ pub fn main() uses [IO, CLI] {
     } else {
         print("cli_missing")
     }
+
+fn v29_tcp_connect_timeout_builtin() {
+    let dir = std::env::temp_dir().join(format!("yant_v29_tcp_conn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("tcp_conn.yant");
+    std::fs::write(
+        &p,
+        r#"mod tcp_conn
+pub fn main() uses [IO, Net.Listen] {
+    let fd: i64 = tcp_connect_timeout("127.0.0.1", 1, 50)
+    print_bool(fd < 0)
 }
 "#,
     )
@@ -5663,6 +5675,12 @@ pub fn main() uses [IO] {
         .args(["run", main_p.to_str().unwrap(), "--", "--ok"])
         .output()
         .unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", p.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         run.status.success(),
         "stderr:\n{}",
@@ -5698,4 +5716,6 @@ pub fn main() uses [IO] {
 
     assert_eq!(stdout_norm(&run).trim(), "cli_ok");
     let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(stdout_norm(&run).trim(), "true");
 }
