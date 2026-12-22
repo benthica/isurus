@@ -342,6 +342,7 @@ pub fn write_record(registry_root: &Path, input: &PublishInput, record: &str) ->
 pub fn verify_registry(
     registry_root: &Path,
     require_signature: bool,
+    check_sources: bool,
 ) -> Result<(usize, usize, Vec<String>), String> {
     let packages = registry_root.join("packages");
     if !packages.is_dir() {
@@ -396,6 +397,9 @@ pub fn verify_registry(
                         file.display()
                     ));
                 }
+                if check_sources {
+                    check_record_source(&file, &record, &mut failures);
+                }
                 continue;
             };
             signed += 1;
@@ -434,9 +438,36 @@ pub fn verify_registry(
                 )),
                 Err(e) => failures.push(format!("{}: {}", file.display(), e)),
             }
+            if check_sources {
+                check_record_source(&file, &record, &mut failures);
+            }
         }
     }
     Ok((checked, signed, failures))
+}
+
+fn check_record_source(
+    file: &Path,
+    record: &registry::RegistryRecord,
+    failures: &mut Vec<String>,
+) {
+    match committed_checksum(&record.git, &record.rev) {
+        Ok(actual) if actual == record.checksum => {}
+        Ok(actual) => failures.push(format!(
+            "{}: source checksum mismatch: record pins {} but {} at {}",
+            file.display(),
+            record.checksum,
+            actual,
+            record.rev
+        )),
+        Err(e) => failures.push(format!(
+            "{}: could not verify source '{}' at {}: {}",
+            file.display(),
+            record.git,
+            record.rev,
+            e
+        )),
+    }
 }
 
 #[cfg(test)]

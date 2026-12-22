@@ -163,7 +163,7 @@ yant lock [--ai] [--manifest yant.toml] [--check]           # Resolve/fetch regi
 yant fetch [--ai] [--manifest yant.toml]                    # Restore locked packages from pinned sources (offline verify)
 yant keygen [--out <file>] [--force]                        # Generate an ML-DSA-65 package signing key
 yant publish [--registry <url-or-dir>] [--entry <path>]     # Write a signed registry record for this package
-yant registry verify [--registry <url-or-dir>] [--require-signature]  # Validate registry records/signatures
+yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]  # Validate registry records/signatures
 yant build [--release | --hardened | --debug] [--no-cache] <file.yant>  # Compile native binary via ISO C99 (cached in .yant/cache/)
 yant run [--record <trace.ytrace>] [<file.yant>] [-- <args...>] # Build and execute (optionally record capability trace)
 yant replay <trace.ytrace> [<file.yant>] [-- <args...>]         # Deterministically replay Clock/Rng/AI.Infer offline

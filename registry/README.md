@@ -69,7 +69,7 @@ verifies the signature, and refuses to overwrite an existing record.
 CI validates the index with:
 
 ```sh
-yant registry verify --registry . --require-signature
+yant registry verify --registry . --require-signature --check-sources
 ```
 
 ## Local registries

@@ -38,7 +38,7 @@ fn print_usage() {
     eprintln!("  yant init [dir]");
     eprintln!("  yant keygen [--out <file>] [--force]");
     eprintln!("  yant publish [--manifest <yant.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
-    eprintln!("  yant registry verify [--registry <url-or-dir>] [--require-signature]");
+    eprintln!("  yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
     eprintln!("  yant mcp");
     eprintln!("  yant lsp");
     eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
@@ -702,11 +702,12 @@ fn cmd_publish(args: &[String]) -> i32 {
 
 fn cmd_registry(args: &[String]) -> i32 {
     if args.first().map(|s| s.as_str()) != Some("verify") {
-        eprintln!("usage: yant registry verify [--registry <url-or-dir>] [--require-signature]");
+        eprintln!("usage: yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
         return 2;
     }
     let mut registry_opt: Option<String> = None;
     let mut require_signature = false;
+    let mut check_sources = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -715,6 +716,7 @@ fn cmd_registry(args: &[String]) -> i32 {
                 i += 1;
             }
             "--require-signature" => require_signature = true,
+            "--check-sources" => check_sources = true,
             other => {
                 eprintln!("unknown argument '{}' for yant registry verify", other);
                 return 2;
@@ -735,7 +737,7 @@ fn cmd_registry(args: &[String]) -> i32 {
             }
         }
     };
-    match publish::verify_registry(&registry_root, require_signature) {
+    match publish::verify_registry(&registry_root, require_signature, check_sources) {
         Ok((checked, signed, failures)) => {
             for failure in &failures {
                 eprintln!("FAIL {}", failure);
