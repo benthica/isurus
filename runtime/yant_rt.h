@@ -69,6 +69,33 @@ static inline void yant_net_init(void) {}
 
 typedef const char* yant_str;
 
+/* Overridable parser resource limits (ROADMAP #10) */
+#ifndef YANT_MAX_PARSE_BYTES
+#define YANT_MAX_PARSE_BYTES (16u * 1024u * 1024u)
+#endif
+#ifndef YANT_MAX_JSON_DEPTH
+#define YANT_MAX_JSON_DEPTH 64
+#endif
+#ifndef YANT_MAX_CSV_COLS
+#define YANT_MAX_CSV_COLS 4096
+#endif
+#ifndef YANT_MAX_TOML_LINES
+#define YANT_MAX_TOML_LINES 65536
+#endif
+
+static inline int yant_check_max_bytes(const char* s, size_t max_bytes, size_t* out_len) {
+    size_t i = 0u;
+    if (!s) return 0;
+    while (i <= max_bytes) {
+        if (s[i] == '\0') {
+            if (out_len) *out_len = i;
+            return 1;
+        }
+        i++;
+    }
+    return 0;
+}
+
 /* Global Perceus RC telemetry (useful for leak & reuse verification) */
 static int64_t yant_rc_live_allocs = 0;
 static int64_t yant_rc_in_place_reuses = 0;
@@ -1025,6 +1052,7 @@ static inline yant_str yant_f32_to_str(float x) {
 
 static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
     if (!json || !key) return NULL;
+    if (!yant_check_max_bytes(json, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return NULL;
     size_t klen = strlen(key);
     char* pat = (char*)malloc(klen + 3);
     if (!pat) yant_oom();
@@ -4040,6 +4068,7 @@ static inline int yant_raw_time_parse_iso8601(const char* s, int64_t* out_epoch)
 
 static inline int yant_raw_json_parse_i64(yant_str s, int64_t* out) {
     if (!s || !out) return 0;
+    if (!yant_check_max_bytes(s, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return 0;
     const char* p = s;
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
     int neg = 0;
@@ -4086,8 +4115,8 @@ static inline const char* yant_json_skip_string(const char* p) {
     return NULL;
 }
 
-static inline const char* yant_json_skip_value(const char* p) {
-    int depth = 0;
+static inline const char* yant_json_skip_value_depth(const char* p, int initial_depth) {
+    int depth = initial_depth;
     p = yant_json_skip_ws(p);
     if (!*p) return NULL;
     if (*p == '"') return yant_json_skip_string(p);
@@ -4100,20 +4129,25 @@ static inline const char* yant_json_skip_value(const char* p) {
             }
             if (*p == '{' || *p == '[') {
                 depth++;
-                if (depth > 64) return NULL;
+                if (depth > YANT_MAX_JSON_DEPTH) return NULL;
             } else if (*p == '}' || *p == ']') {
                 depth--;
             }
             p++;
-        } while (*p && depth > 0);
-        return depth == 0 ? p : NULL;
+        } while (*p && depth > initial_depth);
+        return depth == initial_depth ? p : NULL;
     }
     while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
     return p;
 }
 
+static inline const char* yant_json_skip_value(const char* p) {
+    return yant_json_skip_value_depth(p, 0);
+}
+
 static inline yant_str yant_raw_json_obj_get(yant_str json, yant_str key) {
     if (!json || !key) return NULL;
+    if (!yant_check_max_bytes(json, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return NULL;
     size_t klen = strlen(key);
     const char* p = yant_json_skip_ws(json);
     if (*p != '{') return NULL;
@@ -4130,7 +4164,7 @@ static inline yant_str yant_raw_json_obj_get(yant_str json, yant_str key) {
         if (*p != ':') return NULL;
         p = yant_json_skip_ws(p + 1);
         const char* vs = p;
-        const char* ve = yant_json_skip_value(p);
+        const char* ve = yant_json_skip_value_depth(p, 1);
         if (!ve) return NULL;
         if (cur_klen == klen && memcmp(ks, key, klen) == 0) {
             if (*vs == '"' && ve >= vs + 2) {
@@ -4157,7 +4191,8 @@ static inline yant_str yant_raw_json_obj_get(yant_str json, yant_str key) {
 }
 
 static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
-    if (!row || col_idx < 0) return NULL;
+    if (!row || col_idx < 0 || col_idx >= (int64_t)YANT_MAX_CSV_COLS) return NULL;
+    if (!yant_check_max_bytes(row, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return NULL;
     const char* p = row;
     int64_t col = 0;
     for (;;) {
@@ -4219,11 +4254,14 @@ static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
 
 static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_str key) {
     if (!doc || !section || !key) return NULL;
+    if (!yant_check_max_bytes(doc, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return NULL;
     size_t slen = strlen(section);
     size_t klen = strlen(key);
     int in_target = (slen == 0);
     const char* p = doc;
+    size_t lines = 0u;
     while (*p) {
+        if (++lines > (size_t)YANT_MAX_TOML_LINES) return NULL;
         while (*p == ' ' || *p == '\t' || *p == '\r') p++;
         if (*p == '\n') { p++; continue; }
         if (*p == '#') {
@@ -4258,7 +4296,7 @@ static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_st
                         char q = *p++;
                         const char* vs = p;
                         while (*p && *p != q && *p != '\n') {
-                            if (q == '"' && *p == '\\' && p[1]) p += 2;
+                            if (q == '"' && *p == '\\' && p[1] && p[1] != '\n') p += 2;
                             else p++;
                         }
                         size_t len = (size_t)(p - vs);
@@ -4696,7 +4734,7 @@ static inline int yant_jx_value(yant_jx_cur* c) {
     ch = *c->p;
     if (ch == '"') return yant_jx_string(c);
     if (ch == '{') {
-        if (c->depth >= 64) { c->err = 1; return 0; }
+        if (c->depth >= YANT_MAX_JSON_DEPTH) { c->err = 1; return 0; }
         c->depth++;
         c->p++;
         yant_jx_skip_ws(c);
@@ -4717,7 +4755,7 @@ static inline int yant_jx_value(yant_jx_cur* c) {
         }
     }
     if (ch == '[') {
-        if (c->depth >= 64) { c->err = 1; return 0; }
+        if (c->depth >= YANT_MAX_JSON_DEPTH) { c->err = 1; return 0; }
         c->depth++;
         c->p++;
         yant_jx_skip_ws(c);
@@ -4742,6 +4780,7 @@ static inline int yant_jx_value(yant_jx_cur* c) {
 static inline bool yant_raw_json_is_valid(const char* s) {
     yant_jx_cur c;
     if (!s) return false;
+    if (!yant_check_max_bytes(s, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return false;
     c.p = s; c.depth = 0; c.err = 0;
     if (!yant_jx_value(&c)) return false;
     yant_jx_skip_ws(&c);
@@ -4834,6 +4873,7 @@ static inline char* yant_jx_decode_string(const char* start, const char* end) {
 static inline int yant_jx_obj_find(const char* json, const char* key, const char** vs_out, const char** ve_out) {
     yant_jx_cur c;
     if (!json || !key) return 0;
+    if (!yant_check_max_bytes(json, (size_t)YANT_MAX_PARSE_BYTES, NULL)) return 0;
     c.p = json; c.depth = 0; c.err = 0;
     yant_jx_skip_ws(&c);
     if (*c.p != '{') return 0;

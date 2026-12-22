@@ -129,10 +129,14 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
   - `linear Nonce`, `linear Asset`: move-only, consumed exactly once, never
     dropped silently — prevents nonce/`k` reuse and double-spend.
   - Proposed code: `E219_USE_AFTER_MOVE`.
-- [ ] **10. Resource bounds and contract hardening**
-  - Bounded parsing and explicit size limits; `res[T, E]` for external input
-    paths; audit existing `exit(101)` contract traps for untrusted inputs.
-  - Static range/refinement checks of simple `pre`/`post`; fuzz evidence.
+- [~] **10. Resource bounds and contract hardening** (bounded C99 parsers + interval prover fallback shipped)
+  - Bounded parsing and explicit size limits (`YANT_MAX_PARSE_BYTES`,
+    `YANT_MAX_JSON_DEPTH`, `YANT_MAX_CSV_COLS`, `YANT_MAX_TOML_LINES`);
+    `res[T, E]` / `opt[T]` for external input paths; audited `exit(101)`
+    contract traps (confined to `pre`/`post` checks via `yant_contract_fail`).
+  - Static range/refinement checks of simple `pre`/`post` in `yant check`
+    (`E234`–`E236`) and built-in path-sensitive interval/counterexample fallback
+    in `yant prove` when Z3 is unavailable; fuzz evidence.
 - [x] **16. First-class honeytokens (`canary[T]`)** (`canary[T]`, `E224_CANARY_SECRET_MIX`, `Deception.Alert` shipped)
   - Separate from `secret[T]`; mixing is rejected
     (proposed `E224_CANARY_SECRET_MIX`); touching a canary fires `Deception.Alert`.
