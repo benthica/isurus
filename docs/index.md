@@ -48,11 +48,24 @@ pub fn main() uses [IO] {
 
 ## Core guarantees
 
-- **Compiler-enforced capabilities**: Every side effect (`IO`, `FS.Read`, `FS.Write`, `Env`, `Clock`, `Net.Http`, `Proc`) is verified transitively and can be blocked project-wide in `yant.toml` or via `--deny`.
+- **Compiler-enforced capabilities**: Every side effect (`IO`, `FS.Read`, `FS.Write`, `Net.Http`, `Net.Https`, `Net.Listen`, `Env`, `Clock`, `Proc`, `FFI`, `Crypto.Rng`, `Crypto.HardwareKey`) is verified transitively and can be blocked project-wide in `yant.toml` or via `--deny`.
 - **Perceus reference counting**: `vec[T]` and `map[K, V]` reuse memory in place when unique (`rc == 1`), copy on write when shared (`rc > 1`), and free deterministically with zero leaks.
 - **Structured concurrency**: `scope { spawn fn(args...) }` runs on native threads and joins automatically before leaving the block (`E209_SPAWN_OUTSIDE_SCOPE`).
 - **Contract auto-fuzzing**: `yant fuzz` compiles a C99 harness for pure contracted functions and reports exact counterexamples when a `post` condition fails.
-- **Built-in MCP server**: `yant mcp` exposes 8 JSON-RPC 2.0 tools (`yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`) plus built-in `yant lsp` directly to coding agents.
+- **Post-quantum cryptography & security hardening**: Embedded NIST FIPS-203 ML-KEM-768 / X-Wing hybrid KEM and FIPS-204 ML-DSA-65 signatures, `secret[T]` taint tracking, `yant_secret_barrier`, and `--hardened` MTD layout randomization.
+- **Formal proofs & native AI primitives (`v2.7.0`)**: Verify contracts via `yant prove --emit-smt2` / Z3, use native `f32` and static-shape `tensor[T, ...]`, plus WebSocket frames and streaming stdout.
+- **Built-in 12-tool MCP server**: `yant mcp` exposes 12 JSON-RPC 2.0 tools (`yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, `yant_run`, `yant_prove`, `yant_context_pack`, `yant_replay`, `yant_trace_diff`) plus built-in `yant lsp` directly to coding agents.
+
+## Yantna Ecosystem
+
+| Repository | Role | Key Guarantees |
+| :--- | :--- | :--- |
+| **[`yantna/yant`](https://github.com/yantna/yant)** | Core systems language & compiler (`v2.7.0`) | Zero-dep Pure Rust → ISO C99, capabilities, PQC, 12-tool MCP |
+| **[`yantna/kala`](https://github.com/yantna/kala)** | Deterministic, verifiable ML engine | Pure `uses []` kernels, `pre`/`post` SGD contracts, BLAKE2b-256 checkpoints |
+| **[`yantna/seabox`](https://github.com/yantna/seabox)** | Autonomous ML ecosystem (`v0.8.0`) | Scout/Healer/Guardian, Dream Mode, Multi-Pod Ocean, Aquarium + WebSocket daemon |
+| **[`yantna/sonar`](https://github.com/yantna/sonar)** | Private acoustic dialect (`v0.2.0`) | X-Wing + ML-DSA-65 envelopes, Honey Encryption decoys, forward-secrecy ratchet |
+| **[`yantna/showcase`](https://github.com/yantna/showcase)** | Production reference apps | Zero-Trust AI Agent Sandbox & Honey Encryption Deception Vault |
+| **[`yantna/homebrew-tap`](https://github.com/yantna/homebrew-tap)** | Official Homebrew tap | `brew install yantna/tap/yant` |
 
 ## Measured self-repair results
 
