@@ -40,7 +40,7 @@ fn print_usage() {
     eprintln!("  yant fetch [--ai] [--manifest <yant.toml>]");
     eprintln!("  yant fmt [--check | --stdout] <file.yant>");
     eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant audit [--manifest <yant.toml>] [<file.yant>]");
+    eprintln!("  yant audit [--manifest <yant.toml>] [--sarif] [<file.yant>]");
     eprintln!("  yant audit --diff [--ai | --autonomy-gate] <old.yant> <new.yant>");
     eprintln!("  yant context <file.yant> [<fn_name>]");
     eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
@@ -794,20 +794,25 @@ fn main() {
                     }
                 }
                 if sarif_mode {
-                    let (_, m) = match load_and_parse(&path) {
-                        Ok(v) => v,
-                        Err(diags) => {
-                            for d in &diags {
-                                eprintln!("{}", d.format_human());
-                            }
+                    match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
+                        Ok((m, _)) => {
+                            println!("{}", audit::render_sarif(&path, &m, &[]));
+                        }
+                        Err(all_diags) => {
+                            let m = load_and_parse(&path)
+                                .map(|(_, m)| m)
+                                .unwrap_or_else(|_| ast::Module {
+                                    name: String::new(),
+                                    imports: Vec::new(),
+                                    structs: Vec::new(),
+                                    enums: Vec::new(),
+                                    traits: Vec::new(),
+                                    impls: Vec::new(),
+                                    functions: Vec::new(),
+                                });
+                            println!("{}", audit::render_sarif(&path, &m, &all_diags));
                             exit(1);
                         }
-                    };
-                    let mut all_diags = checker::check_module(&path, &m).diags;
-                    all_diags.extend(policy::check_policy(&path, &m, &pol));
-                    println!("{}", audit::render_sarif(&path, &m, &all_diags));
-                    if !all_diags.is_empty() {
-                        exit(1);
                     }
                 } else {
                     match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
