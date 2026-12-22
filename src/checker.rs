@@ -1207,6 +1207,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "str_split".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Vec(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_join".to_string(),
+        FnSig {
+            params: vec![Type::Vec(Box::new(Type::Str)), Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "path_join".to_string(),
         FnSig {
             params: vec![Type::Str, Type::Str],
