@@ -5530,6 +5530,7 @@ fn main() -> i64 { return 0 }
     let _ = fs::remove_dir_all(&dir);
 }
 
+
 #[test]
 fn v27_wrapper_unwrap_rc_hygiene() {
     let src = r#"
@@ -5579,7 +5580,17 @@ pub fn main() uses [IO] {
         .output()
         .unwrap();
     let _ = std::fs::remove_file(&tmp);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["34", "20", "6", "3", "0", "0"], "out:\n{out}");
+}
 
+#[test]
 fn v28_loader_private_helpers_no_collision() {
     let dir = std::env::temp_dir().join(format!("yant_v28_loader_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -5595,45 +5606,6 @@ fn helper(x: i64) -> i64 {
 }
 pub fn run_a(x: i64) -> i64 {
     return helper(x)
-
-fn v28_cli_cap_decoupled_from_env() {
-    let dir = std::env::temp_dir().join(format!("yant_v28_cli_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("yant.toml"),
-        r#"[project]
-name = "cli_daemon"
-version = "0.1.0"
-entry = "main.yant"
-
-[policy]
-deny = ["Env"]
-"#,
-    )
-    .unwrap();
-    let main_p = dir.join("main.yant");
-    std::fs::write(
-        &main_p,
-        r#"mod cli_daemon
-pub fn main() uses [IO, CLI] {
-    if cli_has_flag("ok") {
-        print("cli_ok")
-    } else {
-        print("cli_missing")
-    }
-
-fn v29_tcp_connect_timeout_builtin() {
-    let dir = std::env::temp_dir().join(format!("yant_v29_tcp_conn_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join("tcp_conn.yant");
-    std::fs::write(
-        &p,
-        r#"mod tcp_conn
-pub fn main() uses [IO, Net.Listen] {
-    let fd: i64 = tcp_connect_timeout("127.0.0.1", 1, 50)
-    print_bool(fd < 0)
 }
 "#,
     )
@@ -5663,7 +5635,118 @@ import lib_b
 pub fn main() uses [IO] {
     print_i64(run_a(5))
     print_i64(run_b(5))
+}
+"#,
+    )
+    .unwrap();
 
+    let run = Command::new(yant_bin())
+        .args(["run", main_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "6\n50");
+
+    // Root module must still NOT be able to call private helper directly
+    let main_bad = dir.join("bad.yant");
+    std::fs::write(
+        &main_bad,
+        r#"mod bad
+import lib_a
+pub fn main() uses [IO] {
+    print_i64(helper(5))
+}
+"#,
+    )
+    .unwrap();
+    let bad = Command::new(yant_bin())
+        .args(["check", "--ai", main_bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let bad_out = stdout_norm(&bad);
+    assert!(bad_out.contains("E201_UNKNOWN_SYMBOL"), "out:\n{bad_out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v28_cli_cap_decoupled_from_env() {
+    let dir = std::env::temp_dir().join(format!("yant_v28_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("yant.toml"),
+        r#"[project]
+name = "cli_daemon"
+version = "0.1.0"
+entry = "main.yant"
+
+[policy]
+deny = ["Env"]
+"#,
+    )
+    .unwrap();
+    let main_p = dir.join("main.yant");
+    std::fs::write(
+        &main_p,
+        r#"mod cli_daemon
+pub fn main() uses [IO, CLI] {
+    if cli_has_flag("ok") {
+        print("cli_ok")
+    } else {
+        print("cli_missing")
+    }
+}
+"#,
+    )
+    .unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", main_p.to_str().unwrap(), "--", "--ok"])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "cli_ok");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v29_tcp_connect_timeout_builtin() {
+    let dir = std::env::temp_dir().join(format!("yant_v29_tcp_conn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("tcp_conn.yant");
+    std::fs::write(
+        &p,
+        r#"mod tcp_conn
+pub fn main() uses [IO, Net.Listen] {
+    let fd: i64 = tcp_connect_timeout("127.0.0.1", 1, 50)
+    print_bool(fd < 0)
+}
+"#,
+    )
+    .unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", p.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), "true");
+}
+
+#[test]
 fn v29_str_split_join_rc() {
     let dir = std::env::temp_dir().join(format!("yant_v29_split_join_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -5690,16 +5773,6 @@ pub fn main() uses [IO] {
 "#,
     )
     .unwrap();
-
-    let run = Command::new(yant_bin())
-        .args(["run", main_ok.to_str().unwrap()])
-
-    let run = Command::new(yant_bin())
-        .args(["run", main_p.to_str().unwrap(), "--", "--ok"])
-        .output()
-        .unwrap();
-
-
     let run = Command::new(yant_bin())
         .args(["run", p.to_str().unwrap()])
         .output()
@@ -5711,42 +5784,5 @@ pub fn main() uses [IO] {
         String::from_utf8_lossy(&run.stderr)
     );
     let out = stdout_norm(&run);
-    let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines, vec!["34", "20", "6", "3", "0", "0"], "out:\n{out}");
-
-    assert_eq!(stdout_norm(&run).trim(), "6
-50");
-
-    // Root module must still NOT be able to call private helper directly
-    let main_bad = dir.join("bad.yant");
-    std::fs::write(
-        &main_bad,
-        r#"mod bad
-import lib_a
-pub fn main() uses [IO] {
-    print_i64(helper(5))
-}
-"#,
-    )
-    .unwrap();
-    let bad = Command::new(yant_bin())
-        .args(["check", "--ai", main_bad.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(!bad.status.success());
-    let bad_out = stdout_norm(&bad);
-    assert!(bad_out.contains("E201_UNKNOWN_SYMBOL"), "out:\n{bad_out}");
-
-
-    assert_eq!(stdout_norm(&run).trim(), "cli_ok");
-    let _ = std::fs::remove_dir_all(&dir);
-
-    assert_eq!(stdout_norm(&run).trim(), "true");
-
-    assert_eq!(out.trim(), "4
-a|b|c|
-1
-hello
-0
-0", "out:\n{out}");
+    assert_eq!(out.trim(), "4\na|b|c|\n1\nhello\n0\n0", "out:\n{out}");
 }
