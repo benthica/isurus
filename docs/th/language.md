@@ -56,6 +56,7 @@ scope {
 | `clock_now_ms` | `() -> i64` | `Clock` |
 | `http_get`, `http_post` (รองรับ HTTP และ HTTPS/TLS) | `(str) -> res[str, str]` / `(str, str) -> res[str, str]` | `Net.Http` |
 | `http_serve_once`, `http_serve_n` | `(i64, str) -> res[str, str]` / `(i64, i64, str) -> res[i64, str]` | `Net.Listen` |
+| `tcp_listen`, `tcp_listen_addr` | `(i64) -> i64` / `(str, i64) -> i64` (ผูก loopback หรือ IPv4 literal เช่น `0.0.0.0` สำหรับรับข้ามเครื่อง) | `Net.Listen` |
 | `proc_run`, `proc_status` | `(str) -> res[str, str]` / `(str) -> res[i64, str]` | `Proc` |
 | `str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `str_starts_with`, `str_slice` | ฟังก์ชันจัดการสตริงแบบบริสุทธิ์ | pure |
 | `i64_to_str`, `i64_to_f64`, `f64_to_i64`, `f64_to_str`, `f64_abs` | การแปลงชนิดตัวเลขและคณิตศาสตร์ | pure |

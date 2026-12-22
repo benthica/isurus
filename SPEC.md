@@ -70,6 +70,7 @@ yant run [--allow <caps>] [--deny <caps>] <file.yant>
 - **Production Networking (`https://` TLS & Multi-Request Server)**:
   - `http_get` / `http_post` support `https://` TLS via zero-shell `fork`/`execvp` (`curl`), strictly gated by `allow_hosts`
   - `http_serve_n(port: i64, max_reqs: i64, body: str) -> res[i64, str]` (`Net.Listen`) serves `max_reqs` sequential HTTP/1.1 requests with `SO_REUSEADDR`
+  - `tcp_listen_addr(host: str, port: i64) -> i64` (`Net.Listen`) binds an IPv4 literal (`"0.0.0.0"` for all interfaces, or a specific address) for multi-machine listeners; `tcp_listen(port)` keeps the loopback-only default
 
 ## v1.3.0 and v1.3.1 toolchain changes
 
