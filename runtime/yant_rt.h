@@ -54,6 +54,8 @@ static inline void yant_net_init(void) {
 #include <sys/wait.h>
 #include <netdb.h>
 #include <arpa/inet.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/random.h>
@@ -1713,6 +1715,16 @@ static inline bool yant_fs_exists(yant_str path) {
 static inline int64_t yant_raw_fs_remove(yant_str path) {
     if (!path || !yant_policy_path_allowed(path)) return -1;
     return remove(path) == 0 ? 0 : -1;
+}
+
+static inline int64_t yant_raw_fs_mkdir(yant_str path) {
+    if (!path || path[0] == '\0' || !yant_policy_path_allowed(path)) return -1;
+#ifdef _WIN32
+    if (CreateDirectoryA(path, NULL)) return 0;
+    return GetLastError() == ERROR_ALREADY_EXISTS ? 0 : -1;
+#else
+    return (mkdir(path, 0777) == 0 || errno == EEXIST) ? 0 : -1;
+#endif
 }
 
 #ifndef _WIN32
