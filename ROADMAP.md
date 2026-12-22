@@ -228,8 +228,14 @@ already tracked under v1.4 item 2.)
       solver diagnostics (`E251_PKG_SOLVE_FAILED`), `[dep_caps]` enforcement on
       every loaded package module, and seed packages (`web_health`,
       `json_snapshot`).
-    - Remaining: signed registry provenance, package yank workflow, and
-      namespaced/multi-version package support.
+    - Shipped (v2.7): signed registry provenance. `yant keygen` creates an
+      ML-DSA-65 keypair at `~/.yant/keys/mldsa65.key`; `yant publish` writes an
+      immutable `schema = 2` record with a `[signature]` section over the exact
+      record body and verifies it before writing; `yant registry verify
+      [--require-signature]` validates an index (used by central-registry CI).
+      The central index lives at `github.com/yantna/registry`.
+    - Remaining: package yank workflow, and namespaced/multi-version package
+      support.
   - Incremental module compilation / build caching and single-command
     cross-compilation targets.
     - Shipped: project-local `.yant/cache/` build cache keyed by SHA-256 over

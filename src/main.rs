@@ -14,11 +14,13 @@ mod lockfile;
 mod lsp;
 mod manifest;
 mod mcp;
+mod mldsa_host;
 mod mono;
 mod parser;
 mod pkg;
 mod policy;
 mod prove;
+mod publish;
 mod registry;
 mod resolver;
 mod semver;
@@ -34,6 +36,9 @@ fn print_usage() {
     eprintln!("Yant v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
     eprintln!("Usage:");
     eprintln!("  yant init [dir]");
+    eprintln!("  yant keygen [--out <file>] [--force]");
+    eprintln!("  yant publish [--manifest <yant.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
+    eprintln!("  yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
     eprintln!("  yant mcp");
     eprintln!("  yant lsp");
     eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
@@ -45,7 +50,7 @@ fn print_usage() {
     eprintln!("  yant context <file.yant> [<fn_name>]");
     eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
-    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] <file.yant>");
+    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] <file.yant>");
     eprintln!("  yant emit-c <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [--no-cache] [<file.yant>] [-o <out>]");
     eprintln!("  yant run [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
@@ -467,6 +472,300 @@ fn cmd_init(args: &[String]) -> i32 {
     0
 }
 
+fn cmd_keygen(args: &[String]) -> i32 {
+    let mut out: Option<PathBuf> = None;
+    let mut force = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" | "-o" if i + 1 < args.len() => {
+                out = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
+            "--force" => force = true,
+            other => {
+                eprintln!("unknown argument '{}' for yant keygen", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+    let path = match out {
+        Some(p) => p,
+        None => match publish::default_key_path() {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{}", e);
+                return 1;
+            }
+        },
+    };
+    if path.exists() && !force {
+        eprintln!(
+            "signing key '{}' already exists; pass --force to replace it",
+            path.display()
+        );
+        return 1;
+    }
+    let (public_key, secret_key) = match mldsa_host::keygen() {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("failed to generate ML-DSA-65 keypair: {}", e);
+            return 1;
+        }
+    };
+    if force {
+        let _ = fs::remove_file(&path);
+    }
+    let key = publish::SigningKey {
+        public_key,
+        secret_key,
+    };
+    if let Err(e) = publish::write_key(&path, &key) {
+        eprintln!("{}", e);
+        return 1;
+    }
+    println!("generated ML-DSA-65 signing key: {}", path.display());
+    println!("public key fingerprint: {}", publish::key_fingerprint(&key.public_key));
+    0
+}
+
+fn cmd_publish(args: &[String]) -> i32 {
+    let mut manifest_opt: Option<String> = None;
+    let mut registry_opt: Option<String> = None;
+    let mut key_opt: Option<String> = None;
+    let mut git_opt: Option<String> = None;
+    let mut entry_opt: Option<String> = None;
+    let mut dry_run = false;
+    let mut allow_dirty = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--registry" if i + 1 < args.len() => {
+                registry_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--key" if i + 1 < args.len() => {
+                key_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--git" if i + 1 < args.len() => {
+                git_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--entry" if i + 1 < args.len() => {
+                entry_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--dry-run" => dry_run = true,
+            "--allow-dirty" => allow_dirty = true,
+            other => {
+                eprintln!("unknown argument '{}' for yant publish", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let manifest_path = PathBuf::from(manifest_opt.unwrap_or_else(|| "yant.toml".to_string()));
+    let manifest = match manifest::Manifest::load(&manifest_path) {
+        Ok(m) => m,
+        Err(d) => {
+            eprintln!("{}", d.format_human());
+            return 1;
+        }
+    };
+    let package_dir = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+
+    let (mut git, rev) = match publish::git_source(&package_dir, allow_dirty) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{}", e);
+            return 1;
+        }
+    };
+    if let Some(g) = git_opt {
+        git = publish::normalize_git_url(&g);
+    }
+    let checksum = match publish::committed_checksum(&git, &rev) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("failed to checksum '{}' at {}: {}", git, rev, e);
+            return 1;
+        }
+    };
+    let dependencies = match publish::manifest_dependencies(&manifest) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{}", e);
+            return 1;
+        }
+    };
+    let entry = entry_opt.unwrap_or_else(|| manifest.entry.clone());
+    let entry_path = package_dir.join(&entry);
+    if entry.starts_with('/')
+        || entry.contains('\\')
+        || entry.contains(':')
+        || entry
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        || !entry_path.is_file()
+    {
+        eprintln!(
+            "entry '{}' must be an existing safe package-relative path",
+            entry
+        );
+        return 1;
+    }
+    let input = publish::PublishInput {
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        git,
+        rev,
+        entry,
+        checksum,
+        dependencies,
+    };
+
+    let key_path = key_opt
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("YANT_SIGNING_KEY").map(PathBuf::from))
+        .or_else(|| publish::default_key_path().ok());
+    let Some(key_path) = key_path else {
+        eprintln!("could not determine a signing key path; pass --key <file>");
+        return 1;
+    };
+    let key = match publish::load_key(&key_path) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("{}", e);
+            eprintln!("run `yant keygen` to create a signing key");
+            return 1;
+        }
+    };
+    let (record, _signature) = match publish::build_signed_record(&input, &key) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("failed to sign registry record: {}", e);
+            return 1;
+        }
+    };
+
+    if dry_run {
+        print!("{}", record);
+        return 0;
+    }
+
+    let registry_url = registry_opt.unwrap_or_else(|| registry::effective_registry_url(None));
+    let registry_root = if Path::new(&registry_url).is_dir() {
+        PathBuf::from(&registry_url)
+    } else {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match registry::RegistryIndex::open(&cwd, &cwd, &registry_url) {
+            Ok(index) => index.root,
+            Err(e) => {
+                eprintln!("failed to open registry '{}': {}", registry_url, e);
+                return 1;
+            }
+        }
+    };
+    match publish::write_record(&registry_root, &input, &record) {
+        Ok(path) => {
+            println!(
+                "published {} {} -> {}",
+                input.name,
+                input.version,
+                path.display()
+            );
+            println!("checksum: {}", input.checksum);
+            println!(
+                "signature: ML-DSA-65 ({})",
+                publish::key_fingerprint(&key.public_key)
+            );
+            println!("next: commit the record in the registry checkout and open a pull request");
+            0
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            1
+        }
+    }
+}
+
+fn cmd_registry(args: &[String]) -> i32 {
+    if args.first().map(|s| s.as_str()) != Some("verify") {
+        eprintln!("usage: yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
+        return 2;
+    }
+    let mut registry_opt: Option<String> = None;
+    let mut require_signature = false;
+    let mut check_sources = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--registry" if i + 1 < args.len() => {
+                registry_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--require-signature" => require_signature = true,
+            "--check-sources" => check_sources = true,
+            other => {
+                eprintln!("unknown argument '{}' for yant registry verify", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+    let registry_url = registry_opt.unwrap_or_else(|| registry::effective_registry_url(None));
+    let registry_root = if Path::new(&registry_url).is_dir() {
+        PathBuf::from(&registry_url)
+    } else {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match registry::RegistryIndex::open(&cwd, &cwd, &registry_url) {
+            Ok(index) => index.root,
+            Err(e) => {
+                eprintln!("failed to open registry '{}': {}", registry_url, e);
+                return 1;
+            }
+        }
+    };
+    match publish::verify_registry(&registry_root, require_signature, check_sources) {
+        Ok((checked, signed, failures)) => {
+            for failure in &failures {
+                eprintln!("FAIL {}", failure);
+            }
+            if !failures.is_empty() {
+                eprintln!(
+                    "registry verification failed: {} record(s) checked, {} signed, {} failure(s)",
+                    checked,
+                    signed,
+                    failures.len()
+                );
+                return 1;
+            }
+            println!(
+                "verified registry '{}': {} record(s) checked, {} signed",
+                registry_root.display(),
+                checked,
+                signed
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            1
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -504,6 +803,7 @@ fn main() {
             let mut ai_mode = false;
             let mut fn_opt: Option<String> = None;
             let mut file_opt: Option<String> = None;
+            let mut manifest_opt: Option<String> = None;
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -515,6 +815,12 @@ fn main() {
                             i += 1;
                         }
                     }
+                    "--manifest" => {
+                        if i + 1 < args.len() {
+                            manifest_opt = Some(args[i + 1].clone());
+                            i += 1;
+                        }
+                    }
                     other => file_opt = Some(other.to_string()),
                 }
                 i += 1;
@@ -523,7 +829,29 @@ fn main() {
                 print_usage();
                 exit(1);
             };
-            let (m, _) = match load_and_check(&path) {
+            let load_ctx = match manifest_opt {
+                Some(mp) => {
+                    let mp = PathBuf::from(mp);
+                    let m = match manifest::Manifest::load(&mp) {
+                        Ok(m) => m,
+                        Err(d) => {
+                            eprintln!("{}", d.format_human());
+                            exit(1);
+                        }
+                    };
+                    match verify_lock_preflight(&mp, &m) {
+                        Ok(ctx) => Some(ctx),
+                        Err(diags) => {
+                            for d in &diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                            exit(1);
+                        }
+                    }
+                }
+                None => None,
+            };
+            let (m, _) = match load_and_check_ctx(&path, load_ctx.as_ref()) {
                 Ok(v) => v,
                 Err(diags) => {
                     for d in &diags {
@@ -633,6 +961,15 @@ fn main() {
         }
         "init" => {
             exit(cmd_init(&args[2..]));
+        }
+        "keygen" => {
+            exit(cmd_keygen(&args[2..]));
+        }
+        "publish" => {
+            exit(cmd_publish(&args[2..]));
+        }
+        "registry" => {
+            exit(cmd_registry(&args[2..]));
         }
         "fmt" => {
             let mut check_only = false;
