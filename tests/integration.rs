@@ -4927,3 +4927,128 @@ fn main() -> unit uses [IO, Crypto.HardwareKey] {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn v28_f32_and_shaped_tensors_runtime() {
+    let tmp = std::env::temp_dir().join(format!("yant_v28_tensor_{}.yant", std::process::id()));
+    std::fs::write(
+        &tmp,
+        r#"mod tensor_v28
+
+fn main() -> unit uses [IO] {
+    let a: f32 = 1.5
+    let b: f32 = 2.25
+    print_f32(a + b)
+    print_f32(a * b)
+    print_f32(-a)
+    print_f32(f32_abs(-b))
+    print_i64(f32_to_i64(a + b))
+    print(f32_to_str(f64_to_f32(f32_to_f64(f64_to_f32(3.5)))))
+    print_bool(a < b)
+
+    let filled: tensor[f32, 2, 3] = tensor_fill(2.0)
+    print_i64(filled.rank())
+    print_i64(filled.len())
+    print_i64(filled.dim(0))
+    print_i64(filled.dim(1))
+    print_f32(filled.get(1, 2))
+
+    let mut m: tensor[f32, 2, 2] = tensor_zeros()
+    m.set(0, 0, 1.0)
+    m.set(0, 1, 2.0)
+    m.set(1, 0, 3.0)
+    m.set(1, 1, 4.0)
+    let mut id: tensor[f32, 2, 2] = tensor_zeros()
+    id.set(0, 0, 1.0)
+    id.set(1, 1, 1.0)
+
+    let p: tensor[f32, 2, 2] = m.matmul(id)
+    print_f32(p.get(0, 0))
+    print_f32(p.get(0, 1))
+    print_f32(p.get(1, 0))
+    print_f32(p.get(1, 1))
+
+    let v: tensor[f32, 2] = tensor_fill(1.5)
+    let mv: tensor[f32, 2] = m.matvec(v)
+    print_f32(mv.get(0))
+    print_f32(mv.get(1))
+    print_f32(mv[1])
+
+    let s: tensor[f32, 2, 2] = m.add(id)
+    let d: tensor[f32, 2, 2] = s.sub(id).scale(2.0).relu()
+    print_f32(s.sum())
+    print_f32(d.get(1, 1))
+    let flat: vec[f32] = d.to_vec()
+    print_i64(flat.len())
+    let rebuilt: tensor[f32, 2, 2] = tensor_from_vec(flat)
+    print_f32(rebuilt.get(0, 1))
+}
+"#,
+    )
+    .unwrap();
+
+    let fmt = Command::new(yant_bin()).arg("fmt").arg(&tmp).output().unwrap();
+    assert!(fmt.status.success(), "fmt: {}", String::from_utf8_lossy(&fmt.stderr));
+    let check = Command::new(yant_bin()).args(["check", "--ai"]).arg(&tmp).output().unwrap();
+    assert!(check.status.success(), "check: {}", stdout_norm(&check));
+    let out = Command::new(yant_bin()).arg("run").arg(&tmp).output().unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(out.status.success(), "run: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        [
+            "3.75", "3.375", "-1.5", "2.25", "3", "3.5", "true",
+            "2", "6", "2", "3", "2",
+            "1", "2", "3", "4",
+            "4.5", "10.5", "10.5",
+            "12", "8", "4", "4",
+        ]
+        .join("\n")
+    );
+}
+
+#[test]
+fn v28_f32_and_tensor_static_errors() {
+    let cases = [
+        ("bad_elem", "let t: tensor[str, 2] = tensor_zeros()", "E202_TYPE_MISMATCH"),
+        ("bad_dim", "let t: tensor[f32, 0] = tensor_zeros()", "E102_PARSE_ERROR"),
+        ("bad_rank", "let t: tensor[f32, 1, 1, 1, 1, 1, 1, 1, 1, 1] = tensor_zeros()", "E202_TYPE_MISMATCH"),
+        ("fill_type", "let t: tensor[f32, 2] = tensor_fill(1)", "E202_TYPE_MISMATCH"),
+        ("matmul_shape", "let a: tensor[f32, 2, 3] = tensor_zeros()\nlet b: tensor[f32, 2, 2] = tensor_zeros()\nlet c = a.matmul(b)", "E202_TYPE_MISMATCH"),
+        ("matvec_shape", "let a: tensor[f32, 2, 3] = tensor_zeros()\nlet v: tensor[f32, 2] = tensor_zeros()\nlet c = a.matvec(v)", "E202_TYPE_MISMATCH"),
+        ("immutable_set", "let t: tensor[f32, 2] = tensor_zeros()\nt.set(0, 1.0)", "E203_IMMUTABLE_ASSIGN"),
+        ("from_vec_len", "let t: tensor[f32, 2, 2] = tensor_from_vec([1.0, 2.0, 3.0])", "E202_TYPE_MISMATCH"),
+        ("bad_index_rank", "let t: tensor[f32, 2, 2] = tensor_zeros()\nlet x = t[0]", "E202_TYPE_MISMATCH"),
+        ("missing_io", "let x: f32 = 1.0\nprint_f32(x)", "E204_MISSING_CAPABILITY"),
+    ];
+    for (name, body, diagnostic) in cases {
+        let tmp = std::env::temp_dir().join(format!("yant_v28_{name}_{}.yant", std::process::id()));
+        std::fs::write(&tmp, format!("mod {name}\nfn main() uses [IO] {{\n{body}\n}}\n")).unwrap();
+        // missing_io must be checked without IO capability
+        if name == "missing_io" {
+            std::fs::write(&tmp, format!("mod {name}\nfn main() {{\n{body}\n}}\n")).unwrap();
+        }
+        let out = Command::new(yant_bin()).args(["check", "--ai"]).arg(&tmp).output().unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        let json = stdout_norm(&out);
+        assert_eq!(out.status.code(), Some(1), "{name}: {json}");
+        assert!(json.contains(diagnostic), "{name}: {json}");
+    }
+}
+
+#[test]
+fn v28_tensor_runtime_traps() {
+    let cases = [
+        ("get_oob", "let t: tensor[f32, 2] = tensor_fill(1.0)\nprint_f32(t.get(2))", 102),
+        ("set_oob", "let mut t: tensor[f32, 2] = tensor_zeros()\nt.set(-1, 1.0)", 102),
+        ("axis_oob", "let t: tensor[f32, 2] = tensor_zeros()\nprint_i64(t.dim(1))", 102),
+        ("from_vec_oob", "let v: vec[f32] = [1.0, 2.0, 3.0]\nlet t: tensor[f32, 2] = tensor_from_vec(v)\nprint_f32(t.get(0))", 102),
+    ];
+    for (name, body, code) in cases {
+        let tmp = std::env::temp_dir().join(format!("yant_v28_trap_{name}_{}.yant", std::process::id()));
+        std::fs::write(&tmp, format!("mod trap_{name}\nfn main() uses [IO] {{\n{body}\n}}\n")).unwrap();
+        let out = Command::new(yant_bin()).arg("run").arg(&tmp).output().unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(out.status.code(), Some(code), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}

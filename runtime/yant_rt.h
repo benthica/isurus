@@ -153,6 +153,31 @@ static inline double yant_f64_abs(double x) {
     return x < 0.0 ? -x : x;
 }
 
+static inline void yant_print_f32(float x) {
+    printf("%.7g\n", (double)x);
+    fflush(stdout);
+}
+
+static inline float yant_i64_to_f32(int64_t n) {
+    return (float)n;
+}
+
+static inline int64_t yant_f32_to_i64(float x) {
+    return (int64_t)x;
+}
+
+static inline double yant_f32_to_f64(float x) {
+    return (double)x;
+}
+
+static inline float yant_f64_to_f32(double x) {
+    return (float)x;
+}
+
+static inline float yant_f32_abs(float x) {
+    return x < 0.0f ? -x : x;
+}
+
 /* Checked i64 arithmetic: overflow or division by zero traps with exit code 106. */
 /* === Call-stack trace for runtime traps (zero-oracle no-op under YANT_HARDENED) === */
 #if defined(YANT_HARDENED)
@@ -989,6 +1014,13 @@ static inline yant_str yant_f64_to_str(double x) {
     return yant_str_own(buf);
 }
 
+static inline yant_str yant_f32_to_str(float x) {
+    char* buf = (char*)malloc(32);
+    if (!buf) yant_oom();
+    snprintf(buf, 32, "%.7g", (double)x);
+    return yant_str_own(buf);
+}
+
 static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
     if (!json || !key) return NULL;
     size_t klen = strlen(key);
@@ -1162,6 +1194,27 @@ static inline void yant_bounds_fail(int64_t idx, int64_t len) {
 static inline void yant_bytes_bounds_fail(int64_t idx, int64_t len) {
     fprintf(stderr, "YANT BOUNDS FAILURE: index %lld out of bounds for bytes[%lld]\n",
             (long long)idx, (long long)len);
+    exit(102);
+}
+
+static inline void yant_tensor_bounds_fail(const char* name, int64_t idx, int64_t dim) {
+    fprintf(stderr, "YANT BOUNDS FAILURE: index %lld out of bounds for tensor %s dimension %lld\n",
+            (long long)idx, name ? name : "", (long long)dim);
+    yant_print_stacktrace();
+    exit(102);
+}
+
+static inline void yant_tensor_shape_fail(const char* name, int64_t expected, int64_t got) {
+    fprintf(stderr, "YANT BOUNDS FAILURE: tensor %s expects %lld elements, got %lld\n",
+            name ? name : "", (long long)expected, (long long)got);
+    yant_print_stacktrace();
+    exit(102);
+}
+
+static inline void yant_tensor_axis_fail(int64_t axis, int64_t rank) {
+    fprintf(stderr, "YANT BOUNDS FAILURE: tensor axis %lld out of bounds for rank %lld\n",
+            (long long)axis, (long long)rank);
+    yant_print_stacktrace();
     exit(102);
 }
 

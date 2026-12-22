@@ -157,11 +157,13 @@ impl<'a> CGen<'a> {
             Type::U8 => "uint8_t".to_string(),
             Type::U32 => "uint32_t".to_string(),
             Type::U64 => "uint64_t".to_string(),
+            Type::F32 => "float".to_string(),
             Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "yant_str".to_string(),
             Type::Unit => "void".to_string(),
             Type::Bytes(n) => format!("yant_bytes_{}", n),
+            Type::Tensor(_, _) => format!("yant_{}", ty.c_mangled()),
             Type::Secret(inner) => format!("yant_secret_{}", inner.c_mangled()),
             Type::Untrusted(inner) => format!("yant_untrusted_{}", inner.c_mangled()),
             Type::Canary(inner) => format!("yant_canary_{}", inner.c_mangled()),
@@ -183,7 +185,7 @@ impl<'a> CGen<'a> {
 
     fn uses_user_type(ty: &Type) -> bool {
         match ty {
-            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => false,
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) | Type::Tensor(_, _) => false,
             Type::Named(_) => true,
             Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
@@ -197,7 +199,15 @@ impl<'a> CGen<'a> {
 
         fn visit(ty: &Type, seen: &mut HashSet<Type>, ordered: &mut Vec<Type>) {
             match ty {
-                Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
+                Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) => {}
+                Type::Tensor(elem, _) => {
+                    visit(elem, seen, ordered);
+                    let vec_ty = Type::Vec(elem.clone());
+                    visit(&vec_ty, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
                 Type::Bytes(_) => {
                     if seen.insert(ty.clone()) {
                         ordered.push(ty.clone());
@@ -475,6 +485,14 @@ impl<'a> CGen<'a> {
                      }}\n"
                 ));
             }
+            Type::Tensor(elem, dims) => {
+                let name = self.c_type(ty);
+                let ec = self.c_type(elem);
+                let total: usize = dims.iter().product();
+                self.out.push_str(&format!(
+                    "typedef struct {{ {ec} data[{total}]; }} {name};\n"
+                ));
+            }
             Type::Map(k, v) => {
                 let name = self.c_type(ty);
                 let kc = self.c_type(k);
@@ -505,12 +523,60 @@ impl<'a> CGen<'a> {
         }
     }
 
+    fn emit_tensor_helpers(&mut self, ty: &Type) {
+        let Type::Tensor(elem, dims) = ty else { return };
+        let name = self.c_type(ty);
+        let ec = self.c_type(elem);
+        let total: usize = dims.iter().product();
+        let rank = dims.len();
+        let mut idx_params = String::new();
+        let mut bounds = String::new();
+        let mut arg_list = String::new();
+        for i in 0..rank {
+            idx_params.push_str(&format!(", int64_t i{i}"));
+            bounds.push_str(&format!(
+                "if (i{i} < 0 || i{i} >= {d}) yant_tensor_bounds_fail(\"{name}\", i{i}, {d}); ",
+                d = dims[i]
+            ));
+            arg_list.push_str(&format!(", i{i}"));
+        }
+        let mut offset = "i0".to_string();
+        for j in 1..rank {
+            offset = format!("({offset} * {d} + i{j})", d = dims[j]);
+        }
+        let shape_chk = if rank == 1 {
+            format!("if (i0 < 0 || i0 >= {total}) yant_tensor_bounds_fail(\"{name}\", i0, {total});")
+        } else {
+            bounds.clone()
+        };
+        self.out.push_str(&format!(
+            "static inline {ec} {name}_at({name} t{idx_params}) {{ {shape_chk} return t.data[{offset}]; }}\n\
+             static inline void {name}_set({name}* t{idx_params}, {ec} v) {{ {shape_chk} t->data[{offset}] = v; }}\n\
+             static inline {name} {name}_zeros(void) {{ {name} r; memset(&r, 0, sizeof(r)); return r; }}\n\
+             static inline {name} {name}_fill({ec} v) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = v; return r; }}\n\
+             static inline {name} {name}_add({name} a, {name} b) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = a.data[i] + b.data[i]; return r; }}\n\
+             static inline {name} {name}_sub({name} a, {name} b) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = a.data[i] - b.data[i]; return r; }}\n\
+             static inline {name} {name}_scale({name} a, {ec} s) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = a.data[i] * s; return r; }}\n\
+             static inline {name} {name}_relu({name} a) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = a.data[i] > 0 ? a.data[i] : 0; return r; }}\n\
+             static inline {ec} {name}_sum({name} a) {{ {ec} s = 0; for (int64_t i = 0; i < {total}; i++) s += a.data[i]; return s; }}\n\
+             static inline {name} {name}_from_vec(yant_vec_{el} v) {{ {name} r; if (!v || v->len != {total}) yant_tensor_shape_fail(\"{name}\", {total}, v ? v->len : 0); for (int64_t i = 0; i < {total}; i++) r.data[i] = v->data[i]; return r; }}\n\
+             static inline yant_vec_{el} {name}_to_vec({name} a) {{ yant_vec_{el} out = yant_vec_{el}_new(); for (int64_t i = 0; i < {total}; i++) out = yant_vec_{el}_push(out, a.data[i]); return out; }}\n",
+            el = elem.c_mangled(),
+        ));
+    }
+
     fn generate(&mut self) {
         let (prim_generics, compound_generics) = self.collect_types();
 
         // 1. Primitive opt/res/vec templates
         for t in &prim_generics {
             self.emit_generic_def(t);
+        }
+        // Tensor helper ops are emitted after all typedefs (including vec[E]) exist.
+        for t in &prim_generics {
+            if matches!(t, Type::Tensor(_, _)) {
+                self.emit_tensor_helpers(t);
+            }
         }
         if !prim_generics.is_empty() {
             self.out.push('\n');
@@ -1130,10 +1196,17 @@ impl<'a> CGen<'a> {
                     "print_i64" => "yant_print_i64".to_string(),
                     "print_bool" => "yant_print_bool".to_string(),
                     "print_f64" => "yant_print_f64".to_string(),
+                    "print_f32" => "yant_print_f32".to_string(),
                     "i64_to_f64" => "yant_i64_to_f64".to_string(),
                     "f64_to_i64" => "yant_f64_to_i64".to_string(),
                     "f64_to_str" => "yant_f64_to_str".to_string(),
                     "f64_abs" => "yant_f64_abs".to_string(),
+                    "i64_to_f32" => "yant_i64_to_f32".to_string(),
+                    "f32_to_i64" => "yant_f32_to_i64".to_string(),
+                    "f32_to_f64" => "yant_f32_to_f64".to_string(),
+                    "f64_to_f32" => "yant_f64_to_f32".to_string(),
+                    "f32_to_str" => "yant_f32_to_str".to_string(),
+                    "f32_abs" => "yant_f32_abs".to_string(),
                     other => {
                         if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
@@ -1408,7 +1481,10 @@ impl<'a> CGen<'a> {
                     _ => format!("((uint64_t){}ULL)", n),
                 }
             }
-            ExprKind::Float(f) => format!("((double){})", f),
+            ExprKind::Float(f) => match self.type_info.expr_types.get(&expr.span) {
+                Some(Type::F32) => format!("((float)({f}f))"),
+                _ => format!("((double){})", f),
+            },
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
             ExprKind::Ident(s) => {
@@ -1831,6 +1907,28 @@ impl<'a> CGen<'a> {
                         .expect("checked bytes_zero type");
                     return format!("(({}){{0}})", self.c_type(&bty));
                 }
+                if matches!(callee.as_str(), "tensor_zeros" | "tensor_fill" | "tensor_from_vec")
+                    && !self.module.functions.iter().any(|fun| fun.name == *callee)
+                {
+                    let tty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .expect("checked tensor constructor type");
+                    let tc = self.c_type(&tty);
+                    return match callee.as_str() {
+                        "tensor_zeros" => format!("{tc}_zeros()"),
+                        "tensor_fill" => {
+                            let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                            format!("{tc}_fill({a0})")
+                        }
+                        _ => {
+                            let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                            format!("{tc}_from_vec({a0})")
+                        }
+                    };
+                }
                 if is_intrinsic {
                     let rty = self
                         .type_info
@@ -1852,10 +1950,17 @@ impl<'a> CGen<'a> {
                     "print_i64" => "yant_print_i64".to_string(),
                     "print_bool" => "yant_print_bool".to_string(),
                     "print_f64" => "yant_print_f64".to_string(),
+                    "print_f32" => "yant_print_f32".to_string(),
                     "i64_to_f64" => "yant_i64_to_f64".to_string(),
                     "f64_to_i64" => "yant_f64_to_i64".to_string(),
                     "f64_to_str" => "yant_f64_to_str".to_string(),
                     "f64_abs" => "yant_f64_abs".to_string(),
+                    "i64_to_f32" => "yant_i64_to_f32".to_string(),
+                    "f32_to_i64" => "yant_f32_to_i64".to_string(),
+                    "f32_to_f64" => "yant_f32_to_f64".to_string(),
+                    "f64_to_f32" => "yant_f64_to_f32".to_string(),
+                    "f32_to_str" => "yant_f32_to_str".to_string(),
+                    "f32_abs" => "yant_f32_abs".to_string(),
                     "rc_live" => "yant_rc_live".to_string(),
                     "rc_reuses" => "yant_rc_reuses".to_string(),
                     "str_rc_live" => "yant_str_rc_live".to_string(),
@@ -1982,6 +2087,129 @@ impl<'a> CGen<'a> {
                     .unwrap_or(Type::I64);
                 let rc = self.emit_expr(receiver, f, indent, prelude);
                 match (&recv_ty, method.as_str()) {
+                    (Type::Tensor(_, dims), "rank") => format!("((void)({rc}), (int64_t){})", dims.len()),
+                    (Type::Tensor(_, dims), "len") => {
+                        let total: usize = dims.iter().product();
+                        format!("((void)({rc}), (int64_t){total})")
+                    }
+                    (Type::Tensor(_, dims), "dim") => {
+                        let rank = dims.len() as i64;
+                        let axis_c = self.emit_expr(&args[0], f, indent, prelude);
+                        let tmp = self.fresh_tmp("axis");
+                        prelude.push_str(&format!(
+                            "{pad}int64_t {tmp} = {axis_c}; if ({tmp} < 0 || {tmp} >= {rank}) yant_tensor_axis_fail({tmp}, {rank});\n"
+                        ));
+                        let mut expr = "0".to_string();
+                        for (i, d) in dims.iter().enumerate().rev() {
+                            expr = format!("({tmp} == {i} ? (int64_t){d} : {expr})");
+                        }
+                        expr
+                    }
+                    (Type::Tensor(_, dims), "get") => {
+                        let idxs: Vec<String> = args
+                            .iter()
+                            .map(|a| self.emit_expr(a, f, indent, prelude))
+                            .collect();
+                        let tc = self.c_type(&recv_ty);
+                        if idxs.is_empty() {
+                            let _ = dims;
+                            format!("({tc}){rc}")
+                        } else {
+                            format!("{tc}_at({rc}, {})", idxs.join(", "))
+                        }
+                    }
+                    (Type::Tensor(_, dims), "set") => {
+                        let idxs: Vec<String> = args[..dims.len()]
+                            .iter()
+                            .map(|a| self.emit_expr(a, f, indent, prelude))
+                            .collect();
+                        let val_c = self.emit_expr(&args[dims.len()], f, indent, prelude);
+                        let tc = self.c_type(&recv_ty);
+                        if let ExprKind::Ident(vname) = &receiver.kind {
+                            prelude.push_str(&format!(
+                                "{pad}{tc}_set(&{vname}, {}, {val_c});\n",
+                                idxs.join(", ")
+                            ));
+                        }
+                        format!("((void)0)")
+                    }
+                    (Type::Tensor(_, _), "add") => {
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_add({rc}, {ac})", self.c_type(&recv_ty))
+                    }
+                    (Type::Tensor(_, _), "sub") => {
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_sub({rc}, {ac})", self.c_type(&recv_ty))
+                    }
+                    (Type::Tensor(_, _), "scale") => {
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        format!("{}_scale({rc}, {ac})", self.c_type(&recv_ty))
+                    }
+                    (Type::Tensor(_, _), "relu") => {
+                        format!("{}_relu({rc})", self.c_type(&recv_ty))
+                    }
+                    (Type::Tensor(_, _), "sum") => {
+                        format!("{}_sum({rc})", self.c_type(&recv_ty))
+                    }
+                    (Type::Tensor(_, _), "to_vec") => {
+                        format!("{}_to_vec({rc})", self.c_type(&recv_ty))
+                    }
+                    (Type::Tensor(elem, dims), "matmul") => {
+                        let arg_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&args[0].span)
+                            .cloned()
+                            .unwrap_or_else(|| recv_ty.clone());
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        let (a_dims, b_dims) = match &arg_ty {
+                            Type::Tensor(_, bd) => (dims.clone(), bd.clone()),
+                            _ => (dims.clone(), dims.clone()),
+                        };
+                        if dims.len() == 2 && b_dims.len() == 2 {
+                            let (m, k) = (dims[0], dims[1]);
+                            let n = b_dims[1];
+                            let res_ty = Type::Tensor(elem.clone(), vec![m, n]);
+                            let restc = self.c_type(&res_ty);
+                            let tc = self.c_type(&recv_ty);
+                            let btc = self.c_type(&arg_ty);
+                            let atmp = self.fresh_tmp("mm_a");
+                            let btmp = self.fresh_tmp("mm_b");
+                            let rtmp = self.fresh_tmp("mm_r");
+                            prelude.push_str(&format!(
+                                "{pad}{tc} {atmp} = {rc}; {btc} {btmp} = {ac};\n{pad}{restc} {rtmp}; memset(&{rtmp}, 0, sizeof({rtmp}));\n{pad}for (int64_t i = 0; i < {m}; i++) for (int64_t k = 0; k < {k}; k++) for (int64_t j = 0; j < {n}; j++) {rtmp}.data[i * {n} + j] += {atmp}.data[i * {k} + k] * {btmp}.data[k * {n} + j];\n"
+                            ));
+                            rtmp
+                        } else {
+                            let _ = a_dims;
+                            format!("{rc}")
+                        }
+                    }
+                    (Type::Tensor(elem, dims), "matvec") => {
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        if dims.len() == 2 {
+                            let (m, k) = (dims[0], dims[1]);
+                            let res_ty = Type::Tensor(elem.clone(), vec![m]);
+                            let restc = self.c_type(&res_ty);
+                            let tc = self.c_type(&recv_ty);
+                            let arg_ty = self
+                                .type_info
+                                .expr_types
+                                .get(&args[0].span)
+                                .cloned()
+                                .unwrap_or_else(|| Type::Tensor(elem.clone(), vec![k]));
+                            let vc = self.c_type(&arg_ty);
+                            let atmp = self.fresh_tmp("mv_a");
+                            let vtmp = self.fresh_tmp("mv_v");
+                            let rtmp = self.fresh_tmp("mv_r");
+                            prelude.push_str(&format!(
+                                "{pad}{tc} {atmp} = {rc}; {vc} {vtmp} = {ac};\n{pad}{restc} {rtmp}; memset(&{rtmp}, 0, sizeof({rtmp}));\n{pad}for (int64_t i = 0; i < {m}; i++) for (int64_t k = 0; k < {k}; k++) {rtmp}.data[i] += {atmp}.data[i * {k} + k] * {vtmp}.data[k];\n"
+                            ));
+                            rtmp
+                        } else {
+                            format!("{rc}")
+                        }
+                    }
                     (Type::Bytes(n), "len") => format!("((void)({rc}), (int64_t){n})"),
                     (Type::Bytes(_), "get") => {
                         let idx_c = self.emit_expr(&args[0], f, indent, prelude);
@@ -2045,7 +2273,11 @@ impl<'a> CGen<'a> {
                     .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
                 let oc = self.emit_expr(object, f, indent, prelude);
                 let ic = self.emit_expr(index, f, indent, prelude);
-                format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
+                if matches!(obj_ty, Type::Tensor(_, _)) {
+                    format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
+                } else {
+                    format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
+                }
             }
             ExprKind::VecLit { elems, .. } => {
                 let vty = self

@@ -617,6 +617,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec!["IO".to_string()],
         },
     );
+    fns.insert(
+        "print_f32".to_string(),
+        FnSig {
+            params: vec![Type::F32],
+            ret: Type::Unit,
+            uses: vec!["IO".to_string()],
+        },
+    );
     for (name, ty) in [
         ("print_u8", Type::U8),
         ("print_u32", Type::U32),
@@ -678,6 +686,23 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec![],
         },
     );
+    for (name, params, ret) in [
+        ("i64_to_f32", vec![Type::I64], Type::F32),
+        ("f32_to_i64", vec![Type::F32], Type::I64),
+        ("f32_to_f64", vec![Type::F32], Type::F64),
+        ("f64_to_f32", vec![Type::F64], Type::F32),
+        ("f32_to_str", vec![Type::F32], Type::Str),
+        ("f32_abs", vec![Type::F32], Type::F32),
+    ] {
+        fns.insert(
+            name.to_string(),
+            FnSig {
+                params,
+                ret,
+                uses: vec![],
+            },
+        );
+    }
     fns.insert(
         "rc_live".to_string(),
         FnSig {
@@ -1570,7 +1595,56 @@ fn validate_type(
     diags: &mut Vec<Diagnostic>,
 ) {
     match ty {
-        Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::Tensor(elem, dims) => {
+            if !matches!(elem.as_ref(), Type::F32 | Type::F64 | Type::I64) {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    span.line,
+                    span.col,
+                    format!(
+                        "tensor element type must be f32, f64, or i64; got {}",
+                        elem.display()
+                    ),
+                ));
+            }
+            if dims.is_empty() || dims.len() > 8 {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    span.line,
+                    span.col,
+                    "tensor rank must be between 1 and 8".to_string(),
+                ));
+            }
+            let mut total: usize = 1;
+            let mut overflow = false;
+            for d in dims {
+                if *d == 0 || *d > 1_048_576 {
+                    diags.push(Diagnostic::new(
+                        "E202_TYPE_MISMATCH",
+                        file,
+                        span.line,
+                        span.col,
+                        "tensor dimension must be between 1 and 1048576",
+                    ));
+                }
+                match total.checked_mul(*d) {
+                    Some(v) => total = v,
+                    None => overflow = true,
+                }
+            }
+            if overflow || total > 1_048_576 {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    span.line,
+                    span.col,
+                    "tensor has more than 1048576 total elements (static value tensors are stack-sized)",
+                ));
+            }
+        }
         Type::Bytes(n) => {
             if *n == 0 || *n > 1_048_576 {
                 diags.push(Diagnostic::new(
@@ -2560,7 +2634,8 @@ impl<'a> FnChecker<'a> {
 
     fn is_send_type(&self, ty: &Type) -> bool {
         match ty {
-            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
+            Type::Tensor(elem, _) => self.is_send_type(elem),
             Type::Vec(_) | Type::Map(_, _) => false,
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),
             Type::Fn(_, _, _) => true,
@@ -2603,7 +2678,11 @@ impl<'a> FnChecker<'a> {
                 }
                 Some(ty.clone())
             }
-            ExprKind::Float(_) => Some(Type::F64),
+            ExprKind::Float(_) => Some(if matches!(expected, Some(Type::F32)) {
+                Type::F32
+            } else {
+                Type::F64
+            }),
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Str(_) => Some(Type::Str),
             ExprKind::Ident(name) => {
@@ -2635,19 +2714,24 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Unary { op, expr: inner } => {
-                let operand_type = expected.filter(|ty| *op == UnaryOp::BitNot && is_integer_type(ty));
+                let operand_type = expected.filter(|ty| {
+                    (*op == UnaryOp::BitNot && is_integer_type(ty))
+                        || (*op == UnaryOp::Neg && matches!(ty, Type::F32 | Type::F64))
+                });
                 let t = self.check_expr(inner, operand_type)?;
                 match op {
                     UnaryOp::Neg => {
                         if t == Type::F64 {
                             Some(Type::F64)
+                        } else if t == Type::F32 {
+                            Some(Type::F32)
                         } else if t == Type::I64 {
                             Some(Type::I64)
                         } else {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
-                                format!("unary '-' requires i64 or f64, got {}", t.display()),
+                                format!("unary '-' requires i64, f32, or f64, got {}", t.display()),
                             );
                             Some(Type::I64)
                         }
@@ -2677,7 +2761,9 @@ impl<'a> FnChecker<'a> {
                 }
             }
             ExprKind::Binary { op, left, right } => {
-                let propagated = expected.cloned().filter(is_integer_type);
+                let propagated = expected.cloned().filter(|ty| {
+                    is_integer_type(ty) || matches!(ty, Type::F32 | Type::F64)
+                });
                 let lt = self.check_expr(left, propagated.as_ref())?;
                 let rt = match op {
                     BinOp::Shl | BinOp::Shr => self.check_expr(right, None)?,
@@ -2685,8 +2771,11 @@ impl<'a> FnChecker<'a> {
                 };
                 match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                        if lt == Type::F64 && rt == Type::F64 && !matches!(op, BinOp::Mod) {
-                            Some(Type::F64)
+                        if matches!(lt, Type::F32 | Type::F64)
+                            && lt == rt
+                            && !matches!(op, BinOp::Mod)
+                        {
+                            Some(lt)
                         } else if is_integer_type(&lt) && lt == rt {
                             if matches!(op, BinOp::Div | BinOp::Mod)
                                 && self.eval_interval(right).is_some_and(|iv| iv.is_zero())
@@ -2704,7 +2793,7 @@ impl<'a> FnChecker<'a> {
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
                                 format!(
-                                    "operator '{}' requires matching numeric types (i64, u8, u32, u64, or f64), got ({}, {})",
+                                    "operator '{}' requires matching numeric types (i64, u8, u32, u64, f32, or f64), got ({}, {})",
                                     op.symbol(),
                                     lt.display(),
                                     rt.display()
@@ -2721,12 +2810,14 @@ impl<'a> FnChecker<'a> {
                                 format!("ordering comparison '{}' is forbidden on secret values ({}, {})", op.symbol(), lt.display(), rt.display()),
                                 "use ct_eq(...) for equality or explicitly call declassify(...)",
                             );
-                        } else if !((is_integer_type(&lt) && lt == rt) || (lt == Type::F64 && rt == Type::F64)) {
+                        } else if !((is_integer_type(&lt) && lt == rt)
+                            || (matches!(lt, Type::F32 | Type::F64) && lt == rt))
+                        {
                             self.err(
                                 expr.span,
                                 "E202_TYPE_MISMATCH",
                                 format!(
-                                    "operator '{}' requires matching numeric types (i64, u8, u32, u64, or f64), got ({}, {})",
+                                    "operator '{}' requires matching numeric types (i64, u8, u32, u64, f32, or f64), got ({}, {})",
                                     op.symbol(),
                                     lt.display(),
                                     rt.display()
@@ -2940,6 +3031,86 @@ impl<'a> FnChecker<'a> {
                         "bytes_zero() requires a bytes[N] type context",
                     );
                     return Some(Type::Bytes(1));
+                }
+                if matches!(callee.as_str(), "tensor_zeros" | "tensor_fill" | "tensor_from_vec")
+                    && !self.fns.contains_key(callee)
+                {
+                    let Some(Type::Tensor(elem, dims)) = expected.cloned() else {
+                        self.err_patch(
+                            expr.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("{}() requires a tensor[E, ...] type context", callee),
+                            "annotate with e.g. 'let t: tensor[f32, 2, 2] = tensor_zeros()'",
+                        );
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(Type::Tensor(Box::new(Type::F32), vec![1]));
+                    };
+                    let expected_ty = Type::Tensor(elem.clone(), dims.clone());
+                    match callee.as_str() {
+                        "tensor_zeros" => {
+                            if !args.is_empty() {
+                                self.err(expr.span, "E205_ARITY_MISMATCH", "tensor_zeros() takes 0 arguments");
+                            }
+                        }
+                        "tensor_fill" => {
+                            if args.len() != 1 {
+                                self.err(expr.span, "E205_ARITY_MISMATCH", "tensor_fill(value) expects 1 argument");
+                                for a in args {
+                                    let _ = self.check_expr(a, None);
+                                }
+                            } else if let Some(actual) = self.check_expr(&args[0], Some(&elem)) {
+                                if actual != *elem {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "tensor_fill() expects {}, got {}",
+                                            elem.display(),
+                                            actual.display()
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        "tensor_from_vec" => {
+                            if args.len() != 1 {
+                                self.err(expr.span, "E205_ARITY_MISMATCH", "tensor_from_vec(v) expects 1 argument");
+                                for a in args {
+                                    let _ = self.check_expr(a, None);
+                                }
+                            } else if let Some(actual) = self.check_expr(&args[0], Some(&Type::Vec(elem.clone()))) {
+                                if actual != Type::Vec(elem.clone()) {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "tensor_from_vec() expects vec[{}], got {}",
+                                            elem.display(),
+                                            actual.display()
+                                        ),
+                                    );
+                                } else if let ExprKind::VecLit { elems, .. } = &args[0].kind {
+                                    let total: usize = dims.iter().product();
+                                    if elems.len() != total {
+                                        self.err(
+                                            args[0].span,
+                                            "E202_TYPE_MISMATCH",
+                                            format!(
+                                                "tensor_from_vec() for {} expects {} element(s), literal has {}",
+                                                expected_ty.display(),
+                                                total,
+                                                elems.len()
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                    return Some(expected_ty);
                 }
                 if callee == "secret" && !self.fns.contains_key(callee) {
                     if args.len() != 1 {
@@ -3871,6 +4042,262 @@ impl<'a> FnChecker<'a> {
                         }
                         Some(Type::Opt(elem.clone()))
                     }
+                    (Type::Tensor(elem, dims), method) => {
+                        let recv_ty_full = recv_ty.clone();
+                        let check_i64_arg = |this: &mut Self, arg: &Expr, label: &str| {
+                            if let Some(it) = this.check_expr(arg, Some(&Type::I64)) {
+                                if it != Type::I64 {
+                                    this.err(
+                                        arg.span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!("{label} index must be i64, got {}", it.display()),
+                                    );
+                                }
+                            }
+                        };
+                        match method {
+                            "rank" => {
+                                if !args.is_empty() {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.rank() takes 0 arguments");
+                                }
+                                Some(Type::I64)
+                            }
+                            "len" => {
+                                if !args.is_empty() {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.len() takes 0 arguments");
+                                }
+                                Some(Type::I64)
+                            }
+                            "dim" => {
+                                if args.len() != 1 {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.dim(axis) expects 1 argument");
+                                } else {
+                                    if let Some(it) = self.check_expr(&args[0], Some(&Type::I64)) {
+                                        if it != Type::I64 {
+                                            self.err(
+                                                args[0].span,
+                                                "E202_TYPE_MISMATCH",
+                                                format!("tensor.dim() axis must be i64, got {}", it.display()),
+                                            );
+                                        }
+                                    }
+                                }
+                                Some(Type::I64)
+                            }
+                            "get" => {
+                                if args.len() != dims.len() {
+                                    self.err(
+                                        expr.span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!(
+                                            "tensor.get() on rank-{} tensor expects {} index argument(s), got {}",
+                                            dims.len(),
+                                            dims.len(),
+                                            args.len()
+                                        ),
+                                    );
+                                }
+                                for a in args {
+                                    check_i64_arg(self, a, "tensor.get()");
+                                }
+                                Some((**elem).clone())
+                            }
+                            "set" => {
+                                if let ExprKind::Ident(tname) = &receiver.kind {
+                                    if let Some(info) = self.lookup_var(tname) {
+                                        if !info.mutable {
+                                            self.err_patch(
+                                                expr.span,
+                                                "E203_IMMUTABLE_ASSIGN",
+                                                format!("cannot call set() on immutable tensor '{}'", tname),
+                                                format!("declare with 'let mut {} = ...'", tname),
+                                            );
+                                        }
+                                    }
+                                } else {
+                                    self.err(
+                                        receiver.span,
+                                        "E203_IMMUTABLE_ASSIGN",
+                                        "tensor.set() requires a mutable variable receiver",
+                                    );
+                                }
+                                if args.len() != dims.len() + 1 {
+                                    self.err(
+                                        expr.span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!(
+                                            "tensor.set() on rank-{} tensor expects {} index + value argument(s), got {}",
+                                            dims.len(),
+                                            dims.len() + 1,
+                                            args.len()
+                                        ),
+                                    );
+                                    for a in args {
+                                        let _ = self.check_expr(a, None);
+                                    }
+                                } else {
+                                    for a in &args[..dims.len()] {
+                                        check_i64_arg(self, a, "tensor.set()");
+                                    }
+                                    if let Some(vt) = self.check_expr(&args[dims.len()], Some(elem)) {
+                                        if vt != **elem {
+                                            self.err(
+                                                args[dims.len()].span,
+                                                "E202_TYPE_MISMATCH",
+                                                format!(
+                                                    "tensor.set() value expects {}, got {}",
+                                                    elem.display(),
+                                                    vt.display()
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
+                                Some(Type::Unit)
+                            }
+                            "add" | "sub" => {
+                                if args.len() != 1 {
+                                    self.err(
+                                        expr.span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("tensor.{}() expects 1 argument", method),
+                                    );
+                                    for a in args {
+                                        let _ = self.check_expr(a, None);
+                                    }
+                                } else if let Some(at) = self.check_expr(&args[0], Some(&recv_ty_full)) {
+                                    if at != recv_ty_full {
+                                        self.err(
+                                            args[0].span,
+                                            "E202_TYPE_MISMATCH",
+                                            format!(
+                                                "tensor.{}() expects {}, got {}",
+                                                method,
+                                                recv_ty_full.display(),
+                                                at.display()
+                                            ),
+                                        );
+                                    }
+                                }
+                                Some(recv_ty_full)
+                            }
+                            "scale" => {
+                                if args.len() != 1 {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.scale() expects 1 argument");
+                                    for a in args {
+                                        let _ = self.check_expr(a, None);
+                                    }
+                                } else if let Some(at) = self.check_expr(&args[0], Some(elem)) {
+                                    if at != **elem {
+                                        self.err(
+                                            args[0].span,
+                                            "E202_TYPE_MISMATCH",
+                                            format!(
+                                                "tensor.scale() expects {}, got {}",
+                                                elem.display(),
+                                                at.display()
+                                            ),
+                                        );
+                                    }
+                                }
+                                Some(recv_ty_full)
+                            }
+                            "relu" => {
+                                if !args.is_empty() {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.relu() takes 0 arguments");
+                                }
+                                Some(recv_ty_full)
+                            }
+                            "sum" => {
+                                if !args.is_empty() {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.sum() takes 0 arguments");
+                                }
+                                Some((**elem).clone())
+                            }
+                            "to_vec" => {
+                                if !args.is_empty() {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.to_vec() takes 0 arguments");
+                                }
+                                Some(Type::Vec(elem.clone()))
+                            }
+                            "matmul" => {
+                                if args.len() != 1 {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.matmul() expects 1 argument");
+                                    for a in args {
+                                        let _ = self.check_expr(a, None);
+                                    }
+                                    Some(recv_ty_full)
+                                } else {
+                                    let arg_ty = self.check_expr(&args[0], None);
+                                    match arg_ty {
+                                        Some(Type::Tensor(a_elem, a_dims))
+                                            if a_elem == *elem
+                                                && dims.len() == 2
+                                                && a_dims.len() == 2
+                                                && dims[1] == a_dims[0] =>
+                                        {
+                                            Some(Type::Tensor(elem.clone(), vec![dims[0], a_dims[1]]))
+                                        }
+                                        Some(other) => {
+                                            self.err(
+                                                expr.span,
+                                                "E202_TYPE_MISMATCH",
+                                                format!(
+                                                    "tensor.matmul() requires rank-2 tensors with matching inner dimension, got {} and {}",
+                                                    recv_ty_full.display(),
+                                                    other.display()
+                                                ),
+                                            );
+                                            Some(recv_ty_full)
+                                        }
+                                        None => Some(recv_ty_full),
+                                    }
+                                }
+                            }
+                            "matvec" => {
+                                if args.len() != 1 {
+                                    self.err(expr.span, "E205_ARITY_MISMATCH", "tensor.matvec() expects 1 argument");
+                                    for a in args {
+                                        let _ = self.check_expr(a, None);
+                                    }
+                                    Some(recv_ty_full)
+                                } else {
+                                    let arg_ty = self.check_expr(&args[0], None);
+                                    match arg_ty {
+                                        Some(Type::Tensor(a_elem, a_dims))
+                                            if a_elem == *elem
+                                                && dims.len() == 2
+                                                && a_dims.len() == 1
+                                                && dims[1] == a_dims[0] =>
+                                        {
+                                            Some(Type::Tensor(elem.clone(), vec![dims[0]]))
+                                        }
+                                        Some(other) => {
+                                            self.err(
+                                                expr.span,
+                                                "E202_TYPE_MISMATCH",
+                                                format!(
+                                                    "tensor.matvec() requires rank-2 tensor and matching rank-1 vector, got {} and {}",
+                                                    recv_ty_full.display(),
+                                                    other.display()
+                                                ),
+                                            );
+                                            Some(recv_ty_full)
+                                        }
+                                        None => Some(recv_ty_full),
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.err(
+                                    expr.span,
+                                    "E201_UNKNOWN_SYMBOL",
+                                    format!("no method '{}' on type {}", method, recv_ty_full.display()),
+                                );
+                                None
+                            }
+                        }
+                    }
                     _ => {
                         let key = (recv_ty.c_mangled(), method.clone());
                         if let Some((mangled, sig)) = self.trait_methods.get(&key) {
@@ -3941,6 +4368,19 @@ impl<'a> FnChecker<'a> {
                 match obj_ty {
                     Type::Vec(elem) => Some(*elem),
                     Type::Bytes(_) => Some(Type::U8),
+                    Type::Tensor(elem, dims) if dims.len() == 1 => Some(*elem),
+                    Type::Tensor(_, dims) => {
+                        self.err_patch(
+                            expr.span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "cannot use single index on rank-{} tensor",
+                                dims.len()
+                            ),
+                            "use tensor.get(i, j, ...) with one index per dimension",
+                        );
+                        None
+                    }
                     other => {
                         self.err(
                             expr.span,

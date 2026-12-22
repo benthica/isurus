@@ -263,7 +263,7 @@ escalations rather than constant manual approvals.
     `Net.Http`/`Net.Https`.
   - Enforce `allow_models`, `local_only`, `max_tokens`, and `max_cost` policies
     in `yant.toml` and `yant.lock` (proposed `E227_AI_POLICY_EXCEEDED`).
-- [~] **28. Native ML tensors & local inference bridge** (`ai_embed`, `ml_dot`, `ml_cosine_sim`, and `extern fn` C99 bridge shipped; shaped `tensor[T]` planned)
+- [x] **28. Native ML tensors & local inference bridge** (shipped: `f32`, shaped `tensor[T, ...]` with static shape checks, tensor/matmul ops, `ai_embed`, `ml_dot`, `ml_cosine_sim`, and `extern fn` C99 bridge)
   - Add numeric/tensor primitives (`f32`, shaped `tensor[T]` with static/checked
     dimensions) and safe C99 FFI bindings for local ML runtimes (e.g. ONNX
     Runtime, `llama.cpp`, SIMD/GPU kernels) without heavy Python glue.
