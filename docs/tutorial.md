@@ -2,10 +2,10 @@
 lang: en
 alt_url: /th/tutorial
 title: Tutorial
-description: Step-by-step hands-on tutorial for Yant v2.5.0 covering types, contracts, security taint tracking, FFI, and stdlib.
+description: Step-by-step hands-on tutorial for Yant v2.7.0 covering types, contracts, security taint tracking, FFI, and stdlib.
 ---
 
-# Yant Tutorial (`v2.5.0`)
+# Yant Tutorial (`v2.7.0`)
 
 Every example in this tutorial has been compiled and executed with `yant run`. If you have not installed Yant yet, see [Quick start](./getting-started) or try snippets in the [Playground](./playground).
 

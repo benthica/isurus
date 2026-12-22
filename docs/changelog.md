@@ -6,7 +6,21 @@ title: Changelog
 
 # Changelog
 
-All releases are tagged on [GitHub Releases](https://github.com/dek1billiontoken/yant/releases).
+All releases are tagged on [GitHub Releases](https://github.com/yantna/yant/releases).
+
+## v2.7.0
+- Native `f32` and statically shaped `tensor[T, ...]` primitives
+- WebSocket framing, streaming stdout, and native `Crypto.HardwareKey` support
+- Security hardening with `yant_secret_barrier` and `--hardened` MTD layout randomization
+- Perceus RC and automatic reclamation for dynamic `str` values
+- Expanded stdlib: `fs_list_dir`, CSV/TOML encoders, `time_format_tz`, `http_route_match`, and `ws_accept_key`
+
+## v2.6.0
+- Embedded NIST FIPS-203 ML-KEM-768 + pinned X-Wing hybrid KEM (`mldsa-native` / `mlkem-native` vendored C99)
+- Embedded NIST FIPS-204 ML-DSA-65 post-quantum signatures (`mldsa-native v2.1.0`)
+- Hybrid PQC KEM/Sign envelopes, `sleep_ms`, and 12-tool MCP (`yant_replay`, `yant_trace_diff`)
+- Strict JSON access/encoding helpers, CLI flag parsing, and UTC time builtins
+- SHA-256 dependency checksums, Git dependencies, and incremental build cache
 
 ## v2.5.0
 Completes the full `E228`–`E246` canonical error code registry (19/19 diagnostics) under `yantna/yant`.
@@ -40,48 +54,48 @@ First official release under the **Yant** name (renamed cleanly from Ur with zer
 ## v1.1.0
 - Command-line arguments, file operations, scoped policies and SARIF reports
 
-## [v1.0.0](https://github.com/dek1billiontoken/yant/releases/tag/v1.0.0)
+## [v1.0.0](https://github.com/yantna/yant/releases/tag/v1.0.0)
 - Frozen `SPEC.md` 1.0 specification and compatibility guarantee for the `1.x` series
 - Self-hosted Yant CLI demo (`examples/yant_healthcheck.yant`) with built-in unit tests and JSON HTTP health checking
 - Expanded 10-task AI self-repair benchmark (`10/10` caught and repaired in 1 round, `213.7 ms` vs `rustc` `818.4 ms`)
 - Automated cross-platform release binary workflow (`.github/workflows/release.yml` for Linux x86_64 and macOS arm64)
 
-## [v0.9.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.9.0)
+## [v0.9.0](https://github.com/yantna/yant/releases/tag/v0.9.0)
 - Scoped runtime capability policies (`allow_hosts`, `allow_paths` in `yant.toml`)
 - Deterministic lockfiles (`yant lock` -> `yant.lock`) with `[dep_caps]` supply-chain budgets (`E214_DEPENDENCY_CAP_EXCEEDED`)
 - Zero-dependency built-in Language Server (`yant lsp`) with live diagnostics and hover
 
-## [v0.8.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.8.0)
+## [v0.8.0](https://github.com/yantna/yant/releases/tag/v0.8.0)
 - Pure string and JSON stdlib (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`, `json_get`)
 - Built-in unit test runner (`yant test [--ai]`, `assert`/`assert_eq`/`assert_str_eq`) and 8th MCP tool (`yant_test`)
 - Capability-gated HTTP server (`Net.Listen` / `http_serve_once`)
 
-## [v0.7.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.7.0)
+## [v0.7.0](https://github.com/yantna/yant/releases/tag/v0.7.0)
 - Capability-gated `Net.Http` (`http_get`, `http_post` on a pure POSIX TCP HTTP/1.0 client) and `Proc` (`proc_run`, `proc_status`) stdlib
 - Zero-dependency `yant.toml` project manifest (`[package]`, `[policy]`, `[fuzz]`), `--manifest <path>`, auto-discovery, and `yant init [dir]` (`E213_INVALID_MANIFEST`)
 - Reproducible AI self-repair benchmark (`bench/self_repair_bench.py`) verified in GitHub Actions CI
 
-## [v0.6.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.6.0)
+## [v0.6.0](https://github.com/yantna/yant/releases/tag/v0.6.0)
 - Multi-file DAG module loader (`import <mod>`, `pub`-only exports, `E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
 - Built-in `map[K, V]` with Perceus RC in-place reuse (`rc == 1`) and copy-on-write (`rc > 1`)
 
-## [v0.5.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.5.0)
+## [v0.5.0](https://github.com/yantna/yant/releases/tag/v0.5.0)
 - Compiler-enforced capability policies (`--allow`, `--deny`, `E210_POLICY_DENIED_CAPABILITY`)
 - Semantic security diff (`yant audit --diff [--ai]`)
 - Contract-driven auto-fuzzer (`yant fuzz`) and 7-tool `yant mcp` server
 
-## [v0.4.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.4.0)
+## [v0.4.0](https://github.com/yantna/yant/releases/tag/v0.4.0)
 - Zero-dependency JSON-RPC 2.0 MCP stdio server (`yant mcp`)
 - Capability-gated stdlib (`fs_read`, `fs_write`, `env_get`, `clock_now_ms`)
 - Structured concurrency `scope { spawn ... }` on POSIX threads (`E209_SPAWN_OUTSIDE_SCOPE`)
 
-## [v0.3.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.3.0)
+## [v0.3.0](https://github.com/yantna/yant/releases/tag/v0.3.0)
 - `opt[T]`, `res[T, E]`, and postfix `?` operator (`E208_INVALID_TRY_OP`)
 - Perceus RC `vec[T]` with unique in-place reuse and copy-on-write
 - Canonical formatter `yant fmt [--check | --stdout]`
 
-## [v0.2.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.2.0)
+## [v0.2.0](https://github.com/yantna/yant/releases/tag/v0.2.0)
 - `struct` with field access, tagged `enum`, and exhaustive `match` (`E207_NON_EXHAUSTIVE_MATCH`)
 
-## [v0.1.0](https://github.com/dek1billiontoken/yant/releases/tag/v0.1.0)
+## [v0.1.0](https://github.com/yantna/yant/releases/tag/v0.1.0)
 - Initial prototype Pure Rust compiler: lexer, parser, bidirectional type and capability checker, `pre`/`post` contracts, `yant audit`, `--ai` JSON diagnostics, and ISO C99 backend

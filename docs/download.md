@@ -6,7 +6,7 @@ title: Download
 
 # Download Yant
 
-[Get the latest release on GitHub](https://github.com/dek1billiontoken/yant/releases/latest) or [try the browser playground](./playground). Choose the archive for your system from **Assets**.
+[Get the latest release on GitHub](https://github.com/yantna/yant/releases/latest) or [try the browser playground](./playground). Choose the archive for your system from **Assets**.
 
 | System | Archive |
 | --- | --- |
@@ -51,7 +51,7 @@ The [Homebrew tap](https://github.com/dek1billiontoken/homebrew-tap) supports In
 
 ## Visual Studio Code
 
-Download the [Yant extension](https://github.com/dek1billiontoken/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix) and compare its digest with the [VSIX checksum](https://github.com/dek1billiontoken/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix.sha256). From the download directory, run the following command or select **Extensions → Install from VSIX** in VS Code.
+Download the [Yant extension](https://github.com/yantna/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix) and compare its digest with the [VSIX checksum](https://github.com/yantna/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix.sha256). From the download directory, run the following command or select **Extensions → Install from VSIX** in VS Code.
 
 ```sh
 code --install-extension yant-lang-1.3.1.vsix

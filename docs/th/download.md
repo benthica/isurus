@@ -7,7 +7,7 @@ description: ดาวน์โหลด Yant สำหรับ Windows, macOS 
 
 # ดาวน์โหลด Yant
 
-[ดาวน์โหลดเวอร์ชันล่าสุดจาก GitHub Releases](https://github.com/dek1billiontoken/yant/releases/latest) หรือ [ทดลองใช้งานบนเบราว์เซอร์ผ่าน Playground](./playground) โดยเลือกไฟล์ให้ตรงกับระบบปฏิบัติการของคุณในหัวข้อ **Assets**
+[ดาวน์โหลดเวอร์ชันล่าสุดจาก GitHub Releases](https://github.com/yantna/yant/releases/latest) หรือ [ทดลองใช้งานบนเบราว์เซอร์ผ่าน Playground](./playground) โดยเลือกไฟล์ให้ตรงกับระบบปฏิบัติการของคุณในหัวข้อ **Assets**
 
 | ระบบปฏิบัติการ | ไฟล์ดาวน์โหลด |
 | --- | --- |
@@ -52,7 +52,7 @@ yant --version
 
 ## Visual Studio Code
 
-ดาวน์โหลด [ส่วนขยาย Yant](https://github.com/dek1billiontoken/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/dek1billiontoken/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
+ดาวน์โหลด [ส่วนขยาย Yant](https://github.com/yantna/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/yantna/yant/releases/download/v1.3.1/yant-lang-1.3.1.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
 
 ```sh
 code --install-extension yant-lang-1.3.1.vsix
