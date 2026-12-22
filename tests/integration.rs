@@ -5278,3 +5278,254 @@ fn v28_tensor_runtime_traps() {
         assert_eq!(out.status.code(), Some(code), "{name}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+#[test]
+fn roadmap10_bounded_parsers_reject_gracefully() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("yant_r10_bounds_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Oversized TOML (> 65536 lines) stored in a file so C compilers don't choke on huge literals
+    let big_toml_path = dir.join("big.toml");
+    let mut big_toml = String::with_capacity(66_000 * 10);
+    for i in 0..65_540 {
+        big_toml.push_str(&format!("k{} = 1\n", i));
+    }
+    big_toml.push_str("target = \"hit\"\n");
+    fs::write(&big_toml_path, &big_toml).unwrap();
+    let big_toml_yant_path = big_toml_path.to_str().unwrap().replace('\\', "/");
+
+    let deep_arr_64 = format!("{}1{}", "[".repeat(64), "]".repeat(64));
+    let deep_arr_65 = format!("{}1{}", "[".repeat(65), "]".repeat(65));
+    let deep_obj_65 = format!(
+        "{}1{}",
+        "{\"a\":".repeat(65),
+        "}".repeat(65)
+    );
+    let deep_obj_65_escaped = deep_obj_65.replace('\"', "\\\"");
+
+    let src_path = dir.join("bounds.yant");
+    let code = format!(
+        r#"mod r10_bounds
+
+fn main() -> unit uses [IO, FS.Read] {{
+    // JSON depth boundary: 64 allowed, 65 rejected cleanly
+    print_bool(json_is_valid("{deep_arr_64}"))
+    print_bool(json_is_valid("{deep_arr_65}"))
+    print_bool(json_is_valid("{deep_obj_65_escaped}"))
+    match json_obj_get("{deep_obj_65_escaped}", "a") {{
+        Some(_) => print("bad_obj_get"),
+        None => print("obj_get_none"),
+    }}
+    match json_get_str("{deep_obj_65_escaped}", "a") {{
+        Some(_) => print("bad_get_str"),
+        None => print("get_str_none"),
+    }}
+    match json_array_len("{deep_arr_65}") {{
+        Some(_) => print("bad_arr_len"),
+        None => print("arr_len_none"),
+    }}
+
+    // CSV column bounds: >= 4096 and < 0 return None cleanly
+    match csv_parse_field("a,b,c", 4096) {{
+        Some(_) => print("bad_csv_high"),
+        None => print("csv_high_none"),
+    }}
+    match csv_parse_field("a,b,c", -1) {{
+        Some(_) => print("bad_csv_neg"),
+        None => print("csv_neg_none"),
+    }}
+
+    // TOML oversized (> 65536 lines) returns None cleanly
+    match fs_read("{big_toml_yant_path}") {{
+        Ok(doc) => match toml_get(doc, "", "target") {{
+            Some(_) => print("bad_toml_big"),
+            None => print("toml_big_none"),
+        }},
+        Err(e) => print(e),
+    }}
+
+    // TOML malformed unclosed quote with trailing backslash does not swallow next line
+    match toml_get("bad = \"unclosed\\\nnext = \"ok\"\n", "", "missing") {{
+        Some(_) => print("bad_toml_mal"),
+        None => print("toml_mal_none"),
+    }}
+    print("done")
+}}
+"#
+    );
+    fs::write(&src_path, code).unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", src_path.to_str().unwrap()])
+        .output()
+        .expect("run bounds.yant");
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "expected clean exit 0, stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "true",
+            "false",
+            "false",
+            "obj_get_none",
+            "get_str_none",
+            "arr_len_none",
+            "csv_high_none",
+            "csv_neg_none",
+            "toml_big_none",
+            "toml_mal_none",
+            "done",
+        ],
+        "stdout:\n{out}"
+    );
+}
+
+#[test]
+fn roadmap10_interval_prover_and_counterexample() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("yant_r10_prove_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // 1. Valid bounded/clamping functions are proved statically (even without Z3)
+    let ok_path = dir.join("ok.yant");
+    fs::write(
+        &ok_path,
+        r#"mod r10_ok
+pub fn clamp_port(port: i64) -> i64
+    pre port >= 0
+    post (out) => out >= 1 && out <= 65535
+{
+    if port < 1 {
+        return 1
+    }
+    if port > 65535 {
+        return 65535
+    }
+    return port
+}
+pub fn clamp_unit(x: i64) -> i64
+    pre x >= -100 && x <= 100
+    post (r) => r >= 0 && r <= 100
+{
+    if x < 0 {
+        return 0
+    }
+    if x > 100 {
+        return 100
+    }
+    return x
+}
+pub fn add_bounded(x: i64, y: i64) -> i64
+    pre x >= 0 && x <= 10
+    pre y >= 0 && y <= 20
+    post (r) => r >= 0 && r <= 30
+{
+    return x + y
+}
+fn main() -> i64 { return 0 }
+"#,
+    )
+    .unwrap();
+    let ok_run = Command::new(yant_bin())
+        .args(["prove", "--ai", ok_path.to_str().unwrap()])
+        .output()
+        .expect("yant prove ok");
+    assert!(
+        ok_run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&ok_run.stderr)
+    );
+    let ok_out = stdout_norm(&ok_run);
+    assert!(ok_out.contains("\"ok\":true"), "out:\n{ok_out}");
+    assert!(
+        ok_out.contains("\"function\":\"clamp_port\",\"status\":\"proved\""),
+        "out:\n{ok_out}"
+    );
+    assert!(
+        ok_out.contains("\"function\":\"clamp_unit\",\"status\":\"proved\""),
+        "out:\n{ok_out}"
+    );
+    assert!(
+        ok_out.contains("\"function\":\"add_bounded\",\"status\":\"proved\""),
+        "out:\n{ok_out}"
+    );
+
+    // 2. Violated post-contract yields a verified counterexample and exit(1)
+    let bad_path = dir.join("bad.yant");
+    fs::write(
+        &bad_path,
+        r#"mod r10_bad
+pub fn bad_range(x: i64) -> i64
+    pre x >= 0 && x <= 100
+    post (r) => r >= 0 && r <= 50
+{
+    return x
+}
+fn main() -> i64 { return 0 }
+"#,
+    )
+    .unwrap();
+    let bad_run = Command::new(yant_bin())
+        .args(["prove", "--ai", bad_path.to_str().unwrap()])
+        .output()
+        .expect("yant prove bad");
+    assert_eq!(
+        bad_run.status.code(),
+        Some(1),
+        "expected exit 1 on counterexample, stdout:\n{}",
+        stdout_norm(&bad_run)
+    );
+    let bad_out = stdout_norm(&bad_run);
+    assert!(bad_out.contains("\"ok\":false"), "out:\n{bad_out}");
+    assert!(
+        bad_out.contains("\"function\":\"bad_range\",\"status\":\"counterexample\""),
+        "out:\n{bad_out}"
+    );
+
+    // 3. Branching bug where return interval overlaps post (passes check, caught by prove)
+    let bad_clamp_path = dir.join("bad_clamp.yant");
+    fs::write(
+        &bad_clamp_path,
+        r#"mod r10_bad_clamp
+pub fn bad_clamp(x: i64) -> i64
+    pre x >= -5 && x <= 10
+    post (r) => r >= 0
+{
+    if x < 0 {
+        return x + 2
+    }
+    return x
+}
+fn main() -> i64 { return 0 }
+"#,
+    )
+    .unwrap();
+    let bad_clamp_run = Command::new(yant_bin())
+        .args(["prove", "--ai", bad_clamp_path.to_str().unwrap()])
+        .output()
+        .expect("yant prove bad_clamp");
+    assert_eq!(
+        bad_clamp_run.status.code(),
+        Some(1),
+        "expected exit 1 on counterexample, stdout:\n{}",
+        stdout_norm(&bad_clamp_run)
+    );
+    let bad_clamp_out = stdout_norm(&bad_clamp_run);
+    assert!(bad_clamp_out.contains("\"ok\":false"), "out:\n{bad_clamp_out}");
+    assert!(
+        bad_clamp_out.contains("\"function\":\"bad_clamp\",\"status\":\"counterexample\""),
+        "out:\n{bad_clamp_out}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
