@@ -2032,6 +2032,7 @@ pub fn fetch_locked(
                 continue;
             };
             let record = RegistryRecord {
+                schema: 1,
                 name: entry.name.clone(),
                 version,
                 version_str: ver_str.clone(),
@@ -2040,6 +2041,7 @@ pub fn fetch_locked(
                 entry: entry_rel.to_string(),
                 checksum,
                 dependencies: entry.dependencies.clone(),
+                signature: None,
             };
             if let Err(d) = registry::ensure_package_source(base_dir, &record) {
                 diags.push(d);

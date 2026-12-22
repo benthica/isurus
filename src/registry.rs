@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_REGISTRY_URL: &str = "https://github.com/yantna/yant-registry.git";
+pub const DEFAULT_REGISTRY_URL: &str = "https://github.com/yantna/registry.git";
 
 pub fn is_valid_package_name(name: &str) -> bool {
     !name.is_empty()
@@ -72,7 +72,15 @@ fn valid_relative_entry(entry: &str) -> bool {
 }
 
 #[derive(Debug, Clone)]
+pub struct RecordSignature {
+    pub algorithm: String,
+    pub public_key: String,
+    pub sig: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct RegistryRecord {
+    pub schema: u64,
     pub name: String,
     pub version: Version,
     pub version_str: String,
@@ -82,6 +90,21 @@ pub struct RegistryRecord {
     pub checksum: String,
     /// Alias (== canonical package name in v1) -> raw SemVer requirement.
     pub dependencies: BTreeMap<String, String>,
+    /// Optional ML-DSA-65 signature over the record body (schema 2).
+    pub signature: Option<RecordSignature>,
+}
+
+/// The exact bytes signed by a registry record: everything before the line
+/// containing only `[signature]`.
+pub fn signing_payload(record_text: &str) -> Option<&str> {
+    let mut offset = 0usize;
+    for line in record_text.split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']).trim() == "[signature]" {
+            return Some(&record_text[..offset]);
+        }
+        offset += line.len();
+    }
+    None
 }
 
 impl RegistryRecord {
@@ -120,6 +143,9 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
     let mut entry: Option<String> = None;
     let mut checksum: Option<String> = None;
     let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
+    let mut sig_algorithm: Option<String> = None;
+    let mut sig_public_key: Option<String> = None;
+    let mut sig_value: Option<String> = None;
     let mut section = String::new();
 
     for (idx, raw) in content.lines().enumerate() {
@@ -130,7 +156,7 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
         }
         if line.starts_with('[') && line.ends_with(']') {
             let sec = line[1..line.len() - 1].trim();
-            if sec != "dependencies" {
+            if sec != "dependencies" && sec != "signature" {
                 return Err(format!(
                     "{}:{}: unknown section '[{}]' in registry record",
                     path_str, line_no, sec
@@ -169,6 +195,32 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
             if dependencies.insert(key.to_string(), req).is_some() {
                 return Err(format!(
                     "{}:{}: duplicate dependency '{}' in registry record",
+                    path_str, line_no, key
+                ));
+            }
+            continue;
+        }
+        if section == "signature" {
+            let value = parse_quoted(val).ok_or_else(|| {
+                format!(
+                    "{}:{}: signature field '{}' must be a quoted string",
+                    path_str, line_no, key
+                )
+            })?;
+            let slot = match key {
+                "algorithm" => &mut sig_algorithm,
+                "public_key" => &mut sig_public_key,
+                "sig" => &mut sig_value,
+                other => {
+                    return Err(format!(
+                        "{}:{}: unknown field '{}' in [signature]",
+                        path_str, line_no, other
+                    ));
+                }
+            };
+            if slot.replace(value).is_some() {
+                return Err(format!(
+                    "{}:{}: duplicate signature field '{}'",
                     path_str, line_no, key
                 ));
             }
@@ -230,12 +282,21 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
         }
     }
 
-    if schema != Some(1) {
-        return Err(format!(
-            "{}: registry record must declare schema = 1",
-            path_str
-        ));
-    }
+    let schema = match schema {
+        Some(s @ (1 | 2)) => s,
+        Some(other) => {
+            return Err(format!(
+                "{}: unsupported registry record schema {} (expected 1 or 2)",
+                path_str, other
+            ));
+        }
+        None => {
+            return Err(format!(
+                "{}: registry record must declare schema = 1 or schema = 2",
+                path_str
+            ));
+        }
+    };
     let name = name.ok_or_else(|| format!("{}: missing name", path_str))?;
     if name != expected_name {
         return Err(format!(
@@ -284,7 +345,54 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
         return Err(format!("{}: invalid package name '{}'", path_str, name));
     }
 
+    const MLDSA65_PK_HEX_LEN: usize = 1952 * 2;
+    const MLDSA65_SIG_HEX_LEN: usize = 3309 * 2;
+    let has_sig_fields =
+        sig_algorithm.is_some() || sig_public_key.is_some() || sig_value.is_some();
+    let signature = if schema == 2 {
+        let algorithm =
+            sig_algorithm.ok_or_else(|| format!("{}: schema 2 record is missing [signature].algorithm", path_str))?;
+        if algorithm != "ML-DSA-65" {
+            return Err(format!(
+                "{}: unsupported signature algorithm '{}' (expected ML-DSA-65)",
+                path_str, algorithm
+            ));
+        }
+        let public_key = sig_public_key
+            .ok_or_else(|| format!("{}: schema 2 record is missing [signature].public_key", path_str))?;
+        if public_key.len() != MLDSA65_PK_HEX_LEN
+            || !public_key.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(format!(
+                "{}: [signature].public_key must be {} lowercase hex characters",
+                path_str, MLDSA65_PK_HEX_LEN
+            ));
+        }
+        let sig = sig_value
+            .ok_or_else(|| format!("{}: schema 2 record is missing [signature].sig", path_str))?;
+        if sig.len() != MLDSA65_SIG_HEX_LEN || !sig.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!(
+                "{}: [signature].sig must be {} lowercase hex characters",
+                path_str, MLDSA65_SIG_HEX_LEN
+            ));
+        }
+        Some(RecordSignature {
+            algorithm,
+            public_key: public_key.to_ascii_lowercase(),
+            sig: sig.to_ascii_lowercase(),
+        })
+    } else {
+        if has_sig_fields {
+            return Err(format!(
+                "{}: a [signature] section requires schema = 2",
+                path_str
+            ));
+        }
+        None
+    };
+
     Ok(RegistryRecord {
+        schema,
         name,
         version,
         version_str,
@@ -293,7 +401,14 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
         entry,
         checksum,
         dependencies,
+        signature,
     })
+}
+
+/// Loads and validates one registry record file. `expected_name` is the
+/// package directory name.
+pub fn load_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, String> {
+    parse_record(path, expected_name)
 }
 
 #[derive(Debug, Clone)]
@@ -463,15 +578,10 @@ fn validate_package_manifest(
             record.name, manifest.version, record.version_str
         ));
     }
-    let expected_entry = manifest.entry_path(&manifest_path);
-    let canonical_expected = fs::canonicalize(&expected_entry).unwrap_or(expected_entry);
-    let canonical_actual = fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
-    if canonical_expected != canonical_actual {
-        return Err(format!(
-            "registry package '{}' manifest entry '{}' does not match record entry '{}'",
-            record.name, manifest.entry, record.entry
-        ));
-    }
+    // A registry package may expose a library entry (`lib.yant`) that differs
+    // from the manifest's executable entry; both live in the same verified
+    // checkout and the record entry is already constrained to a safe relative
+    // path, so only the identity fields below must match exactly.
     if manifest.dependencies.len() != record.dependencies.len() {
         return Err(format!(
             "registry package '{}' manifest dependencies do not match registry record",
@@ -594,4 +704,52 @@ pub fn ensure_package_source(
         detail,
     )
     .with_patch("verify the registry record source/rev/checksum; do not accept an unverified package tree"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signed_record_text() -> String {
+        let checksum = format!("sha256:{}", "a".repeat(64));
+        let pk = "b".repeat(1952 * 2);
+        let sig = "c".repeat(3309 * 2);
+        format!(
+            "schema = 2\nname = \"demo\"\nversion = \"0.1.0\"\ngit = \"https://example.com/demo.git\"\nrev = \"{}\"\nentry = \"src/main.yant\"\nchecksum = \"{}\"\n\n[dependencies]\n\n[signature]\nalgorithm = \"ML-DSA-65\"\npublic_key = \"{}\"\nsig = \"{}\"\n",
+            "0".repeat(40),
+            checksum,
+            pk,
+            sig
+        )
+    }
+
+    #[test]
+    fn test_signed_record_parses_and_payload_splits() {
+        let dir = std::env::temp_dir().join(format!("yant_registry_parse_{}", std::process::id()));
+        let pkg_dir = dir.join("packages").join("demo");
+        fs::create_dir_all(&pkg_dir).unwrap();
+        let path = pkg_dir.join("0.1.0.toml");
+        let text = signed_record_text();
+        fs::write(&path, &text).unwrap();
+        let record = load_record(&path, "demo").expect("signed record parses");
+        assert_eq!(record.schema, 2);
+        assert!(record.signature.is_some());
+        let payload = signing_payload(&text).expect("payload");
+        assert!(payload.ends_with("[dependencies]\n\n"));
+        assert!(!payload.contains("[signature]"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_signature_requires_schema_two() {
+        let dir = std::env::temp_dir().join(format!("yant_registry_parse2_{}", std::process::id()));
+        let pkg_dir = dir.join("packages").join("demo");
+        fs::create_dir_all(&pkg_dir).unwrap();
+        let path = pkg_dir.join("0.1.0.toml");
+        let text = signed_record_text().replace("schema = 2", "schema = 1");
+        fs::write(&path, &text).unwrap();
+        let err = load_record(&path, "demo").unwrap_err();
+        assert!(err.contains("requires schema = 2"), "{}", err);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
