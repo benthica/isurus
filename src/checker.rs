@@ -59,6 +59,7 @@ const VALID_CAPS: &[&str] = &[
     "Net.Https",
     "Net.Listen",
     "Env",
+    "CLI",
     "Clock",
     "Proc",
     "FFI",
@@ -820,7 +821,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![],
             ret: Type::I64,
-            uses: vec!["Env".to_string()],
+            uses: vec!["CLI".to_string()],
         },
     );
     fns.insert(
@@ -828,7 +829,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::I64],
             ret: Type::Opt(Box::new(Type::Str)),
-            uses: vec!["Env".to_string()],
+            uses: vec!["CLI".to_string()],
         },
     );
     fns.insert(
@@ -1329,7 +1330,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             FnSig {
                 params,
                 ret,
-                uses: vec!["Env".to_string()],
+                uses: vec!["CLI".to_string()],
             },
         );
     }

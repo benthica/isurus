@@ -539,7 +539,7 @@ fn v11_cli_args_fs_and_string_stdlib() {
     let code = format!(
         r#"mod app
 
-pub fn main() uses [IO, Env, FS.Read, FS.Write] {{
+pub fn main() uses [IO, Env, CLI, FS.Read, FS.Write] {{
   let n: i64 = args_len()
   print_i64(n)
   let a1: str = match args_get(1) {{
@@ -4551,7 +4551,7 @@ fn v26_practical_stdlib_json_cli_time() {
 
     let code = r#"mod practical
 
-fn main() -> unit uses [IO, Env, Clock] {
+fn main() -> unit uses [CLI, IO, Env, Clock] {
   // --- JSON strict validation ---
   print_bool(json_is_valid("{\"a\":[1,2,{\"b\":null}],\"c\":\"x\"}"))
   print_bool(json_is_valid(""))
@@ -4800,7 +4800,7 @@ fn main() -> unit uses [IO] {
     assert!(
         !out.status.success()
             && String::from_utf8_lossy(&out.stderr).contains("E204_MISSING_CAPABILITY"),
-        "expected E204 for cli_flag without Env:\n{}",
+        "expected E204 for cli_flag without CLI:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
 
@@ -5595,6 +5595,33 @@ fn helper(x: i64) -> i64 {
 }
 pub fn run_a(x: i64) -> i64 {
     return helper(x)
+
+fn v28_cli_cap_decoupled_from_env() {
+    let dir = std::env::temp_dir().join(format!("yant_v28_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("yant.toml"),
+        r#"[project]
+name = "cli_daemon"
+version = "0.1.0"
+entry = "main.yant"
+
+[policy]
+deny = ["Env"]
+"#,
+    )
+    .unwrap();
+    let main_p = dir.join("main.yant");
+    std::fs::write(
+        &main_p,
+        r#"mod cli_daemon
+pub fn main() uses [IO, CLI] {
+    if cli_has_flag("ok") {
+        print("cli_ok")
+    } else {
+        print("cli_missing")
+    }
 }
 "#,
     )
@@ -5631,6 +5658,9 @@ pub fn main() uses [IO] {
 
     let run = Command::new(yant_bin())
         .args(["run", main_ok.to_str().unwrap()])
+
+    let run = Command::new(yant_bin())
+        .args(["run", main_p.to_str().unwrap(), "--", "--ok"])
         .output()
         .unwrap();
     assert!(
@@ -5665,5 +5695,7 @@ pub fn main() uses [IO] {
     let bad_out = stdout_norm(&bad);
     assert!(bad_out.contains("E201_UNKNOWN_SYMBOL"), "out:\n{bad_out}");
 
+
+    assert_eq!(stdout_norm(&run).trim(), "cli_ok");
     let _ = std::fs::remove_dir_all(&dir);
 }

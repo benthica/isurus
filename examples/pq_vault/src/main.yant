@@ -5,7 +5,7 @@ import envelope
 import store
 
 fn arg_or(idx: i64, fallback: str) -> str
-    uses [Env]
+    uses [CLI]
 {
     match args_get(idx) {
         Some(v) => { return v }
@@ -14,7 +14,7 @@ fn arg_or(idx: i64, fallback: str) -> str
 }
 
 fn find_flag(flag: str, fallback: str) -> str
-    uses [Env]
+    uses [CLI]
 {
     let n: i64 = args_len()
     let mut i: i64 = 1
@@ -184,7 +184,7 @@ fn print_usage()
 }
 
 fn main() -> i64
-    uses [IO, Env, FS.Read, FS.Write, Net.Listen, Crypto.Rng, Crypto.HardwareKey]
+    uses [IO, CLI, FS.Read, FS.Write, Net.Listen, Crypto.Rng, Crypto.HardwareKey]
 {
     let cmd: str = arg_or(1, "demo")
     let vault_path: str = find_flag("--vault", "vault.pqv")
