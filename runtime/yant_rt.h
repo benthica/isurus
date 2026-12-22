@@ -652,7 +652,7 @@ static inline yant_str yant_str_inc(yant_str s) {
 
 static inline void yant_str_dec(yant_str s) {
     if (!s) return;
-    bool should_free = false;
+    uintptr_t to_free = 0U;
     yant_str_rc_lock();
     if (yant_str_rc_cap > 0U) {
         size_t mask = yant_str_rc_cap - 1U;
@@ -661,11 +661,11 @@ static inline void yant_str_dec(yant_str s) {
         while (yant_str_rc_tab[idx].state != 0U) {
             if (yant_str_rc_tab[idx].state == 1U && yant_str_rc_tab[idx].ptr == key) {
                 if (yant_str_rc_tab[idx].rc <= 1U) {
+                    to_free = yant_str_rc_tab[idx].ptr;
                     yant_str_rc_tab[idx].ptr = 0U;
                     yant_str_rc_tab[idx].rc = 0U;
                     yant_str_rc_tab[idx].state = 2U;
                     yant_str_rc_live_allocs--;
-                    should_free = true;
                 } else {
                     yant_str_rc_tab[idx].rc--;
                 }
@@ -675,8 +675,8 @@ static inline void yant_str_dec(yant_str s) {
         }
     }
     yant_str_rc_unlock();
-    if (should_free) {
-        free((void*)s);
+    if (to_free != 0U) {
+        free((void*)to_free);
     }
 }
 

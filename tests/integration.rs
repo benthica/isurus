@@ -5529,3 +5529,62 @@ fn main() -> i64 { return 0 }
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v27_wrapper_unwrap_rc_hygiene() {
+    let src = r#"
+mod v27_wrapper_rc
+fn test_trust_str() -> i64 {
+    let raw: str = str_concat("untrusted-", "payload")
+    let u: untrusted[str] = untrusted(raw)
+    let a: str = trust(u)
+    let b: str = trust(u)
+    return str_len(a) + str_len(b)
+}
+fn test_declassify_str() -> i64 {
+    let raw: str = str_concat("top-", "secret")
+    let s: secret[str] = secret(raw)
+    let a: str = declassify(s)
+    let b: str = declassify(s)
+    return str_len(a) + str_len(b)
+}
+fn test_trust_vec() -> i64 {
+    let v: vec[i64] = [1, 2, 3]
+    let u: untrusted[vec[i64]] = untrusted(v)
+    let a: vec[i64] = trust(u)
+    let b: vec[i64] = trust(u)
+    return a.len() + b.len()
+}
+fn test_declassify_reassign() -> i64 {
+    let raw: str = str_concat("k-", "1")
+    let s: secret[str] = secret(raw)
+    let mut cur: str = str_concat("init-", "val")
+    cur = declassify(s)
+    cur = declassify(s)
+    return str_len(cur)
+}
+pub fn main() uses [IO] {
+    print_i64(test_trust_str())
+    print_i64(test_declassify_str())
+    print_i64(test_trust_vec())
+    print_i64(test_declassify_reassign())
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("yant_v27_wrap_rc_{}.yant", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = stdout_norm(&run);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, vec!["34", "20", "6", "3", "0", "0"], "out:\n{out}");
+}
