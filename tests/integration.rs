@@ -5663,6 +5663,29 @@ import lib_b
 pub fn main() uses [IO] {
     print_i64(run_a(5))
     print_i64(run_b(5))
+
+fn v29_str_split_join_rc() {
+    let dir = std::env::temp_dir().join(format!("yant_v29_split_join_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("split_join.yant");
+    std::fs::write(
+        &p,
+        r#"mod split_join
+fn run_test() uses [IO] {
+    let parts: vec[str] = str_split("a,b,c,", ",")
+    print_i64(parts.len())
+    let j1: str = str_join(parts, "|")
+    print(j1)
+    let single: vec[str] = str_split("hello", "")
+    print_i64(single.len())
+    let j2: str = str_join(single, "-")
+    print(j2)
+}
+pub fn main() uses [IO] {
+    run_test()
+    print_i64(rc_live())
+    print_i64(str_rc_live())
 }
 "#,
     )
@@ -5675,6 +5698,7 @@ pub fn main() uses [IO] {
         .args(["run", main_p.to_str().unwrap(), "--", "--ok"])
         .output()
         .unwrap();
+
 
     let run = Command::new(yant_bin())
         .args(["run", p.to_str().unwrap()])
@@ -5718,4 +5742,11 @@ pub fn main() uses [IO] {
     let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(stdout_norm(&run).trim(), "true");
+
+    assert_eq!(out.trim(), "4
+a|b|c|
+1
+hello
+0
+0", "out:\n{out}");
 }

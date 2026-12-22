@@ -395,6 +395,62 @@ impl<'a> CGen<'a> {
                 ));
                 if name == "yant_vec_str" {
                     self.out.push_str("static inline yant_str yant_stdlib_json_array_build(yant_vec_str items) { return yant_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n");
+                    self.out.push_str(
+r#"static inline yant_vec_str yant_stdlib_str_split(yant_str s, yant_str sep) {
+    yant_vec_str out = yant_vec_str_new();
+    const char* p = s ? s : "";
+    const char* d = sep ? sep : "";
+    size_t dlen = strlen(d);
+    if (dlen == 0) {
+        size_t plen = strlen(p);
+        char* buf = (char*)malloc(plen + 1);
+        if (!buf) yant_oom();
+        memcpy(buf, p, plen + 1);
+        yant_str item = yant_str_own(buf);
+        out = yant_vec_str_push(out, item);
+        yant_str_dec(item);
+        return out;
+    }
+    for (;;) {
+        const char* hit = strstr(p, d);
+        size_t slen = hit ? (size_t)(hit - p) : strlen(p);
+        char* buf = (char*)malloc(slen + 1);
+        if (!buf) yant_oom();
+        if (slen > 0) memcpy(buf, p, slen);
+        buf[slen] = '\0';
+        yant_str item = yant_str_own(buf);
+        out = yant_vec_str_push(out, item);
+        yant_str_dec(item);
+        if (!hit) break;
+        p = hit + dlen;
+    }
+    return out;
+}
+static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
+    int64_t n = parts ? parts->len : 0;
+    const char* d = sep ? sep : "";
+    size_t dlen = strlen(d);
+    size_t total = 0;
+    for (int64_t i = 0; i < n; i++) {
+        if (i > 0) total += dlen;
+        const char* item = parts->data[i] ? parts->data[i] : "";
+        total += strlen(item);
+    }
+    char* buf = (char*)malloc(total + 1);
+    if (!buf) yant_oom();
+    size_t pos = 0;
+    for (int64_t i = 0; i < n; i++) {
+        if (i > 0 && dlen > 0) { memcpy(buf + pos, d, dlen); pos += dlen; }
+        const char* item = parts->data[i] ? parts->data[i] : "";
+        size_t ilen = strlen(item);
+        if (ilen > 0) { memcpy(buf + pos, item, ilen); pos += ilen; }
+    }
+    buf[pos] = '\0';
+    return yant_str_own(buf);
+}
+"#
+                    );
+
                     self.out.push_str("static inline yant_str yant_stdlib_json_object_build(yant_vec_str keys, yant_vec_str vals) { int64_t n = keys ? keys->len : 0; if (vals && vals->len < n) n = vals->len; if (!keys || !vals) n = 0; return yant_raw_json_object_build((const char* const*)(keys ? keys->data : NULL), (const char* const*)(vals ? vals->data : NULL), n); }\n");
                 }
                 if name == "yant_vec_f64" {
@@ -2022,6 +2078,8 @@ impl<'a> CGen<'a> {
                     "assert_str_eq" => "yant_assert_str_eq".to_string(),
                     "str_len" => "yant_str_len".to_string(),
                     "str_concat" => "yant_str_concat".to_string(),
+                    "str_split" => "yant_stdlib_str_split".to_string(),
+                    "str_join" => "yant_stdlib_str_join".to_string(),
                     "str_contains" => "yant_str_contains".to_string(),
                     "str_trim" => "yant_str_trim".to_string(),
                     "str_eq" => "yant_str_eq".to_string(),
