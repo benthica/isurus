@@ -1715,6 +1715,130 @@ static inline int64_t yant_raw_fs_remove(yant_str path) {
     return remove(path) == 0 ? 0 : -1;
 }
 
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#endif
+/* Crash-safe durability primitives for append-only WAL/KV stores (Sila) */
+static inline int64_t yant_raw_fs_rename(yant_str src, yant_str dst) {
+    if (!src || !dst) return -1;
+    if (!yant_policy_path_allowed(src) || !yant_policy_path_allowed(dst)) return -1;
+#ifdef _WIN32
+    return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+#else
+    return rename(src, dst) == 0 ? 0 : -1;
+#endif
+}
+
+static inline int64_t yant_raw_fs_sync(yant_str path) {
+    if (!path || !yant_policy_path_allowed(path)) return -1;
+#ifdef _WIN32
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    BOOL ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    return ok ? 0 : -1;
+#else
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+#ifdef __APPLE__
+    int rc = fcntl(fd, F_FULLFSYNC);
+    if (rc != 0) rc = fsync(fd);
+#else
+    int rc = fsync(fd);
+#endif
+    close(fd);
+    return rc == 0 ? 0 : -1;
+#endif
+}
+
+static inline int64_t yant_raw_fs_append(yant_str path, yant_str content) {
+    if (!path || !yant_policy_path_allowed(path)) return -1;
+    const char* data = content ? content : "";
+    size_t len = strlen(data);
+#ifdef _WIN32
+    HANDLE h = CreateFileA(path, FILE_APPEND_DATA, FILE_SHARE_READ,
+                           NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    DWORD written = 0;
+    BOOL ok = len == 0 ? TRUE : WriteFile(h, data, (DWORD)len, &written, NULL);
+    if (ok) ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    return (ok && (size_t)written == len) ? (int64_t)written : -1;
+#else
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return -1;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
+        if (n <= 0) { close(fd); return -1; }
+        off += (size_t)n;
+    }
+#ifdef __APPLE__
+    int rc = fcntl(fd, F_FULLFSYNC);
+    if (rc != 0) rc = fsync(fd);
+#else
+    int rc = fsync(fd);
+#endif
+    close(fd);
+    return rc == 0 ? (int64_t)off : -1;
+#endif
+}
+
+static inline int64_t yant_raw_fs_write_atomic(yant_str path, yant_str content) {
+    if (!path || !yant_policy_path_allowed(path)) return -1;
+    size_t plen = strlen(path);
+    char* tmp = (char*)malloc(plen + 32);
+    if (!tmp) return -1;
+#ifdef _WIN32
+    snprintf(tmp, plen + 32, "%s.tmp.%lu", path, (unsigned long)GetCurrentProcessId());
+    if (!yant_policy_path_allowed(tmp)) { free(tmp); return -1; }
+    HANDLE h = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) { free(tmp); return -1; }
+    const char* data = content ? content : "";
+    size_t len = strlen(data);
+    DWORD written = 0;
+    BOOL ok = len == 0 ? TRUE : WriteFile(h, data, (DWORD)len, &written, NULL);
+    if (ok) ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok || (size_t)written != len) {
+        DeleteFileA(tmp);
+        free(tmp);
+        return -1;
+    }
+    int64_t rc = yant_raw_fs_rename(tmp, path);
+    if (rc != 0) DeleteFileA(tmp);
+    free(tmp);
+    return rc == 0 ? (int64_t)len : -1;
+#else
+    snprintf(tmp, plen + 32, "%s.tmp.%ld", path, (long)getpid());
+    if (!yant_policy_path_allowed(tmp)) { free(tmp); return -1; }
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) { free(tmp); return -1; }
+    const char* data = content ? content : "";
+    size_t len = strlen(data);
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
+        if (n <= 0) { close(fd); unlink(tmp); free(tmp); return -1; }
+        off += (size_t)n;
+    }
+#ifdef __APPLE__
+    int sr = fcntl(fd, F_FULLFSYNC);
+    if (sr != 0) sr = fsync(fd);
+#else
+    int sr = fsync(fd);
+#endif
+    close(fd);
+    if (sr != 0) { unlink(tmp); free(tmp); return -1; }
+    int64_t rc = yant_raw_fs_rename(tmp, path);
+    if (rc != 0) unlink(tmp);
+    free(tmp);
+    return rc == 0 ? (int64_t)len : -1;
+#endif
+}
+
 static inline yant_str yant_raw_env_get(yant_str key) {
     if (!key || !yant_policy_env_allowed(key)) return NULL;
     return getenv(key);
@@ -3110,6 +3234,114 @@ static inline int64_t yant_tcp_listen(int64_t port) {
     }
     return (int64_t)s;
 #endif
+}
+
+static inline int64_t yant_tcp_listen_addr(yant_str host, int64_t port) {
+    if (!host || host[0] == '\0') return yant_tcp_listen(port);
+    struct in_addr ina;
+    memset(&ina, 0, sizeof(ina));
+    if (strcmp(host, "0.0.0.0") == 0) {
+        ina.s_addr = htonl(INADDR_ANY);
+    } else if (inet_pton(AF_INET, host, &ina) != 1) {
+        return -1;
+    }
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return -1;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return -1;
+    int yes = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr = ina;
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR || listen(s, 64) == SOCKET_ERROR) {
+        closesocket(s);
+        return -1;
+    }
+    return (int64_t)s;
+#else
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    int yes = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr = ina;
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) < 0 || listen(s, 64) < 0) {
+        close(s);
+        return -1;
+    }
+    return (int64_t)s;
+#endif
+}
+
+static inline int64_t yant_tcp_connect_timeout(yant_str host, int64_t port, int64_t timeout_ms) {
+    if (!host || port <= 0 || port > 65535) return -1;
+    if (!yant_policy_host_allowed(host)) return -1;
+    char port_buf[16];
+    snprintf(port_buf, sizeof(port_buf), "%ld", (long)port);
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return -1;
+#endif
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, port_buf, &hints, &res) != 0 || !res) return -1;
+    int64_t out_fd = -1;
+    for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
+#ifdef _WIN32
+        SOCKET s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s == INVALID_SOCKET) continue;
+        u_long nb = 1;
+        ioctlsocket(s, FIONBIO, &nb);
+        int rc = connect(s, rp->ai_addr, (int)rp->ai_addrlen);
+        if (rc == 0) { nb = 0; ioctlsocket(s, FIONBIO, &nb); out_fd = (int64_t)s; break; }
+        if (WSAGetLastError() == WSAEWOULDBLOCK) {
+            fd_set wfds; FD_ZERO(&wfds); FD_SET(s, &wfds);
+            struct timeval tv; tv.tv_sec = (long)(timeout_ms / 1000); tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
+            if (select(0, NULL, &wfds, NULL, timeout_ms >= 0 ? &tv : NULL) > 0) {
+                int so_err = 0; int slen = sizeof(so_err);
+                if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&so_err, &slen) == 0 && so_err == 0) {
+                    nb = 0; ioctlsocket(s, FIONBIO, &nb); out_fd = (int64_t)s; break;
+                }
+            }
+        }
+        closesocket(s);
+#else
+        int s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s < 0) continue;
+        int flags = fcntl(s, F_GETFL, 0);
+        if (flags >= 0) fcntl(s, F_SETFL, flags | O_NONBLOCK);
+        int rc = connect(s, rp->ai_addr, rp->ai_addrlen);
+        if (rc == 0) {
+            if (flags >= 0) fcntl(s, F_SETFL, flags);
+            out_fd = (int64_t)s;
+            break;
+        }
+        if (errno == EINPROGRESS && s < FD_SETSIZE) {
+            fd_set wfds; FD_ZERO(&wfds); FD_SET(s, &wfds);
+            struct timeval tv; tv.tv_sec = (long)(timeout_ms / 1000); tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
+            if (select(s + 1, NULL, &wfds, NULL, timeout_ms >= 0 ? &tv : NULL) > 0) {
+                int so_err = 0; socklen_t slen = sizeof(so_err);
+                if (getsockopt(s, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+                    if (flags >= 0) fcntl(s, F_SETFL, flags);
+                    out_fd = (int64_t)s;
+                    break;
+                }
+            }
+        }
+        close(s);
+#endif
+    }
+    freeaddrinfo(res);
+    return out_fd;
 }
 
 static inline int64_t yant_tcp_accept_timeout(int64_t listener, int64_t timeout_ms) {
