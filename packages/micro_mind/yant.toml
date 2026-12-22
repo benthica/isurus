@@ -1,0 +1,15 @@
+[package]
+name = "micro_mind"
+version = "0.1.0"
+entry = "lib.yant"
+
+[dependencies]
+kv_wal = "../kv_wal/lib.yant"
+
+[policy]
+allow = ["FS.Read", "FS.Write", "AI.Infer"]
+deny = ["Proc", "Net.Http", "Net.Https", "Net.Listen", "FFI"]
+
+[ai]
+local_only = true
+max_steps = 16
