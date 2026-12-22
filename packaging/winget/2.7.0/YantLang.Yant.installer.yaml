@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: YantLang.Yant
-PackageVersion: 2.6.0
+PackageVersion: 2.7.0
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
@@ -11,7 +11,7 @@ Commands:
 - yant
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/yantna/yant/releases/download/v2.6.0/yant-windows-x86_64.zip
-  InstallerSha256: 27134F8BD2908E25430452D2232FADA390DE35D843F4284998E64A792BA8B477
+  InstallerUrl: https://github.com/yantna/yant/releases/download/v2.7.0/yant-windows-x86_64.zip
+  InstallerSha256: DF48509AA1842C58963F8208E73D4BF885E494B949F8BE1004C126F365DC57DA
 ManifestType: installer
 ManifestVersion: 1.28.0
