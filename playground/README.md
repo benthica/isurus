@@ -6,7 +6,7 @@ directly from `docs/assets`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=z -C panic=abort -C strip=symbols -C link-arg=--max-memory=33554432 playground/check.rs -o docs/assets/check.wasm
+CARGO_PKG_VERSION=2.7.0 rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=z -C panic=abort -C strip=symbols -C link-arg=--max-memory=33554432 playground/check.rs -o docs/assets/check.wasm
 node playground/test.cjs
 ```
 

@@ -10,7 +10,17 @@
   const drafts = new Map();
   if (/Mac/.test(navigator.platform)) document.querySelector('kbd').textContent = '⌘';
   let active = sample.value;
+  let tab = 'run';
   let cancel;
+
+  function setTab(next) {
+    tab = next;
+    for (const btn of document.querySelectorAll('.tab')) {
+      const on = btn.dataset.tab === tab;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
 
   function syncScroll() {
     $('highlight').scrollTop = $('lines').scrollTop = source.scrollTop;
@@ -56,12 +66,17 @@
       'โหลด WebAssembly ไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง');
     let worker;
     try {
-      worker = new Worker(new URL('worker.js?v=2.5.1-run1', base));
+      worker = new Worker(new URL('worker.js?v=2.7.0-tabs1', base));
     } catch {
       return fail(loadError);
     }
     $('run').disabled = $('check').disabled = true;
-    show('busy', action === 'run' ? t('Running…', 'กำลังรัน…') : t('Checking…', 'กำลังตรวจ…'), '');
+    const busyLabel = action === 'run' ? t('Running…', 'กำลังรัน…')
+      : action === 'audit' ? t('Auditing…', 'กำลัง Audit…')
+      : action === 'prove' ? t('Emitting SMT2…', 'กำลังสร้าง SMT2…')
+      : action === 'emit_c' ? t('Generating C99…', 'กำลังสร้าง C99…')
+      : t('Checking…', 'กำลังตรวจ…');
+    show('busy', busyLabel, '');
     const timer = setTimeout(() => {
       stop();
       fail(t('Time limit reached. Try again with a smaller file.', 'หมดเวลา ลองอีกครั้งด้วยไฟล์ที่เล็กลง'));
@@ -85,6 +100,12 @@
       ).join('\n\n'));
       if (action === 'check') {
         show('ok', t('✓ Checked', '✓ ผ่าน'), t('No diagnostics.', 'ไม่พบข้อผิดพลาด'));
+      } else if (action === 'audit') {
+        show('ok', t('✓ 10% Audit', '✓ Audit 10%'), data.text, t('Capabilities, types & contracts', 'สิทธิ์ โครงสร้างข้อมูล และสัญญา'));
+      } else if (action === 'prove') {
+        show('ok', t('✓ SMT-LIB2', '✓ SMT-LIB2'), data.text, t('Run locally with yant prove --emit-smt2', 'รันพิสูจน์บนเครื่องด้วย yant prove --emit-smt2'));
+      } else if (action === 'emit_c') {
+        show('ok', t('✓ ISO C99', '✓ ISO C99'), data.text, t('Generated from playground.yant', 'สร้างจาก playground.yant'));
       } else {
         const ok = data.exit === '0';
         show(ok ? 'ok' : 'bad', ok ? t('✓ Success', '✓ สำเร็จ') : t('Nonzero exit', 'จบด้วยรหัสผิดพลาด'),
@@ -99,7 +120,7 @@
     source.value = drafts.get(active) ?? samples[active];
     source.scrollTop = source.scrollLeft = 0;
     highlight();
-    start('run');
+    start(tab);
   }
   sample.onchange = loadSample;
   $('reset').onclick = () => {
@@ -126,7 +147,13 @@
       $('run').click();
     }
   };
-  $('run').onclick = () => start('run');
+  $('run').onclick = () => { setTab('run'); start('run'); };
   $('check').onclick = () => start('check');
+  for (const btn of document.querySelectorAll('.tab')) {
+    btn.onclick = () => {
+      setTab(btn.dataset.tab);
+      start(btn.dataset.tab);
+    };
+  }
   loadSample();
 })();

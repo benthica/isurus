@@ -62,6 +62,12 @@ textarea:focus { outline: none }
 .comment { color: #63728b }
 .terminal { background: #111d33; color: #f1f6ff; min-width: 0 }
 .terminal .bar { background: #1b2b46; border-color: #374763 }
+.tabs-bar { gap: 8px; padding: 0 12px 0 8px }
+.tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto }
+.tab { min-height: 36px; padding: 0 10px; border-radius: 6px; font: 600 .8rem/1.2 "Segoe UI", system-ui, sans-serif; color: #b5c3dc; white-space: nowrap; flex: none }
+.tab:hover { background: #263a5c; color: #ffffff }
+.tab.active { background: #2b4c8c; color: #ffffff }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 h2 { font: inherit }
 h2 svg { color: #91b7ff }
 #state { color: #c3d1ed }

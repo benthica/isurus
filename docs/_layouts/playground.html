@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ page.title }}</title>
   <meta name="description" content="{{ page.description }}">
-  <link rel="stylesheet" href="{{ '/assets/playground.css' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/assets/playground.css' | relative_url }}?v=2.7.0-tabs1">
   <script src="{{ '/assets/samples.js' | relative_url }}" defer></script>
-  <script src="{{ '/assets/playground.js' | relative_url }}?v=2.5.1-run1" defer></script>
+  <script src="{{ '/assets/playground.js' | relative_url }}?v=2.7.0-tabs1" defer></script>
   <link rel="icon" type="image/png" href="{{ '/assets/favicon.png' | relative_url }}">
 </head>
 <body>
@@ -67,10 +67,16 @@
           </div>
         </div>
         <section class="terminal" aria-labelledby="output">
-          <div class="bar">
-            <h2 id="output"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m10-1h8"/></svg>{{ page.output }}</h2>
+          <div class="bar tabs-bar">
+            <div class="tabs" role="tablist" aria-label="{{ page.output }}">
+              <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="run">{{ page.output }}</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="audit">{{ page.tab_audit }}</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="prove">{{ page.tab_prove }}</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="emit_c">{{ page.tab_c }}</button>
+            </div>
             <span id="state"></span>
           </div>
+          <h2 id="output" class="sr-only">{{ page.output }}</h2>
           <div role="status" aria-live="polite" aria-atomic="true">
             <pre id="report"></pre>
             <div id="exit"></div>

@@ -1,0 +1,31 @@
+{
+  "name": "yant-plugin",
+  "version": "2.7.0",
+  "description": "Official Yant AI-native (90/10) systems language plugin bundling the 12-tool yant mcp server and agent skill.",
+  "repository": "https://github.com/yantna/yant",
+  "license": "MIT",
+  "skills": [
+    ".agents/skills/yant/SKILL.md"
+  ],
+  "mcpServers": {
+    "yant": {
+      "command": "yant",
+      "args": ["mcp"],
+      "transport": "stdio",
+      "tools": [
+        "yant_check",
+        "yant_audit",
+        "yant_audit_diff",
+        "yant_fuzz",
+        "yant_test",
+        "yant_fmt",
+        "yant_emit_c",
+        "yant_run",
+        "yant_prove",
+        "yant_context_pack",
+        "yant_replay",
+        "yant_trace_diff"
+      ]
+    }
+  }
+}
