@@ -18,7 +18,7 @@
       ]
     },
     {
-      "match": "\\b(fn|struct|enum|mod|import)\\s+([a-zA-Z_]\\w*)",
+      "match": "\\b(fn|struct|enum|trait|impl|mod|import)\\s+([a-zA-Z_]\\w*)",
       "captures": {
         "1": {
           "name": "storage.type.yant"
@@ -34,11 +34,11 @@
     },
     {
       "name": "storage.modifier.yant",
-      "match": "\\b(let|mut|pub)\\b"
+      "match": "\\b(let|mut|pub|linear|extern)\\b"
     },
     {
       "name": "storage.type.yant",
-      "match": "\\b(i64|f64|bool|str|unit|opt|res|vec|map)\\b"
+      "match": "\\b(i64|u8|byte|u32|u64|f32|f64|bool|str|unit|bytes|tensor|opt|res|vec|map|secret|untrusted|canary|uncertain)\\b"
     },
     {
       "name": "constant.language.yant",
@@ -46,7 +46,7 @@
     },
     {
       "name": "support.type.yant",
-      "match": "\\b(IO|FS\\.(Read|Write)|Net\\.(Http|Listen)|Env|Clock|Proc|FFI)\\b"
+      "match": "\\b(IO|FS\\.(Read|Write)|Net\\.(Http|Https|Listen)|Env|Clock|Proc|FFI|Crypto\\.(Rng|KeyStore|HardwareKey)|Deception\\.(Alert|Tarpit)|AI\\.(Infer|Embed|Tool)|Human\\.Approve)\\b"
     },
     {
       "name": "constant.numeric.yant",

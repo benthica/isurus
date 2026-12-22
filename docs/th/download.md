@@ -37,18 +37,42 @@ yant run hello.yant
 cargo install --locked yant-lang
 ```
 
+## ตัวติดตั้งบรรทัดเดียวและ GitHub Action
+
+ใช้ [`yantna/setup-yant`](https://github.com/yantna/setup-yant) พร้อมตรวจสอบค่าแฮช SHA-256 อัตโนมัติ:
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/yantna/setup-yant/main/install.ps1 | iex
+```
+
+ใน GitHub Actions ใช้ `uses: yantna/setup-yant@v1`
+
 ## Homebrew สำหรับ macOS และ Linux
 
 ```sh
-brew install dek1billiontoken/tap/yant-lang
+brew install yantna/tap/yant
 yant --version
 ```
 
-[Homebrew tap ของ Yant](https://github.com/dek1billiontoken/homebrew-tap) รองรับทั้ง Intel และ ARM64
+[Homebrew tap ของ Yant](https://github.com/yantna/homebrew-tap) รองรับทั้ง Intel และ ARM64
+
+## Scoop สำหรับ Windows
+
+```powershell
+scoop bucket add yant https://github.com/yantna/scoop-bucket
+scoop install yant/yant
+yant --version
+```
 
 ## WinGet สำหรับ Windows x64
 
-[Microsoft กำลังตรวจคำขอเพิ่มแพ็กเกจ](https://github.com/microsoft/winget-pkgs/pull/512738) ระหว่างนี้ให้ใช้ไฟล์ ZIP หรือ Cargo เมื่อแพ็กเกจเข้าแค็ตตาล็อกแล้วจึงใช้ `winget install --id YantLang.Yant --exact` ได้
+ไฟล์ manifest สำหรับ `2.7.0` อยู่ที่ `packaging/winget/2.7.0/` และผ่านการทดสอบใน CI แล้ว เมื่อเข้าสู่แค็ตตาล็อกแล้วสามารถติดตั้งด้วย `winget install --id YantLang.Yant --exact`
 
 ## Visual Studio Code
 
