@@ -21,12 +21,18 @@
         <span class="brand-ver">v2.7.0</span>
       </div>
       <div class="lang-switch" role="navigation" aria-label="Language">
-        {% if is_th %}
+        {% if page.lang == 'th' %}
           <a href="{{ page.alt_url | default: '/' | relative_url }}">EN</a>
           <span class="lang-active" aria-current="true">ไทย</span>
+          <a href="{{ '/zh/' | relative_url }}">中文</a>
+        {% elsif page.lang == 'zh' %}
+          <a href="{{ '/' | relative_url }}">EN</a>
+          <a href="{{ '/th/' | relative_url }}">ไทย</a>
+          <span class="lang-active" aria-current="true">中文</span>
         {% else %}
           <span class="lang-active" aria-current="true">EN</span>
           <a href="{{ page.alt_url | default: '/th/' | relative_url }}">ไทย</a>
+          <a href="{{ '/zh/' | relative_url }}">中文</a>
         {% endif %}
       </div>
       <p class="brand-note">{% if is_th %}ภาษา Systems สำหรับเวิร์กโฟลว์ 90/10{% else %}Systems language for the 90/10 workflow.{% endif %}</p>
