@@ -545,6 +545,80 @@ isolation, powering `benthica/shoal`.
 
 ---
 
+## Main-Product Readiness Roadmap (Post-`v3.2.0`)
+
+Already shipped on `main` through `PR #148` (`6036b92`, latest published tag
+`v3.2.0` @ `c738dd4`): `while ... invariant` inductive SMT proofs (`base_case`,
+`inductive_step`, `exit_condition`), `capabilities` + `[provenance]` in signed
+publish records, `isurus cap-diff` (including `--old-record`/`--new-record`),
+fast thread-safe `isurus_str_len` (`5.50× → 1.76×` vs Rust, `2.08×` faster than
+C99 `strlen`), core backend packages (`http_router`, `http_guard`,
+`http_client`, `json_codec`, `json_snapshot`, `obs_log`, `db_migrate`,
+`env_config`, `openapi`, `ffi_sqlite`, `ffi_postgres`),
+`examples/api_service_kit/`, and the `db-integration` CI job (`postgres:16-alpine`
++ SQLite).
+
+The 20 items below track what remains before Isurus reaches main-product parity
+with established systems and backend ecosystems (do **not** bump versions or
+publish releases until these core milestones are ready and explicitly requested).
+
+### Phase A — Runtime, Benchmarks & Live DB
+- [ ] **1. HTTP/JSON load benchmark:** measure req/sec, p50/p99 latency, and RAM
+  under concurrent load vs Rust Axum, Go `net/http`, and C99.
+- [ ] **2. Close remaining CPU gaps:** narrow `str_len` (`1.76×` vs Rust) and
+  `collatz` (`~1.46×–1.55×` vs Rust from checked `3*n+1` and `steps+1`).
+- [ ] **3. Live `.isr` → SQLite / Postgres FFI end-to-end CI test:** execute
+  `sqlite_open`/`pg_connect`, insert, query, and close inside CI (beyond
+  `verify.sh` and CLI checks).
+- [ ] **4. DB connection pool, async DB driver, and Redis client.**
+
+### Phase B — Backend Ergonomics & Protocols
+- [ ] **5. Typed JSON serde:** automatic struct ↔ JSON derivation instead of
+  manual `json_codec` encoding/decoding.
+- [ ] **6. Seamless cross-package imports:** let `examples/api_service_kit/`
+  import `http_router`, `http_guard`, `obs_log`, `openapi`, and `env_config`
+  directly instead of single-file bundling.
+- [ ] **7. JWT verification:** HMAC and Ed25519 verification extending
+  `packages/http_guard`.
+- [ ] **8. HTTP/1.1 keep-alive / chunked, HTTP/2, and native TLS** verified
+  under load testing.
+- [ ] **15. Web & streaming protocols:** full WebSocket client/server, SSE,
+  multipart uploads, cookies/sessions, gRPC/Protobuf, and OpenTelemetry
+  distributed tracing.
+
+### Phase C — Ecosystem, Supply Chain & Package UX
+- [ ] **9. Re-sign `benthica/registry` `0.3.0.toml` (`shoal`/`sonar`)** with
+  the maintainer `ML-DSA-65` private key (replacing legacy `0.2.0.toml`).
+- [ ] **10. External onboarding tooling:** `benthica/setup-isurus` GitHub
+  Action, `benthica/homebrew-tap`, `curl | sh` installer, and Tree-sitter
+  grammar for Neovim/Zed/Helix.
+- [ ] **16. Enterprise supply-chain & build security:** CycloneDX/SPDX SBOM,
+  reproducible cross-OS builds, key rotation/revocation UX, and DoS/OOM
+  resource limits.
+- [ ] **17. Complete package manager UX:** `isurus add`, `isurus update` with
+  automatic `cap-diff` warning, `isurus remove`, workspaces, and private
+  registry mirror support.
+
+### Phase D — Compiler, Verification, Diagnostics & Parity
+- [ ] **11. Production async/concurrency runtime:** work-stealing scheduler,
+  timers, cancellation, backpressure, and graceful shutdown.
+- [ ] **12. Debugger, stack trace & crash diagnostics:** Linux/macOS dSYM/Windows
+  PDB line maps, GDB/LLDB pretty-printers, heap profiler, and continuous
+  fuzzing for parser/checker/HTTP/JSON.
+- [ ] **13. Compile speed & incremental build:** cross-module caching, reduce
+  `str_*` compile time (from `~140–218 ms` vs C99 `~45–63 ms`), and
+  differential testing.
+- [ ] **14. Formal verification expansion:** `invariant` on `for` loops, nested
+  loops, multiple invariants per loop, function calls in contracts, and
+  `vec`/slice axioms.
+- [ ] **18. Formal language spec & stability guarantee:** complete language
+  reference, error code catalog, SemVer/breaking-change, and deprecation policy.
+- [ ] **19. Full cross-platform parity:** CI tests for `ffi_sqlite`,
+  `ffi_postgres`, reactor, and line maps on macOS and Windows (not only Linux).
+- [ ] **20. Docs site, web playground & real production dogfooding app.**
+
+---
+
 ## Cross-cutting rules
 
 - No feature ships without: checker diagnostics (`--ai` JSON), tests in
