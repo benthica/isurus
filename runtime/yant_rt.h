@@ -3360,13 +3360,37 @@ static inline char* yant_raw_ai_infer_retry(yant_str model, yant_str prompt, yan
 
 static inline double yant_f64_sqrt_portable(double x) {
     if (x <= 0.0) return 0.0;
-    double g = x > 1.0 ? x : 1.0;
-    for (int i = 0; i < 40; i++) {
-        double next = 0.5 * (g + x / g);
-        if (next == g) break;
-        g = next;
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    int64_t exp = (int64_t)((bits >> 52) & 0x7ffULL);
+    if (exp == 0x7ff) return x; /* +Inf or NaN */
+    if (exp == 0) {
+        /* Subnormal positive double: scale up by 2^54 to normalize. */
+        x *= 18014398509481984.0;
+        memcpy(&bits, &x, sizeof(bits));
+        exp = (int64_t)((bits >> 52) & 0x7ffULL) - 54;
     }
-    return g;
+    int64_t e = exp - 1023;
+    int64_t half_e = (e < 0 && (e & 1)) ? (e / 2 - 1) : (e / 2);
+    int64_t odd = e - 2 * half_e; /* 0 or 1 */
+    uint64_t m_bits = (bits & 0x000fffffffffffffULL) | ((uint64_t)(1023 + odd) << 52);
+    double m;
+    memcpy(&m, &m_bits, sizeof(m));
+    /* Fast IEEE-754 initial estimate for sqrt(m), m in [1, 4). */
+    uint64_t g_bits = (m_bits >> 1) + 0x1ff8000000000000ULL;
+    double g;
+    memcpy(&g, &g_bits, sizeof(g));
+    /* 6 Newton-Raphson iterations yield full 53-bit double precision. */
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    uint64_t scale_bits = (uint64_t)(half_e + 1023) << 52;
+    double scale;
+    memcpy(&scale, &scale_bits, sizeof(scale));
+    return g * scale;
 }
 
 static inline bool yant_human_approve(yant_str action, yant_str detail) {

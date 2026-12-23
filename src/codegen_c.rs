@@ -574,7 +574,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                          static inline double yant_stdlib_ml_cosine_sim(yant_vec_f64 a, yant_vec_f64 b) {\n\
                          \tconst int64_t la = yant_vec_f64_len(a);\n\
                          \tconst int64_t lb = yant_vec_f64_len(b);\n\
-                         \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
+                         \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_cosine_sim vector length mismatch\\n\"); exit(102); }\n\
                          \tconst double* da = la > 0 ? a->data : NULL;\n\
                          \tconst double* db = la > 0 ? b->data : NULL;\n\
                          \tdouble d = 0.0, aa = 0.0, bb = 0.0;\n\
