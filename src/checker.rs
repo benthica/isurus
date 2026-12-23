@@ -1160,6 +1160,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "hmac_sha256".to_string(),
+        FnSig {
+            params: vec![Type::Secret(Box::new(Type::Str)), Type::Str],
+            ret: Type::Bytes(32),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "hmac_sha256_b64url".to_string(),
+        FnSig {
+            params: vec![Type::Secret(Box::new(Type::Str)), Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "base64url_encode".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "crypto_aead_encrypt".to_string(),
         FnSig {
             params: vec![

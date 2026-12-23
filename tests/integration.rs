@@ -1137,6 +1137,43 @@ fn main() -> i64 uses [IO] {
 }
 
 #[test]
+fn v32_hmac_sha256_and_base64url_builtins() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!(
+        "isurus_v32_hmac_b64_{}.isr",
+        std::process::id()
+    ));
+    fs::write(
+        &tmp,
+        r#"mod hmac_b64
+fn main() -> i64 uses [IO] {
+    let mac = hmac_sha256(secret("Jefe"), "what do ya want for nothing?")
+    print(crypto_bytes_to_hex(mac))
+    print(hmac_sha256_b64url(secret("Jefe"), "what do ya want for nothing?"))
+    print(base64url_encode("hello"))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(isurus_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .expect("run v32 hmac/base64url");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // RFC 4231 test case 2 (key "Jefe"), plus a base64url round-trip check.
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\nW9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM\naGVsbG8"
+    );
+}
+
+#[test]
 fn v14_i64_overflow_and_division_traps() {
     use std::fs;
     let cases = [

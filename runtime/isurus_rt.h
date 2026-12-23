@@ -3602,6 +3602,17 @@ static inline int isurus_base64url_decode(const char* src, size_t src_len,
     return 0;
 }
 
+/* Owning base64url encoder used by .isr builtins (Phase B #7): caller owns the result. */
+static inline char* isurus_base64url_bytes(const uint8_t* src, size_t len) {
+    size_t cap = ((len + 2U) / 3U) * 4U + 1U;
+    char* out = (char*)malloc(cap);
+    if (!out) isurus_oom();
+    size_t n = isurus_base64url_encode(src, len, out, cap);
+    if (n == (size_t)-1) { free(out); return NULL; }
+    out[n] = '\0';
+    return out;
+}
+
 #if !defined(ISURUS_RT_SLIM) || (defined(ISURUS_RT_NEED_CRYPTO) && defined(ISURUS_RT_NEED_DECEPTION))
 /* Standalone strict C99 JWT HS256 verifier (Phase B #7). */
 static inline void isurus_jwt_ws_skip(const char* s, size_t len, size_t* pos) {

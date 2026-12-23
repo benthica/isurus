@@ -106,8 +106,10 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
     };
     match name {
         "DECEPTION" => any(&[
+            "isurus_base64url_",
             "isurus_deception_",
             "isurus_fnv1a_mix",
+            "isurus_hmac_sha256",
             "isurus_sha256",
             "isurus_tarpit_close",
             "isurus_tarpit_init",
@@ -118,13 +120,16 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "ISURUS_DECEPTION_",
         ]),
         "CRYPTO" => any(&[
+            "isurus_base64url_",
             "isurus_blake2b_",
             "isurus_bytes_to_hex",
             "isurus_chacha20_",
             "isurus_crypto_",
             "isurus_hchacha20",
             "isurus_hex_",
+            "isurus_hmac_sha256",
             "isurus_honey_",
+            "isurus_sha256",
             "isurus_load32_le",
             "isurus_load64_le",
             "isurus_poly1305_",
@@ -3555,6 +3560,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         | "crypto_blake2b"
                         | "crypto_blake2b_keyed"
                         | "crypto_bytes_to_hex"
+                        | "hmac_sha256"
+                        | "hmac_sha256_b64url"
+                        | "base64url_encode"
                         | "crypto_aead_encrypt"
                         | "crypto_aead_decrypt"
                         | "crypto_kdf"
@@ -3594,6 +3602,30 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 if is_intrinsic && callee == "crypto_bytes_to_hex" {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     return format!("isurus_str_own((char*)isurus_bytes_to_hex(({a0}).data, 32U))");
+                }
+                if is_intrinsic && (callee == "hmac_sha256" || callee == "hmac_sha256_b64url") {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("hmac");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let key = format!("(({a0}).value ? ({a0}).value : \"\")");
+                    let mac = format!("{tmp}_mac");
+                    if callee == "hmac_sha256" {
+                        prelude.push_str(&format!(
+                            "{pad}isurus_bytes_32 {tmp}; isurus_hmac_sha256((const uint8_t*){key}, strlen({key}), (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), {tmp}.data);\n"
+                        ));
+                        return tmp;
+                    }
+                    prelude.push_str(&format!(
+                        "{pad}uint8_t {mac}[32]; isurus_hmac_sha256((const uint8_t*){key}, strlen({key}), (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), {mac});\n{pad}isurus_str {tmp} = isurus_str_own(isurus_base64url_bytes({mac}, 32U));\n"
+                    ));
+                    return tmp;
+                }
+                if is_intrinsic && callee == "base64url_encode" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    return format!(
+                        "isurus_str_own(isurus_base64url_bytes((const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\")))"
+                    );
                 }
                 if is_intrinsic && (callee == "crypto_aead_encrypt" || callee == "honey_encrypt") {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
