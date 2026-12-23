@@ -1,0 +1,313 @@
+{
+  "benchmark_config": {
+    "path": "/json",
+    "concurrency": 8,
+    "requests": 500,
+    "warmup": 50,
+    "modes": [
+      "keep_alive",
+      "close"
+    ]
+  },
+  "environment": {
+    "kernel": "6.12.105+",
+    "machine": "x86_64",
+    "python": "3.11.2"
+  },
+  "servers": {
+    "isurus_server_reactor_ka": {
+      "port": 18280,
+      "binary_bytes": 31440,
+      "keep_alive_check": {
+        "reused_3_requests": true,
+        "ka_connection_headers": [
+          "Connection: keep-alive",
+          "Connection: keep-alive",
+          "Connection: keep-alive"
+        ],
+        "close_connection_header": "Connection: close"
+      },
+      "keep_alive_mode": {
+        "url": "http://127.0.0.1:18280/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": true,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.054477,
+        "req_per_sec": 9178.257,
+        "bytes_total": 14500,
+        "bytes_per_sec": 266169.455,
+        "latency_ms": {
+          "min": 0.0613,
+          "mean": 0.8339,
+          "p50": 0.664,
+          "p95": 1.8831,
+          "p99": 2.6564,
+          "max": 3.6252
+        },
+        "rss_kib": {
+          "pid": 28962,
+          "before": 136,
+          "peak": 136,
+          "after": 136
+        },
+        "sample_errors": []
+      },
+      "close_mode": {
+        "url": "http://127.0.0.1:18280/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": false,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.09045,
+        "req_per_sec": 5527.898,
+        "bytes_total": 14500,
+        "bytes_per_sec": 160309.051,
+        "latency_ms": {
+          "min": 0.0916,
+          "mean": 1.4052,
+          "p50": 1.2589,
+          "p95": 2.8033,
+          "p99": 4.9226,
+          "max": 5.8429
+        },
+        "rss_kib": {
+          "pid": 28962,
+          "before": 136,
+          "peak": 136,
+          "after": 136
+        },
+        "sample_errors": []
+      }
+    },
+    "isurus_server_reactor_close": {
+      "port": 18281,
+      "binary_bytes": 27192,
+      "keep_alive_check": {
+        "reused_3_requests": false,
+        "reason": "closed before request 2",
+        "responses_seen": [
+          "Connection: close"
+        ]
+      },
+      "keep_alive_mode": {
+        "url": "http://127.0.0.1:18281/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": true,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.090224,
+        "req_per_sec": 5541.768,
+        "bytes_total": 14500,
+        "bytes_per_sec": 160711.276,
+        "latency_ms": {
+          "min": 0.0904,
+          "mean": 1.4113,
+          "p50": 1.3237,
+          "p95": 2.8507,
+          "p99": 3.5597,
+          "max": 4.4351
+        },
+        "rss_kib": {
+          "pid": 29004,
+          "before": 136,
+          "peak": 136,
+          "after": 136
+        },
+        "sample_errors": []
+      },
+      "close_mode": {
+        "url": "http://127.0.0.1:18281/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": false,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.089662,
+        "req_per_sec": 5576.51,
+        "bytes_total": 14500,
+        "bytes_per_sec": 161718.796,
+        "latency_ms": {
+          "min": 0.0908,
+          "mean": 1.399,
+          "p50": 1.3307,
+          "p95": 2.9137,
+          "p99": 3.4763,
+          "max": 4.7945
+        },
+        "rss_kib": {
+          "pid": 29004,
+          "before": 136,
+          "peak": 136,
+          "after": 136
+        },
+        "sample_errors": []
+      }
+    },
+    "c99_server": {
+      "port": 18282,
+      "binary_bytes": 17168,
+      "keep_alive_check": {
+        "reused_3_requests": false,
+        "reason": "closed before request 2",
+        "responses_seen": [
+          "Connection: close"
+        ]
+      },
+      "keep_alive_mode": {
+        "url": "http://127.0.0.1:18282/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": true,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.086904,
+        "req_per_sec": 5753.482,
+        "bytes_total": 14500,
+        "bytes_per_sec": 166850.987,
+        "latency_ms": {
+          "min": 0.0922,
+          "mean": 1.342,
+          "p50": 1.2915,
+          "p95": 2.2323,
+          "p99": 2.9029,
+          "max": 3.4557
+        },
+        "rss_kib": {
+          "pid": 29041,
+          "before": 112,
+          "peak": 112,
+          "after": 112
+        },
+        "sample_errors": []
+      },
+      "close_mode": {
+        "url": "http://127.0.0.1:18282/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": false,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.087025,
+        "req_per_sec": 5745.468,
+        "bytes_total": 14500,
+        "bytes_per_sec": 166618.562,
+        "latency_ms": {
+          "min": 0.0914,
+          "mean": 1.3627,
+          "p50": 1.3096,
+          "p95": 2.3007,
+          "p99": 3.4611,
+          "max": 4.7088
+        },
+        "rss_kib": {
+          "pid": 29041,
+          "before": 112,
+          "peak": 112,
+          "after": 112
+        },
+        "sample_errors": []
+      }
+    },
+    "rust_server": {
+      "port": 18283,
+      "binary_bytes": 4513272,
+      "keep_alive_check": {
+        "reused_3_requests": false,
+        "reason": "closed before request 2",
+        "responses_seen": [
+          "Connection: close"
+        ]
+      },
+      "keep_alive_mode": {
+        "url": "http://127.0.0.1:18283/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": true,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.091369,
+        "req_per_sec": 5472.3,
+        "bytes_total": 14500,
+        "bytes_per_sec": 158696.705,
+        "latency_ms": {
+          "min": 0.3384,
+          "mean": 1.4106,
+          "p50": 1.3502,
+          "p95": 2.2401,
+          "p99": 2.6807,
+          "max": 4.1934
+        },
+        "rss_kib": {
+          "pid": 29078,
+          "before": 440,
+          "peak": 440,
+          "after": 440
+        },
+        "sample_errors": []
+      },
+      "close_mode": {
+        "url": "http://127.0.0.1:18283/json",
+        "concurrency": 8,
+        "warmup": 50,
+        "keep_alive": false,
+        "total_requests": 500,
+        "ok_requests": 500,
+        "error_count": 0,
+        "status_counts": {
+          "200": 500
+        },
+        "duration_sec": 0.093888,
+        "req_per_sec": 5325.478,
+        "bytes_total": 14500,
+        "bytes_per_sec": 154438.85,
+        "latency_ms": {
+          "min": 0.379,
+          "mean": 1.4644,
+          "p50": 1.3494,
+          "p95": 2.6052,
+          "p99": 3.6587,
+          "max": 5.4559
+        },
+        "rss_kib": {
+          "pid": 29078,
+          "before": 440,
+          "peak": 440,
+          "after": 440
+        },
+        "sample_errors": []
+      }
+    }
+  }
+}

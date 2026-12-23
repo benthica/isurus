@@ -426,6 +426,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "reactor_poll_events".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_last_events".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
         "reactor_close".to_string(),
         FnSig {
             params: vec![Type::I64],
@@ -701,6 +717,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         "reactor_send_nb".to_string(),
         FnSig {
             params: vec![Type::I64, Type::Str],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_recv_nb_status".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Str,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_recv_last_status".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_send_nb_off".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str, Type::I64],
             ret: Type::I64,
             uses: vec!["Net.Listen".to_string()],
         },

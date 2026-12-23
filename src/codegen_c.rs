@@ -181,6 +181,10 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_reactor_del",
             "isurus_reactor_new",
             "isurus_reactor_poll",
+            "isurus_reactor_poll_events",
+            "isurus_reactor_last_events",
+            "isurus_reactor_last_events_tls",
+            "ISURUS_IO_",
             "ISURUS_REACTOR_",
         ]),
         "STDLIB_V26" => any(&[
@@ -227,9 +231,14 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_raw_http_parse_header",
             "isurus_raw_ws_upgrade_response",
             "isurus_reactor_accept_nb",
+            "isurus_reactor_recv_last_status",
             "isurus_reactor_recv_nb",
+            "isurus_reactor_recv_nb_status",
+            "isurus_reactor_recv_status_tls",
             "isurus_reactor_send_nb",
+            "isurus_reactor_send_nb_off",
             "isurus_reactor_set_nonblock",
+            "ISURUS_RECV_",
             "isurus_str_contains_ci",
             "isurus_tarpit_close",
             "isurus_tarpit_new",
@@ -3378,7 +3387,10 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     "reactor_set_nonblock" => "isurus_reactor_set_nonblock".to_string(),
                     "reactor_accept_nb" => "isurus_reactor_accept_nb".to_string(),
                     "reactor_recv_nb" => "isurus_reactor_recv_nb".to_string(),
+                    "reactor_recv_nb_status" => "isurus_reactor_recv_nb_status".to_string(),
+                    "reactor_recv_last_status" => "isurus_reactor_recv_last_status".to_string(),
                     "reactor_send_nb" => "isurus_reactor_send_nb".to_string(),
+                    "reactor_send_nb_off" => "isurus_reactor_send_nb_off".to_string(),
                     "http_parse_method" => "isurus_http_parse_method".to_string(),
                     "http_parse_path" => "isurus_http_parse_path".to_string(),
                     "http_parse_header" => "isurus_stdlib_http_parse_header".to_string(),
@@ -4175,7 +4187,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_listen_addr" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_listen_addr" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_poll_events" | "reactor_last_events" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {

@@ -77,10 +77,17 @@ jobs:
           "$ISURUS_BIN" test packages/db_migrate/test_db_migrate.isr
           "$ISURUS_BIN" test packages/http_client/test_http_client.isr
           "$ISURUS_BIN" test examples/api_service_kit/test_service.isr
-          for pkg in db_pool db_async db_tx redis_client redis_resp3 redis_cache sql_builder db_health db_retry; do
+          for pkg in db_pool db_async db_tx redis_client redis_resp3 redis_cache sql_builder db_health db_retry otel_trace auth_claims http_problem rate_limit; do
             "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
             "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
             "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
+          done
+          for pkg in cors_policy csp_headers webhook_sig idempotency_store; do
+            if [ -f "packages/$pkg/isurus.toml" ]; then
+              "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
+              "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
+              "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
+            fi
           done
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
@@ -134,7 +141,7 @@ jobs:
       - name: Verify runtime safety and str_len safety tests
         run: |
           cc -std=c99 -O2 -Wall -Wextra -Werror -Iruntime tests/test_rt_safety.c -o /tmp/test_rt_safety && /tmp/test_rt_safety
-          cc -std=c99 -O2 -Wall -Wextra -Werror -pthread -Iruntime tests/test_str_len_safety.c -o /tmp/test_str_len_safety && /tmp/test_str_len_safety
+          cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -pthread -Iruntime tests/test_str_len_safety.c -o /tmp/test_str_len_safety && /tmp/test_str_len_safety
 
   db-integration:
     runs-on: ubuntu-latest
