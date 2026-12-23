@@ -21,12 +21,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/__ORG_ISURUSNA__/isurus.git",
+    "url": "https://github.com/benthica/isurus.git",
     "directory": "editors/vscode"
   },
-  "homepage": "https://__ORG_ISURUSNA__.github.io/isurus/",
+  "homepage": "https://benthica.github.io/isurus/",
   "bugs": {
-    "url": "https://github.com/__ORG_ISURUSNA__/isurus/issues"
+    "url": "https://github.com/benthica/isurus/issues"
   },
   "main": "./extension.js",
   "capabilities": {

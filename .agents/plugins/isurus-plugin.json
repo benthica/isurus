@@ -2,7 +2,7 @@
   "name": "isurus-plugin",
   "version": "2.7.0",
   "description": "Official Isurus AI-native (90/10) systems language plugin bundling the 12-tool isurus mcp server and agent skill.",
-  "repository": "https://github.com/__ORG_ISURUSNA__/isurus",
+  "repository": "https://github.com/benthica/isurus",
   "license": "MIT",
   "skills": [
     ".agents/skills/isurus/SKILL.md"

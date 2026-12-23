@@ -1,7 +1,7 @@
 # Isurus Package Registry
 
 The central registry for Isurus packages is the Git repository
-[`github.com/__ORG_ISURUSNA__/registry`](https://github.com/__ORG_ISURUSNA__/registry). It is an
+[`github.com/benthica/registry`](https://github.com/benthica/registry). It is an
 index, not a package store: package sources stay in their own Git repositories
 and every published record pins an exact commit and content checksum. The
 compiler defaults to that URL (`DEFAULT_REGISTRY_URL`); `ISURUS_REGISTRY` or a

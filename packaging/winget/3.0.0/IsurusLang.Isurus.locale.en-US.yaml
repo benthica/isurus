@@ -4,12 +4,12 @@ PackageIdentifier: IsurusLang.Isurus
 PackageVersion: 3.0.0
 PackageLocale: en-US
 Publisher: IsurusLang
-PublisherUrl: https://github.com/__ORG_ISURUSNA__/isurus
-PublisherSupportUrl: https://github.com/__ORG_ISURUSNA__/isurus/issues
+PublisherUrl: https://github.com/benthica/isurus
+PublisherSupportUrl: https://github.com/benthica/isurus/issues
 PackageName: Isurus
-PackageUrl: https://__ORG_ISURUSNA__.github.io/isurus/
+PackageUrl: https://benthica.github.io/isurus/
 License: MIT
-LicenseUrl: https://github.com/__ORG_ISURUSNA__/isurus/blob/v3.0.0/LICENSE
+LicenseUrl: https://github.com/benthica/isurus/blob/v3.0.0/LICENSE
 ShortDescription: Isurus programming language compiler with capability checks, contracts and C99 code generation.
 Description: Isurus includes a compiler, formatter, test runner and language server. Native builds and runs require a C compiler such as Clang or Zig.
 Moniker: isurus
@@ -17,6 +17,6 @@ Tags:
 - cli
 - compiler
 - programming-language
-ReleaseNotesUrl: https://github.com/__ORG_ISURUSNA__/isurus/releases/tag/v3.0.0
+ReleaseNotesUrl: https://github.com/benthica/isurus/releases/tag/v3.0.0
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

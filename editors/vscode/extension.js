@@ -27,7 +27,7 @@ function restart() {
     vscode.window.showWarningMessage('Could not start isurus lsp. Install Isurus or set isurus.executablePath, then restart the language server.',
       'Settings', 'Download Isurus').then(choice => {
       if (choice === 'Settings') vscode.commands.executeCommand('workbench.action.openSettings', 'isurus.executablePath');
-      if (choice === 'Download Isurus') vscode.env.openExternal(vscode.Uri.parse('https://__ORG_ISURUSNA__.github.io/isurus/download'));
+      if (choice === 'Download Isurus') vscode.env.openExternal(vscode.Uri.parse('https://benthica.github.io/isurus/download'));
     });
   });
   return pending;

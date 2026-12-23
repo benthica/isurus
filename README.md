@@ -6,12 +6,12 @@
 
 **Isurus** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
-**[▶ Run Isurus in your browser](https://__ORG_ISURUSNA__.github.io/isurus/playground) · [ทดลองรัน Isurus (ภาษาไทย)](https://__ORG_ISURUSNA__.github.io/isurus/th/playground)**
+**[▶ Run Isurus in your browser](https://benthica.github.io/isurus/playground) · [ทดลองรัน Isurus (ภาษาไทย)](https://benthica.github.io/isurus/th/playground)**
 
 Change `7` to `12` and press **Run** to see the square change from `49` to `144`. Try **Missing IO permission** to see the compiler catch a capability error. The playground checks code locally and interprets a single-file subset in WebAssembly. No installation required.
 
-> **Docs (EN):** https://__ORG_ISURUSNA__.github.io/isurus/ · **คู่มือภาษาไทย (TH):** https://__ORG_ISURUSNA__.github.io/isurus/th/ · **中文文档 (ZH):** https://__ORG_ISURUSNA__.github.io/isurus/zh/
-> [Download v2.8.0](https://github.com/__ORG_ISURUSNA__/isurus/releases/latest) · [Quick Start](https://__ORG_ISURUSNA__.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
+> **Docs (EN):** https://benthica.github.io/isurus/ · **คู่มือภาษาไทย (TH):** https://benthica.github.io/isurus/th/ · **中文文档 (ZH):** https://benthica.github.io/isurus/zh/
+> [Download v2.8.0](https://github.com/benthica/isurus/releases/latest) · [Quick Start](https://benthica.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
 
 ---
 
@@ -100,30 +100,30 @@ pub fn summarize_and_act(prompt: str, step: i64) -> unit
 
 ## Install
 
-Download a prebuilt binary from [GitHub Releases](https://github.com/__ORG_ISURUSNA__/isurus/releases/latest) and add it to your `PATH`, or install via one-line installer, Cargo, Homebrew, or Scoop:
+Download a prebuilt binary from [GitHub Releases](https://github.com/benthica/isurus/releases/latest) and add it to your `PATH`, or install via one-line installer, Cargo, Homebrew, or Scoop:
 
 ```sh
 # One-line installer (macOS / Linux)
-curl -fsSL https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/benthica/setup-isurus/main/install.sh | sh
 
 # One-line installer (Windows PowerShell)
-irm https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex
 
 # Homebrew (macOS / Linux)
-brew install __ORG_ISURUSNA__/tap/isurus
+brew install benthica/tap/isurus
 
 # Scoop (Windows)
-scoop bucket add isurus https://github.com/__ORG_ISURUSNA__/scoop-bucket
+scoop bucket add isurus https://github.com/benthica/scoop-bucket
 scoop install isurus/isurus
 
 # Cargo (crates.io)
 cargo install --locked isurus
 ```
 
-- **GitHub Actions CI:** Use [`__ORG_ISURUSNA__/setup-isurus@v1`](https://github.com/__ORG_ISURUSNA__/setup-isurus) to install Isurus with SHA-256 verification and run `isurus check`, `isurus audit --sarif`, or `isurus audit --diff --autonomy-gate`.
+- **GitHub Actions CI:** Use [`benthica/setup-isurus@v1`](https://github.com/benthica/setup-isurus) to install Isurus with SHA-256 verification and run `isurus check`, `isurus audit --sarif`, or `isurus audit --diff --autonomy-gate`.
 - **WinGet (Windows):** Manifest `2.7.0` is available under `packaging/winget/2.7.0/` and verified via CI.
 - **C Compiler:** Native builds (`isurus build`, `isurus run`, `isurus test`, `isurus fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`isurus check`, `isurus audit`, `isurus fmt`, `isurus context`, `isurus lsp`) require no C compiler.
-- **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/__ORG_ISURUSNA__/isurus/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
+- **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/benthica/isurus/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
 
 ### Quick Start
 ```sh
@@ -208,25 +208,25 @@ cargo test --release
 - **AI Agent Guide:** [AGENTS.md](AGENTS.md)
 - **Website Docs:** [docs/](docs/) (English) · [docs/th/](docs/th/) (ภาษาไทย)
 
-## __ORG_ISURUSNA_CAP__ Ecosystem
+## Benthica Ecosystem
 
 <p align="center">
-  <a href="https://github.com/__ORG_ISURUSNA__">
-    <img src="https://raw.githubusercontent.com/__ORG_ISURUSNA__/.github/main/profile/assets/ecosystem_map.svg" alt="__ORG_ISURUSNA_CAP__ Ecosystem Architecture" width="100%">
+  <a href="https://github.com/benthica">
+    <img src="https://raw.githubusercontent.com/benthica/.github/main/profile/assets/ecosystem_map.svg" alt="Benthica Ecosystem Architecture" width="100%">
   </a>
 </p>
 
 | Repository | Role |
 | :--- | :--- |
-| **[`__ORG_ISURUSNA__/isurus`](https://github.com/__ORG_ISURUSNA__/isurus)** | Core AI-native (90/10) systems language — zero-dep Rust, ISO C99 + Cranelift JIT, closures/traits, `uses [...]`, PQC, `isurus prove`, 12-tool MCP |
-| **[`__ORG_ISURUSNA__/shoal`](https://github.com/__ORG_ISURUSNA__/shoal)** | Deterministic, verifiable ML engine (`uses []` kernels, `pre`/`post` SGD contracts, BLAKE2b-256 checkpoints) |
-| **[`__ORG_ISURUSNA__/sonar`](https://github.com/__ORG_ISURUSNA__/sonar)** | Private evolving acoustic dialect (`X-Wing` + `ML-DSA-65` envelopes, Honey Encryption decoys, forward-secrecy ratchet) |
-| **[`__ORG_ISURUSNA__/seabox`](https://github.com/__ORG_ISURUSNA__/seabox)** | Living autonomous ML ecosystem (Scout/Healer/Guardian, Dream Mode, Multi-Pod Ocean, Live Aquarium WS) |
-| **[`__ORG_ISURUSNA__/glassbox`](https://github.com/__ORG_ISURUSNA__/glassbox)** | AI Prompt Firewall & Honey Deception Lab (`untrusted[str]` taint gates, `secret[str]` canary, `linear AuditReceipt`, Honey Tarpit, X-Ray SVG) |
-| **[`__ORG_ISURUSNA__/veil`](https://github.com/__ORG_ISURUSNA__/veil)** | Zero-Oracle Secrets & Lease Broker replacing `.env` (`HardwareKey` sealing, time-bounded `linear` leases, Honey Encryption decoys) |
-| **[`__ORG_ISURUSNA__/terrarium`](https://github.com/__ORG_ISURUSNA__/terrarium)** | Living Ecosystem & Conservation Arena (`linear EnergyPacket` conservation, `trait CreatureBrain`, pure capturing closures) |
-| **[`__ORG_ISURUSNA__/mycelium`](https://github.com/__ORG_ISURUSNA__/mycelium)** | Zero-Trust Capability-Market Agent Swarm (least-privilege `AgentNode` isolation, `linear TaskToken`, quorum closures) |
-| **[`__ORG_ISURUSNA__/amber`](https://github.com/__ORG_ISURUSNA__/amber)** | Deterministic Time-Travel Replay Engine (BLAKE2b `AmberBlock` + `ct_eq`, `linear ReplayTicket`, What-If replay, SVG diff) |
+| **[`benthica/isurus`](https://github.com/benthica/isurus)** | Core AI-native (90/10) systems language — zero-dep Rust, ISO C99 + Cranelift JIT, closures/traits, `uses [...]`, PQC, `isurus prove`, 12-tool MCP |
+| **[`benthica/shoal`](https://github.com/benthica/shoal)** | Deterministic, verifiable ML engine (`uses []` kernels, `pre`/`post` SGD contracts, BLAKE2b-256 checkpoints) |
+| **[`benthica/sonar`](https://github.com/benthica/sonar)** | Private evolving acoustic dialect (`X-Wing` + `ML-DSA-65` envelopes, Honey Encryption decoys, forward-secrecy ratchet) |
+| **[`benthica/seabox`](https://github.com/benthica/seabox)** | Living autonomous ML ecosystem (Scout/Healer/Guardian, Dream Mode, Multi-Pod Ocean, Live Aquarium WS) |
+| **[`benthica/glassbox`](https://github.com/benthica/glassbox)** | AI Prompt Firewall & Honey Deception Lab (`untrusted[str]` taint gates, `secret[str]` canary, `linear AuditReceipt`, Honey Tarpit, X-Ray SVG) |
+| **[`benthica/veil`](https://github.com/benthica/veil)** | Zero-Oracle Secrets & Lease Broker replacing `.env` (`HardwareKey` sealing, time-bounded `linear` leases, Honey Encryption decoys) |
+| **[`benthica/terrarium`](https://github.com/benthica/terrarium)** | Living Ecosystem & Conservation Arena (`linear EnergyPacket` conservation, `trait CreatureBrain`, pure capturing closures) |
+| **[`benthica/mycelium`](https://github.com/benthica/mycelium)** | Zero-Trust Capability-Market Agent Swarm (least-privilege `AgentNode` isolation, `linear TaskToken`, quorum closures) |
+| **[`benthica/amber`](https://github.com/benthica/amber)** | Deterministic Time-Travel Replay Engine (BLAKE2b `AmberBlock` + `ct_eq`, `linear ReplayTicket`, What-If replay, SVG diff) |
 
 ## License
 

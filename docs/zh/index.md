@@ -56,22 +56,22 @@ pub fn main() uses [IO] {
 - **原生 AI 数值与网络能力**：`v2.7.0` 原生支持 `f32`、静态形状 `tensor[T, ...]`、WebSocket 帧与流式 stdout。
 - **内置 12 工具 MCP 服务器**：`isurus mcp` 暴露 `isurus_check`、`isurus_audit`、`isurus_audit_diff`、`isurus_fuzz`、`isurus_test`、`isurus_fmt`、`isurus_emit_c`、`isurus_run`、`isurus_prove`、`isurus_context_pack`、`isurus_replay` 和 `isurus_trace_diff`。
 
-## __ORG_ISURUSNA_CAP__ 生态系统
+## Benthica 生态系统
 
 | 仓库 | 定位 | 核心特性 |
 | :--- | :--- | :--- |
-| **[`__ORG_ISURUSNA__/isurus`](https://github.com/__ORG_ISURUSNA__/isurus)** | 核心系统语言与编译器（`v2.7.0`） | 零依赖 Pure Rust → ISO C99、权限隔离、PQC、12 工具 MCP |
-| **[`__ORG_ISURUSNA__/kala`](https://github.com/__ORG_ISURUSNA__/kala)** | 确定性可验证机器学习框架 | 纯 `uses []` 内核、`pre`/`post` SGD 契约、BLAKE2b-256 检查点 |
-| **[`__ORG_ISURUSNA__/seabox`](https://github.com/__ORG_ISURUSNA__/seabox)** | 自治 ML 生态系统（`v0.8.0`） | Scout/Healer/Guardian、Dream Mode、多 Pod 海洋、SVG 水族箱与 WebSocket 守护进程 |
-| **[`__ORG_ISURUSNA__/sonar`](https://github.com/__ORG_ISURUSNA__/sonar)** | 私有演进声学密语协议（`v0.2.0`） | X-Wing + ML-DSA-65 信封、Honey Encryption 蜜罐诱饵、前向保密棘轮、10% 罗塞塔翻译器 |
-| **[`__ORG_ISURUSNA__/showcase`](https://github.com/__ORG_ISURUSNA__/showcase)** | 生产级参考应用 | 零信任 AI Agent 沙盒与 Honey Encryption 欺骗保险库 |
-| **[`__ORG_ISURUSNA__/homebrew-tap`](https://github.com/__ORG_ISURUSNA__/homebrew-tap)** | 官方 Homebrew 分发 | `brew install __ORG_ISURUSNA__/tap/isurus` |
+| **[`benthica/isurus`](https://github.com/benthica/isurus)** | 核心系统语言与编译器（`v2.7.0`） | 零依赖 Pure Rust → ISO C99、权限隔离、PQC、12 工具 MCP |
+| **[`benthica/kala`](https://github.com/benthica/kala)** | 确定性可验证机器学习框架 | 纯 `uses []` 内核、`pre`/`post` SGD 契约、BLAKE2b-256 检查点 |
+| **[`benthica/seabox`](https://github.com/benthica/seabox)** | 自治 ML 生态系统（`v0.8.0`） | Scout/Healer/Guardian、Dream Mode、多 Pod 海洋、SVG 水族箱与 WebSocket 守护进程 |
+| **[`benthica/sonar`](https://github.com/benthica/sonar)** | 私有演进声学密语协议（`v0.2.0`） | X-Wing + ML-DSA-65 信封、Honey Encryption 蜜罐诱饵、前向保密棘轮、10% 罗塞塔翻译器 |
+| **[`benthica/showcase`](https://github.com/benthica/showcase)** | 生产级参考应用 | 零信任 AI Agent 沙盒与 Honey Encryption 欺骗保险库 |
+| **[`benthica/homebrew-tap`](https://github.com/benthica/homebrew-tap)** | 官方 Homebrew 分发 | `brew install benthica/tap/isurus` |
 
 ## 快速开始
 
 ```sh
 # macOS / Linux (Homebrew)
-brew install __ORG_ISURUSNA__/tap/isurus
+brew install benthica/tap/isurus
 
 # 检查、测试与审计
 isurus check --ai src/main.isr

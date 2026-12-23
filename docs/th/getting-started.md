@@ -10,7 +10,7 @@ description: คู่มือติดตั้ง สร้างโปรเ
 [ดาวน์โหลด Isurus](./download) แล้วเพิ่มไฟล์ปฏิบัติการลงใน `PATH` หรือหากต้องการคอมไพล์จากซอร์สโค้ด ให้ติดตั้ง Rust และ C compiler แล้วรันคำสั่งต่อไปนี้:
 
 ```bash
-git clone https://github.com/__ORG_ISURUSNA__/isurus.git
+git clone https://github.com/benthica/isurus.git
 cd isurus
 cargo test --locked --release
 cargo install --locked --path .
@@ -81,4 +81,4 @@ isurus fuzz --ai
 }
 ```
 
-เครื่องมือที่เปิดผ่าน `isurus mcp`: `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c` และ `isurus_run` (ดูแนวทางสำหรับ AI Agent เพิ่มเติมได้ใน [`AGENTS.md`](https://github.com/__ORG_ISURUSNA__/isurus/blob/main/AGENTS.md))
+เครื่องมือที่เปิดผ่าน `isurus mcp`: `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c` และ `isurus_run` (ดูแนวทางสำหรับ AI Agent เพิ่มเติมได้ใน [`AGENTS.md`](https://github.com/benthica/isurus/blob/main/AGENTS.md))

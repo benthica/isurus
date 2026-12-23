@@ -4,7 +4,7 @@ Open a `.isr` file for syntax highlighting, bracket matching and the `urmain`, `
 
 ## Enable language features
 
-Install the [Isurus compiler](https://__ORG_ISURUSNA__.github.io/isurus/download) and make sure `isurus --version` works in your terminal. Alternatively, set **Isurus › Executable Path** to the absolute path of `isurus` or `isurus.exe`.
+Install the [Isurus compiler](https://benthica.github.io/isurus/download) and make sure `isurus --version` works in your terminal. Alternatively, set **Isurus › Executable Path** to the absolute path of `isurus` or `isurus.exe`.
 
 In a trusted workspace the extension starts `isurus lsp` over standard input and output. Use the Problems panel for diagnostics, hover over a declaration, press F12 to find a definition, or run **Format Document**. The language server checks individual open files. Use **Isurus: Check Current File** for imports and project policy checks.
 
@@ -26,4 +26,4 @@ pub fn main() uses [IO] {
 }
 ```
 
-[Language guide](https://__ORG_ISURUSNA__.github.io/isurus/language) · [Playground](https://__ORG_ISURUSNA__.github.io/isurus/playground) · [Report issues](https://github.com/__ORG_ISURUSNA__/isurus/issues)
+[Language guide](https://benthica.github.io/isurus/language) · [Playground](https://benthica.github.io/isurus/playground) · [Report issues](https://github.com/benthica/isurus/issues)
