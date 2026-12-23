@@ -1,0 +1,14 @@
+[package]
+name = "security_gateway_kit"
+version = "0.1.0"
+entry = "lib.isr"
+
+[dependencies]
+cors_policy = "../../packages/cors_policy/lib.isr"
+csp_headers = "../../packages/csp_headers/lib.isr"
+webhook_sig = "../../packages/webhook_sig/lib.isr"
+idempotency_store = "../../packages/idempotency_store/lib.isr"
+http_problem = "../../packages/http_problem/lib.isr"
+
+[policy]
+allow = []

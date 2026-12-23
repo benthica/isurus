@@ -1562,6 +1562,37 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             Type::Opt(Box::new(Type::Str)),
         ),
         ("json_quote", vec![Type::Str], Type::Str),
+        (
+            "json_raw_field_raw",
+            vec![Type::Str, Type::Str],
+            Type::Str,
+        ),
+        (
+            "json_raw_field_str",
+            vec![Type::Str, Type::Str],
+            Type::Str,
+        ),
+        (
+            "json_raw_field_i64",
+            vec![Type::Str, Type::I64],
+            Type::Str,
+        ),
+        (
+            "json_raw_field_bool",
+            vec![Type::Str, Type::Bool],
+            Type::Str,
+        ),
+        ("json_raw_object_1", vec![Type::Str], Type::Str),
+        (
+            "json_raw_object_2",
+            vec![Type::Str, Type::Str],
+            Type::Str,
+        ),
+        (
+            "json_raw_object_3",
+            vec![Type::Str, Type::Str, Type::Str],
+            Type::Str,
+        ),
         ("json_encode_bool", vec![Type::Bool], Type::Str),
         (
             "json_array_build",
@@ -1576,6 +1607,11 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             ],
             Type::Str,
         ),
+        ("strbuf_reset", vec![Type::Ptr], Type::Unit),
+        ("strbuf_reserve", vec![Type::Ptr, Type::I64], Type::I64),
+        ("strbuf_push_i64", vec![Type::Ptr, Type::I64], Type::I64),
+        ("strbuf_push_json_str", vec![Type::Ptr, Type::Str], Type::I64),
+        ("strbuf_finish_own", vec![Type::Ptr], Type::Str),
         (
             "time_format_utc",
             vec![Type::I64, Type::Str],

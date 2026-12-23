@@ -207,6 +207,10 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_raw_json_get_",
             "isurus_raw_json_has_key",
             "isurus_raw_json_is_valid",
+            "isurus_raw_json_field_",
+            "isurus_raw_json_object_1",
+            "isurus_raw_json_object_2",
+            "isurus_raw_json_object_3",
             "isurus_raw_json_object_build",
             "isurus_raw_json_quote",
             "isurus_raw_time_format_utc",
@@ -246,6 +250,10 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_tcp_listen_port",
             "isurus_ws_is_upgrade",
         ]),
+        "STRBUF" => any(&[
+            "isurus_strbuf_",
+            "ISURUS_STRBUF_",
+        ]),
         _ => true,
     }
 }
@@ -263,6 +271,7 @@ fn filter_runtime_header(rt: &str, body: &str, hook: &str) -> String {
         "ASYNC_REACTOR_V24",
         "STDLIB_V26",
         "HTTP_WS_T2",
+        "STRBUF",
     ];
     let mut needed: HashSet<&str> = HashSet::new();
     for &sec in ALL_SECS {
@@ -531,6 +540,91 @@ impl<'a> CGen<'a> {
                     && arms.iter().all(|a| self.expr_is_pure_leaf(&a.expr))
             }
         }
+    }
+
+    /// Conservatively lowers a pure, non-trapping, side-effect-free `i64`
+    /// expression to C99 for speculative evaluation inside `isurus_i64_select`.
+    /// Returns `None` for any expression that could trap, trigger C99 UB,
+    /// allocate/drop RC values, emit prelude statements, or have side effects.
+    fn emit_pure_i64_select_expr(&self, expr: &Expr) -> Option<String> {
+        if !matches!(self.type_info.expr_types.get(&expr.span), Some(Type::I64)) {
+            return None;
+        }
+        match &expr.kind {
+            ExprKind::Int(n) => {
+                if *n == i64::MIN {
+                    Some("INT64_MIN".to_string())
+                } else {
+                    Some(format!("((int64_t){}LL)", n))
+                }
+            }
+            ExprKind::Ident(s) => Some(s.clone()),
+            ExprKind::Unary {
+                op: UnaryOp::BitNot,
+                expr: inner,
+            } => {
+                let inner_c = self.emit_pure_i64_select_expr(inner)?;
+                Some(format!("(~({}))", inner_c))
+            }
+            ExprKind::Binary { op, left, right } => match op {
+                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => {
+                    let lc = self.emit_pure_i64_select_expr(left)?;
+                    let rc = self.emit_pure_i64_select_expr(right)?;
+                    Some(format!("({} {} {})", lc, op.symbol(), rc))
+                }
+                BinOp::Add | BinOp::Sub | BinOp::Mul
+                    if self.range_plan.can_elide_overflow(expr.span) =>
+                {
+                    // Use two's-complement wrapping helpers so speculative evaluation
+                    // of an untaken branch cannot trigger C99 signed overflow UB.
+                    let lc = self.emit_pure_i64_select_expr(left)?;
+                    let rc = self.emit_pure_i64_select_expr(right)?;
+                    let helper = match op {
+                        BinOp::Add => "isurus_i64_wrapping_add",
+                        BinOp::Sub => "isurus_i64_wrapping_sub",
+                        BinOp::Mul => "isurus_i64_wrapping_mul",
+                        _ => unreachable!(),
+                    };
+                    Some(format!("{}({}, {})", helper, lc, rc))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn try_match_i64_select<'b>(
+        &self,
+        then_body: &'b [Stmt],
+        else_body: &'b [Stmt],
+    ) -> Option<(&'b str, String, String)> {
+        let ([Stmt::Assign {
+            name: then_name,
+            value: then_val,
+            ..
+        }], [Stmt::Assign {
+            name: else_name,
+            value: else_val,
+            ..
+        }]) = (then_body, else_body)
+        else {
+            return None;
+        };
+        if then_name != else_name {
+            return None;
+        }
+        let is_rc_target = self
+            .rc_scopes
+            .iter()
+            .rev()
+            .flat_map(|s| s.iter())
+            .any(|(vn, _)| vn == then_name);
+        if is_rc_target {
+            return None;
+        }
+        let then_c = self.emit_pure_i64_select_expr(then_val)?;
+        let else_c = self.emit_pure_i64_select_expr(else_val)?;
+        Some((then_name.as_str(), then_c, else_c))
     }
 
     fn stmt_span(stmt: &Stmt) -> Span {
@@ -2061,6 +2155,29 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     .temp_str_drops
                     .last()
                     .is_some_and(|v| !v.is_empty());
+                if let Some((target_name, then_c, else_c)) =
+                    self.try_match_i64_select(then_body, else_body)
+                {
+                    let cond_arg = if has_cond_temps || !self.expr_is_pure_leaf(cond) {
+                        let ctmp = self.fresh_tmp("cond");
+                        self.out
+                            .push_str(&format!("{}bool {} = {};\n", pad, ctmp, cond_c));
+                        if has_cond_temps {
+                            self.end_temp_drops(indent);
+                        } else {
+                            self.temp_str_drops.pop();
+                        }
+                        ctmp
+                    } else {
+                        self.temp_str_drops.pop();
+                        cond_c
+                    };
+                    self.out.push_str(&format!(
+                        "{}{} = isurus_i64_select({}, {}, {});\n",
+                        pad, target_name, cond_arg, then_c, else_c
+                    ));
+                    return;
+                }
                 if has_cond_temps {
                     let ctmp = self.fresh_tmp("cond");
                     self.out
@@ -3360,9 +3477,21 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     "json_array_len" => "isurus_stdlib_json_array_len".to_string(),
                     "json_array_at" => "isurus_stdlib_json_array_at".to_string(),
                     "json_quote" => "isurus_raw_json_quote".to_string(),
+                    "json_raw_field_raw" => "isurus_raw_json_field_raw".to_string(),
+                    "json_raw_field_str" => "isurus_raw_json_field_str".to_string(),
+                    "json_raw_field_i64" => "isurus_raw_json_field_i64".to_string(),
+                    "json_raw_field_bool" => "isurus_raw_json_field_bool".to_string(),
+                    "json_raw_object_1" => "isurus_raw_json_object_1".to_string(),
+                    "json_raw_object_2" => "isurus_raw_json_object_2".to_string(),
+                    "json_raw_object_3" => "isurus_raw_json_object_3".to_string(),
                     "json_encode_bool" => "isurus_raw_json_encode_bool".to_string(),
                     "json_array_build" => "isurus_stdlib_json_array_build".to_string(),
                     "json_object_build" => "isurus_stdlib_json_object_build".to_string(),
+                    "strbuf_reset" => "isurus_strbuf_reset".to_string(),
+                    "strbuf_reserve" => "isurus_strbuf_reserve".to_string(),
+                    "strbuf_push_i64" => "isurus_strbuf_push_i64".to_string(),
+                    "strbuf_push_json_str" => "isurus_strbuf_push_json_str".to_string(),
+                    "strbuf_finish_own" => "isurus_strbuf_finish_own".to_string(),
                     "cli_flag" => "isurus_stdlib_cli_flag".to_string(),
                     "cli_has_flag" => "isurus_raw_cli_has_flag".to_string(),
                     "time_format_utc" => "isurus_raw_time_format_utc".to_string(),
