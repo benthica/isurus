@@ -1,25 +1,31 @@
 mod ast;
 mod audit;
+mod bindgen;
 mod cache;
 mod cc;
 mod pqc;
 mod checker;
 mod codegen_c;
+mod codegen_wgsl;
 mod codegen_ydir;
 mod diag;
 mod doc;
 mod fmt;
 mod fuzz;
 mod lexer;
+mod line_map;
 mod loader;
 mod lockfile;
 mod lsp;
+mod lsp_v31_hints;
 mod manifest;
 mod mcp;
 mod mldsa_host;
 mod mono;
 mod native_spec;
+mod no_heap;
 mod parser;
+mod perceus_opt;
 mod pkg;
 mod policy;
 mod prove;
@@ -28,6 +34,8 @@ mod registry;
 mod resolver;
 mod semver;
 mod sha256;
+#[allow(dead_code)]
+mod simd;
 mod tester;
 
 use std::env;
@@ -50,6 +58,7 @@ fn print_usage() {
     eprintln!("  isurus fetch [--ai] [--manifest <isurus.toml>] [--no-manifest]");
     eprintln!("  isurus fmt [--check | --stdout] <file.isr>");
     eprintln!("  isurus doc <file.isr> [--out <path>]");
+    eprintln!("  isurus bindgen <header.h> --cap <cap_name> [--out <file.isr>] [--mod <name>]");
     eprintln!("  isurus check [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
     eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
@@ -57,8 +66,11 @@ fn print_usage() {
     eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [<file.isr>]");
     eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
+    eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
+    eprintln!("  isurus build [--debug | -g] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
+    eprintln!("  isurus run [--debug | -g] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus emit-c [--debug] [--hardened] <file.isr>");
-    eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
+    eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wgsl> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
     eprintln!("  isurus run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
     eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
@@ -448,7 +460,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--ai" => ai_mode = true,
             "--release" => release = true,
             "--hardened" => hardened = true,
-            "--debug" => debug = true,
+            "--debug" | "-g" => debug = true,
             "--no-cache" => no_cache = true,
             "--no-manifest" => no_manifest = true,
             "--allow" if i + 1 < args.len() => {
@@ -2073,7 +2085,7 @@ fn main() {
                     if a == "--hardened" {
                         hardened = true;
                         continue;
-                    } else if a == "--debug" {
+                    } else if a == "--debug" || a == "-g" {
                         debug = true;
                         continue;
                     } else if is_unknown_flag(a) {
@@ -2231,6 +2243,42 @@ fn main() {
                     eprintln!("{}", e);
                     exit(1);
                 }
+                exit(0);
+            }
+            if matches!(parsed.target_opt.as_deref(), Some(t) if t.eq_ignore_ascii_case("wgsl")) {
+                let (module, _type_info) = match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
+                    Ok(m) => m,
+                    Err(diags) => {
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let wgsl = match codegen_wgsl::emit_wgsl_module(&module) {
+                    Ok(code) => code,
+                    Err(errs) => {
+                        let diags: Vec<diag::Diagnostic> = errs
+                            .into_iter()
+                            .map(|e| {
+                                let mut d = diag::Diagnostic::new(e.code, &path, e.line, e.col, e.message);
+                                if let Some(hint) = e.hint {
+                                    d = d.with_patch(hint);
+                                }
+                                d
+                            })
+                            .collect();
+                        print_diags(&diags, parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let out = parsed
+                    .out_opt
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(format!("{}.wgsl", bin_name)));
+                if let Err(e) = fs::write(&out, wgsl.as_bytes()) {
+                    eprintln!("failed to write WGSL shader '{}': {}", out.display(), e);
+                    exit(1);
+                }
+                eprintln!("isurus: emitted WGSL compute shader -> {}", out.display());
                 exit(0);
             }
             let out = parsed.out_opt.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&bin_name));
@@ -2533,6 +2581,18 @@ fn main() {
                 }
                 Err(e) => {
                     eprintln!("isurus cache gc: {}", e);
+                    exit(1);
+                }
+            }
+        }
+        "bindgen" => {
+            match bindgen::run_cli(&args[2..]) {
+                Ok(code) => exit(code),
+                Err(msg) => {
+                    eprintln!(
+                        "{}",
+                        diag::Diagnostic::new("E001_IO_ERROR", "cli", 0, 0, msg).format_human()
+                    );
                     exit(1);
                 }
             }

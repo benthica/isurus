@@ -226,6 +226,7 @@ pub struct PreContract {
 pub struct FnDecl {
     pub is_pub: bool,
     pub is_extern: bool,
+    pub is_no_heap: bool,
     pub name: String,
     pub type_params: Vec<String>,
     pub type_param_bounds: Vec<(String, Vec<String>)>,

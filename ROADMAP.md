@@ -1,6 +1,6 @@
-# Isurus Roadmap (post-v1.3.1)
+# Isurus Roadmap (v3.0.0 → v3.1)
 
-Baseline: `isurus 1.3.1` (`main` @ `04f725a`). This document tracks the
+Baseline: `isurus 3.0.0` (`benthica/isurus`, `main` @ `fb228c4`, matching `Cargo.toml` and `README.md`). This document tracks the
 remaining work to make Isurus safe for crypto, ledger, and network-facing code —
 where the compiler, not the reviewer, catches the classic footguns (overflow UB,
 key leaks, nonce reuse, timing leaks, poisoned dependencies, and AI-agent
@@ -342,6 +342,195 @@ escalations rather than constant manual approvals.
     exact slice of signatures, types, contracts, and diagnostic patches needed
     for an AI agent to implement or repair a target function in one pass.
 
+## v3.1 — Performance, Ecosystem FFI, and Deterministic GPU Kernels
+
+Baseline: `isurus 3.0.0` (`benthica/isurus`, `main` @ `fb228c4`, `Cargo.toml` / `README.md`). All v3.1 work preserves
+zero external Rust crate dependencies, strict ISO C99 runtime compatibility,
+backward-compatible `1.x`–`3.x` syntax/schemas, and `--ai` JSON diagnostics.
+
+Legend: `[x]` shipped · `[~]` partially shipped · `[ ]` planned
+
+> **Diagnostic code allocation (proposed):** Existing codes run through
+> `E260_TRAIT_BOUND_NOT_SATISFIED`. v3.1 proposes `E261`–`E272`; finalize and
+> document each in `SPEC.md` before release.
+
+---
+
+### Track 1 — Memory Discipline, Portable SIMD, and Source-Level Debug Fidelity
+
+Goal: eliminate avoidable retain/release traffic in hot loops, unlock
+allocation-free embedded/kernel compilation, vectorize `f32`/`bytes` kernels
+in strict ISO C99, and produce full DWARF/source-map debug fidelity.
+
+#### 1.1 Perceus Borrow Inference (`borrow` / RC elision)
+- [ ] Infer read-only borrow parameters in `src/checker.rs` and lower to
+  no-retain/no-release calls in `src/codegen.rs`, extending the existing
+  immortal static string RC elision (`runtime/isurus_rt.h`) and
+  `is_borrowed_alias` tracking.
+- [ ] Preserve leak-free reclamation and COW uniqueness checks for `vec[T]`,
+  `map[K, V]`, and dynamic `str`.
+- [ ] Reject escaping borrows or storing borrowed aliases inside owned structs
+  (`E261_BORROW_ESCAPE`).
+
+#### 1.2 `#[no_heap]` Attribute & Allocation-Free Verification
+- [ ] Add `#[no_heap]` function/module attribute verified statically across the
+  transitive call graph: reject `vec_new`, `map_new`, dynamic `str` concat/fmt,
+  and heap-allocating stdlib calls (`E262_HEAP_ALLOC_IN_NO_HEAP`).
+- [ ] Emit zero `malloc`/`calloc`/`realloc` calls in generated C99 for
+  `#[no_heap]` translation units; support link-time guard
+  (`-DISURUS_NO_HEAP=1`).
+
+#### 1.3 Portable SIMD Intrinsics (ISO C99 Backend)
+- [~] Shipped (`fb228c4`): `runtime/isurus_simd.h` with UBSan-clean `isurus_vec4i`
+  wrapping arithmetic (routes `add`/`sub`/`mul`/`fma`/`hsum` through `isurus_vec4u`
+  via `memcpy`), verified in CI under ASan/UBSan/LSan across default,
+  `-DISURUS_SIMD_SCALAR -pedantic-errors`, and `-march=native` modes
+  (`bench/test_simd_adv.c`).
+- [ ] Lower fixed-width vector ops (`simd_f32x4`, `simd_dot_f32`,
+  `simd_axpy_f32`, `simd_eq_bytes`) to architecture-guarded C99 kernels:
+  AVX2 (`__AVX2__`), SSE2 (`__SSE2__`), ARM NEON (`__ARM_NEON`), and a
+  deterministic portable scalar fallback (`-O2`, strict IEEE 754 order).
+- [ ] Keep `secret[T]` / `bytes[N]` comparisons constant-time (`ct_eq`) even
+  when SIMD-accelerated (`E263_SIMD_UNSUPPORTED_TYPE`).
+
+#### 1.4 `#line` DWARF Source Maps & Debugger Parity
+- [ ] Extend statement-level `#line` emission (`--debug` / `-g` / `/Zi`) to
+  expressions, match arms, contract traps (`pre`/`post`), and macro/monomorphized
+  generics so GDB/LLDB/WinDbg resolve exact `.isr` line numbers.
+- [ ] Emit runtime `.isr` symbol mapping table for contract (`101`), bounds
+  (`102`), and checked arithmetic (`106`) stack traces with bounded compile-time
+  and binary-size overhead.
+
+#### Track 1 Exit Criteria & Benchmark Targets
+| Metric | Baseline (`v3.0.0`) | Target (`v3.1.0`) | Measurement |
+| :--- | :--- | :--- | :--- |
+| Borrowed-call RC traffic (hot loop) | Retain/release per call | **0** RC ops on inferred borrows | Codegen AST/C99 count + ASan/LSan |
+| `#[no_heap]` dynamic allocations | Unchecked | **0** `malloc`/`calloc`/`realloc` symbols | `nm` / link guard + `E262` negative tests |
+| SIMD vs scalar `f32` dot-product (`1M` elems) | `1.0x` (scalar) | **≥ 2.5x** speedup (x86_64 AVX2/SSE2) | `bench/bench_v31_perf.py` (parity `< 1e-3`) |
+| `#line` + `-g` compile-time overhead | Unmeasured | **≤ +25%** wall time vs baseline C99 | `bench/bench_v31_perf.py` |
+| `#line` runtime overhead | Unmeasured | **≤ +2%** hot-loop time | `bench/bench_v31_perf.py` |
+| DWARF line resolution (`gdb`/`lldb`) | Statement-level only | **100%** trap sites map to `.isr:line` | Integration test suite |
+
+---
+
+### Track 2 — Ecosystem FFI, Zero-Supply-Chain Registry, and MCP/LSP v3.1
+
+Goal: make C library onboarding deterministic, remove ambient supply-chain risk
+from package resolution, and bring AI-agent tooling (`mcp`/`lsp`) to full
+v3.1 parity.
+
+#### 2.1 `isurus bindgen` (Safe C Header → `.isr` Extern Bindings)
+- [ ] Pure-Rust C99 header subset parser (structs, enums, typedefs, function
+  prototypes) emitting capability-gated `extern fn ... uses [FFI("<id>")]`
+  bindings with `isurus.toml` `[native]` metadata.
+- [ ] Reject unsafe variadic/raw-pointer signatures without explicit wrapper
+  annotation (`E264_BINDGEN_UNSAFE_SIG`).
+- [ ] Deterministic output formatting (`isurus fmt`-clean) verified by snapshot
+  tests.
+
+#### 2.2 Zero-Supply-Chain Registry Hardening
+- [ ] Enforce mandatory ML-DSA-65 signature verification on `isurus lock` /
+  `isurus fetch` by default (`--require-signature` becomes default; explicit
+  `--allow-unsigned-dev` escape hatch for local dev indexes only).
+- [ ] Add package yank records (`yanked = true` in `packages/<name>/<version>.toml`),
+  reproducible content-addressed tarball/tree checksums (`sha256:...`), and
+  offline air-gap mirror mode (`--offline`, `E265_REGISTRY_YANKED`,
+  `E266_REGISTRY_SIGNATURE_REQUIRED`).
+- [ ] Lock `[dep_caps]` budgets transitively so newly introduced FFI or network
+  capabilities fail closed at `isurus check` (`E214_DEPENDENCY_CAP_EXCEEDED`).
+
+#### 2.3 MCP & LSP v3.1 Tooling Upgrades
+- [ ] Extend `isurus mcp` (12 tools → 14 tools): add `isurus_bindgen_preview`
+  and `isurus_bench_summary` while keeping `isurus_check` p50 latency sub-2ms on
+  small/medium files.
+- [ ] Extend `isurus lsp`: inlay hints for inferred borrows / `uses [...]`
+  capabilities, quick-fix code actions for `E204`/`E221`/`E261`/`E262`, and
+  workspace-wide `goto-def` across locked registry packages.
+
+#### Track 2 Exit Criteria & Benchmark Targets
+| Metric | Baseline (`v3.0.0`) | Target (`v3.1.0`) | Measurement |
+| :--- | :--- | :--- | :--- |
+| `isurus bindgen` header coverage | Manual `extern fn` | **100%** of curated `sqlite`/`zstd`/`blas` prototypes | Golden snapshot tests |
+| Registry signature enforcement | Opt-in flag | **Default-on** ML-DSA-65 + yank rejection | `isurus registry verify` + `E265`/`E266` |
+| `isurus check` CLI latency (small/med/large) | `1.54 / 2.63 / 23.55 ms` | **≤ 2.0 / 3.5 / 25.0 ms** (no regression) | `bench/bench_v31_perf.py` |
+| `isurus mcp` `isurus_check` p50 | `0.35 / 1.52 / 7.99 ms` | **≤ 0.5 / 2.0 / 9.0 ms** | `bench/self_repair_bench.py` |
+| AI self-repair 1-round rate | `10/10 (100%)` | **10/10 (100%)** (no regression) | `bench/self_repair_bench.py` |
+
+---
+
+### Track 3 — `--target wgsl` and Shoal Deterministic GPU Kernels
+
+Goal: compile pure, `#[no_heap]` tensor/compute kernels to WebGPU Shading
+Language (WGSL) with deterministic floating-point semantics and capability
+isolation, powering `benthica/shoal`.
+
+#### 3.1 `--target wgsl` Compiler Backend
+- [ ] Emit standalone WGSL compute shaders (`@compute @workgroup_size(...)`)
+  from pure (`uses []`), `#[no_heap]` Isurus kernels with static array/tensor
+  bounds.
+- [ ] Reject capabilities (`IO`, `FS.*`, `Net.*`, `FFI`), dynamic heap types,
+  and recursion inside WGSL targets (`E267_WGSL_FORBIDDEN_CAPABILITY`,
+  `E268_WGSL_DYNAMIC_ALLOC`, `E269_WGSL_RECURSION`).
+- [ ] Validate generated WGSL syntax and binding layouts deterministically in
+  pure Rust (zero external shader compiler dependency).
+
+#### 3.2 Shoal Deterministic GPU Kernels
+- [ ] Provide deterministic fixed-order reduction semantics (pairwise/tree
+  reduction with explicit workgroup barrier order) so CPU C99 and GPU WGSL
+  kernels agree within documented IEEE 754 tolerance (`<= 1e-5` relative error
+  for `f32` matvec/relu/scale/sum).
+- [ ] Integrate BLAKE2b-256 checkpoint hashing over kernel outputs in
+  `benthica/shoal` companion PR so GPU runs remain auditable and reproducible.
+- [ ] Emit capability-isolated host dispatch stubs (`uses [GPU.Compute]` proposed;
+  `E270_GPU_BINDING_MISMATCH` on buffer/shape mismatch).
+
+#### Track 3 Exit Criteria & Benchmark Targets
+| Metric | Baseline (`v3.0.0`) | Target (`v3.1.0`) | Measurement |
+| :--- | :--- | :--- | :--- |
+| WGSL codegen validity | N/A | **100%** pass built-in validator + `naga-cli`/`tint` CI smoke | `tests/wgsl_*.rs` |
+| CPU ↔ WGSL numerical parity (`f32`) | N/A | Max relative error **≤ 1e-5** on matvec/relu/sum | Shoal parity suite |
+| Determinism across repeated runs | N/A | **Bit-identical** BLAKE2b-256 checkpoint hash | Shoal checkpoint test |
+| Forbidden op rejection | N/A | **100%** rejected (`E267`–`E270`) | Negative checker tests |
+
+---
+
+### Cross-Track Release Gates (`v3.1.0`)
+
+- [ ] **Zero external Rust crate dependencies** (`Cargo.toml` `[dependencies]` empty).
+- [x] **Strict ISO C99 runtime & `isurus_simd.h` UBSan fix (`fb228c4`)**: passes
+  `-Wall -Wextra -Werror` with ASan/UBSan/LSan (all 3 SIMD modes).
+- [x] **Z3 contract proof CI gate (`fb228c4`)**: Ubuntu CI installs `z3` and runs
+  `isurus prove examples/contracts.isr`.
+- [ ] **WGSL shader CI gate**: add `naga-cli` (and/or `tint`) smoke validation
+  for `--target wgsl` generated shaders (`tests/wgsl_*.rs`).
+- [ ] **Cross-platform CI green** on Linux, macOS, and Windows (4-OS matrix).
+- [ ] **Benchmarks archived**: `bench/self_repair_bench.py`,
+  `bench/backend_parity_bench.py`, and `bench/bench_v31_perf.py` results
+  recorded without regression vs `v3.0.0`.
+- [ ] **Lockstep ecosystem check (`ENGINE.md`)**: companion PRs/checks green
+  across `benthica/shoal` (Track 3 WGSL kernels), `benthica/sonar` (Track 1
+  SIMD/borrow + Track 2 registry), `benthica/seabox` (`#[no_heap]` + MCP v3.1),
+  and `benthica/registry` (signature enforcement & yank records).
+- [ ] **Docs & spec sync**: `SPEC.md` documents `E261`–`E270`, `README.md`
+  version bumped to `v3.1.0`, `CHANGELOG.md` updated.
+
+### v3.1 All 10 Integration Tracks (`agent_01`–`agent_10`)
+
+| Agent | Track | Primary Artifact(s) | Scope / Target Repo |
+| :--- | :--- | :--- | :--- |
+| `agent_01` | Track 1 | `perceus_opt.rs` | Perceus borrow inference & RC elision (`benthica/isurus`) |
+| `agent_02` | Track 1 | `no_heap.rs` | `#[no_heap]` / `@no_heap` static allocation-free check (`benthica/isurus`) |
+| `agent_03` | Track 1 | `isurus_simd.h`, `simd.rs`, `test_simd.c` | Portable C99 SIMD intrinsics; UBSan `vec4u` fix shipped in `fb228c4` (`benthica/isurus`) |
+| `agent_04` | Track 1 | `line_map.rs` | `#line` DWARF source maps & debugger parity (`benthica/isurus`) |
+| `agent_05` | Track 2 | `bindgen.rs` | `isurus bindgen` safe C99 header → `.isr` extern bindings (`benthica/isurus`) |
+| `agent_06` | Track 2 | `verify_registry.py`, `validate.yml`, `PROVENANCE.md` | Zero-supply-chain registry hardening & ML-DSA-65 enforcement (`benthica/registry`) |
+| `agent_07` | Track 2 | `mcp_v31_tools.rs`, `lsp_v31_hints.rs` | MCP v3.1 tools & LSP inlay hints / quick-fixes (`benthica/isurus`) |
+| `agent_08` | Track 3 | `codegen_wgsl.rs` | `isurus build --target wgsl` backend (`benthica/isurus`) |
+| `agent_09` | Track 3 | `gpu_kernels.isr`, `verify_wgsl_parity.py`, `wgsl/` | Shoal deterministic GPU kernels & CPU↔WGSL parity (`benthica/shoal`) |
+| `agent_10` | Cross-Track | `v31_roadmap_section.md`, `bench_v31_perf.py`, `INTEGRATION.md` | `ROADMAP.md`/`ENGINE.md` integration & v3.1 perf bench (`fb228c4`, `benthica/isurus`) |
+
+---
+
 ## Later — tooling and execution
 
 - [~] Cranelift fast dev backend (spec:
@@ -361,6 +550,9 @@ escalations rather than constant manual approvals.
 - No feature ships without: checker diagnostics (`--ai` JSON), tests in
   `tests/integration.rs`, `SPEC.md`/`README.md` sync, and CI coverage across
   Linux, macOS, and Windows.
-- Proposed diagnostic codes continue at `E216` (existing codes run
-  `E201`–`E215`); document each in `SPEC.md` before release.
+- Proposed diagnostic codes continue at `E261` (existing codes run through
+  `E260_TRAIT_BOUND_NOT_SATISFIED`); document each in `SPEC.md` before release.
+- CI gates: `z3` (`isurus prove examples/contracts.isr`), ASan/UBSan/LSan
+  including `runtime/isurus_simd.h` (all 3 modes), `bench/bench_v31_perf.py`,
+  and `naga-cli` smoke validation for WGSL targets.
 - Zero external Rust crate dependencies; strict ISO C99 runtime.
