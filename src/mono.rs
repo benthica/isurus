@@ -867,6 +867,7 @@ pub fn monomorphize_module(module: &mut Module) {
 
     let mut generic_structs = HashMap::new();
     let mut concrete_structs = Vec::new();
+    let mut deferred_derived_generics = Vec::new();
     let mut struct_fields = HashMap::new();
     for s in module.structs.drain(..) {
         if s.type_params.is_empty() {
@@ -877,6 +878,11 @@ pub fn monomorphize_module(module: &mut Module) {
             struct_fields.insert(s.name.clone(), fmap);
             concrete_structs.push(s);
         } else {
+            if !s.derives.is_empty() {
+                // Keep generic structs with #[derive(...)] so checker::check_and_register_derives
+                // can emit E202_TYPE_MISMATCH / E201_UNKNOWN_SYMBOL after monomorphization.
+                deferred_derived_generics.push(s.clone());
+            }
             generic_structs.insert(s.name.clone(), s);
         }
     }
@@ -1003,6 +1009,7 @@ pub fn monomorphize_module(module: &mut Module) {
     }
 
     concrete_structs.append(&mut ctx.out_structs);
+    concrete_structs.append(&mut deferred_derived_generics);
     concrete_enums.append(&mut ctx.out_enums);
     module.structs = concrete_structs;
     module.enums = concrete_enums;

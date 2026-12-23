@@ -2157,6 +2157,62 @@ static inline int isurus_deadline_expired(int64_t deadline_ms) {
     return isurus_mono_ms() >= deadline_ms;
 }
 
+/* Cooperative cancellation token (Phase D #11 Step 1B): strict C99, lock-free, cross-OS. */
+typedef struct {
+#if defined(_WIN32)
+    volatile LONG cancelled;
+#else
+    volatile int cancelled;
+#endif
+    int64_t deadline_ms; /* 0 = no deadline; >0 = monotonic ms deadline */
+} isurus_cancel_token;
+
+static inline void isurus_cancel_init(isurus_cancel_token* tok) {
+    if (!tok) return;
+    tok->deadline_ms = 0;
+#if defined(_WIN32)
+    InterlockedExchange(&tok->cancelled, 0);
+#elif defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&tok->cancelled, 0, __ATOMIC_RELEASE);
+#else
+    tok->cancelled = 0;
+#endif
+}
+
+static inline void isurus_cancel_init_deadline(isurus_cancel_token* tok, int64_t timeout_ms) {
+    if (!tok) return;
+    isurus_cancel_init(tok);
+    if (timeout_ms > 0) {
+        int64_t now = isurus_mono_ms();
+        tok->deadline_ms = (timeout_ms > INT64_MAX - now) ? INT64_MAX : (now + timeout_ms);
+    }
+}
+
+static inline void isurus_cancel_trigger(isurus_cancel_token* tok) {
+    if (!tok) return;
+#if defined(_WIN32)
+    InterlockedExchange(&tok->cancelled, 1);
+#elif defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&tok->cancelled, 1, __ATOMIC_RELEASE);
+#else
+    tok->cancelled = 1;
+#endif
+}
+
+static inline int isurus_cancel_is_cancelled(const isurus_cancel_token* tok) {
+    int flag;
+    if (!tok) return 0;
+#if defined(_WIN32)
+    flag = (InterlockedCompareExchange((volatile LONG*)(uintptr_t)&tok->cancelled, 0, 0) != 0);
+#elif defined(__GNUC__) || defined(__clang__)
+    flag = (__atomic_load_n(&tok->cancelled, __ATOMIC_ACQUIRE) != 0);
+#else
+    flag = (tok->cancelled != 0);
+#endif
+    if (flag) return 1;
+    return isurus_deadline_expired(tok->deadline_ms);
+}
+
 /* Raw stdlib helpers used by capability-gated builtins (fs_read, fs_write, env_get) */
 
 /* Scoped runtime capability guards (compiled from isurus.toml [policy].allow_hosts / allow_paths) */
@@ -3544,6 +3600,347 @@ static inline int isurus_base64url_decode(const char* src, size_t src_len,
     *out_len = dec_len;
     return 0;
 }
+
+#if !defined(ISURUS_RT_SLIM) || (defined(ISURUS_RT_NEED_CRYPTO) && defined(ISURUS_RT_NEED_DECEPTION))
+/* Standalone strict C99 JWT HS256 verifier (Phase B #7). */
+static inline void isurus_jwt_ws_skip(const char* s, size_t len, size_t* pos) {
+    while (*pos < len) {
+        char c = s[*pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            (*pos)++;
+        } else {
+            break;
+        }
+    }
+}
+
+static inline int isurus_jwt_is_hex(unsigned char c) {
+    return (c >= '0' && c <= '9') ||
+           (c >= 'a' && c <= 'f') ||
+           (c >= 'A' && c <= 'F');
+}
+
+static inline int isurus_jwt_parse_json_string(const char* s, size_t len, size_t* pos,
+                                               size_t* out_start, size_t* out_end,
+                                               int* out_has_escape) {
+    if (*pos >= len || s[*pos] != '"') return -1;
+    (*pos)++;
+    size_t start = *pos;
+    int has_escape = 0;
+    while (*pos < len) {
+        unsigned char c = (unsigned char)s[*pos];
+        if (c == '"') {
+            if (out_start) *out_start = start;
+            if (out_end) *out_end = *pos;
+            if (out_has_escape) *out_has_escape = has_escape;
+            (*pos)++;
+            return 0;
+        }
+        if (c < 0x20U) return -1; /* Unescaped control character. */
+        if (c == '\\') {
+            has_escape = 1;
+            (*pos)++;
+            if (*pos >= len) return -1;
+            char esc = s[*pos];
+            if (esc == '"' || esc == '\\' || esc == '/' ||
+                esc == 'b' || esc == 'f' || esc == 'n' ||
+                esc == 'r' || esc == 't') {
+                (*pos)++;
+            } else if (esc == 'u') {
+                if (*pos + 4U >= len) return -1;
+                for (size_t k = 1U; k <= 4U; k++) {
+                    if (!isurus_jwt_is_hex((unsigned char)s[*pos + k])) return -1;
+                }
+                *pos += 5U;
+            } else {
+                return -1;
+            }
+        } else {
+            (*pos)++;
+        }
+    }
+    return -1; /* Unterminated string. */
+}
+
+static inline int isurus_jwt_skip_json_value(const char* s, size_t len, size_t* pos, int depth) {
+    if (depth > 8) return -1;
+    isurus_jwt_ws_skip(s, len, pos);
+    if (*pos >= len) return -1;
+    char c = s[*pos];
+    if (c == '"') {
+        return isurus_jwt_parse_json_string(s, len, pos, NULL, NULL, NULL);
+    }
+    if (c == '{') {
+        (*pos)++;
+        isurus_jwt_ws_skip(s, len, pos);
+        if (*pos < len && s[*pos] == '}') {
+            (*pos)++;
+            return 0;
+        }
+        for (;;) {
+            isurus_jwt_ws_skip(s, len, pos);
+            if (isurus_jwt_parse_json_string(s, len, pos, NULL, NULL, NULL) != 0) return -1;
+            isurus_jwt_ws_skip(s, len, pos);
+            if (*pos >= len || s[*pos] != ':') return -1;
+            (*pos)++;
+            if (isurus_jwt_skip_json_value(s, len, pos, depth + 1) != 0) return -1;
+            isurus_jwt_ws_skip(s, len, pos);
+            if (*pos >= len) return -1;
+            if (s[*pos] == ',') {
+                (*pos)++;
+                continue;
+            }
+            if (s[*pos] == '}') {
+                (*pos)++;
+                return 0;
+            }
+            return -1;
+        }
+    }
+    if (c == '[') {
+        (*pos)++;
+        isurus_jwt_ws_skip(s, len, pos);
+        if (*pos < len && s[*pos] == ']') {
+            (*pos)++;
+            return 0;
+        }
+        for (;;) {
+            if (isurus_jwt_skip_json_value(s, len, pos, depth + 1) != 0) return -1;
+            isurus_jwt_ws_skip(s, len, pos);
+            if (*pos >= len) return -1;
+            if (s[*pos] == ',') {
+                (*pos)++;
+                continue;
+            }
+            if (s[*pos] == ']') {
+                (*pos)++;
+                return 0;
+            }
+            return -1;
+        }
+    }
+    if (c == 't') {
+        if (*pos + 4U <= len && memcmp(s + *pos, "true", 4U) == 0) {
+            *pos += 4U;
+            return 0;
+        }
+        return -1;
+    }
+    if (c == 'f') {
+        if (*pos + 5U <= len && memcmp(s + *pos, "false", 5U) == 0) {
+            *pos += 5U;
+            return 0;
+        }
+        return -1;
+    }
+    if (c == 'n') {
+        if (*pos + 4U <= len && memcmp(s + *pos, "null", 4U) == 0) {
+            *pos += 4U;
+            return 0;
+        }
+        return -1;
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+        if (c == '-') (*pos)++;
+        if (*pos >= len) return -1;
+        if (s[*pos] == '0') {
+            (*pos)++;
+        } else if (s[*pos] >= '1' && s[*pos] <= '9') {
+            while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') (*pos)++;
+        } else {
+            return -1;
+        }
+        if (*pos < len && s[*pos] == '.') {
+            (*pos)++;
+            if (*pos >= len || s[*pos] < '0' || s[*pos] > '9') return -1;
+            while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') (*pos)++;
+        }
+        if (*pos < len && (s[*pos] == 'e' || s[*pos] == 'E')) {
+            (*pos)++;
+            if (*pos < len && (s[*pos] == '+' || s[*pos] == '-')) (*pos)++;
+            if (*pos >= len || s[*pos] < '0' || s[*pos] > '9') return -1;
+            while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') (*pos)++;
+        }
+        return 0;
+    }
+    return -1;
+}
+
+/* Returns 0 if strict JSON object has exactly one "alg" key equal to "HS256",
+ * -4 on invalid/missing/duplicate JSON, -5 on non-HS256 "alg" string value. */
+static inline int isurus_jwt_header_is_hs256(const char* json, size_t len) {
+    if (!json || len == 0U) return -4;
+    if (memchr(json, '\0', len) != NULL) return -4;
+
+    size_t pos = 0U;
+    isurus_jwt_ws_skip(json, len, &pos);
+    if (pos >= len || json[pos] != '{') return -4;
+    pos++;
+    isurus_jwt_ws_skip(json, len, &pos);
+    if (pos < len && json[pos] == '}') return -4; /* Missing "alg". */
+
+    int alg_count = 0;
+    int alg_is_hs256 = 0;
+    for (;;) {
+        size_t kstart = 0U, kend = 0U;
+        int k_esc = 0;
+        isurus_jwt_ws_skip(json, len, &pos);
+        if (isurus_jwt_parse_json_string(json, len, &pos, &kstart, &kend, &k_esc) != 0) {
+            return -4;
+        }
+        isurus_jwt_ws_skip(json, len, &pos);
+        if (pos >= len || json[pos] != ':') return -4;
+        pos++;
+        isurus_jwt_ws_skip(json, len, &pos);
+
+        size_t klen = kend - kstart;
+        if (!k_esc && klen == 3U && memcmp(json + kstart, "alg", 3U) == 0) {
+            alg_count++;
+            if (alg_count > 1) return -4; /* Reject duplicate "alg" keys. */
+            if (pos >= len || json[pos] != '"') return -4;
+            size_t vstart = 0U, vend = 0U;
+            int v_esc = 0;
+            if (isurus_jwt_parse_json_string(json, len, &pos, &vstart, &vend, &v_esc) != 0) {
+                return -4;
+            }
+            if (!v_esc && (vend - vstart) == 5U &&
+                memcmp(json + vstart, "HS256", 5U) == 0) {
+                alg_is_hs256 = 1;
+            } else {
+                alg_is_hs256 = 0;
+            }
+        } else {
+            if (isurus_jwt_skip_json_value(json, len, &pos, 1) != 0) return -4;
+        }
+
+        isurus_jwt_ws_skip(json, len, &pos);
+        if (pos >= len) return -4;
+        if (json[pos] == ',') {
+            pos++;
+            continue;
+        }
+        if (json[pos] == '}') {
+            pos++;
+            break;
+        }
+        return -4;
+    }
+
+    isurus_jwt_ws_skip(json, len, &pos);
+    if (pos != len) return -4; /* Reject trailing garbage. */
+    if (alg_count != 1) return -4;
+    return alg_is_hs256 ? 0 : -5;
+}
+
+/* Verify a compact JWT using HMAC-SHA256 (HS256).
+ * Returns:
+ *   0  valid HS256 JWT signature and header
+ *  -1  invalid arguments (NULL/empty token or secret)
+ *  -2  malformed token structure (must be 3 non-empty base64url segments)
+ *  -3  strict base64url decode failure on header or signature
+ *  -4  invalid/malformed header JSON, missing or duplicate "alg"
+ *  -5  unsupported/disallowed "alg" (not "HS256")
+ *  -6  decoded signature length is not 32 bytes
+ *  -7  HMAC-SHA256 signature verification failed
+ *  -8  out of memory while decoding header
+ */
+static inline int isurus_jwt_verify_hs256(const char* token, size_t token_len,
+                                          const uint8_t* secret, size_t secret_len) {
+    if (!token || token_len == 0U || !secret || secret_len == 0U) return -1;
+
+    /* Locate exact 2 dot separators; reject whitespace, padding, and 4th dot. */
+    size_t dot1 = 0U;
+    size_t dot2 = 0U;
+    int dots = 0;
+    for (size_t i = 0U; i < token_len; i++) {
+        unsigned char c = (unsigned char)token[i];
+        if (c == '.') {
+            if (dots == 0) {
+                dot1 = i;
+                dots = 1;
+            } else if (dots == 1) {
+                dot2 = i;
+                dots = 2;
+            } else {
+                return -2; /* More than 3 segments. */
+            }
+        } else if (isurus_base64url_val(c) < 0) {
+            return -2; /* Reject whitespace, '=', '+', '/', control chars. */
+        }
+    }
+    if (dots != 2) return -2;
+
+    size_t hdr_b64_len = dot1;
+    size_t pay_b64_len = dot2 - dot1 - 1U;
+    size_t sig_b64_len = token_len - dot2 - 1U;
+    if (hdr_b64_len == 0U || pay_b64_len == 0U || sig_b64_len == 0U) return -2;
+
+    /* Decode header strictly. */
+    uint8_t hdr_stack[512];
+    uint8_t* hdr_buf = hdr_stack;
+    size_t hdr_cap = sizeof(hdr_stack);
+    size_t hdr_max = (hdr_b64_len / 4U) * 3U + 3U;
+    int hdr_heap = 0;
+    if (hdr_max > hdr_cap) {
+        hdr_buf = (uint8_t*)malloc(hdr_max);
+        if (!hdr_buf) return -8;
+        hdr_cap = hdr_max;
+        hdr_heap = 1;
+    }
+
+    int rc = 0;
+    size_t hdr_dec_len = 0U;
+    uint8_t sig_raw[64];
+    size_t sig_dec_len = 0U;
+    uint8_t mac[32];
+    memset(sig_raw, 0, sizeof(sig_raw));
+    memset(mac, 0, sizeof(mac));
+
+    if (isurus_base64url_decode(token, hdr_b64_len, hdr_buf, hdr_cap, &hdr_dec_len) != 0) {
+        rc = -3;
+        goto cleanup;
+    }
+
+    rc = isurus_jwt_header_is_hs256((const char*)hdr_buf, hdr_dec_len);
+    if (rc != 0) {
+        goto cleanup;
+    }
+
+    /* Decode signature strictly; HS256 digest must be exactly 32 bytes. */
+    if (sig_b64_len > 86U) {
+        rc = -6;
+        goto cleanup;
+    }
+    if (isurus_base64url_decode(token + dot2 + 1U, sig_b64_len,
+                                sig_raw, sizeof(sig_raw), &sig_dec_len) != 0) {
+        rc = -3;
+        goto cleanup;
+    }
+    if (sig_dec_len != 32U) {
+        rc = -6;
+        goto cleanup;
+    }
+
+    /* Compute HMAC-SHA256 over raw ASCII signing input "<header>.<payload>". */
+    isurus_hmac_sha256(secret, secret_len, (const uint8_t*)token, dot2, mac);
+    if (!isurus_ct_eq_mem(mac, sig_raw, 32U)) {
+        rc = -7;
+        goto cleanup;
+    }
+
+    rc = 0;
+
+cleanup:
+    isurus_zeroize(mac, sizeof(mac));
+    isurus_zeroize(sig_raw, sizeof(sig_raw));
+    isurus_zeroize(hdr_buf, hdr_cap);
+    if (hdr_heap) {
+        free(hdr_buf);
+    }
+    return rc;
+}
+#endif /* !ISURUS_RT_SLIM || (ISURUS_RT_NEED_CRYPTO && ISURUS_RT_NEED_DECEPTION) */
+
 
 #define ISURUS_CHACHA_QR(x, a, b, c, d) do { \
     x[a] += x[b]; x[d] = isurus_rotl32_raw(x[d] ^ x[a], 16); \
@@ -8275,6 +8672,84 @@ static inline isurus_str isurus_raw_http_parse_header(isurus_str raw_req, isurus
         line = eol + 2;
     }
     return NULL;
+}
+
+#ifndef ISURUS_HTTP_MAX_HEADERS
+#define ISURUS_HTTP_MAX_HEADERS 128
+#endif
+
+static inline int isurus_http_has_cl_te_conflict(const char* raw) {
+    if (!raw) return 0;
+    static const char k_cl[] = "content-length";
+    static const char k_te[] = "transfer-encoding";
+    const size_t k_cl_len = sizeof(k_cl) - 1U;
+    const size_t k_te_len = sizeof(k_te) - 1U;
+
+    const char* hdr_end = strstr(raw, "\r\n\r\n");
+    const char* line = strstr(raw, "\r\n");
+    if (!line) return 0;
+    if (hdr_end && line >= hdr_end) return 0;
+    line += 2;
+
+    bool has_cl = false;
+    bool has_te = false;
+    const char* first_cl = NULL;
+    size_t first_cl_len = 0U;
+    size_t header_count = 0U;
+
+    while (*line && !(line[0] == '\r' && line[1] == '\n')) {
+        if (hdr_end && line >= hdr_end) break;
+        if (header_count >= (size_t)ISURUS_HTTP_MAX_HEADERS) break;
+        header_count++;
+
+        const char* eol = strstr(line, "\r\n");
+        if (!eol) break;
+        if (hdr_end && eol > hdr_end) break;
+
+        size_t llen = (size_t)(eol - line);
+        const char* colon = (const char*)memchr(line, ':', llen);
+        if (colon) {
+            size_t nlen = (size_t)(colon - line);
+            if (nlen == k_cl_len) {
+                bool match = true;
+                for (size_t i = 0U; i < k_cl_len; i++) {
+                    if (isurus_ascii_tolower((unsigned char)line[i]) != (unsigned char)k_cl[i]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    const char* val = colon + 1;
+                    const char* val_end = eol;
+                    while (val < val_end && (*val == ' ' || *val == '\t')) val++;
+                    while (val_end > val && (val_end[-1] == ' ' || val_end[-1] == '\t')) val_end--;
+                    size_t val_len = (size_t)(val_end - val);
+                    if (!has_cl) {
+                        has_cl = true;
+                        first_cl = val;
+                        first_cl_len = val_len;
+                    } else if (val_len != first_cl_len ||
+                               (val_len > 0U && memcmp(val, first_cl, val_len) != 0)) {
+                        return 1;
+                    }
+                }
+            } else if (nlen == k_te_len) {
+                bool match = true;
+                for (size_t i = 0U; i < k_te_len; i++) {
+                    if (isurus_ascii_tolower((unsigned char)line[i]) != (unsigned char)k_te[i]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    has_te = true;
+                }
+            }
+            if (has_cl && has_te) return 1;
+        }
+        line = eol + 2;
+    }
+    return 0;
 }
 
 static inline isurus_str isurus_http_status_reason(int64_t status) {
