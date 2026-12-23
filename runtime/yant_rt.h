@@ -2619,7 +2619,7 @@ static inline int yant_deception_pow_issue(char* out_buf, size_t out_cap, const 
 }
 
 static inline bool yant_deception_pow_verify_sha256(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
-    static const uint8_t tag[12] = "yant-pow-v1:";
+    static const uint8_t tag[12] = {'y', 'a', 'n', 't', '-', 'p', 'o', 'w', '-', 'v', '1', ':'};
     if (zero_bits > 256u) return false;
     if (!challenge) return false;
     size_t chal_len = 0u;
