@@ -947,25 +947,70 @@ static inline int64_t yant_args_len(void) {
     return (int64_t)yant_g_argc;
 }
 
+static inline const char* yant_str_find_needle(const char* p, const char* end,
+                                               const char* needle, size_t nlen) {
+    if (nlen == 1) {
+        return (const char*)memchr(p, (int)(unsigned char)needle[0], (size_t)(end - p));
+    }
+    return strstr(p, needle);
+}
+
 static inline yant_str yant_str_replace(yant_str s, yant_str from, yant_str to) {
     const char* src = s ? s : "";
     const char* needle = from ? from : "";
     const char* repl = to ? to : "";
     size_t nlen = strlen(needle);
+    size_t slen = strlen(src);
     if (nlen == 0) {
-        size_t slen = strlen(src);
         char* copy = (char*)malloc(slen + 1);
         if (!copy) yant_oom();
         memcpy(copy, src, slen + 1);
         return yant_str_own(copy);
     }
     size_t rlen = strlen(repl);
-    size_t slen = strlen(src);
+    const char* end = src + slen;
+    /* Single-pass fast path when replacement length equals needle length:
+       out_len == slen is already known without a counting pass. */
+    if (rlen == nlen) {
+        char* out = (char*)malloc(slen + 1);
+        if (!out) yant_oom();
+        memcpy(out, src, slen + 1);
+        const char* scan = src;
+        const char* hit = NULL;
+        while ((hit = yant_str_find_needle(scan, end, needle, nlen)) != NULL) {
+            memcpy(out + (size_t)(hit - src), repl, nlen);
+            scan = hit + nlen;
+        }
+        return yant_str_own(out);
+    }
+    /* General case (rlen != nlen): single search pass caching match offsets
+       on the stack (up to 64 matches) with heap fallback for larger counts. */
+    size_t stack_offs[64];
+    size_t* offs = stack_offs;
+    size_t cap = 64;
     size_t count = 0;
     const char* scan = src;
-    while ((scan = strstr(scan, needle)) != NULL) {
-        count++;
-        scan += nlen;
+    const char* hit = NULL;
+    while ((hit = yant_str_find_needle(scan, end, needle, nlen)) != NULL) {
+        if (count == cap) {
+            size_t new_cap = cap * 2;
+            size_t* next = NULL;
+            if (offs == stack_offs) {
+                next = (size_t*)malloc(new_cap * sizeof(size_t));
+                if (!next) yant_oom();
+                memcpy(next, stack_offs, count * sizeof(size_t));
+            } else {
+                next = (size_t*)realloc(offs, new_cap * sizeof(size_t));
+                if (!next) {
+                    free(offs);
+                    yant_oom();
+                }
+            }
+            offs = next;
+            cap = new_cap;
+        }
+        offs[count++] = (size_t)(hit - src);
+        scan = hit + nlen;
     }
     if (count == 0) {
         char* copy = (char*)malloc(slen + 1);
@@ -973,23 +1018,31 @@ static inline yant_str yant_str_replace(yant_str s, yant_str from, yant_str to) 
         memcpy(copy, src, slen + 1);
         return yant_str_own(copy);
     }
-    size_t out_len = slen + count * (rlen >= nlen ? (rlen - nlen) : 0);
-    if (rlen < nlen) out_len = slen - count * (nlen - rlen);
+    size_t out_len = (rlen >= nlen)
+        ? slen + count * (rlen - nlen)
+        : slen - count * (nlen - rlen);
     char* out = (char*)malloc(out_len + 1);
-    if (!out) yant_oom();
-    char* dst = out;
-    scan = src;
-    const char* hit = NULL;
-    while ((hit = strstr(scan, needle)) != NULL) {
-        size_t chunk = (size_t)(hit - scan);
-        memcpy(dst, scan, chunk);
-        dst += chunk;
-        memcpy(dst, repl, rlen);
-        dst += rlen;
-        scan = hit + nlen;
+    if (!out) {
+        if (offs != stack_offs) free(offs);
+        yant_oom();
     }
-    size_t tail = slen - (size_t)(scan - src);
-    memcpy(dst, scan, tail + 1);
+    char* dst = out;
+    size_t pos = 0;
+    for (size_t i = 0; i < count; i++) {
+        size_t off = offs[i];
+        size_t chunk = off - pos;
+        if (chunk > 0) {
+            memcpy(dst, src + pos, chunk);
+            dst += chunk;
+        }
+        if (rlen > 0) {
+            memcpy(dst, repl, rlen);
+            dst += rlen;
+        }
+        pos = off + nlen;
+    }
+    memcpy(dst, src + pos, (slen - pos) + 1);
+    if (offs != stack_offs) free(offs);
     return yant_str_own(out);
 }
 
