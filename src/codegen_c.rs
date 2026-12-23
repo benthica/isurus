@@ -1844,6 +1844,29 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         }
                     }
                 }
+                if let ExprKind::Call { callee, args } = &expr.kind {
+                    if callee == "print" && args.len() == 1 {
+                        let arg = &args[0];
+                        let is_owned_str = self
+                            .type_info
+                            .expr_types
+                            .get(&arg.span)
+                            .is_some_and(|t| *t == Type::Str)
+                            && !Self::is_borrowed_alias(&arg.kind)
+                            && !self.is_immortal_str_expr(&arg.kind);
+                        if is_owned_str {
+                            let mut prelude = String::new();
+                            let arg_c = self.emit_expr(arg, f, indent, &mut prelude);
+                            let tmp = self.fresh_tmp("ptmp");
+                            self.out.push_str(&prelude);
+                            self.out.push_str(&format!(
+                                "{}{{ yant_str {} = {}; yant_print({}); yant_str_dec({}); }}\n",
+                                pad, tmp, arg_c, tmp, tmp
+                            ));
+                            return;
+                        }
+                    }
+                }
                 let mut prelude = String::new();
                 let expr_c = self.emit_expr(expr, f, indent, &mut prelude);
                 self.out.push_str(&prelude);
