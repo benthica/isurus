@@ -301,12 +301,14 @@ pub enum Stmt {
     },
     While {
         cond: Expr,
+        invariant: Option<Expr>,
         body: Vec<Stmt>,
         span: Span,
     },
     For {
         var: String,
         iter: Expr,
+        invariant: Option<Expr>,
         body: Vec<Stmt>,
         span: Span,
     },

@@ -582,11 +582,147 @@ impl<'a> SmtCtx<'a> {
         }
         Ok(None)
     }
+
+    /// Symbolically executes a straight-line / branching statement block without havoc,
+    /// updating `env` and tracking variable sorts for inductive loop verification.
+    fn exec_block_env(
+        &mut self,
+        stmts: &[Stmt],
+        env: &mut HashMap<String, String>,
+        var_sorts: &mut HashMap<String, &'static str>,
+        top_level: bool,
+    ) -> Result<(), String> {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let { name, ty, value, .. } => {
+                    let is_real = matches!(ty, Some(Type::F64)) || self.is_real_expr(value);
+                    let v = self.expr_to_smt(value, env)?;
+                    let sort = match ty.as_ref().and_then(|t| smt_sort(t, self.ieee754)) {
+                        Some(s) => s,
+                        None if is_real => self.float_sort(),
+                        None if matches!(value.kind, ExprKind::Bool(_)) => "Bool",
+                        None => "Int",
+                    };
+                    if is_real {
+                        self.real_vars.insert(name.clone());
+                        self.has_real = true;
+                    } else if sort == "Int" {
+                        self.has_int = true;
+                    }
+                    var_sorts.insert(name.clone(), sort);
+                    if top_level && is_real {
+                        let sym = self.next_fresh("let", name);
+                        self.decls
+                            .push(format!("(declare-const {} {})", sym, self.float_sort()));
+                        self.decls.push(format!("(assert (= {} {}))", sym, v));
+                        env.insert(name.clone(), sym);
+                    } else {
+                        env.insert(name.clone(), v);
+                    }
+                }
+                Stmt::Assign { name, value, .. } => {
+                    let is_real = self.real_vars.contains(name) || self.is_real_expr(value);
+                    let v = self.expr_to_smt(value, env)?;
+                    if is_real {
+                        self.real_vars.insert(name.clone());
+                        self.has_real = true;
+                        var_sorts.insert(name.clone(), self.float_sort());
+                    } else if !var_sorts.contains_key(name) {
+                        let sort = if matches!(value.kind, ExprKind::Bool(_)) {
+                            "Bool"
+                        } else {
+                            self.has_int = true;
+                            "Int"
+                        };
+                        var_sorts.insert(name.clone(), sort);
+                    }
+                    if top_level && is_real {
+                        let sym = self.next_fresh("assign", name);
+                        self.decls
+                            .push(format!("(declare-const {} {})", sym, self.float_sort()));
+                        self.decls.push(format!("(assert (= {} {}))", sym, v));
+                        env.insert(name.clone(), sym);
+                    } else {
+                        env.insert(name.clone(), v);
+                    }
+                }
+                Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    let c = self.expr_to_smt(cond, env)?;
+                    let mut then_env = env.clone();
+                    let mut else_env = env.clone();
+                    self.exec_block_env(then_body, &mut then_env, var_sorts, false)?;
+                    self.exec_block_env(else_body, &mut else_env, var_sorts, false)?;
+                    let keys: Vec<String> = env.keys().cloned().collect();
+                    for k in keys {
+                        let tv = then_env
+                            .get(&k)
+                            .cloned()
+                            .unwrap_or_else(|| format!("v_{}", k));
+                        let ev = else_env
+                            .get(&k)
+                            .cloned()
+                            .unwrap_or_else(|| format!("v_{}", k));
+                        if tv != ev {
+                            env.insert(k, format!("(ite {} {} {})", c, tv, ev));
+                        }
+                    }
+                }
+                Stmt::FieldAssign { .. } => {
+                    return Err(
+                        "struct field mutation not supported in inductive loop prover".to_string(),
+                    );
+                }
+                Stmt::While { .. } | Stmt::For { .. } => {
+                    return Err(
+                        "nested loops are not supported in single-loop inductive verification"
+                            .to_string(),
+                    );
+                }
+                Stmt::Return { .. } => {
+                    return Err(
+                        "early return inside loop prefix/body is not supported in inductive verification"
+                            .to_string(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 #[allow(dead_code)]
 pub fn emit_fn_smt2(f: &FnDecl) -> Result<String, String> {
     emit_fn_smt2_ctx(f, None, ProveOptions::default())
+}
+
+fn select_smt_logic(ieee754: bool, has_real: bool, has_int: bool, has_uf: bool) -> &'static str {
+    if ieee754 && has_real {
+        if has_int || has_uf {
+            "ALL"
+        } else {
+            "QF_FP"
+        }
+    } else if has_real && (has_int || has_uf) {
+        "AUFNIRA"
+    } else if has_real {
+        "QF_NRA"
+    } else {
+        "ALL"
+    }
+}
+
+fn combine_conj(clauses: &[String]) -> String {
+    if clauses.len() == 1 {
+        clauses[0].clone()
+    } else {
+        format!("(and {})", clauses.join(" "))
+    }
 }
 
 fn emit_fn_smt2_ctx(
@@ -664,19 +800,7 @@ fn emit_fn_smt2_ctx(
         post_clauses.push(p_smt);
     }
 
-    let logic = if ctx.ieee754 && ctx.has_real {
-        if ctx.has_int || ctx.has_uf {
-            "ALL"
-        } else {
-            "QF_FP"
-        }
-    } else if ctx.has_real && (ctx.has_int || ctx.has_uf) {
-        "AUFNIRA"
-    } else if ctx.has_real {
-        "QF_NRA"
-    } else {
-        "ALL"
-    };
+    let logic = select_smt_logic(ctx.ieee754, ctx.has_real, ctx.has_int, ctx.has_uf);
 
     let mut out = String::new();
     out.push_str(&format!(
@@ -696,14 +820,290 @@ fn emit_fn_smt2_ctx(
     for line in &post_comments {
         out.push_str(line);
     }
-    let combined = if post_clauses.len() == 1 {
-        post_clauses[0].clone()
-    } else {
-        format!("(and {})", post_clauses.join(" "))
-    };
+    let combined = combine_conj(&post_clauses);
     out.push_str(&format!("(assert (not {}))\n", combined));
     out.push_str("(check-sat)\n(get-model)\n");
     Ok(out)
+}
+
+/// Inductive verification specification for a single `while` loop.
+/// Kept inside `prove.rs` so callers do not need to modify `ast.rs` or `parser.rs`.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct LoopInvariantSpec {
+    pub invariants: Vec<Expr>,
+}
+
+/// SMT-LIB2 proof obligations for sound inductive verification of a single `while` loop:
+/// - `base_case_smt2`: entry state satisfies the invariant (unsat => initiation holds).
+/// - `inductive_step_smt2`: invariant /\ guard preserves invariant across body (unsat => consecution holds).
+/// - `exit_condition_smt2`: invariant /\ !guard implies postcondition (unsat => exit post holds).
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct LoopInductiveObligations {
+    pub base_case_smt2: String,
+    pub inductive_step_smt2: String,
+    pub exit_condition_smt2: String,
+}
+
+fn eval_invariants_smt(
+    ctx: &mut SmtCtx<'_>,
+    invariants: &[Expr],
+    env: &HashMap<String, String>,
+) -> Result<String, String> {
+    let mut clauses = Vec::with_capacity(invariants.len());
+    for inv in invariants {
+        clauses.push(ctx.expr_to_smt(inv, env)?);
+    }
+    Ok(combine_conj(&clauses))
+}
+
+fn write_smt_header(
+    out: &mut String,
+    title: &str,
+    logic: &str,
+    decls: &[String],
+    pre_lines: &[String],
+) {
+    out.push_str(&format!("; {}\n", title));
+    out.push_str(&format!("(set-logic {})\n", logic));
+    for line in decls {
+        out.push_str(line);
+        out.push('\n');
+    }
+    for line in pre_lines {
+        out.push_str(line);
+    }
+}
+
+/// Emits sound inductive SMT-LIB2 proof obligations (base case, inductive step, exit condition)
+/// for a pure function containing a single top-level `while` loop.
+#[allow(dead_code)]
+pub fn emit_loop_inductive_smt2(
+    f: &FnDecl,
+    module: Option<&Module>,
+    spec: &LoopInvariantSpec,
+    opts: ProveOptions,
+) -> Result<LoopInductiveObligations, String> {
+    if !f.uses.is_empty() {
+        return Err("only pure functions (uses []) can be formally proved".to_string());
+    }
+    if f.post.is_empty() {
+        return Err("function has no post-contract to prove".to_string());
+    }
+    if spec.invariants.is_empty() {
+        return Err("loop invariant specification must contain at least one invariant".to_string());
+    }
+    let ret_sort = smt_sort(&f.ret_ty, opts.ieee754)
+        .ok_or_else(|| format!("return type '{}' not supported in SMT mode", f.ret_ty.display()))?;
+
+    let loop_idx = f
+        .body
+        .iter()
+        .position(|s| matches!(s, Stmt::While { .. }))
+        .ok_or_else(|| "function body does not contain a top-level while loop".to_string())?;
+    let pre_loop = &f.body[..loop_idx];
+    let (loop_cond, loop_body) = match &f.body[loop_idx] {
+        Stmt::While { cond, body, .. } => (cond, body),
+        _ => unreachable!(),
+    };
+    let post_loop = &f.body[loop_idx + 1..];
+
+    let mut base_ctx = SmtCtx::new(module, opts.ieee754);
+    if ret_sort == base_ctx.float_sort() {
+        base_ctx.has_real = true;
+    } else if ret_sort == "Int" {
+        base_ctx.has_int = true;
+    }
+
+    let mut env = HashMap::new();
+    let mut var_sorts = HashMap::new();
+    for p in &f.params {
+        let sort = smt_sort(&p.ty, opts.ieee754).ok_or_else(|| {
+            format!(
+                "param '{}' type '{}' not supported in SMT mode",
+                p.name,
+                p.ty.display()
+            )
+        })?;
+        if sort == base_ctx.float_sort() {
+            base_ctx.has_real = true;
+            base_ctx.real_vars.insert(p.name.clone());
+        } else if sort == "Int" {
+            base_ctx.has_int = true;
+        }
+        let sym = format!("v_{}", p.name);
+        base_ctx.decls.push(format!("(declare-const {} {})", sym, sort));
+        if let Some(ax) = smt_range_axiom(&sym, &p.ty) {
+            base_ctx.decls.push(ax);
+        }
+        if opts.ieee754 && opts.assume_finite && matches!(p.ty, Type::F64) {
+            base_ctx.decls.push(format!(
+                "(assert (not (or (fp.isNaN {}) (fp.isInfinite {}))))",
+                sym, sym
+            ));
+        }
+        var_sorts.insert(p.name.clone(), sort);
+        env.insert(p.name.clone(), sym);
+    }
+
+    let mut pre_lines = Vec::new();
+    for pre in &f.pre {
+        let pre_smt = base_ctx.expr_to_smt(&pre.expr, &env)?;
+        pre_lines.push(format!("; pre: {}\n(assert {})\n", pre.raw, pre_smt));
+    }
+
+    // Symbolically execute straight-line/branching statements before the loop.
+    base_ctx.exec_block_env(pre_loop, &mut env, &mut var_sorts, true)?;
+
+    let mut mutated = Vec::new();
+    SmtCtx::collect_assigned_vars(loop_body, &mut mutated);
+
+    // Clone shared prefix state for independent inductive-step and exit-condition emission.
+    let mut step_ctx = SmtCtx {
+        module,
+        ieee754: opts.ieee754,
+        real_vars: base_ctx.real_vars.clone(),
+        has_real: base_ctx.has_real,
+        has_int: base_ctx.has_int,
+        has_uf: base_ctx.has_uf,
+        decls: base_ctx.decls.clone(),
+        declared_fns: base_ctx.declared_fns.clone(),
+        fresh_id: base_ctx.fresh_id,
+    };
+    let mut exit_ctx = SmtCtx {
+        module,
+        ieee754: opts.ieee754,
+        real_vars: base_ctx.real_vars.clone(),
+        has_real: base_ctx.has_real,
+        has_int: base_ctx.has_int,
+        has_uf: base_ctx.has_uf,
+        decls: base_ctx.decls.clone(),
+        declared_fns: base_ctx.declared_fns.clone(),
+        fresh_id: base_ctx.fresh_id,
+    };
+
+    // 1. Base case (initiation): pre /\ entry_state => inv
+    let inv_entry = eval_invariants_smt(&mut base_ctx, &spec.invariants, &env)?;
+    let base_logic = select_smt_logic(
+        base_ctx.ieee754,
+        base_ctx.has_real,
+        base_ctx.has_int,
+        base_ctx.has_uf,
+    );
+    let mut base_case_smt2 = String::new();
+    write_smt_header(
+        &mut base_case_smt2,
+        &format!("Isurus inductive loop base case for fn {}", f.name),
+        base_logic,
+        &base_ctx.decls,
+        &pre_lines,
+    );
+    base_case_smt2.push_str("; base case: assert negation of loop invariant on entry\n");
+    base_case_smt2.push_str(&format!("(assert (not {}))\n", inv_entry));
+    base_case_smt2.push_str("(check-sat)\n(get-model)\n");
+
+    // 2. Inductive step (consecution): pre /\ inv /\ guard /\ body => inv'
+    let mut step_env = env.clone();
+    let mut step_sorts = var_sorts.clone();
+    for name in &mutated {
+        let sort = *step_sorts.get(name).unwrap_or(&if step_ctx.real_vars.contains(name) {
+            step_ctx.float_sort()
+        } else {
+            step_ctx.has_int = true;
+            "Int"
+        });
+        let sym = format!("st_{}", name);
+        step_ctx.decls.push(format!("(declare-const {} {})", sym, sort));
+        step_env.insert(name.clone(), sym);
+    }
+    let inv_before = eval_invariants_smt(&mut step_ctx, &spec.invariants, &step_env)?;
+    let guard_step = step_ctx.expr_to_smt(loop_cond, &step_env)?;
+    step_ctx.exec_block_env(loop_body, &mut step_env, &mut step_sorts, false)?;
+    let inv_after = eval_invariants_smt(&mut step_ctx, &spec.invariants, &step_env)?;
+    let step_logic = select_smt_logic(
+        step_ctx.ieee754,
+        step_ctx.has_real,
+        step_ctx.has_int,
+        step_ctx.has_uf,
+    );
+    let mut inductive_step_smt2 = String::new();
+    write_smt_header(
+        &mut inductive_step_smt2,
+        &format!("Isurus inductive loop step for fn {}", f.name),
+        step_logic,
+        &step_ctx.decls,
+        &pre_lines,
+    );
+    inductive_step_smt2.push_str("; inductive hypothesis: invariant /\\ guard\n");
+    inductive_step_smt2.push_str(&format!("(assert {})\n", inv_before));
+    inductive_step_smt2.push_str(&format!("(assert {})\n", guard_step));
+    inductive_step_smt2.push_str("; inductive conclusion: assert negation of invariant after body\n");
+    inductive_step_smt2.push_str(&format!("(assert (not {}))\n", inv_after));
+    inductive_step_smt2.push_str("(check-sat)\n(get-model)\n");
+
+    // 3. Exit condition: pre /\ inv /\ !guard /\ post_loop => post
+    let mut exit_env = env;
+    for name in &mutated {
+        let sort = *var_sorts.get(name).unwrap_or(&if exit_ctx.real_vars.contains(name) {
+            exit_ctx.float_sort()
+        } else {
+            exit_ctx.has_int = true;
+            "Int"
+        });
+        let sym = format!("ex_{}", name);
+        exit_ctx.decls.push(format!("(declare-const {} {})", sym, sort));
+        exit_env.insert(name.clone(), sym);
+    }
+    let inv_exit = eval_invariants_smt(&mut exit_ctx, &spec.invariants, &exit_env)?;
+    let guard_exit = exit_ctx.expr_to_smt(loop_cond, &exit_env)?;
+    let ret_expr = exit_ctx
+        .eval_block_return(post_loop, &mut exit_env, true)?
+        .ok_or_else(|| "could not derive symbolic return expression after loop".to_string())?;
+    let mut post_clauses = Vec::new();
+    let mut post_comments = Vec::new();
+    for post in &f.post {
+        let mut penv = exit_env.clone();
+        penv.insert(post.result_name.clone(), "__isurus_result".to_string());
+        if ret_sort == exit_ctx.float_sort() {
+            exit_ctx.real_vars.insert(post.result_name.clone());
+        } else {
+            exit_ctx.real_vars.remove(&post.result_name);
+        }
+        let p_smt = exit_ctx.expr_to_smt(&post.expr, &penv)?;
+        post_comments.push(format!("; post ({}) => {}\n", post.result_name, post.raw));
+        post_clauses.push(p_smt);
+    }
+    let exit_logic = select_smt_logic(
+        exit_ctx.ieee754,
+        exit_ctx.has_real,
+        exit_ctx.has_int,
+        exit_ctx.has_uf,
+    );
+    let mut exit_condition_smt2 = String::new();
+    write_smt_header(
+        &mut exit_condition_smt2,
+        &format!("Isurus inductive loop exit condition for fn {}", f.name),
+        exit_logic,
+        &exit_ctx.decls,
+        &pre_lines,
+    );
+    exit_condition_smt2.push_str("; exit hypothesis: invariant /\\ (not guard)\n");
+    exit_condition_smt2.push_str(&format!("(assert {})\n", inv_exit));
+    exit_condition_smt2.push_str(&format!("(assert (not {}))\n", guard_exit));
+    exit_condition_smt2.push_str(&format!("(declare-const __isurus_result {})\n", ret_sort));
+    exit_condition_smt2.push_str(&format!("(assert (= __isurus_result {}))\n", ret_expr));
+    for line in &post_comments {
+        exit_condition_smt2.push_str(line);
+    }
+    exit_condition_smt2.push_str(&format!("(assert (not {}))\n", combine_conj(&post_clauses)));
+    exit_condition_smt2.push_str("(check-sat)\n(get-model)\n");
+
+    Ok(LoopInductiveObligations {
+        base_case_smt2,
+        inductive_step_smt2,
+        exit_condition_smt2,
+    })
 }
 
 fn run_z3(smt2: &str) -> Result<(String, String), String> {
@@ -1814,5 +2214,343 @@ pub fn det_sqrt_fp(x: f64, iters: i64) -> f64
         );
         assert!(smt.contains("(declare-const v_iters Int)"), "{}", smt);
         assert!(smt.contains("(_ FloatingPoint 11 53))"), "{}", smt);
+    }
+
+    fn parse_invariant_expr(raw: &str) -> Expr {
+        let src = format!(
+            "mod inv\npub fn __inv_stub(acc: i64, i: i64, n: i64) -> i64\n    uses []\n    pre {}\n    post (r) => r == 0\n{{\n    return 0\n}}\n",
+            raw
+        );
+        let m = parse_src(&src);
+        m.functions[0].pre[0].expr.clone()
+    }
+
+    fn parse_f64_invariant_expr(raw: &str) -> Expr {
+        let src = format!(
+            "mod inv\npub fn __inv_stub(acc: f64, i: i64, n: i64) -> f64\n    uses []\n    pre {}\n    post (r) => r == 0.0\n{{\n    return 0.0\n}}\n",
+            raw
+        );
+        let m = parse_src(&src);
+        m.functions[0].pre[0].expr.clone()
+    }
+
+    #[test]
+    fn emit_loop_inductive_sum_to_int() {
+        let src = r#"
+mod t
+pub fn sum_to(n: i64) -> i64
+    uses []
+    pre n >= 0
+    post (total) => total >= 0
+{
+    let mut acc: i64 = 0
+    let mut i: i64 = 1
+    while i <= n {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+"#;
+        let m = parse_src(src);
+        let f = &m.functions[0];
+        let spec = LoopInvariantSpec {
+            invariants: vec![parse_invariant_expr("acc >= 0 && i >= 1")],
+        };
+
+        let obl = emit_loop_inductive_smt2(f, Some(&m), &spec, ProveOptions::default()).unwrap();
+
+        // All three obligations must be balanced, complete SMT-LIB2 scripts.
+        for smt in [
+            &obl.base_case_smt2,
+            &obl.inductive_step_smt2,
+            &obl.exit_condition_smt2,
+        ] {
+            assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+            assert!(smt.contains("(set-logic ALL)"), "{}", smt);
+            assert!(smt.contains("(assert (>= v_n 0))"), "{}", smt);
+            assert!(smt.contains("(check-sat)"), "{}", smt);
+            assert!(smt.contains("(get-model)"), "{}", smt);
+        }
+
+        // Base case: entry state (acc=0, i=1) => inv
+        assert!(
+            obl.base_case_smt2
+                .contains("(assert (not (and (>= 0 0) (>= 1 1))))"),
+            "{}",
+            obl.base_case_smt2
+        );
+
+        // Inductive step: inv /\ guard => inv' after body
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(declare-const st_acc Int)"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(declare-const st_i Int)"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(assert (and (>= st_acc 0) (>= st_i 1)))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(assert (<= st_i v_n))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(assert (not (and (>= (+ st_acc st_i) 0) (>= (+ st_i 1) 1))))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+
+        // Exit condition: inv /\ !guard => post
+        assert!(
+            obl.exit_condition_smt2
+                .contains("(declare-const ex_acc Int)"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2
+                .contains("(assert (and (>= ex_acc 0) (>= ex_i 1)))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2
+                .contains("(assert (not (<= ex_i v_n)))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2
+                .contains("(assert (= __isurus_result ex_acc))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2
+                .contains("(assert (not (>= __isurus_result 0)))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+    }
+
+    #[test]
+    fn emit_loop_inductive_sum_to_real_and_ieee754() {
+        let src = r#"
+mod t
+pub fn sum_to_f64(n: i64, step: f64) -> f64
+    uses []
+    pre n >= 0 && step >= 0.0
+    post (total) => total >= 0.0
+{
+    let mut acc: f64 = 0.0
+    let mut i: i64 = 1
+    while i <= n {
+        acc = acc + step
+        i = i + 1
+    }
+    return acc
+}
+"#;
+        let m = parse_src(src);
+        let f = &m.functions[0];
+        let spec = LoopInvariantSpec {
+            invariants: vec![parse_f64_invariant_expr("acc >= 0.0 && i >= 1")],
+        };
+
+        // Real/Int mode
+        let real_obl = emit_loop_inductive_smt2(f, Some(&m), &spec, ProveOptions::default()).unwrap();
+        for smt in [
+            &real_obl.base_case_smt2,
+            &real_obl.inductive_step_smt2,
+            &real_obl.exit_condition_smt2,
+        ] {
+            assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+            assert!(smt.contains("(set-logic AUFNIRA)"), "{}", smt);
+            assert!(smt.contains("(declare-const v_step Real)"), "{}", smt);
+        }
+        assert!(
+            real_obl
+                .inductive_step_smt2
+                .contains("(declare-const st_acc Real)"),
+            "{}",
+            real_obl.inductive_step_smt2
+        );
+        assert!(
+            real_obl.inductive_step_smt2.contains("(+ st_acc v_step)"),
+            "{}",
+            real_obl.inductive_step_smt2
+        );
+
+        // IEEE-754 mode (mixed FP64 + Int => ALL logic)
+        let fp_opts = ProveOptions {
+            ieee754: true,
+            assume_finite: true,
+        };
+        let fp_obl = emit_loop_inductive_smt2(f, Some(&m), &spec, fp_opts).unwrap();
+        for smt in [
+            &fp_obl.base_case_smt2,
+            &fp_obl.inductive_step_smt2,
+            &fp_obl.exit_condition_smt2,
+        ] {
+            assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+            assert!(smt.contains("(set-logic ALL)"), "{}", smt);
+            assert!(
+                smt.contains("(declare-const v_step (_ FloatingPoint 11 53))"),
+                "{}",
+                smt
+            );
+            assert!(
+                smt.contains("(assert (not (or (fp.isNaN v_step) (fp.isInfinite v_step))))"),
+                "{}",
+                smt
+            );
+        }
+        assert!(
+            fp_obl
+                .inductive_step_smt2
+                .contains("(declare-const st_acc (_ FloatingPoint 11 53))"),
+            "{}",
+            fp_obl.inductive_step_smt2
+        );
+        assert!(
+            fp_obl
+                .inductive_step_smt2
+                .contains("(fp.add RNE st_acc v_step)"),
+            "{}",
+            fp_obl.inductive_step_smt2
+        );
+        assert!(
+            fp_obl.inductive_step_smt2.contains("(fp.geq "),
+            "{}",
+            fp_obl.inductive_step_smt2
+        );
+        assert!(
+            fp_obl
+                .exit_condition_smt2
+                .contains("(declare-const __isurus_result (_ FloatingPoint 11 53))"),
+            "{}",
+            fp_obl.exit_condition_smt2
+        );
+        assert!(
+            fp_obl.exit_condition_smt2.contains("(fp.geq __isurus_result"),
+            "{}",
+            fp_obl.exit_condition_smt2
+        );
+    }
+
+    #[test]
+    fn emit_loop_inductive_broken_invariant_and_invalid_specs() {
+        // Broken inductive step: i decrements inside the loop so i >= 1 is NOT preserved.
+        let broken_step_src = r#"
+mod t
+pub fn bad_sum(n: i64) -> i64
+    uses []
+    pre n >= 0
+    post (total) => total >= 0
+{
+    let mut acc: i64 = 0
+    let mut i: i64 = 1
+    while i <= n {
+        acc = acc + i
+        i = i - 1
+    }
+    return acc
+}
+"#;
+        let m_step = parse_src(broken_step_src);
+        let spec = LoopInvariantSpec {
+            invariants: vec![parse_invariant_expr("acc >= 0 && i >= 1")],
+        };
+        let obl_step = emit_loop_inductive_smt2(
+            &m_step.functions[0],
+            Some(&m_step),
+            &spec,
+            ProveOptions::default(),
+        )
+        .unwrap();
+        assert!(parens_balanced(&obl_step.inductive_step_smt2));
+        // Negated inductive conclusion contains (- st_i 1) >= 1, which is falsified at st_i = 1.
+        assert!(
+            obl_step
+                .inductive_step_smt2
+                .contains("(assert (not (and (>= (+ st_acc st_i) 0) (>= (- st_i 1) 1))))"),
+            "{}",
+            obl_step.inductive_step_smt2
+        );
+
+        // Broken base case: acc starts at -1, violating acc >= 0 on entry.
+        let broken_base_src = r#"
+mod t
+pub fn bad_init(n: i64) -> i64
+    uses []
+    pre n >= 0
+    post (total) => total >= 0
+{
+    let mut acc: i64 = -1
+    let mut i: i64 = 1
+    while i <= n {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+"#;
+        let m_base = parse_src(broken_base_src);
+        let obl_base = emit_loop_inductive_smt2(
+            &m_base.functions[0],
+            Some(&m_base),
+            &spec,
+            ProveOptions::default(),
+        )
+        .unwrap();
+        assert!(parens_balanced(&obl_base.base_case_smt2));
+        assert!(
+            obl_base
+                .base_case_smt2
+                .contains("(assert (not (and (>= (- 1) 0) (>= 1 1))))"),
+            "{}",
+            obl_base.base_case_smt2
+        );
+
+        // Empty invariants rejected cleanly.
+        let err_empty = emit_loop_inductive_smt2(
+            &m_step.functions[0],
+            Some(&m_step),
+            &LoopInvariantSpec { invariants: vec![] },
+            ProveOptions::default(),
+        );
+        assert!(err_empty.is_err());
+
+        // Function without a while loop rejected cleanly.
+        let no_loop_src = r#"
+mod t
+pub fn id(n: i64) -> i64
+    uses []
+    post (r) => r == n
+{
+    return n
+}
+"#;
+        let m_noloop = parse_src(no_loop_src);
+        let err_noloop = emit_loop_inductive_smt2(
+            &m_noloop.functions[0],
+            Some(&m_noloop),
+            &spec,
+            ProveOptions::default(),
+        );
+        assert!(err_noloop.is_err());
     }
 }

@@ -325,6 +325,7 @@ impl<'a> Emitter<'a> {
             Stmt::For {
                 var,
                 iter,
+                invariant: _,
                 body,
                 span,
             } => {
@@ -887,6 +888,7 @@ mod tests {
                 Stmt::For {
                     var: "i".to_string(),
                     iter: call("range", vec![uint(0), ident("n")]),
+                    invariant: None,
                     body: vec![Stmt::Assign {
                         name: "acc".to_string(),
                         value: bin(
@@ -1001,6 +1003,7 @@ mod tests {
                         Stmt::For {
                             var: "p".to_string(),
                             iter: call("range", vec![uint(0), ident("k")]),
+                            invariant: None,
                             body: vec![Stmt::Assign {
                                 name: "sum".to_string(),
                                 value: bin(

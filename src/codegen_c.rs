@@ -1861,6 +1861,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
             Stmt::For {
                 var,
                 iter,
+                invariant: _,
                 body,
                 span,
             } => {

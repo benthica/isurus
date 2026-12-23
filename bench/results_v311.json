@@ -1,0 +1,605 @@
+{
+  "meta": {
+    "timestamp_utc": "2026-12-23T08:57:49Z",
+    "platform": "Linux-6.12.105+-x86_64-with-glibc2.36",
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8481C",
+    "cpu_count": 2,
+    "warmup": 1,
+    "runs": 5,
+    "timeout_s": 120,
+    "compilers": {
+      "isurus": "/tmp/v31_base/isurus/target/release/isurus",
+      "c99": "cc",
+      "rust": "rustc"
+    },
+    "versions": {
+      "isurus": "isurus 3.1.1 (ee4b7fa 2026-12-23)",
+      "c99": "cc (Debian 12.2.0-14+deb12u1) 12.2.0",
+      "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+    }
+  },
+  "all_ok": true,
+  "all_outputs_match": true,
+  "workloads": [
+    {
+      "name": "hello",
+      "outputs_match": true,
+      "expected_output": "hello battle bench",
+      "ratios": {
+        "isurus_vs_c99": 1.17,
+        "isurus_vs_rust": 0.82,
+        "rust_vs_c99": 1.42
+      },
+      "languages": {
+        "isurus": {
+          "lang": "isurus",
+          "source": "/tmp/v32_wave/e09/src/hello.isr",
+          "binary": "/tmp/v32_wave/e09/bin/hello_isurus",
+          "compile_cmd": [
+            "/tmp/v31_base/isurus/target/release/isurus",
+            "build",
+            "--no-manifest",
+            "--no-cache",
+            "/tmp/v32_wave/e09/src/hello.isr",
+            "-o",
+            "/tmp/v32_wave/e09/bin/hello_isurus"
+          ],
+          "compile_ok": true,
+          "compile_ms": 70.865,
+          "binary_bytes": 16176,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "hello battle bench",
+          "stderr": "",
+          "runs_ms": [
+            0.663,
+            0.674,
+            0.591,
+            0.569,
+            0.621
+          ],
+          "min_ms": 0.569,
+          "median_ms": 0.621,
+          "mean_ms": 0.624,
+          "max_ms": 0.674,
+          "stdev_ms": 0.045
+        },
+        "c99": {
+          "lang": "c99",
+          "source": "/tmp/v32_wave/e09/src/hello.c",
+          "binary": "/tmp/v32_wave/e09/bin/hello_c99",
+          "compile_cmd": [
+            "cc",
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "/tmp/v32_wave/e09/src/hello.c",
+            "-o",
+            "/tmp/v32_wave/e09/bin/hello_c99"
+          ],
+          "compile_ok": true,
+          "compile_ms": 39.424,
+          "binary_bytes": 15960,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "hello battle bench",
+          "stderr": "",
+          "runs_ms": [
+            0.559,
+            0.554,
+            0.525,
+            0.531,
+            0.482
+          ],
+          "min_ms": 0.482,
+          "median_ms": 0.531,
+          "mean_ms": 0.53,
+          "max_ms": 0.559,
+          "stdev_ms": 0.031
+        },
+        "rust": {
+          "lang": "rust",
+          "source": "/tmp/v32_wave/e09/src/hello.rs",
+          "binary": "/tmp/v32_wave/e09/bin/hello_rust",
+          "compile_cmd": [
+            "rustc",
+            "-O",
+            "/tmp/v32_wave/e09/src/hello.rs",
+            "-o",
+            "/tmp/v32_wave/e09/bin/hello_rust"
+          ],
+          "compile_ok": true,
+          "compile_ms": 81.795,
+          "binary_bytes": 4492352,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "hello battle bench",
+          "stderr": "",
+          "runs_ms": [
+            0.816,
+            0.755,
+            0.775,
+            0.706,
+            0.694
+          ],
+          "min_ms": 0.694,
+          "median_ms": 0.755,
+          "mean_ms": 0.749,
+          "max_ms": 0.816,
+          "stdev_ms": 0.05
+        }
+      }
+    },
+    {
+      "name": "collatz",
+      "outputs_match": true,
+      "expected_output": "22938602",
+      "ratios": {
+        "isurus_vs_c99": 1.21,
+        "isurus_vs_rust": 1.61,
+        "rust_vs_c99": 0.75
+      },
+      "languages": {
+        "isurus": {
+          "lang": "isurus",
+          "source": "/tmp/v32_wave/e09/src/collatz.isr",
+          "binary": "/tmp/v32_wave/e09/bin/collatz_isurus",
+          "compile_cmd": [
+            "/tmp/v31_base/isurus/target/release/isurus",
+            "build",
+            "--no-manifest",
+            "--no-cache",
+            "/tmp/v32_wave/e09/src/collatz.isr",
+            "-o",
+            "/tmp/v32_wave/e09/bin/collatz_isurus"
+          ],
+          "compile_ok": true,
+          "compile_ms": 88.083,
+          "binary_bytes": 16488,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "22938602",
+          "stderr": "",
+          "runs_ms": [
+            51.987,
+            51.116,
+            54.969,
+            55.996,
+            52.235
+          ],
+          "min_ms": 51.116,
+          "median_ms": 52.235,
+          "mean_ms": 53.26,
+          "max_ms": 55.996,
+          "stdev_ms": 2.102
+        },
+        "c99": {
+          "lang": "c99",
+          "source": "/tmp/v32_wave/e09/src/collatz.c",
+          "binary": "/tmp/v32_wave/e09/bin/collatz_c99",
+          "compile_cmd": [
+            "cc",
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "/tmp/v32_wave/e09/src/collatz.c",
+            "-o",
+            "/tmp/v32_wave/e09/bin/collatz_c99"
+          ],
+          "compile_ok": true,
+          "compile_ms": 47.666,
+          "binary_bytes": 15968,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "22938602",
+          "stderr": "",
+          "runs_ms": [
+            43.82,
+            43.226,
+            42.867,
+            43.078,
+            43.611
+          ],
+          "min_ms": 42.867,
+          "median_ms": 43.226,
+          "mean_ms": 43.32,
+          "max_ms": 43.82,
+          "stdev_ms": 0.39
+        },
+        "rust": {
+          "lang": "rust",
+          "source": "/tmp/v32_wave/e09/src/collatz.rs",
+          "binary": "/tmp/v32_wave/e09/bin/collatz_rust",
+          "compile_cmd": [
+            "rustc",
+            "-O",
+            "/tmp/v32_wave/e09/src/collatz.rs",
+            "-o",
+            "/tmp/v32_wave/e09/bin/collatz_rust"
+          ],
+          "compile_ok": true,
+          "compile_ms": 93.319,
+          "binary_bytes": 4493016,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "22938602",
+          "stderr": "",
+          "runs_ms": [
+            32.466,
+            32.446,
+            32.487,
+            31.949,
+            32.66
+          ],
+          "min_ms": 31.949,
+          "median_ms": 32.466,
+          "mean_ms": 32.402,
+          "max_ms": 32.66,
+          "stdev_ms": 0.267
+        }
+      }
+    },
+    {
+      "name": "dot2d",
+      "outputs_match": true,
+      "expected_output": "8235424254",
+      "ratios": {
+        "isurus_vs_c99": 1.0,
+        "isurus_vs_rust": 1.04,
+        "rust_vs_c99": 0.96
+      },
+      "languages": {
+        "isurus": {
+          "lang": "isurus",
+          "source": "/tmp/v32_wave/e09/src/dot2d.isr",
+          "binary": "/tmp/v32_wave/e09/bin/dot2d_isurus",
+          "compile_cmd": [
+            "/tmp/v31_base/isurus/target/release/isurus",
+            "build",
+            "--no-manifest",
+            "--no-cache",
+            "/tmp/v32_wave/e09/src/dot2d.isr",
+            "-o",
+            "/tmp/v32_wave/e09/bin/dot2d_isurus"
+          ],
+          "compile_ok": true,
+          "compile_ms": 86.945,
+          "binary_bytes": 16496,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "8235424254",
+          "stderr": "",
+          "runs_ms": [
+            13.391,
+            13.242,
+            13.259,
+            13.31,
+            13.419
+          ],
+          "min_ms": 13.242,
+          "median_ms": 13.31,
+          "mean_ms": 13.324,
+          "max_ms": 13.419,
+          "stdev_ms": 0.078
+        },
+        "c99": {
+          "lang": "c99",
+          "source": "/tmp/v32_wave/e09/src/dot2d.c",
+          "binary": "/tmp/v32_wave/e09/bin/dot2d_c99",
+          "compile_cmd": [
+            "cc",
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "/tmp/v32_wave/e09/src/dot2d.c",
+            "-o",
+            "/tmp/v32_wave/e09/bin/dot2d_c99"
+          ],
+          "compile_ok": true,
+          "compile_ms": 46.225,
+          "binary_bytes": 15960,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "8235424254",
+          "stderr": "",
+          "runs_ms": [
+            13.44,
+            13.332,
+            13.559,
+            13.158,
+            13.139
+          ],
+          "min_ms": 13.139,
+          "median_ms": 13.332,
+          "mean_ms": 13.326,
+          "max_ms": 13.559,
+          "stdev_ms": 0.181
+        },
+        "rust": {
+          "lang": "rust",
+          "source": "/tmp/v32_wave/e09/src/dot2d.rs",
+          "binary": "/tmp/v32_wave/e09/bin/dot2d_rust",
+          "compile_cmd": [
+            "rustc",
+            "-O",
+            "/tmp/v32_wave/e09/src/dot2d.rs",
+            "-o",
+            "/tmp/v32_wave/e09/bin/dot2d_rust"
+          ],
+          "compile_ok": true,
+          "compile_ms": 93.466,
+          "binary_bytes": 4493280,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "8235424254",
+          "stderr": "",
+          "runs_ms": [
+            12.838,
+            12.745,
+            12.872,
+            12.821,
+            12.672
+          ],
+          "min_ms": 12.672,
+          "median_ms": 12.821,
+          "mean_ms": 12.789,
+          "max_ms": 12.872,
+          "stdev_ms": 0.081
+        }
+      }
+    },
+    {
+      "name": "str_concat",
+      "outputs_match": true,
+      "expected_output": "60000",
+      "ratios": {
+        "isurus_vs_c99": 0.48,
+        "isurus_vs_rust": 1.06,
+        "rust_vs_c99": 0.45
+      },
+      "languages": {
+        "isurus": {
+          "lang": "isurus",
+          "source": "/tmp/v32_wave/e09/src/str_concat.isr",
+          "binary": "/tmp/v32_wave/e09/bin/str_concat_isurus",
+          "compile_cmd": [
+            "/tmp/v31_base/isurus/target/release/isurus",
+            "build",
+            "--no-manifest",
+            "--no-cache",
+            "/tmp/v32_wave/e09/src/str_concat.isr",
+            "-o",
+            "/tmp/v32_wave/e09/bin/str_concat_isurus"
+          ],
+          "compile_ok": true,
+          "compile_ms": 141.027,
+          "binary_bytes": 17136,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "60000",
+          "stderr": "",
+          "runs_ms": [
+            0.858,
+            0.843,
+            0.795,
+            0.774,
+            0.858
+          ],
+          "min_ms": 0.774,
+          "median_ms": 0.843,
+          "mean_ms": 0.826,
+          "max_ms": 0.858,
+          "stdev_ms": 0.039
+        },
+        "c99": {
+          "lang": "c99",
+          "source": "/tmp/v32_wave/e09/src/str_concat.c",
+          "binary": "/tmp/v32_wave/e09/bin/str_concat_c99",
+          "compile_cmd": [
+            "cc",
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "/tmp/v32_wave/e09/src/str_concat.c",
+            "-o",
+            "/tmp/v32_wave/e09/bin/str_concat_c99"
+          ],
+          "compile_ok": true,
+          "compile_ms": 51.131,
+          "binary_bytes": 16168,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "60000",
+          "stderr": "",
+          "runs_ms": [
+            1.764,
+            1.014,
+            0.933,
+            2.404,
+            2.037
+          ],
+          "min_ms": 0.933,
+          "median_ms": 1.764,
+          "mean_ms": 1.63,
+          "max_ms": 2.404,
+          "stdev_ms": 0.642
+        },
+        "rust": {
+          "lang": "rust",
+          "source": "/tmp/v32_wave/e09/src/str_concat.rs",
+          "binary": "/tmp/v32_wave/e09/bin/str_concat_rust",
+          "compile_cmd": [
+            "rustc",
+            "-O",
+            "/tmp/v32_wave/e09/src/str_concat.rs",
+            "-o",
+            "/tmp/v32_wave/e09/bin/str_concat_rust"
+          ],
+          "compile_ok": true,
+          "compile_ms": 109.765,
+          "binary_bytes": 4493312,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "60000",
+          "stderr": "",
+          "runs_ms": [
+            0.795,
+            0.796,
+            0.826,
+            0.765,
+            0.731
+          ],
+          "min_ms": 0.731,
+          "median_ms": 0.795,
+          "mean_ms": 0.783,
+          "max_ms": 0.826,
+          "stdev_ms": 0.036
+        }
+      }
+    },
+    {
+      "name": "str_len",
+      "outputs_match": true,
+      "expected_output": "1536000000",
+      "ratios": {
+        "isurus_vs_c99": 0.41,
+        "isurus_vs_rust": 5.4,
+        "rust_vs_c99": 0.08
+      },
+      "languages": {
+        "isurus": {
+          "lang": "isurus",
+          "source": "/tmp/v32_wave/e09/src/str_len.isr",
+          "binary": "/tmp/v32_wave/e09/bin/str_len_isurus",
+          "compile_cmd": [
+            "/tmp/v31_base/isurus/target/release/isurus",
+            "build",
+            "--no-manifest",
+            "--no-cache",
+            "/tmp/v32_wave/e09/src/str_len.isr",
+            "-o",
+            "/tmp/v32_wave/e09/bin/str_len_isurus"
+          ],
+          "compile_ok": true,
+          "compile_ms": 159.058,
+          "binary_bytes": 17208,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "1536000000",
+          "stderr": "",
+          "runs_ms": [
+            5.167,
+            4.804,
+            4.794,
+            4.755,
+            4.737
+          ],
+          "min_ms": 4.737,
+          "median_ms": 4.794,
+          "mean_ms": 4.851,
+          "max_ms": 5.167,
+          "stdev_ms": 0.179
+        },
+        "c99": {
+          "lang": "c99",
+          "source": "/tmp/v32_wave/e09/src/str_len.c",
+          "binary": "/tmp/v32_wave/e09/bin/str_len_c99",
+          "compile_cmd": [
+            "cc",
+            "-std=c99",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "/tmp/v32_wave/e09/src/str_len.c",
+            "-o",
+            "/tmp/v32_wave/e09/bin/str_len_c99"
+          ],
+          "compile_ok": true,
+          "compile_ms": 51.697,
+          "binary_bytes": 16256,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "1536000000",
+          "stderr": "",
+          "runs_ms": [
+            11.676,
+            11.615,
+            11.728,
+            11.91,
+            11.831
+          ],
+          "min_ms": 11.615,
+          "median_ms": 11.728,
+          "mean_ms": 11.752,
+          "max_ms": 11.91,
+          "stdev_ms": 0.119
+        },
+        "rust": {
+          "lang": "rust",
+          "source": "/tmp/v32_wave/e09/src/str_len.rs",
+          "binary": "/tmp/v32_wave/e09/bin/str_len_rust",
+          "compile_cmd": [
+            "rustc",
+            "-O",
+            "/tmp/v32_wave/e09/src/str_len.rs",
+            "-o",
+            "/tmp/v32_wave/e09/bin/str_len_rust"
+          ],
+          "compile_ok": true,
+          "compile_ms": 122.228,
+          "binary_bytes": 4494016,
+          "run_ok": true,
+          "exit_codes": [
+            0
+          ],
+          "stdout": "1536000000",
+          "stderr": "",
+          "runs_ms": [
+            0.97,
+            0.969,
+            0.888,
+            0.888,
+            0.885
+          ],
+          "min_ms": 0.885,
+          "median_ms": 0.888,
+          "mean_ms": 0.92,
+          "max_ms": 0.97,
+          "stdev_ms": 0.045
+        }
+      }
+    }
+  ]
+}

@@ -151,22 +151,50 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
                 out.push_str(&format!("{}}}\n", pad));
             }
         }
-        Stmt::While { cond, body, .. } => {
-            out.push_str(&format!("{}while {} {{\n", pad, expr_to_string(cond)));
+        Stmt::While {
+            cond,
+            invariant,
+            body,
+            ..
+        } => {
+            if let Some(inv) = invariant {
+                out.push_str(&format!(
+                    "{}while {} invariant {} {{\n",
+                    pad,
+                    expr_to_string(cond),
+                    expr_to_string(inv)
+                ));
+            } else {
+                out.push_str(&format!("{}while {} {{\n", pad, expr_to_string(cond)));
+            }
             for s in body {
                 fmt_stmt(s, indent + 1, out);
             }
             out.push_str(&format!("{}}}\n", pad));
         }
         Stmt::For {
-            var, iter, body, ..
+            var,
+            iter,
+            invariant,
+            body,
+            ..
         } => {
-            out.push_str(&format!(
-                "{}for {} in {} {{\n",
-                pad,
-                var,
-                expr_to_string(iter)
-            ));
+            if let Some(inv) = invariant {
+                out.push_str(&format!(
+                    "{}for {} in {} invariant {} {{\n",
+                    pad,
+                    var,
+                    expr_to_string(iter),
+                    expr_to_string(inv)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "{}for {} in {} {{\n",
+                    pad,
+                    var,
+                    expr_to_string(iter)
+                ));
+            }
             for s in body {
                 fmt_stmt(s, indent + 1, out);
             }

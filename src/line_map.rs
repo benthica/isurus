@@ -432,8 +432,9 @@ impl LineEmitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::fs;
-    use std::path::PathBuf;
+    #[cfg(target_os = "linux")]
     use std::process::Command;
 
     #[test]
