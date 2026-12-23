@@ -1335,21 +1335,35 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let mut prelude = String::new();
                 let val_c = self.emit_expr(value, f, indent, &mut prelude);
                 self.out.push_str(&prelude);
-                let is_str_rc = matches!(
-                    self.type_info.expr_types.get(&value.span),
-                    Some(Type::Str)
-                );
-                if is_str_rc {
-                    let rhs_c = if Self::is_borrowed_alias(&value.kind)
-                        && !self.is_immortal_str_expr(&value.kind)
+                let val_ty = self.type_info.expr_types.get(&value.span).cloned();
+                let rc_ct = val_ty.and_then(|t| {
+                    let ct = self.c_type(&t);
+                    if ct == "yant_str"
+                        || ct.starts_with("yant_struct_")
+                        || ct.starts_with("yant_vec_")
+                        || ct.starts_with("yant_map_")
                     {
-                        format!("yant_str_inc({})", val_c)
+                        Some(ct)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(ct) = rc_ct {
+                    let skip_immortal =
+                        ct == "yant_str" && self.is_immortal_str_expr(&value.kind);
+                    let rhs_c = if Self::is_borrowed_alias(&value.kind) && !skip_immortal {
+                        format!("{}_inc({})", ct, val_c)
                     } else {
                         val_c
                     };
+                    let tmp = if ct == "yant_str" {
+                        "_yant_next_s".to_string()
+                    } else {
+                        self.fresh_tmp("next_rc")
+                    };
                     self.out.push_str(&format!(
-                        "{}{{ yant_str _yant_next_s = {}; yant_str_dec({}.{}); {}.{} = _yant_next_s; }}\n",
-                        pad, rhs_c, object, field, object, field
+                        "{}{{ {} {} = {}; {}_dec({}.{}); {}.{} = {}; }}\n",
+                        pad, ct, tmp, rhs_c, ct, object, field, object, field, tmp
                     ));
                 } else {
                     self.out
@@ -1717,63 +1731,77 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 } = &expr.kind
                 {
                     if method == "set" {
-                        if let ExprKind::Ident(mname) = &receiver.kind {
-                            let map_ty = self
-                                .type_info
-                                .expr_types
-                                .get(&receiver.span)
-                                .cloned()
-                                .unwrap_or_else(|| Type::Map(Box::new(Type::Str), Box::new(Type::I64)));
-                            if matches!(map_ty, Type::Map(_, _)) {
-                                let mc = self.c_type(&map_ty);
-                                let mut prelude = String::new();
-                                let k_c = self.emit_expr(&args[0], f, indent, &mut prelude);
-                                let v_c = self.emit_expr(&args[1], f, indent, &mut prelude);
-                                let k_ty = self.type_info.expr_types.get(&args[0].span).cloned();
-                                let v_ty = self.type_info.expr_types.get(&args[1].span).cloned();
-                                let k_dec = k_ty
-                                    .filter(|t| {
-                                        (t.is_rc() || *t == Type::Str)
-                                            && !Self::is_borrowed_alias(&args[0].kind)
-                                            && !self.is_immortal_str_expr(&args[0].kind)
-                                    })
-                                    .map(|t| (self.fresh_tmp("mkey"), self.c_type(&t)));
-                                let v_dec = v_ty
-                                    .filter(|t| {
-                                        (t.is_rc() || *t == Type::Str)
-                                            && !Self::is_borrowed_alias(&args[1].kind)
-                                            && !self.is_immortal_str_expr(&args[1].kind)
-                                    })
-                                    .map(|t| (self.fresh_tmp("mval"), self.c_type(&t)));
-                                let k_arg = if let Some((ref tmp, ref ct)) = k_dec {
-                                    prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, k_c));
-                                    tmp.clone()
-                                } else {
-                                    k_c
-                                };
-                                let v_arg = if let Some((ref tmp, ref ct)) = v_dec {
-                                    prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, v_c));
-                                    tmp.clone()
-                                } else {
-                                    v_c
-                                };
-                                self.out.push_str(&prelude);
-                                self.out.push_str(&format!(
-                                    "{}{} = {}_set({}, {}, {});\n",
-                                    pad, mname, mc, mname, k_arg, v_arg
-                                ));
-                                if let Some((tmp, ct)) = k_dec {
-                                    self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                        let map_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&receiver.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Map(Box::new(Type::Str), Box::new(Type::I64)));
+                        if matches!(map_ty, Type::Map(_, _))
+                            && matches!(
+                                &receiver.kind,
+                                ExprKind::Ident(_) | ExprKind::FieldAccess { .. }
+                            )
+                        {
+                            let mc = self.c_type(&map_ty);
+                            let mut prelude = String::new();
+                            let lhs = match &receiver.kind {
+                                ExprKind::Ident(mname) => mname.clone(),
+                                ExprKind::FieldAccess { object, field } => {
+                                    let obj_c = self.emit_expr(object, f, indent, &mut prelude);
+                                    format!("({}).{}", obj_c, field)
                                 }
-                                if let Some((tmp, ct)) = v_dec {
-                                    self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
-                                }
-                                return;
+                                _ => unreachable!(),
+                            };
+                            let k_c = self.emit_expr(&args[0], f, indent, &mut prelude);
+                            let v_c = self.emit_expr(&args[1], f, indent, &mut prelude);
+                            let k_ty = self.type_info.expr_types.get(&args[0].span).cloned();
+                            let v_ty = self.type_info.expr_types.get(&args[1].span).cloned();
+                            let k_dec = k_ty
+                                .filter(|t| {
+                                    (t.is_rc() || *t == Type::Str)
+                                        && !Self::is_borrowed_alias(&args[0].kind)
+                                        && !self.is_immortal_str_expr(&args[0].kind)
+                                })
+                                .map(|t| (self.fresh_tmp("mkey"), self.c_type(&t)));
+                            let v_dec = v_ty
+                                .filter(|t| {
+                                    (t.is_rc() || *t == Type::Str)
+                                        && !Self::is_borrowed_alias(&args[1].kind)
+                                        && !self.is_immortal_str_expr(&args[1].kind)
+                                })
+                                .map(|t| (self.fresh_tmp("mval"), self.c_type(&t)));
+                            let k_arg = if let Some((ref tmp, ref ct)) = k_dec {
+                                prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, k_c));
+                                tmp.clone()
+                            } else {
+                                k_c
+                            };
+                            let v_arg = if let Some((ref tmp, ref ct)) = v_dec {
+                                prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, v_c));
+                                tmp.clone()
+                            } else {
+                                v_c
+                            };
+                            self.out.push_str(&prelude);
+                            self.out.push_str(&format!(
+                                "{}{} = {}_set({}, {}, {});\n",
+                                pad, lhs, mc, lhs, k_arg, v_arg
+                            ));
+                            if let Some((tmp, ct)) = k_dec {
+                                self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
                             }
+                            if let Some((tmp, ct)) = v_dec {
+                                self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                            }
+                            return;
                         }
                     }
                     if method == "push" {
-                        if let ExprKind::Ident(vname) = &receiver.kind {
+                        if matches!(
+                            &receiver.kind,
+                            ExprKind::Ident(_) | ExprKind::FieldAccess { .. }
+                        ) {
                             let vec_ty = self
                                 .type_info
                                 .expr_types
@@ -1782,6 +1810,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                                 .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
                             let vc = self.c_type(&vec_ty);
                             let mut prelude = String::new();
+                            let lhs = match &receiver.kind {
+                                ExprKind::Ident(vname) => vname.clone(),
+                                ExprKind::FieldAccess { object, field } => {
+                                    let obj_c = self.emit_expr(object, f, indent, &mut prelude);
+                                    format!("({}).{}", obj_c, field)
+                                }
+                                _ => unreachable!(),
+                            };
                             let arg_c = self.emit_expr(&args[0], f, indent, &mut prelude);
                             let a_dec = self.type_info.expr_types.get(&args[0].span).cloned()
                                 .filter(|t| {
@@ -1799,7 +1835,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             self.out.push_str(&prelude);
                             self.out.push_str(&format!(
                                 "{}{} = {}_push({}, {});\n",
-                                pad, vname, vc, vname, elem_arg
+                                pad, lhs, vc, lhs, elem_arg
                             ));
                             if let Some((tmp, ct)) = a_dec {
                                 self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
