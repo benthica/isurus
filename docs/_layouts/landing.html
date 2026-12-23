@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="{{ page.lang | default: 'en' }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% if page.title %}{{ page.title }} — {{ site.title }}{% else %}Yant v2.8.0 — Write 90% with AI. Audit the 10% that matters.{% endif %}</title>
+  <meta name="description" content="{{ page.description | default: site.description }}">
+  <link rel="icon" type="image/png" href="{{ '/assets/favicon.png' | relative_url }}">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans Thai', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            paper: '#F7F8FA',
+            keystone: {
+              teal: '#134E4A',
+              tealLight: '#0F766E',
+              slate: '#475569',
+              ochre: '#B45309',
+              ochreBright: '#D97706',
+              ink: '#0F172A',
+              night: '#0B131E',
+              nightCard: '#111C2B',
+              nightBorder: '#1E2F45',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html { scroll-behavior: smooth; }
+    body { font-family: 'Inter', 'Noto Sans Thai', system-ui, sans-serif; }
+    .blueprint-bg {
+      background-image:
+        linear-gradient(to right, rgba(19, 78, 74, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(19, 78, 74, 0.055) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    .dark .blueprint-bg {
+      background-image:
+        linear-gradient(to right, rgba(45, 212, 191, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(45, 212, 191, 0.055) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    .code-line { transition: opacity 0.25s ease, background-color 0.25s ease; }
+    .audit-dim { opacity: 0.22; }
+    .audit-focus {
+      background: rgba(19, 78, 74, 0.14);
+      border-left: 3px solid #134E4A;
+      padding-left: 0.5rem;
+      margin-left: -0.5rem;
+      border-radius: 0 4px 4px 0;
+    }
+    .dark .audit-focus {
+      background: rgba(45, 212, 191, 0.14);
+      border-left-color: #2DD4BF;
+    }
+    .audit-warn {
+      background: rgba(180, 83, 9, 0.14);
+      border-left: 3px solid #B45309;
+      padding-left: 0.5rem;
+      margin-left: -0.5rem;
+      border-radius: 0 4px 4px 0;
+    }
+    .dark .audit-warn {
+      background: rgba(245, 158, 11, 0.16);
+      border-left-color: #F59E0B;
+    }
+  </style>
+</head>
+<body class="bg-paper text-keystone-ink dark:bg-keystone-night dark:text-slate-100 antialiased transition-colors duration-200 selection:bg-keystone-teal/20">
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200">
+    <div class="px-4 py-2.5 rounded-xl bg-keystone-teal text-white text-xs font-medium shadow-lg flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-amber-300"></span>
+      <span id="toast-msg">Copied</span>
+    </div>
+  </div>
+
+  <!-- Navbar -->
+  <header class="sticky top-0 z-40 backdrop-blur-md bg-paper/90 dark:bg-keystone-night/90 border-b border-slate-200/80 dark:border-keystone-nightBorder">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <a href="#top" class="flex items-center gap-2.5 shrink-0">
+        <!-- Capability Keystone Geometric Mark -->
+        <svg viewBox="0 0 36 36" class="w-8 h-8" aria-hidden="true">
+          <rect width="36" height="36" rx="8" fill="#134E4A"/>
+          <polygon points="10,7 26,7 23,29 13,29" fill="none" stroke="#F7F8FA" stroke-width="2.2" stroke-linejoin="round"/>
+          <polygon points="14,13 22,13 20.5,22 15.5,22" fill="#B45309"/>
+          <line x1="18" y1="7" x2="18" y2="13" stroke="#F7F8FA" stroke-width="1.8"/>
+          <circle cx="18" cy="25.5" r="1.4" fill="#F7F8FA"/>
+        </svg>
+        <div class="flex items-center gap-2">
+          <span class="text-lg font-extrabold tracking-tight text-keystone-ink dark:text-white">YANT</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-keystone-teal/10 text-keystone-teal dark:bg-teal-400/15 dark:text-teal-300 border border-keystone-teal/20 dark:border-teal-400/30">v2.8.0</span>
+        </div>
+      </a>
+
+      <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-keystone-slate dark:text-slate-300">
+        <a href="#audit" class="hover:text-keystone-teal dark:hover:text-teal-300 transition" data-i18n="nav_audit">90/10 Audit</a>
+        <a href="#architecture" class="hover:text-keystone-teal dark:hover:text-teal-300 transition" data-i18n="nav_arch">Architecture</a>
+        <a href="#benchmarks" class="hover:text-keystone-teal dark:hover:text-teal-300 transition" data-i18n="nav_bench">Benchmarks</a>
+        <a href="#sandbox" class="hover:text-keystone-teal dark:hover:text-teal-300 transition" data-i18n="nav_sandbox">MCP Simulator</a>
+        <a href="#ecosystem" class="hover:text-keystone-teal dark:hover:text-teal-300 transition" data-i18n="nav_eco">Ecosystem</a>
+        <a href="#install" class="hover:text-keystone-teal dark:hover:text-teal-300 transition" data-i18n="nav_install">Install</a>
+      </nav>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-lang" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border border-slate-200 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard hover:border-keystone-teal transition">
+          ไทย / EN
+        </button>
+        <button id="btn-theme" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard hover:border-keystone-teal transition" title="Toggle theme">
+          <span id="theme-icon">Dark</span>
+        </button>
+        <a href="https://github.com/yantna/yant" target="_blank" rel="noopener noreferrer" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight transition">
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ==================== HERO SECTION ==================== -->
+    <section class="blueprint-bg border-b border-slate-200/80 dark:border-keystone-nightBorder">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+
+        <!-- Left Column: Copy + 90/10 Bar + Install -->
+        <div class="lg:col-span-6 space-y-6">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono font-medium bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder shadow-sm text-keystone-teal dark:text-teal-300">
+            <span class="w-2 h-2 rounded-full bg-keystone-ochre"></span>
+            <span data-i18n="hero_badge">Zero-Dep Pure Rust → ISO C99 · FIPS-203/204 · 12-Tool MCP</span>
+          </div>
+
+          <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.12] text-keystone-ink dark:text-white">
+            <span data-i18n="hero_h1_1">Write 90% with AI.</span><br />
+            <span class="text-keystone-teal dark:text-teal-300" data-i18n="hero_h1_2">Audit the 10% that matters.</span>
+          </h1>
+
+          <p class="text-base sm:text-lg text-keystone-slate dark:text-slate-300 leading-relaxed max-w-xl" data-i18n="hero_lead">
+            Yant is a systems programming language engineered for human–AI collaboration. It enforces capabilities, memory ownership, post-quantum secrets, and formal contracts at compile time—without GC pauses or lifetime annotations.
+          </p>
+
+          <!-- 90/10 Visual Ratio Bar -->
+          <div class="space-y-2 max-w-xl">
+            <div class="h-9 rounded-xl overflow-hidden flex font-mono text-xs font-semibold shadow-sm border border-slate-200 dark:border-keystone-nightBorder">
+              <div class="w-[82%] sm:w-[86%] bg-keystone-teal text-white flex items-center px-3.5 truncate">
+                <span data-i18n="ratio_ai">90% generated &amp; self-repaired via yant mcp</span>
+              </div>
+              <div class="w-[18%] sm:w-[14%] bg-keystone-ochre text-white flex items-center justify-center px-2 whitespace-nowrap">
+                <span data-i18n="ratio_human">10% audit</span>
+              </div>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-400" data-i18n="ratio_caption">
+              Review only declared capabilities (<code class="font-mono">uses [...]</code>), data layouts, and <code class="font-mono">pre</code>/<code class="font-mono">post</code> contracts with <code class="font-mono">yant audit</code>.
+            </p>
+          </div>
+
+          <!-- Quick Install Widget -->
+          <div class="rounded-2xl bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder p-3.5 shadow-sm max-w-xl space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div id="hero-install-tabs" class="flex flex-wrap gap-1">
+                <button type="button" data-inst="sh" class="inst-tab px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold bg-keystone-teal text-white transition">macOS / Linux</button>
+                <button type="button" data-inst="brew" class="inst-tab px-2.5 py-1 rounded-md text-[11px] font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Homebrew</button>
+                <button type="button" data-inst="ps1" class="inst-tab px-2.5 py-1 rounded-md text-[11px] font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Windows</button>
+                <button type="button" data-inst="cargo" class="inst-tab px-2.5 py-1 rounded-md text-[11px] font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Cargo</button>
+              </div>
+              <button id="btn-copy-install" type="button" class="text-xs font-semibold text-keystone-teal dark:text-teal-300 hover:underline">Copy</button>
+            </div>
+            <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-keystone-night font-mono text-xs text-keystone-ink dark:text-teal-200 overflow-x-auto">
+              <span class="text-keystone-ochre select-none">$</span>
+              <code id="hero-install-cmd" class="whitespace-nowrap">curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh</code>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            <a href="#install" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight shadow-sm transition" data-i18n="cta_download">Download v2.8.0</a>
+            <a href="#sandbox" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-white dark:bg-keystone-nightCard border border-slate-300 dark:border-keystone-nightBorder hover:border-keystone-teal transition" data-i18n="cta_try">Try MCP Simulator →</a>
+          </div>
+        </div>
+
+        <!-- Right Column: Interactive 90/10 Audit Code Window -->
+        <div id="audit" class="lg:col-span-6">
+          <div class="rounded-2xl bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder shadow-xl overflow-hidden">
+            <!-- Window Header -->
+            <div class="px-4 py-3 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-keystone-nightBorder flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-snippet="service" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-keystone-teal text-white transition">safe_service.yant</button>
+                <button type="button" data-snippet="pqc" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">pqc_secret.yant</button>
+                <button type="button" data-snippet="lure" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">deception.yant</button>
+              </div>
+              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                <span class="text-[11px] font-mono font-semibold text-keystone-ochre dark:text-amber-400">10% Audit View</span>
+                <input id="toggle-audit-view" type="checkbox" checked class="w-4 h-4 accent-keystone-ochre rounded cursor-pointer" />
+              </label>
+            </div>
+
+            <!-- Code Body -->
+            <div id="hero-code-lines" class="p-4 sm:p-5 font-mono text-xs sm:text-[13px] leading-6 overflow-x-auto bg-white dark:bg-[#0A111A] text-slate-800 dark:text-slate-200"></div>
+
+            <!-- Audit Footer Readout -->
+            <div class="px-4 py-3 bg-slate-50 dark:bg-slate-900/70 border-t border-slate-200 dark:border-keystone-nightBorder flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">PASS</span>
+                <span id="hero-audit-summary" class="text-keystone-slate dark:text-slate-300">uses [Net.Http, IO] · 2 contracts · 0 secret leaks</span>
+              </div>
+              <span class="text-slate-400">yant_check: 0.35 ms</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ==================== KEY METRICS STRIP ==================== -->
+    <section class="border-b border-slate-200/80 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-7 grid grid-cols-2 lg:grid-cols-4 gap-6">
+        <div class="space-y-1">
+          <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-teal dark:text-teal-300">10 / 10</div>
+          <div class="text-xs font-semibold text-keystone-ink dark:text-white" data-i18n="stat_1_t">Invariants Caught Automatically</div>
+          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_1_s">100% 1-round repair vs 3/10 on rustc</div>
+        </div>
+        <div class="space-y-1">
+          <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-ochre dark:text-amber-400">0.35 ms</div>
+          <div class="text-xs font-semibold text-keystone-ink dark:text-white" data-i18n="stat_2_t">MCP Check Latency (p50)</div>
+          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_2_s">12 JSON-RPC 2.0 tools built into yant mcp</div>
+        </div>
+        <div class="space-y-1">
+          <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-teal dark:text-teal-300">38x</div>
+          <div class="text-xs font-semibold text-keystone-ink dark:text-white" data-i18n="stat_3_t">Faster Dev-Loop Backend</div>
+          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_3_s">yant-cranelift (~2.3 ms) vs C99 (~90 ms)</div>
+        </div>
+        <div class="space-y-1">
+          <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-ochre dark:text-amber-400">0 deps</div>
+          <div class="text-xs font-semibold text-keystone-ink dark:text-white" data-i18n="stat_4_t">Pure Rust Compiler → ISO C99</div>
+          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_4_s">Zero external Cargo crates · Linux/macOS/Win</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ARCHITECTURE & 4-LAYER SECURITY ==================== -->
+    <section id="architecture" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-10">
+      <div class="max-w-2xl space-y-2">
+        <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre" data-i18n="arch_kicker">Architecture &amp; Provable Security</span>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="arch_title">One compiler. Dual backends. Four security layers.</h2>
+        <p class="text-sm text-keystone-slate dark:text-slate-300" data-i18n="arch_sub">Every Yant module passes through a single zero-dependency frontend before routing to hardened ISO C99 or the fast YDIR v1 dev backend.</p>
+      </div>
+
+      <!-- Custom Visual Pipeline Diagram (SVG) -->
+      <div class="rounded-2xl bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder p-5 sm:p-6 shadow-sm overflow-x-auto">
+        <svg viewBox="0 0 960 220" class="w-full min-w-[680px] h-auto" role="img" aria-label="Yant v2.8.0 Compiler Pipeline">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+            </marker>
+          </defs>
+          <!-- Box 1: Source -->
+          <rect x="14" y="62" width="160" height="96" rx="12" fill="#F7F8FA" stroke="#134E4A" stroke-width="2"/>
+          <text x="94" y="96" text-anchor="middle" font-family="JetBrains Mono" font-size="13" font-weight="700" fill="#134E4A">.yant + yant.toml</text>
+          <text x="94" y="118" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">uses [...] · pre/post</text>
+          <text x="94" y="136" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">secret / untrusted</text>
+
+          <line x1="174" y1="110" x2="216" y2="110" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+          <!-- Box 2: Checker -->
+          <rect x="220" y="34" width="235" height="152" rx="12" fill="#134E4A"/>
+          <text x="337" y="66" text-anchor="middle" font-family="Inter" font-size="13" font-weight="700" fill="#FFFFFF">Pure Rust Static Verifier</text>
+          <text x="337" y="92" text-anchor="middle" font-family="JetBrains Mono" font-size="11" fill="#99F6E4">Capability &amp; Scope Analysis</text>
+          <text x="337" y="112" text-anchor="middle" font-family="JetBrains Mono" font-size="11" fill="#99F6E4">Secret &amp; Untrusted Taint</text>
+          <text x="337" y="132" text-anchor="middle" font-family="JetBrains Mono" font-size="11" fill="#99F6E4">Linear Move &amp; Perceus RC</text>
+          <text x="337" y="152" text-anchor="middle" font-family="JetBrains Mono" font-size="11" fill="#FDE68A">SMT-LIB2 Prove · Auto-Fuzz</text>
+          <text x="337" y="172" text-anchor="middle" font-family="Inter" font-size="10" fill="#CBD5E1">p50 check: 0.35 ms (MCP)</text>
+
+          <!-- Arrows to Backends -->
+          <path d="M 455 78 L 515 56" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+          <path d="M 455 142 L 515 164" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+          <!-- Box 3A: C99 Production -->
+          <rect x="520" y="18" width="220" height="80" rx="12" fill="#F7F8FA" stroke="#B45309" stroke-width="2"/>
+          <text x="630" y="45" text-anchor="middle" font-family="JetBrains Mono" font-size="12" font-weight="700" fill="#B45309">ISO C99 Backend (Default)</text>
+          <text x="630" y="65" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">--hardened (PIE/RELRO/CET/MTD)</text>
+          <text x="630" y="83" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">FIPS-203 X-Wing · FIPS-204 ML-DSA</text>
+
+          <!-- Box 3B: Cranelift Dev -->
+          <rect x="520" y="122" width="220" height="80" rx="12" fill="#F7F8FA" stroke="#134E4A" stroke-width="2"/>
+          <text x="630" y="149" text-anchor="middle" font-family="JetBrains Mono" font-size="12" font-weight="700" fill="#134E4A">YDIR v1 / yant-cranelift</text>
+          <text x="630" y="169" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">--backend auto (33–38x faster dev)</text>
+          <text x="630" y="187" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">Auto-fallback to C99 on FFI/secret</text>
+
+          <!-- Arrows to Output -->
+          <line x1="740" y1="58" x2="782" y2="92" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+          <line x1="740" y1="162" x2="782" y2="128" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+          <!-- Box 4: Output -->
+          <rect x="786" y="56" width="160" height="108" rx="12" fill="#0F172A"/>
+          <text x="866" y="88" text-anchor="middle" font-family="Inter" font-size="13" font-weight="700" fill="#FFFFFF">Verified Artifacts</text>
+          <text x="866" y="110" text-anchor="middle" font-family="JetBrains Mono" font-size="10.5" fill="#99F6E4">Native Binaries</text>
+          <text x="866" y="128" text-anchor="middle" font-family="JetBrains Mono" font-size="10.5" fill="#FDE68A">SARIF + Audit Diff</text>
+          <text x="866" y="146" text-anchor="middle" font-family="JetBrains Mono" font-size="10.5" fill="#CBD5E1">ML-DSA Registry</text>
+        </svg>
+      </div>
+
+      <!-- Interactive 4-Layer Security Stack -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div id="sec-layer-list" class="lg:col-span-5 space-y-2.5"></div>
+        <div class="lg:col-span-7 rounded-2xl bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder p-6 shadow-sm flex flex-col justify-between space-y-4">
+          <div class="space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span id="sec-badge" class="px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-keystone-teal/10 text-keystone-teal dark:bg-teal-400/15 dark:text-teal-300">LAYER 01</span>
+              <span id="sec-codes" class="font-mono text-xs text-keystone-ochre font-semibold">E214 · E221</span>
+            </div>
+            <h3 id="sec-title" class="text-xl font-bold text-keystone-ink dark:text-white">Capability &amp; Policy Isolation</h3>
+            <p id="sec-desc" class="text-sm text-keystone-slate dark:text-slate-300 leading-relaxed"></p>
+            <ul id="sec-points" class="space-y-2 text-xs sm:text-sm text-keystone-ink dark:text-slate-200 pt-1"></ul>
+          </div>
+          <pre id="sec-code" class="p-4 rounded-xl bg-slate-900 text-teal-200 font-mono text-xs overflow-x-auto leading-relaxed"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== BENCHMARKS SECTION ==================== -->
+    <section id="benchmarks" class="border-y border-slate-200/80 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard py-14">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div class="space-y-1.5">
+            <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre">Verified Measurements</span>
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="bench_title">Measured in CI, not marketing slides.</h2>
+          </div>
+          <div class="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
+            <button id="btab-repair" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-keystone-nightCard text-keystone-teal dark:text-teal-300 shadow-sm transition">AI Self-Repair (yant mcp vs rustc)</button>
+            <button id="btab-cranelift" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-keystone-slate dark:text-slate-400 hover:text-keystone-ink dark:hover:text-white transition">Cranelift vs C99 Latency</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div class="lg:col-span-7 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h3 id="chart-title" class="text-sm font-bold text-keystone-ink dark:text-white">Wall-Clock Loop Time (ms — lower is better)</h3>
+              <span id="chart-source" class="text-[11px] font-mono text-slate-400">bench/self_repair_bench.py</span>
+            </div>
+            <div class="relative h-72">
+              <canvas id="bench-chart"></canvas>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 space-y-3">
+            <div id="bench-summary-cards" class="space-y-3"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== INTERACTIVE MCP SIMULATOR ==================== -->
+    <section id="sandbox" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-6">
+      <div class="max-w-2xl space-y-1.5">
+        <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre">Interactive Diagnostic Preview</span>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="sim_title">See what <code class="font-mono text-keystone-teal dark:text-teal-300">yant check --ai</code> catches before runtime.</h2>
+        <p class="text-sm text-keystone-slate dark:text-slate-300" data-i18n="sim_sub">Pick a common AI-generated systems defect and run the simulated compiler check to inspect the machine-actionable JSON diagnostic.</p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-6 rounded-2xl bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder overflow-hidden shadow-sm">
+          <div class="px-4 py-3 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-keystone-nightBorder flex flex-wrap items-center justify-between gap-2">
+            <div id="sim-tabs" class="flex flex-wrap gap-1.5">
+              <button type="button" data-sim="secret" class="sim-btn px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-keystone-ochre text-white transition">E216 Secret Leak</button>
+              <button type="button" data-sim="untrusted" class="sim-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition">E223 Untrusted Sink</button>
+              <button type="button" data-sim="spawn" class="sim-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition">E209 Detached Spawn</button>
+              <button type="button" data-sim="clean" class="sim-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition">Clean Contract</button>
+            </div>
+            <button id="btn-run-sim" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight transition">
+              Run Check ▶
+            </button>
+          </div>
+          <pre id="sim-code" class="p-4 font-mono text-xs leading-6 overflow-x-auto bg-white dark:bg-[#0A111A] text-slate-800 dark:text-slate-200 min-h-[220px]"></pre>
+        </div>
+
+        <div class="lg:col-span-6 rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden shadow-sm flex flex-col">
+          <div class="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs font-mono">
+            <span class="text-slate-400">$ yant check --ai sample.yant</span>
+            <span id="sim-status" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">EXIT 1 · 0.35 ms</span>
+          </div>
+          <pre id="sim-output" class="p-4 font-mono text-xs leading-6 text-teal-200 overflow-x-auto flex-1"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ECOSYSTEM ==================== -->
+    <section id="ecosystem" class="border-t border-slate-200/80 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard py-14">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
+        <div class="max-w-2xl space-y-1.5">
+          <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre">Yantna Ecosystem</span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="eco_title">Built and verified in lockstep.</h2>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <a href="https://github.com/yantna/yant" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/yant</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-teal/10 text-keystone-teal dark:text-teal-300">v2.8.0</span>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Zero-dependency Pure Rust compiler to ISO C99, Perceus RC, PQC primitives, formal SMT prover, and 12-tool MCP server.</p>
+          </a>
+
+          <a href="https://github.com/yantna/sonar" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/sonar</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-ochre/10 text-keystone-ochre">v0.2.0</span>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Private, evolving acoustic dialect sealed with FIPS-203 X-Wing, FIPS-204 ML-DSA-65, Honey Encryption decoys, and forward-secrecy ratchet.</p>
+          </a>
+
+          <a href="https://github.com/yantna/seabox" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/seabox</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-teal/10 text-keystone-teal dark:text-teal-300">v0.8.0</span>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Autonomous ML ecosystem daemon with Scout/Healer/Guardian swimmers, Dream Mode, Multi-Pod Ocean, and Live Aquarium WebSocket UI.</p>
+          </a>
+
+          <a href="https://github.com/yantna/kala" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/kala</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">pure</span>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Deterministic, verifiable ML &amp; signed time package with pure <code class="font-mono">uses []</code> kernels, contracts, and BLAKE2b-256 checkpoints.</p>
+          </a>
+
+          <a href="https://github.com/yantna/registry" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/registry</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-ochre/10 text-keystone-ochre">ML-DSA-65</span>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Canonical Git-backed package index with immutable signed version records, SemVer 2.0 solver, and signed <code class="font-mono">yant yank</code> revocation.</p>
+          </a>
+
+          <a href="https://github.com/yantna/showcase" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/showcase</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">demos</span>
+            </div>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Production reference applications including a Zero-Trust AI Agent Sandbox and Honey Encryption Deception Vault.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== INSTALL & DOWNLOAD ==================== -->
+    <section id="install" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-6">
+      <div class="rounded-2xl bg-keystone-teal text-white p-6 sm:p-8 shadow-lg grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <div class="lg:col-span-7 space-y-3">
+          <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/15 text-teal-100">Release v2.8.0 · Linux · macOS · Windows</span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight" data-i18n="dl_title">Start auditing your AI-generated systems code in 60 seconds.</h2>
+          <p class="text-sm text-teal-100/90 max-w-xl" data-i18n="dl_sub">Prebuilt binaries with SHA256SUMS, Homebrew tap, Scoop bucket, Cargo crate, and a GitHub Action (<code class="font-mono">yantna/setup-yant@v1</code>).</p>
+        </div>
+        <div class="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col gap-2.5">
+          <a href="https://github.com/yantna/yant/releases/latest" target="_blank" rel="noopener noreferrer" class="text-center px-5 py-3 rounded-xl text-sm font-bold bg-white text-keystone-teal hover:bg-teal-50 transition">
+            Download Latest Release (GitHub)
+          </a>
+          <a href="{% if page.lang == 'th' %}{{ '/th/playground' | relative_url }}{% else %}{{ '/playground' | relative_url }}{% endif %}" class="text-center px-5 py-3 rounded-xl text-sm font-semibold bg-white/10 hover:bg-white/20 border border-white/25 transition">
+            Open Browser Playground →
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-slate-200 dark:border-keystone-nightBorder py-8 text-xs text-keystone-slate dark:text-slate-400">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-2 font-mono">
+        <span class="font-bold text-keystone-teal dark:text-teal-300">YANT</span>
+        <span>v2.8.0 · MIT License · Capability Keystone Design</span>
+      </div>
+      <div class="flex items-center gap-4">
+        <a href="https://github.com/yantna/yant" target="_blank" rel="noopener noreferrer" class="hover:text-keystone-teal dark:hover:text-teal-300">GitHub</a>
+        <a href="{% if page.lang == 'th' %}{{ '/th/getting-started' | relative_url }}{% else %}{{ '/getting-started' | relative_url }}{% endif %}" class="hover:text-keystone-teal dark:hover:text-teal-300">Docs</a>
+        <a href="{% if page.lang == 'th' %}{{ '/th/benchmark' | relative_url }}{% else %}{{ '/benchmark' | relative_url }}{% endif %}" class="hover:text-keystone-teal dark:hover:text-teal-300">Benchmarks</a>
+        <a href="https://crates.io/crates/yant-lang" target="_blank" rel="noopener noreferrer" class="hover:text-keystone-teal dark:hover:text-teal-300">crates.io</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. I18N (EN / TH)
+    // =========================================================================
+    const I18N = {
+      en: {
+        nav_audit: '90/10 Audit',
+        nav_arch: 'Architecture',
+        nav_bench: 'Benchmarks',
+        nav_sandbox: 'MCP Simulator',
+        nav_eco: 'Ecosystem',
+        nav_install: 'Install',
+        hero_badge: 'Zero-Dep Pure Rust → ISO C99 · FIPS-203/204 · 12-Tool MCP',
+        hero_h1_1: 'Write 90% with AI.',
+        hero_h1_2: 'Audit the 10% that matters.',
+        hero_lead: 'Yant is a systems programming language engineered for human–AI collaboration. It enforces capabilities, memory ownership, post-quantum secrets, and formal contracts at compile time—without GC pauses or lifetime annotations.',
+        ratio_ai: '90% generated & self-repaired via yant mcp',
+        ratio_human: '10% audit',
+        ratio_caption: 'Review only declared capabilities (uses [...]), data layouts, and pre/post contracts with yant audit.',
+        cta_download: 'Download v2.8.0',
+        cta_try: 'Try MCP Simulator →',
+        stat_1_t: 'Invariants Caught Automatically',
+        stat_1_s: '100% 1-round repair vs 3/10 on rustc',
+        stat_2_t: 'MCP Check Latency (p50)',
+        stat_2_s: '12 JSON-RPC 2.0 tools built into yant mcp',
+        stat_3_t: 'Faster Dev-Loop Backend',
+        stat_3_s: 'yant-cranelift (~2.3 ms) vs C99 (~90 ms)',
+        stat_4_t: 'Pure Rust Compiler → ISO C99',
+        stat_4_s: 'Zero external Cargo crates · Linux/macOS/Win',
+        arch_kicker: 'Architecture & Provable Security',
+        arch_title: 'One compiler. Dual backends. Four security layers.',
+        arch_sub: 'Every Yant module passes through a single zero-dependency frontend before routing to hardened ISO C99 or the fast YDIR v1 dev backend.',
+        bench_title: 'Measured in CI, not marketing slides.',
+        sim_title: 'See what yant check --ai catches before runtime.',
+        sim_sub: 'Pick a common AI-generated systems defect and run the simulated compiler check to inspect the machine-actionable JSON diagnostic.',
+        eco_title: 'Built and verified in lockstep.',
+        dl_title: 'Start auditing your AI-generated systems code in 60 seconds.',
+        dl_sub: 'Prebuilt binaries with SHA256SUMS, Homebrew tap, Scoop bucket, Cargo crate, and a GitHub Action (yantna/setup-yant@v1).'
+      },
+      th: {
+        nav_audit: 'ตรวจ 10%',
+        nav_arch: 'สถาปัตยกรรม',
+        nav_bench: 'ผลทดสอบ',
+        nav_sandbox: 'จำลอง MCP',
+        nav_eco: 'ระบบนิเวศ',
+        nav_install: 'ติดตั้ง',
+        hero_badge: 'Pure Rust ไร้ dependency → ISO C99 · FIPS-203/204 · 12-Tool MCP',
+        hero_h1_1: 'ให้ AI เขียน 90%',
+        hero_h1_2: 'คนตรวจแค่ 10% ที่สำคัญ',
+        hero_lead: 'Yant คือภาษาโปรแกรมระดับระบบที่ออกแบบมาเพื่อการทำงานร่วมกันระหว่างคนกับ AI บังคับสิทธิ์ (capabilities), หน่วยความจำ, ความลับยุคควอนตัม และสัญญา pre/post ตั้งแต่ตอนคอมไพล์โดยไม่มี GC pause',
+        ratio_ai: '90% ให้ AI เขียนและซ่อมอัตโนมัติผ่าน yant mcp',
+        ratio_human: 'ตรวจ 10%',
+        ratio_caption: 'คนรีวิวดูเฉพาะสิทธิ์ (uses [...]), โครงสร้างข้อมูล และสัญญา pre/post ผ่านคำสั่ง yant audit',
+        cta_download: 'ดาวน์โหลด v2.8.0',
+        cta_try: 'ลองจำลอง MCP →',
+        stat_1_t: 'จับบั๊กและข้อกำหนดอัตโนมัติ',
+        stat_1_s: 'ซ่อมจบใน 1 รอบ 100% เทียบกับ 3/10 ของ rustc',
+        stat_2_t: 'เวลาตรวจผ่าน MCP (p50)',
+        stat_2_s: 'มาพร้อม 12 เครื่องมือ JSON-RPC 2.0 ในตัว',
+        stat_3_t: 'Dev-Loop เร็วขึ้นสูงสุด',
+        stat_3_s: 'yant-cranelift (~2.3 ms) เทียบกับ C99 (~90 ms)',
+        stat_4_t: 'คอมไพเลอร์ Rust ล้วน → ISO C99',
+        stat_4_s: 'ไม่พึ่ง crate ภายนอก · Linux / macOS / Windows',
+        arch_kicker: 'สถาปัตยกรรมและความปลอดภัยที่พิสูจน์ได้',
+        arch_title: 'คอมไพเลอร์เดียว สองแบ็กเอนด์ สี่ชั้นความปลอดภัย',
+        arch_sub: 'ทุกโมดูลของ Yant ผ่านตัวตรวจสอบสถิตชุดเดียวกัน ก่อนส่งต่อไปยัง ISO C99 แบบ hardened หรือแบ็กเอนด์ YDIR v1 ความเร็วสูง',
+        bench_title: 'วัดผลจริงใน CI ไม่ใช่ตัวเลขโฆษณา',
+        sim_title: 'ดูสิ่งที่ yant check --ai ดักจับได้ก่อนรันจริง',
+        sim_sub: 'เลือกตัวอย่างบั๊กที่ AI มักเขียนพลาด แล้วกด Run Check เพื่อดู JSON diagnostic ที่ส่งกลับให้ Agent แก้โค้ดในรอบเดียว',
+        eco_title: 'พัฒนาและตรวจสอบพร้อมกันทั้งระบบนิเวศ',
+        dl_title: 'เริ่มตรวจโค้ดระบบที่ AI เขียนได้ภายใน 60 วินาที',
+        dl_sub: 'มีไบนารีพร้อม SHA256SUMS, Homebrew tap, Scoop bucket, Cargo และ GitHub Action (yantna/setup-yant@v1)'
+      }
+    };
+
+    let currentLang = '{{ page.lang | default: "en" }}' === 'th' ? 'th' : 'en';
+
+    function applyLang() {
+      const dict = I18N[currentLang];
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+    }
+
+    // =========================================================================
+    // 2. HERO 90/10 AUDIT CODE SNIPPETS
+    // =========================================================================
+    const HERO_SNIPPETS = {
+      service: {
+        summary: 'uses [Net.Http, IO] · 2 contracts · 0 secret leaks',
+        lines: [
+          { text: 'mod safe_service', audit: 'focus' },
+          { text: '', audit: 'body' },
+          { text: 'pub fn clamp_non_neg(x: i64) -> i64', audit: 'focus' },
+          { text: '  pre x >= -1000', audit: 'warn' },
+          { text: '  post (r) => r >= 0', audit: 'warn' },
+          { text: '{', audit: 'body' },
+          { text: '  if x < 0 { return 0 }', audit: 'body' },
+          { text: '  return x', audit: 'body' },
+          { text: '}', audit: 'body' },
+          { text: '', audit: 'body' },
+          { text: 'pub fn fetch_status(url: str) -> res[str, str] uses [Net.Http] {', audit: 'focus' },
+          { text: '  let body = http_get(url)?', audit: 'body' },
+          { text: '  return Ok(body)', audit: 'body' },
+          { text: '}', audit: 'body' },
+        ]
+      },
+      pqc: {
+        summary: 'uses [Crypto.Rng] · secret[bytes[32]] zeroized on drop',
+        lines: [
+          { text: 'mod pqc_envelope', audit: 'focus' },
+          { text: '', audit: 'body' },
+          { text: 'pub fn seal_pulse(pk: bytes[1216], msg: str) -> res[str, str]', audit: 'focus' },
+          { text: '  uses [Crypto.Rng]', audit: 'warn' },
+          { text: '{', audit: 'body' },
+          { text: '  let nonce: bytes[24] = csprng_bytes()', audit: 'body' },
+          { text: '  let enc = crypto_xwing_encapsulate(pk)?', audit: 'body' },
+          { text: '  // enc.shared_secret is secret[bytes[32]] — cannot be printed', audit: 'body' },
+          { text: '  return Ok(honey_encrypt(enc.shared_secret, nonce, msg))', audit: 'body' },
+          { text: '}', audit: 'body' },
+        ]
+      },
+      lure: {
+        summary: 'uses [Deception.Alert] · E225/E226 isolate real secrets',
+        lines: [
+          { text: 'mod honeypot_lure', audit: 'focus' },
+          { text: '', audit: 'body' },
+          { text: 'pub fn decoy_vault(token: canary[str]) -> str', audit: 'focus' },
+          { text: '  uses [Deception.Alert]', audit: 'warn' },
+          { text: '{', audit: 'body' },
+          { text: '  // Compiler rejects secret[T] or FS/Proc caps in lure handlers', audit: 'body' },
+          { text: '  deception_alert("canary_touched", token)', audit: 'body' },
+          { text: '  return "~0000.00120.7c9e"', audit: 'body' },
+          { text: '}', audit: 'body' },
+        ]
+      }
+    };
+
+    let activeSnippet = 'service';
+    let auditMode = true;
+
+    function renderHeroCode() {
+      const snip = HERO_SNIPPETS[activeSnippet];
+      const box = document.getElementById('hero-code-lines');
+      box.innerHTML = snip.lines.map((ln, idx) => {
+        const cls = !auditMode
+          ? 'code-line'
+          : (ln.audit === 'focus' ? 'code-line audit-focus font-semibold' : (ln.audit === 'warn' ? 'code-line audit-warn font-semibold' : 'code-line audit-dim'));
+        const safe = ln.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return `<div class="${cls}"><span class="inline-block w-6 text-slate-400 select-none text-right mr-3">${idx + 1}</span><span>${safe || ' '}</span></div>`;
+      }).join('');
+      document.getElementById('hero-audit-summary').textContent = snip.summary;
+    }
+
+    // =========================================================================
+    // 3. INSTALL TABS
+    // =========================================================================
+    const INSTALL_CMDS = {
+      sh: 'curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh',
+      brew: 'brew install yantna/tap/yant',
+      ps1: 'irm https://raw.githubusercontent.com/yantna/setup-yant/main/install.ps1 | iex',
+      cargo: 'cargo install --locked yant-lang'
+    };
+    let activeInst = 'sh';
+
+    // =========================================================================
+    // 4. FOUR-LAYER SECURITY EXPLORER
+    // =========================================================================
+    const SEC_LAYERS = [
+      {
+        badge: 'LAYER 01',
+        codes: 'E214 · E221 · E254',
+        title: 'Capability & Policy Isolation',
+        short: 'Transitive uses [...], scoped hosts/paths, and yant.lock budgets',
+        desc: 'Side effects are never hidden. Every function declares its exact capabilities transitively, and dependencies cannot exceed their [dep_caps] budget in yant.toml.',
+        points: [
+          'Static scopes: Net.Https("api.service.internal"), FS.Read("./public/*"), FFI("sqlite")',
+          'Project-wide deny policies in yant.toml or --deny CLI flags',
+          'Signed ML-DSA-65 registry provenance & yant yank revocation (W252)'
+        ],
+        code: `// yant.toml\n[policy]\ndeny = ["Proc", "FS.Write", "FFI"]\nallow_hosts = ["api.service.internal"]`
+      },
+      {
+        badge: 'LAYER 02',
+        codes: 'E216 · E217 · E219',
+        title: 'Memory & Secret Hygiene',
+        short: 'secret[T] taint, ct_eq, zeroize on drop, linear & Perceus RC',
+        desc: 'Secrets cannot leak to print(), logs, or branches. Fixed-size bytes[N] and secret[T] wipe memory on scope exit, while linear types prevent nonce reuse.',
+        points: [
+          'Constant-time equality (ct_eq) & branch rejection (E217_SECRET_IN_CONTROL_FLOW)',
+          'Linear move-only types (linear Nonce, linear Asset) prevent double-spend',
+          'Perceus RC reuses unique vec/map in place with zero GC pauses'
+        ],
+        code: `pub fn verify_mac(a: secret[bytes[32]], b: secret[bytes[32]]) -> bool {\n  return ct_eq(a, b) // constant-time; secret never enters if/print\n}`
+      },
+      {
+        badge: 'LAYER 03',
+        codes: 'E224 · E225 · E226',
+        title: 'Post-Quantum & Active Deception',
+        short: 'FIPS-203 X-Wing, FIPS-204 ML-DSA-65, canary[T] & Honey Encryption',
+        desc: 'Audited embedded C99 post-quantum primitives paired with compiler-isolated honeytokens and zero-oracle decoys.',
+        points: [
+          'Hybrid X-Wing KEM (X25519 + ML-KEM-768) & Ed25519 + ML-DSA-65 signatures',
+          'Honey Encryption returns plausible fake data on wrong keys (zero oracle)',
+          'Hardened C99 builds: PIE, Full RELRO, CET/BTI, FORTIFY_SOURCE=3, MTD'
+        ],
+        code: `let kp: XWingKeyPair = crypto_xwing_keygen()\nlet hct: str = honey_encrypt(shared_secret, nonce, pulse)`
+      },
+      {
+        badge: 'LAYER 04',
+        codes: 'E223 · E227',
+        title: 'AI Bounded Autonomy & MCP',
+        short: 'untrusted[T], AI.Infer, Human.Approve & 12-tool yant mcp',
+        desc: 'AI outputs enter as untrusted[T] and cannot reach privileged sinks without a contract-verified validator, while 12 built-in MCP tools power 1-round self-repair.',
+        points: [
+          'untrusted[str] blocked from Proc, FS, and Net until validated (E223)',
+          'Risk-tiered autonomy: Full Auto → Guarded Auto → Human.Approve',
+          'Formal SMT-LIB2 proofs (yant prove) & auto-fuzzing (yant fuzz)'
+        ],
+        code: `pub fn safe_cmd(raw: untrusted[str]) -> res[str, str] uses [AI.Infer] {\n  let clean = validate_slug(raw)? // post contract de-taints input\n  return Ok(clean)\n}`
+      }
+    ];
+    let activeSecLayer = 0;
+
+    function renderSecLayers() {
+      const list = document.getElementById('sec-layer-list');
+      list.innerHTML = '';
+      SEC_LAYERS.forEach((l, idx) => {
+        const active = idx === activeSecLayer;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `w-full text-left p-4 rounded-2xl border transition ${
+          active
+            ? 'bg-keystone-teal text-white border-keystone-teal shadow-md'
+            : 'bg-white dark:bg-keystone-nightCard border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal/60'
+        }`;
+        btn.innerHTML = `
+          <div class="flex items-center justify-between mb-1">
+            <span class="font-mono text-[11px] font-bold ${active ? 'text-amber-300' : 'text-keystone-ochre'}">${l.badge}</span>
+            <span class="font-mono text-[10px] ${active ? 'text-teal-200' : 'text-slate-400'}">${l.codes}</span>
+          </div>
+          <div class="text-sm font-bold">${l.title}</div>
+          <div class="text-xs mt-0.5 ${active ? 'text-teal-100/90' : 'text-keystone-slate dark:text-slate-400'}">${l.short}</div>
+        `;
+        btn.addEventListener('click', () => {
+          activeSecLayer = idx;
+          renderSecLayers();
+        });
+        list.appendChild(btn);
+      });
+
+      const cur = SEC_LAYERS[activeSecLayer];
+      document.getElementById('sec-badge').textContent = cur.badge;
+      document.getElementById('sec-codes').textContent = cur.codes;
+      document.getElementById('sec-title').textContent = cur.title;
+      document.getElementById('sec-desc').textContent = cur.desc;
+      document.getElementById('sec-points').innerHTML = cur.points.map(p =>
+        `<li class="flex items-start gap-2"><span class="text-keystone-ochre font-bold mt-0.5">▪</span><span>${p}</span></li>`
+      ).join('');
+      document.getElementById('sec-code').textContent = cur.code;
+    }
+
+    // =========================================================================
+    // 5. BENCHMARK CHARTS (Chart.js — Grounded in repo docs)
+    // =========================================================================
+    let benchChart = null;
+    let activeBenchTab = 'repair';
+
+    function renderBenchChart() {
+      const ctx = document.getElementById('bench-chart').getContext('2d');
+      if (benchChart) benchChart.destroy();
+
+      const isDark = document.documentElement.classList.contains('dark');
+      const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
+      const tickColor = isDark ? '#94A3B8' : '#475569';
+
+      if (activeBenchTab === 'repair') {
+        document.getElementById('chart-title').textContent = 'AI Self-Repair Loop Time & Invariants (yant mcp vs rustc)';
+        document.getElementById('chart-source').textContent = 'docs/index.md · bench/self_repair_bench.py';
+        benchChart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: ['Total Loop Time (ms)', 'Invariants Caught (×100)', 'v1.0.0 10-Task Loop (ms)'],
+            datasets: [
+              { label: 'Yant (yant mcp)', data: [213.7, 1000, 333.1], backgroundColor: '#134E4A', borderRadius: 6 },
+              { label: 'rustc (--error-format=json)', data: [818.4, 300, 906.1], backgroundColor: '#B45309', borderRadius: 6 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: tickColor, font: { family: 'Inter', size: 11 } } } },
+            scales: {
+              x: { grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+              y: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: 'JetBrains Mono', size: 11 } } }
+            }
+          }
+        });
+
+        document.getElementById('bench-summary-cards').innerHTML = `
+          <div class="p-4 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
+            <div class="text-xs font-mono text-keystone-ochre font-semibold">10 / 10 vs 3 / 10</div>
+            <div class="text-sm font-bold mt-1">Invariants Caught Automatically</div>
+            <p class="text-xs text-keystone-slate dark:text-slate-400 mt-1">Yant catches missing capabilities, policy denials, detached spawns, and failing postconditions that standard type-checkers miss.</p>
+          </div>
+          <div class="p-4 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
+            <div class="text-xs font-mono text-keystone-teal dark:text-teal-300 font-semibold">213.7 ms vs 818.4 ms</div>
+            <div class="text-sm font-bold mt-1">3.8x Faster End-to-End Repair</div>
+            <p class="text-xs text-keystone-slate dark:text-slate-400 mt-1">Stdio MCP check latency averages 0.3–0.4 ms per call, enabling 100% single-round deterministic repair.</p>
+          </div>
+        `;
+      } else {
+        document.getElementById('chart-title').textContent = 'End-to-End Compile + Run Latency (ms — lower is better)';
+        document.getElementById('chart-source').textContent = 'docs/CRANELIFT_BENCHMARK.md';
+        benchChart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: ['hello_print', 'arith_prec', 'loop_sum_1k', 'fib_15', 'fib_22', 'trap_div0'],
+            datasets: [
+              { label: 'C99 E2E (ms)', data: [80.08, 95.76, 93.53, 95.31, 89.44, 88.02], backgroundColor: '#64748B', borderRadius: 6 },
+              { label: 'yant-cranelift E2E (ms)', data: [2.36, 2.52, 2.67, 2.85, 19.83, 2.29], backgroundColor: '#134E4A', borderRadius: 6 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: tickColor, font: { family: 'Inter', size: 11 } } } },
+            scales: {
+              x: { grid: { display: false }, ticks: { color: tickColor, font: { family: 'JetBrains Mono', size: 10 } } },
+              y: { grid: { color: gridColor }, ticks: { color: tickColor, font: { family: 'JetBrains Mono', size: 11 } } }
+            }
+          }
+        });
+
+        document.getElementById('bench-summary-cards').innerHTML = `
+          <div class="p-4 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
+            <div class="text-xs font-mono text-keystone-teal dark:text-teal-300 font-semibold">33.4x – 38.4x Speedup</div>
+            <div class="text-sm font-bold mt-1">Instant Scalar Dev Feedback</div>
+            <p class="text-xs text-keystone-slate dark:text-slate-400 mt-1">Skipping external C99 compilation drops median E2E latency from ~90 ms to ~2.3 ms while preserving exact exit 106 overflow traps.</p>
+          </div>
+          <div class="p-4 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
+            <div class="text-xs font-mono text-keystone-ochre font-semibold">7 / 7 Exact Parity</div>
+            <div class="text-sm font-bold mt-1">Automatic C99 Fallback</div>
+            <p class="text-xs text-keystone-slate dark:text-slate-400 mt-1">Using <code class="font-mono">--backend auto</code> safely falls back to C99 for <code class="font-mono">extern fn</code>, <code class="font-mono">secret[T]</code>, and <code class="font-mono">struct</code> modules.</p>
+          </div>
+        `;
+      }
+    }
+
+    // =========================================================================
+    // 6. INTERACTIVE MCP DIAGNOSTIC SIMULATOR
+    // =========================================================================
+    const SIM_CASES = {
+      secret: {
+        status: 'EXIT 1 · E216 · 0.34 ms',
+        ok: false,
+        code: `mod leak_demo\n\npub fn debug_key(k: secret[str]) uses [IO] {\n  // AI tried to log a secret during debugging\n  print(k)\n}`,
+        json: `{\n  "ok": false,\n  "tool": "yant_check",\n  "elapsed_ms": 0.34,\n  "diagnostics": [\n    {\n      "code": "E216_SECRET_LEAK",\n      "severity": "error",\n      "line": 5,\n      "message": "secret[str] cannot flow into print() without explicit declassify()",\n      "hint": "Remove print(k) or redact before logging"\n    }\n  ]\n}`
+      },
+      untrusted: {
+        status: 'EXIT 1 · E223 · 0.36 ms',
+        ok: false,
+        code: `mod mcp_sink_demo\n\npub fn run_ai_path(p: untrusted[str]) -> res[str, str] uses [FS.Read] {\n  // Prompt-injected path reaches FS.Read unvalidated\n  return fs_read(p)\n}`,
+        json: `{\n  "ok": false,\n  "tool": "yant_check",\n  "elapsed_ms": 0.36,\n  "diagnostics": [\n    {\n      "code": "E223_UNTRUSTED_SINK",\n      "severity": "error",\n      "line": 5,\n      "message": "untrusted[str] cannot reach privileged sink FS.Read",\n      "hint": "Validate p through a function with a post contract first"\n    }\n  ]\n}`
+      },
+      spawn: {
+        status: 'EXIT 1 · E209 · 0.31 ms',
+        ok: false,
+        code: `mod detached_demo\n\nfn worker() uses [IO] { print("hi") }\n\npub fn main() uses [IO] {\n  spawn worker()\n}`,
+        json: `{\n  "ok": false,\n  "tool": "yant_check",\n  "elapsed_ms": 0.31,\n  "diagnostics": [\n    {\n      "code": "E209_SPAWN_OUTSIDE_SCOPE",\n      "severity": "error",\n      "line": 6,\n      "message": "spawn is only allowed inside a structured scope { ... } block",\n      "patch": "Wrap call in: scope { spawn worker() }"\n    }\n  ]\n}`
+      },
+      clean: {
+        status: 'EXIT 0 · PASS · 0.32 ms',
+        ok: true,
+        code: `mod verified_clamp\n\npub fn clamp_bps(v: i64) -> i64\n  post (out) => out >= 0 && out <= 10000\n{\n  if v < 0 { return 0 }\n  if v > 10000 { return 10000 }\n  return v\n}`,
+        json: `{\n  "ok": true,\n  "tool": "yant_check",\n  "elapsed_ms": 0.32,\n  "capabilities": [],\n  "pure_module": true,\n  "contracts_verified": 1,\n  "diagnostics": []\n}`
+      }
+    };
+    let activeSim = 'secret';
+
+    function renderSim() {
+      const c = SIM_CASES[activeSim];
+      document.getElementById('sim-code').textContent = c.code;
+      document.getElementById('sim-output').textContent = c.json;
+      const st = document.getElementById('sim-status');
+      st.textContent = c.status;
+      st.className = c.ok
+        ? 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold'
+        : 'px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold';
+    }
+
+    // =========================================================================
+    // 7. EVENTS & UTILITIES
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      el.classList.remove('opacity-0', 'translate-y-2');
+      el.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.add('opacity-0', 'translate-y-2');
+        el.classList.remove('opacity-100', 'translate-y-0');
+      }, 1800);
+    }
+
+    function copyText(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('Copied to clipboard')).catch(() => fallbackCopy(text));
+          return;
+        }
+      } catch (e) {}
+      fallbackCopy(text);
+    }
+
+    function fallbackCopy(text) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Copied to clipboard');
+      } catch (e) {}
+    }
+
+    document.getElementById('btn-lang').addEventListener('click', () => {
+      currentLang = currentLang === 'en' ? 'th' : 'en';
+      applyLang();
+      showToast(currentLang === 'th' ? 'เปลี่ยนเป็นภาษาไทยแล้ว' : 'Switched to English');
+    });
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      const nowDark = !document.documentElement.classList.contains('dark');
+      document.documentElement.classList.toggle('dark', nowDark);
+      document.getElementById('theme-icon').textContent = nowDark ? 'Light' : 'Dark';
+      renderBenchChart();
+    });
+
+    document.querySelectorAll('.inst-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeInst = btn.dataset.inst;
+        document.getElementById('hero-install-cmd').textContent = INSTALL_CMDS[activeInst];
+        document.querySelectorAll('.inst-tab').forEach(b => {
+          const on = b.dataset.inst === activeInst;
+          b.className = on
+            ? 'inst-tab px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold bg-keystone-teal text-white transition'
+            : 'inst-tab px-2.5 py-1 rounded-md text-[11px] font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
+        });
+      });
+    });
+
+    document.getElementById('btn-copy-install').addEventListener('click', () => {
+      copyText(INSTALL_CMDS[activeInst]);
+    });
+
+    document.querySelectorAll('.snip-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeSnippet = btn.dataset.snippet;
+        document.querySelectorAll('.snip-btn').forEach(b => {
+          const on = b.dataset.snippet === activeSnippet;
+          b.className = on
+            ? 'snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-keystone-teal text-white transition'
+            : 'snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition';
+        });
+        renderHeroCode();
+      });
+    });
+
+    document.getElementById('toggle-audit-view').addEventListener('change', (e) => {
+      auditMode = e.target.checked;
+      renderHeroCode();
+    });
+
+    document.getElementById('btab-repair').addEventListener('click', () => {
+      activeBenchTab = 'repair';
+      document.getElementById('btab-repair').className = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-keystone-nightCard text-keystone-teal dark:text-teal-300 shadow-sm transition';
+      document.getElementById('btab-cranelift').className = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-keystone-slate dark:text-slate-400 hover:text-keystone-ink dark:hover:text-white transition';
+      renderBenchChart();
+    });
+
+    document.getElementById('btab-cranelift').addEventListener('click', () => {
+      activeBenchTab = 'cranelift';
+      document.getElementById('btab-cranelift').className = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-keystone-nightCard text-keystone-teal dark:text-teal-300 shadow-sm transition';
+      document.getElementById('btab-repair').className = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold text-keystone-slate dark:text-slate-400 hover:text-keystone-ink dark:hover:text-white transition';
+      renderBenchChart();
+    });
+
+    document.querySelectorAll('.sim-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeSim = btn.dataset.sim;
+        document.querySelectorAll('.sim-btn').forEach(b => {
+          const on = b.dataset.sim === activeSim;
+          b.className = on
+            ? 'sim-btn px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-keystone-ochre text-white transition'
+            : 'sim-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition';
+        });
+        renderSim();
+      });
+    });
+
+    document.getElementById('btn-run-sim').addEventListener('click', () => {
+      renderSim();
+      showToast('yant check --ai completed');
+    });
+
+    // Init
+    applyLang();
+    renderHeroCode();
+    renderSecLayers();
+    renderSim();
+    window.addEventListener('load', renderBenchChart);
+  </script>
+</body>
+</html>
