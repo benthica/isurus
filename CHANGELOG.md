@@ -5,9 +5,13 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 
 ## [Unreleased]
 
-Post-`v3.2.0` changes on `main` (`c738dd4..628b1b5`, PRs #146–#162):
+Post-`v3.2.0` changes on `main` (`c738dd4..f13342a`, PRs #146–#166):
 
-### Waves G–O (PRs #154–#162)
+### Waves G–S (PRs #154–#166)
+- **Wave S (PR #166, `f13342a`)**: fixed generic struct `#[derive(Json)]` ordering bug (`tests/derive_json.rs` 10/10, 0 ignored), added `isurus_jwt_verify_hs256` (`tests/test_jwt_hs256.c` 26/26 ASan+UBSan), verified Ed25519 JWT on vendored `monocypher` (`tests/test_jwt_ed25519.c` 17/17 ASan+UBSan), added `ISURUS_HTTP_MAX_HEADERS` + `isurus_http_has_cl_te_conflict` (`tests/test_http_cl_te.c`), added thread-safe `isurus_cancel_token` (`tests/test_cancel_token.c`), added `tests/test_reactor_mod.c` (31/31), wired Wave R C99 tests into CI, recorded `docs/audits/phase_d13_wave_r_bench.md`, and updated `SPEC.md` and `ROADMAP.md`.
+- **Wave R (PR #165, `e59fa2f`)**: added `MSG_NOSIGNAL` in reactor send helpers, RFC 2104 `isurus_hmac_sha256` (5/5 RFC 4231), strict unpadded RFC 4648 `isurus_base64url_{encode,decode}`, `isurus_reactor_mod`, `isurus_mono_ms`/`isurus_deadline_expired`, `tests/derive_json.rs` (9/9 + 1 ignored generic bug), `tests/test_derive_json_fuzz.c` (173/173, 1,000 PRNG inputs), `ISURUS_DEFINE_OPT_RC`/`ISURUS_DEFINE_RES_RC` emit, `v32_rest_api.c` dead-section cut (-1,200 lines / -17.4% bytes), and single-pass `isurus update --fail-on-escalation`.
+- **Wave Q (PR #164, `87aa647`)**: shipped `#[derive(Json)]` MVP E2E (`src/checker.rs` + `src/codegen_c.rs`, 0 warnings), fixed `isurus update --fail-on-escalation` lockfile safety (`tests/pkg_ux_cli.rs` 7/7), added opt-in `ISURUS_DEFINE_OPT_RC`/`ISURUS_DEFINE_RES_RC` macros, added fast CI lint guards (~0.026s), added `packaging/homebrew/` starter, and saved JWT/HTTP2/concurrency/`v32`-bloat audit plans.
+- **Wave P (PR #163, `cdd0c84`)**: added `ItemAttrs` + `StructDecl::derives` in `src/ast.rs`/`src/parser.rs`, added `tests/pkg_ux_cli.rs` (7/7), fixed `src/prove.rs` unbound-var fallback, added Windows zip support to `install.sh` and `setup-isurus`, recorded `docs/audits/phase_d13_wave_o_bench.md` (`str_heavy` -41.3%), upgraded `editors/vscode/` grammar/config, and synced `AGENTS.md`, `STABILITY.md`, `CHANGELOG.md`, and `ROADMAP.md`.
 - **Wave O (PR #162, `628b1b5`)**: wired `add`/`update`/`remove` CLI (0 warnings), lockfile tests (8/8), OS-aware FFI `verify.sh`, CI reactor step, `prove` `eval_block_return` if-merge, `README.md` `v3.2.0` sync, tree-sitter / `setup-isurus` starters, and rt-cache & JSON-derive specs.
 - **Wave N (PR #161, `ef4b624`)**: HTTP fuzz 101/101 + CI, relock `kv_wal` (40/40 SBOM), manifest/lockfile pkg-UX foundation, dev `-O1`, `prove` if-merge, `STABILITY.md`, `install.sh`, and cross-OS CI audit.
 - **Wave M (PR #160, `2f4ea86`)**: fixed 9 HTTP/JSON bugs + `%25` double-encoding, gated stdlib wrappers (-56% C size), wired `password_policy`, `prove` axioms, SBOM tree-hash, `SPEC.md` cleanup, and CI updates.

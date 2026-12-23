@@ -284,7 +284,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `linear struct`: Rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] is not supported on linear struct '<S>'`).
   - `secret[T]` fields: Forbidden and rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] field '<S>.<f>' has forbidden type '<ty>' (secret[T] cannot be auto-serialized)`).
   - Other unsupported field types (e.g., `vec[T]`, `opt[T]`, `res[T, E]`, `map[K, V]`, `u8`/`u32`/`u64`/`f32`, non-derived structs, enums): Rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] field '<S>.<f>' has unsupported type '<ty>' (MVP supports i64, f64, bool, str, and nested #[derive(Json)] structs)`).
-  - **Known bug (generic structs)**: `src/checker.rs` implements an `E202_TYPE_MISMATCH` rejection for generic structs (`#[derive(Json)] is not supported on generic struct '<S>'`), but `src/main.rs` runs `mono::monomorphize_module` before `checker::check_module`, stripping generic struct declarations before `check_and_register_derives` inspects `type_params`. Tracked by the `#[ignore]` test `checker_rejects_generic_struct_derive` in `tests/derive_json.rs`.
+  - Generic structs: Rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] is not supported on generic struct '<S>'`). `src/mono.rs` defers derived generic structs past monomorphization so `check_and_register_derives` enforces this check (verified by `checker_rejects_generic_struct_derive` in `tests/derive_json.rs`).
 
 ## Diagnostic Error Code Catalog (`E2xx` Supplement)
 
