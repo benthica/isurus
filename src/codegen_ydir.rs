@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, FnDecl, Module, Stmt, Type, UnaryOp,
+    BinOp, Expr, ExprKind, FnDecl, Module, Pattern, Stmt, Type, UnaryOp,
 };
 use crate::checker::TypeInfo;
 use crate::diag::json_escape;
@@ -259,17 +259,24 @@ pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, Y
     if let Some(reason) = needs_c99_fallback(module) {
         return Err(YdirError::C99Fallback(reason));
     }
-    if !module.structs.is_empty() {
-        return Err(YdirError::Unsupported("struct declarations".to_string()));
-    }
-    if !module.enums.is_empty() {
-        return Err(YdirError::Unsupported("enum declarations".to_string()));
-    }
     if !module.traits.is_empty() {
         return Err(YdirError::Unsupported("trait declarations".to_string()));
     }
     if !module.impls.is_empty() {
         return Err(YdirError::Unsupported("impl declarations".to_string()));
+    }
+
+    for s in &module.structs {
+        for field in &s.fields {
+            let _ = ydir_type_name(&field.ty)?;
+        }
+    }
+    for e in &module.enums {
+        for v in &e.variants {
+            if let Some(payload) = &v.payload {
+                let _ = ydir_type_name(payload)?;
+            }
+        }
     }
 
     let mut fns_json = Vec::with_capacity(module.functions.len());
@@ -294,14 +301,14 @@ fn emit_fn(f: &FnDecl, type_info: &TypeInfo) -> Result<String, YdirError> {
     }
     let mut params = Vec::with_capacity(f.params.len());
     for p in &f.params {
-        let ty = scalar_type_name(&p.ty)?;
+        let ty = ydir_type_name(&p.ty)?;
         params.push(format!(
             "{{\"name\":\"{}\",\"ty\":\"{}\"}}",
             json_escape(&p.name),
-            ty
+            json_escape(&ty)
         ));
     }
-    let ret_ty = scalar_type_name(&f.ret_ty)?;
+    let ret_ty = ydir_type_name(&f.ret_ty)?;
     let uses: Vec<String> = f
         .uses
         .iter()
@@ -318,26 +325,76 @@ fn emit_fn(f: &FnDecl, type_info: &TypeInfo) -> Result<String, YdirError> {
         json_escape(&f.name),
         f.is_pub,
         params.join(","),
-        ret_ty,
+        json_escape(&ret_ty),
         uses.join(","),
         body.join(",")
     ))
 }
 
-fn scalar_type_name(ty: &Type) -> Result<&'static str, YdirError> {
+fn ydir_type_name(ty: &Type) -> Result<String, YdirError> {
     match ty {
-        Type::I64 => Ok("i64"),
-        Type::U8 => Ok("u8"),
-        Type::U32 => Ok("u32"),
-        Type::U64 => Ok("u64"),
-        Type::F32 => Ok("f32"),
-        Type::F64 => Ok("f64"),
-        Type::Bool => Ok("bool"),
-        Type::Str => Ok("str"),
-        Type::Unit => Ok("unit"),
+        Type::I64 => Ok("i64".to_string()),
+        Type::U8 => Ok("u8".to_string()),
+        Type::U32 => Ok("u32".to_string()),
+        Type::U64 => Ok("u64".to_string()),
+        Type::F32 => Ok("f32".to_string()),
+        Type::F64 => Ok("f64".to_string()),
+        Type::Bool => Ok("bool".to_string()),
+        Type::Str => Ok("str".to_string()),
+        Type::Unit => Ok("unit".to_string()),
+        Type::Named(name) => Ok(name.clone()),
+        Type::Vec(inner) => Ok(format!("vec[{}]", ydir_type_name(inner)?)),
+        Type::Map(k, v) => Ok(format!("map[{},{}]", ydir_type_name(k)?, ydir_type_name(v)?)),
+        Type::Opt(inner) => Ok(format!("opt[{}]", ydir_type_name(inner)?)),
+        Type::Res(ok, err) => Ok(format!("res[{},{}]", ydir_type_name(ok)?, ydir_type_name(err)?)),
         Type::Secret(_) => Err(YdirError::C99Fallback("secret[T]".to_string())),
         Type::Canary(_) => Err(YdirError::C99Fallback("canary[T]".to_string())),
         other => Err(YdirError::Unsupported(format!("type {}", other.display()))),
+    }
+}
+
+fn emit_pattern(pat: &Pattern) -> String {
+    match pat {
+        Pattern::EnumVariant {
+            enum_name,
+            variant,
+            binding,
+        } => {
+            let bind_json = match binding {
+                Some(b) => format!("\"{}\"", json_escape(b)),
+                None => "null".to_string(),
+            };
+            format!(
+                "{{\"pat\":\"enum_variant\",\"enum_name\":\"{}\",\"variant\":\"{}\",\"binding\":{}}}",
+                json_escape(enum_name),
+                json_escape(variant),
+                bind_json
+            )
+        }
+        Pattern::OptSome(binding) => {
+            let bind_json = match binding {
+                Some(b) => format!("\"{}\"", json_escape(b)),
+                None => "null".to_string(),
+            };
+            format!("{{\"pat\":\"opt_some\",\"binding\":{}}}", bind_json)
+        }
+        Pattern::OptNone => "{\"pat\":\"opt_none\"}".to_string(),
+        Pattern::ResOk(binding) => {
+            let bind_json = match binding {
+                Some(b) => format!("\"{}\"", json_escape(b)),
+                None => "null".to_string(),
+            };
+            format!("{{\"pat\":\"res_ok\",\"binding\":{}}}", bind_json)
+        }
+        Pattern::ResErr(binding) => {
+            let bind_json = match binding {
+                Some(b) => format!("\"{}\"", json_escape(b)),
+                None => "null".to_string(),
+            };
+            format!("{{\"pat\":\"res_err\",\"binding\":{}}}", bind_json)
+        }
+        Pattern::Int(n) => format!("{{\"pat\":\"int\",\"value\":{}}}", n),
+        Pattern::Wildcard => "{\"pat\":\"wildcard\"}".to_string(),
     }
 }
 
@@ -355,7 +412,7 @@ fn emit_stmt(stmt: &Stmt, type_info: &TypeInfo) -> Result<String, YdirError> {
                 .or_else(|| type_info.let_types.get(span))
                 .or_else(|| type_info.expr_types.get(&value.span));
             let ty_json = match resolved_ty {
-                Some(t) => format!("\"{}\"", scalar_type_name(t)?),
+                Some(t) => format!("\"{}\"", json_escape(&ydir_type_name(t)?)),
                 None => "null".to_string(),
             };
             Ok(format!(
@@ -371,6 +428,23 @@ fn emit_stmt(stmt: &Stmt, type_info: &TypeInfo) -> Result<String, YdirError> {
             json_escape(name),
             emit_expr(value)?
         )),
+        Stmt::FieldAssign {
+            object,
+            fields,
+            value,
+            ..
+        } => {
+            let fields_json: Vec<String> = fields
+                .iter()
+                .map(|f| format!("\"{}\"", json_escape(f)))
+                .collect();
+            Ok(format!(
+                "{{\"op\":\"field_assign\",\"object\":\"{}\",\"fields\":[{}],\"value\":{}}}",
+                json_escape(object),
+                fields_json.join(","),
+                emit_expr(value)?
+            ))
+        }
         Stmt::If {
             cond,
             then_body,
@@ -403,6 +477,41 @@ fn emit_stmt(stmt: &Stmt, type_info: &TypeInfo) -> Result<String, YdirError> {
                 body_json.join(",")
             ))
         }
+        Stmt::For {
+            var, iter, body, ..
+        } => {
+            let mut body_json = Vec::with_capacity(body.len());
+            for s in body {
+                body_json.push(emit_stmt(s, type_info)?);
+            }
+            Ok(format!(
+                "{{\"op\":\"for\",\"var\":\"{}\",\"iter\":{},\"body\":[{}]}}",
+                json_escape(var),
+                emit_expr(iter)?,
+                body_json.join(",")
+            ))
+        }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            let mut arms_json = Vec::with_capacity(arms.len());
+            for arm in arms {
+                let mut body_json = Vec::with_capacity(arm.body.len());
+                for s in &arm.body {
+                    body_json.push(emit_stmt(s, type_info)?);
+                }
+                arms_json.push(format!(
+                    "{{\"pattern\":{},\"body\":[{}]}}",
+                    emit_pattern(&arm.pattern),
+                    body_json.join(",")
+                ));
+            }
+            Ok(format!(
+                "{{\"op\":\"match\",\"scrutinee\":{},\"arms\":[{}]}}",
+                emit_expr(scrutinee)?,
+                arms_json.join(",")
+            ))
+        }
         Stmt::Continue { .. } => Ok("{\"op\":\"continue\"}".to_string()),
         Stmt::Break { .. } => Ok("{\"op\":\"break\"}".to_string()),
         Stmt::Return { value, .. } => {
@@ -413,9 +522,6 @@ fn emit_stmt(stmt: &Stmt, type_info: &TypeInfo) -> Result<String, YdirError> {
             Ok(format!("{{\"op\":\"return\",\"value\":{}}}", val_json))
         }
         Stmt::Expr { expr, .. } => Ok(format!("{{\"op\":\"expr\",\"value\":{}}}", emit_expr(expr)?)),
-        Stmt::FieldAssign { .. } => Err(YdirError::Unsupported("field assignment".to_string())),
-        Stmt::For { .. } => Err(YdirError::Unsupported("for loop".to_string())),
-        Stmt::Match { .. } => Err(YdirError::Unsupported("match statement".to_string())),
         Stmt::Scope { .. } => Err(YdirError::Unsupported("scope block".to_string())),
         Stmt::Spawn { .. } => Err(YdirError::Unsupported("spawn statement".to_string())),
     }
@@ -469,17 +575,106 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
                 args_json.join(",")
             ))
         }
-        ExprKind::StructLit { .. } => Err(YdirError::Unsupported("struct literal".to_string())),
-        ExprKind::EnumLit { .. } => Err(YdirError::Unsupported("enum literal".to_string())),
-        ExprKind::FieldAccess { .. } => Err(YdirError::Unsupported("field access".to_string())),
-        ExprKind::MethodCall { .. } => Err(YdirError::Unsupported("method call".to_string())),
-        ExprKind::Index { .. } => Err(YdirError::Unsupported("indexing".to_string())),
-        ExprKind::VecLit { .. } => Err(YdirError::Unsupported("vec literal".to_string())),
-        ExprKind::MapLit { .. } => Err(YdirError::Unsupported("map literal".to_string())),
-        ExprKind::OptSome(_) | ExprKind::OptNone => Err(YdirError::Unsupported("option".to_string())),
-        ExprKind::ResOk(_) | ExprKind::ResErr(_) => Err(YdirError::Unsupported("result".to_string())),
-        ExprKind::Try(_) => Err(YdirError::Unsupported("try operator".to_string())),
-        ExprKind::MatchExpr { .. } => Err(YdirError::Unsupported("match expression".to_string())),
+        ExprKind::StructLit { name, fields } => {
+            let mut fields_json = Vec::with_capacity(fields.len());
+            for (fname, fexpr) in fields {
+                fields_json.push(format!(
+                    "{{\"name\":\"{}\",\"value\":{}}}",
+                    json_escape(fname),
+                    emit_expr(fexpr)?
+                ));
+            }
+            Ok(format!(
+                "{{\"kind\":\"struct_lit\",\"name\":\"{}\",\"fields\":[{}]}}",
+                json_escape(name),
+                fields_json.join(",")
+            ))
+        }
+        ExprKind::EnumLit {
+            enum_name,
+            variant,
+            payload,
+        } => {
+            let payload_json = match payload {
+                Some(p) => emit_expr(p)?,
+                None => "null".to_string(),
+            };
+            Ok(format!(
+                "{{\"kind\":\"enum_lit\",\"enum_name\":\"{}\",\"variant\":\"{}\",\"payload\":{}}}",
+                json_escape(enum_name),
+                json_escape(variant),
+                payload_json
+            ))
+        }
+        ExprKind::FieldAccess { object, field } => Ok(format!(
+            "{{\"kind\":\"field\",\"object\":{},\"field\":\"{}\"}}",
+            emit_expr(object)?,
+            json_escape(field)
+        )),
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } => {
+            let mut args_json = Vec::with_capacity(args.len());
+            for a in args {
+                args_json.push(emit_expr(a)?);
+            }
+            Ok(format!(
+                "{{\"kind\":\"method_call\",\"receiver\":{},\"method\":\"{}\",\"args\":[{}]}}",
+                emit_expr(receiver)?,
+                json_escape(method),
+                args_json.join(",")
+            ))
+        }
+        ExprKind::Index { object, index } => Ok(format!(
+            "{{\"kind\":\"index\",\"object\":{},\"index\":{}}}",
+            emit_expr(object)?,
+            emit_expr(index)?
+        )),
+        ExprKind::VecLit { elems, .. } => {
+            let mut elems_json = Vec::with_capacity(elems.len());
+            for e in elems {
+                elems_json.push(emit_expr(e)?);
+            }
+            Ok(format!(
+                "{{\"kind\":\"vec_lit\",\"elems\":[{}]}}",
+                elems_json.join(",")
+            ))
+        }
+        ExprKind::MapLit { .. } => Ok("{\"kind\":\"map_lit\"}".to_string()),
+        ExprKind::OptSome(inner) => Ok(format!(
+            "{{\"kind\":\"opt_some\",\"value\":{}}}",
+            emit_expr(inner)?
+        )),
+        ExprKind::OptNone => Ok("{\"kind\":\"opt_none\"}".to_string()),
+        ExprKind::ResOk(inner) => Ok(format!(
+            "{{\"kind\":\"res_ok\",\"value\":{}}}",
+            emit_expr(inner)?
+        )),
+        ExprKind::ResErr(inner) => Ok(format!(
+            "{{\"kind\":\"res_err\",\"value\":{}}}",
+            emit_expr(inner)?
+        )),
+        ExprKind::Try(inner) => Ok(format!(
+            "{{\"kind\":\"try\",\"expr\":{}}}",
+            emit_expr(inner)?
+        )),
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            let mut arms_json = Vec::with_capacity(arms.len());
+            for arm in arms {
+                arms_json.push(format!(
+                    "{{\"pattern\":{},\"expr\":{}}}",
+                    emit_pattern(&arm.pattern),
+                    emit_expr(&arm.expr)?
+                ));
+            }
+            Ok(format!(
+                "{{\"kind\":\"match_expr\",\"scrutinee\":{},\"arms\":[{}]}}",
+                emit_expr(scrutinee)?,
+                arms_json.join(",")
+            ))
+        }
         ExprKind::Closure { .. } => Err(YdirError::Unsupported("closure".to_string())),
     }
 }
@@ -587,22 +782,44 @@ pub fn main() -> i64 {
     }
 
     #[test]
-    fn rejects_unsupported_struct_construct() {
+    fn emits_struct_enum_match_vec_map_constructs() {
         let src = r#"
-mod struct_demo
+mod agg_demo
 
 struct Point { x: i64, y: i64 }
 
+enum Shape {
+    Circle(i64),
+    Empty,
+}
+
 pub fn main() -> i64 {
-    let p = Point { x: 1, y: 2 }
-    return p.x
+    let mut p = Point { x: 1, y: 2 }
+    p.x = 10
+    let s = Shape.Circle(p.x + p.y)
+    let mut v: vec[i64] = [1, 2, 3]
+    v.push(4)
+    let mut m: map[str, i64] = map[str, i64]()
+    m.set("a", v[0])
+    let mut acc: i64 = 0
+    for item in v {
+        acc = acc + item
+    }
+    match s {
+        Shape.Circle(r) => { return acc + r }
+        Shape.Empty => { return 0 }
+    }
 }
 "#;
         let (module, type_info) = parse_and_check(src);
         assert_eq!(needs_c99_fallback(&module), None);
-        assert!(matches!(
-            emit_ydir_json(&module, &type_info),
-            Err(YdirError::Unsupported(_))
-        ));
+        let json = emit_ydir_json(&module, &type_info).expect("emit aggregates failed");
+        assert!(json.contains("\"kind\":\"struct_lit\",\"name\":\"Point\""));
+        assert!(json.contains("\"op\":\"field_assign\",\"object\":\"p\""));
+        assert!(json.contains("\"kind\":\"enum_lit\",\"enum_name\":\"Shape\",\"variant\":\"Circle\""));
+        assert!(json.contains("\"kind\":\"vec_lit\""));
+        assert!(json.contains("\"kind\":\"map_lit\""));
+        assert!(json.contains("\"op\":\"for\",\"var\":\"item\""));
+        assert!(json.contains("\"op\":\"match\""));
     }
 }

@@ -59,7 +59,7 @@ fn print_usage() {
     eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] [--no-manifest] <file.yant>");
     eprintln!("  yant emit-c [--debug] [--hardened] <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.yant>] [-o <out>]");
-    eprintln!("  yant run [--backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [--no-manifest] [<file.yant>]");
     eprintln!("  yant cache gc [--manifest <yant.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
@@ -309,6 +309,20 @@ fn find_yant_cranelift() -> Option<PathBuf> {
             if sibling.is_file() {
                 return Some(sibling);
             }
+            // Dev checkout auto-discovery: <repo>/target/{release,debug}/yant -> <repo>/tools/yant-cranelift/target/{release,debug}/yant-cranelift
+            if let Some(repo_root) = dir.parent().and_then(|p| p.parent()) {
+                for profile in ["release", "debug"] {
+                    let dev_bin = repo_root
+                        .join("tools")
+                        .join("yant-cranelift")
+                        .join("target")
+                        .join(profile)
+                        .join(bin_name);
+                    if dev_bin.is_file() {
+                        return Some(dev_bin);
+                    }
+                }
+            }
         }
     }
     if let Some(path_var) = env::var_os("PATH") {
@@ -448,6 +462,9 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--manifest" if i + 1 < args.len() => {
                 manifest_opt = Some(args[i + 1].clone());
                 i += 1;
+            }
+            "--jit" => {
+                backend_opt = Some(Backend::Cranelift);
             }
             "--backend" if i + 1 < args.len() => {
                 match parse_backend(&args[i + 1]) {

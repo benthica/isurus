@@ -12,6 +12,9 @@ use std::os::raw::{c_char, c_void};
 /// Contract failure exit code defined by Yant runtime semantics.
 pub const CONTRACT_TRAP_EXIT_CODE: i32 = 101;
 
+/// Out-of-bounds index trap exit code matching C99 runtime semantics.
+pub const BOUNDS_TRAP_EXIT_CODE: i32 = 102;
+
 /// Checked arithmetic / division-by-zero trap exit code matching C99 runtime semantics.
 pub const ARITH_TRAP_EXIT_CODE: i32 = 106;
 
