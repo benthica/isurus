@@ -884,19 +884,21 @@ impl<'a> Parser<'a> {
                     span: sp,
                 })
             }
-            TokenKind::Ident(object)
-                if self.peek_next().kind == TokenKind::Dot
-                    && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
-                    && self.peek_at(3).kind == TokenKind::Eq =>
-            {
+            TokenKind::Ident(object) if self.looks_like_field_assign() => {
                 self.advance();
-                self.advance();
-                let (field, _) = self.expect_ident("field name after '.'")?;
-                self.advance();
+                let mut fields = Vec::new();
+                while self.peek().kind == TokenKind::Dot {
+                    self.advance();
+                    let (field, _) = self.expect_ident("field name after '.'")?;
+                    fields.push(field);
+                }
+                if !self.expect(TokenKind::Eq, "'=' after field path") {
+                    return None;
+                }
                 let value = self.parse_expr()?;
                 Some(Stmt::FieldAssign {
                     object,
-                    field,
+                    fields,
                     value,
                     span: sp,
                 })
@@ -906,6 +908,19 @@ impl<'a> Parser<'a> {
                 Some(Stmt::Expr { expr, span: sp })
             }
         }
+    }
+
+    fn looks_like_field_assign(&self) -> bool {
+        let mut i = 1;
+        let mut saw_field = false;
+        while self.peek_at(i).kind == TokenKind::Dot {
+            if !matches!(self.peek_at(i + 1).kind, TokenKind::Ident(_)) {
+                return false;
+            }
+            saw_field = true;
+            i += 2;
+        }
+        saw_field && self.peek_at(i).kind == TokenKind::Eq
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {

@@ -268,7 +268,7 @@ pub enum Stmt {
     },
     FieldAssign {
         object: String,
-        field: String,
+        fields: Vec<String>,
         value: Expr,
         span: Span,
     },

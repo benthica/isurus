@@ -6073,3 +6073,216 @@ pub fn main() uses [IO] {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn multilevel_field_assign_and_rc() {
+    let dir = std::env::temp_dir().join(format!("yant_multilevel_fa_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. 2-level and 3-level nested struct field mutation + self-swap + managed struct swap + ASan/UBSan
+    let p_ok = dir.join("nested_fa_ok.yant");
+    std::fs::write(
+        &p_ok,
+        r#"mod nested_fa_ok
+
+struct Leaf {
+    n: i64,
+    s: str,
+}
+
+struct Mid {
+    tag: str,
+    leaf: Leaf,
+}
+
+struct Outer {
+    mid: Mid,
+}
+
+fn run_test() uses [IO] {
+    let mut o = Outer {
+        mid: Mid {
+            tag: str_concat("t", "0"),
+            leaf: Leaf {
+                n: 10,
+                s: str_concat("init_", "val"),
+            },
+        },
+    }
+
+    // 2-level mutation (str)
+    o.mid.tag = str_concat("t", "1")
+    print(o.mid.tag)
+
+    // 3-level mutation (primitive i64)
+    o.mid.leaf.n = o.mid.leaf.n + 32
+    print_i64(o.mid.leaf.n)
+
+    // 3-level mutation (owned str -> owned str, then literal)
+    o.mid.leaf.s = str_concat("hello_", "world")
+    print(o.mid.leaf.s)
+
+    // 3-level self-swap (must inc before dec!)
+    o.mid.leaf.s = o.mid.leaf.s
+    print(o.mid.leaf.s)
+
+    // 3-level mutation to borrowed alias
+    let alias = str_concat("ali", "ased")
+    o.mid.leaf.s = alias
+    print(o.mid.leaf.s)
+
+    // 3-level mutation to immortal literal
+    o.mid.leaf.s = "literal"
+    print(o.mid.leaf.s)
+
+    // 1-level managed struct swap
+    let next_mid = Mid {
+        tag: str_concat("m", "2"),
+        leaf: Leaf {
+            n: 99,
+            s: str_concat("fresh_", "leaf"),
+        },
+    }
+    o.mid = next_mid
+    print(o.mid.tag)
+    print_i64(o.mid.leaf.n)
+    print(o.mid.leaf.s)
+}
+
+pub fn main() uses [IO] {
+    run_test()
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "emit-c stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let c_path = dir.join("nested_fa_ok.c");
+    let bin_path = dir.join("nested_fa_ok_asan");
+    std::fs::write(&c_path, stdout_norm(&emit)).unwrap();
+
+    let gcc = Command::new("gcc")
+        .args([
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=address,undefined",
+            "-pthread",
+            c_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&gcc.stdout),
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+
+    let run = Command::new(&bin_path).output().unwrap();
+    assert!(
+        run.status.success(),
+        "asan binary failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        "t1\n42\nhello_world\nhello_world\naliased\nliteral\nm2\n99\nfresh_leaf\n0\n0"
+    );
+
+    // 2. Immutable root binding -> E203_IMMUTABLE_ASSIGN
+    let p_imm = dir.join("nested_fa_imm.yant");
+    std::fs::write(
+        &p_imm,
+        r#"mod nested_fa_imm
+struct Leaf { n: i64 }
+struct Mid { leaf: Leaf }
+struct Outer { mid: Mid }
+pub fn main() {
+    let o = Outer { mid: Mid { leaf: Leaf { n: 1 } } }
+    o.mid.leaf.n = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_imm = Command::new(yant_bin())
+        .args(["check", p_imm.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_imm.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk_imm.stderr).contains("E203_IMMUTABLE_ASSIGN"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&chk_imm.stderr)
+    );
+
+    // 3. Unknown intermediate field -> E201_UNKNOWN_SYMBOL
+    let p_bad_field = dir.join("nested_fa_bad_field.yant");
+    std::fs::write(
+        &p_bad_field,
+        r#"mod nested_fa_bad_field
+struct Leaf { n: i64 }
+struct Mid { leaf: Leaf }
+struct Outer { mid: Mid }
+pub fn main() {
+    let mut o = Outer { mid: Mid { leaf: Leaf { n: 1 } } }
+    o.nope.leaf.n = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_bad_field = Command::new(yant_bin())
+        .args(["check", p_bad_field.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_bad_field.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk_bad_field.stderr).contains("E201_UNKNOWN_SYMBOL"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&chk_bad_field.stderr)
+    );
+
+    // 4. Leaf type mismatch -> E202_TYPE_MISMATCH
+    let p_bad_ty = dir.join("nested_fa_bad_ty.yant");
+    std::fs::write(
+        &p_bad_ty,
+        r#"mod nested_fa_bad_ty
+struct Leaf { n: i64 }
+struct Mid { leaf: Leaf }
+struct Outer { mid: Mid }
+pub fn main() {
+    let mut o = Outer { mid: Mid { leaf: Leaf { n: 1 } } }
+    o.mid.leaf.n = "oops"
+}
+"#,
+    )
+    .unwrap();
+    let chk_bad_ty = Command::new(yant_bin())
+        .args(["check", p_bad_ty.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_bad_ty.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk_bad_ty.stderr).contains("E202_TYPE_MISMATCH"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&chk_bad_ty.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+

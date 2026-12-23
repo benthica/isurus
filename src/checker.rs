@@ -2170,10 +2170,11 @@ impl<'a> FnChecker<'a> {
             }
             Stmt::FieldAssign {
                 object,
-                field,
+                fields,
                 value,
                 span,
             } => {
+                let field_path = fields.join(".");
                 let Some(info) = self.lookup_var(object) else {
                     self.err(
                         *span,
@@ -2189,43 +2190,47 @@ impl<'a> FnChecker<'a> {
                         "E203_IMMUTABLE_ASSIGN",
                         format!(
                             "cannot assign to field '{}' of immutable variable '{}'",
-                            field, object
+                            field_path, object
                         ),
                         format!("declare with 'let mut {} = ...'", object),
                     );
                 }
-                let Type::Named(sname) = &info.ty else {
-                    self.err(
-                        *span,
-                        "E202_TYPE_MISMATCH",
-                        format!(
-                            "cannot assign field '{}' on non-struct type {}",
-                            field,
-                            info.ty.display()
-                        ),
-                    );
-                    let _ = self.check_expr(value, None);
-                    return;
-                };
-                let Some(sdecl) = self.structs.get(sname).copied() else {
-                    self.err(
-                        *span,
-                        "E202_TYPE_MISMATCH",
-                        format!("type '{}' is not a struct", sname),
-                    );
-                    let _ = self.check_expr(value, None);
-                    return;
-                };
-                let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *field) else {
-                    self.err(
-                        *span,
-                        "E201_UNKNOWN_SYMBOL",
-                        format!("struct '{}' has no field '{}'", sname, field),
-                    );
-                    let _ = self.check_expr(value, None);
-                    return;
-                };
-                let expected_ty = fdecl.ty.clone();
+                let mut cur_ty = info.ty.clone();
+                for field in fields {
+                    let Type::Named(sname) = &cur_ty else {
+                        self.err(
+                            *span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "cannot assign field '{}' on non-struct type {}",
+                                field,
+                                cur_ty.display()
+                            ),
+                        );
+                        let _ = self.check_expr(value, None);
+                        return;
+                    };
+                    let Some(sdecl) = self.structs.get(sname).copied() else {
+                        self.err(
+                            *span,
+                            "E202_TYPE_MISMATCH",
+                            format!("type '{}' is not a struct", sname),
+                        );
+                        let _ = self.check_expr(value, None);
+                        return;
+                    };
+                    let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *field) else {
+                        self.err(
+                            *span,
+                            "E201_UNKNOWN_SYMBOL",
+                            format!("struct '{}' has no field '{}'", sname, field),
+                        );
+                        let _ = self.check_expr(value, None);
+                        return;
+                    };
+                    cur_ty = fdecl.ty.clone();
+                }
+                let expected_ty = cur_ty;
                 if let Some(actual) = self.check_expr(value, Some(&expected_ty)) {
                     if actual != expected_ty {
                         self.err(
@@ -2235,7 +2240,7 @@ impl<'a> FnChecker<'a> {
                                 "cannot assign {} to '{}.{}' of type {}",
                                 actual.display(),
                                 object,
-                                field,
+                                field_path,
                                 expected_ty.display()
                             ),
                         );

@@ -1328,26 +1328,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             }
             Stmt::FieldAssign {
                 object,
-                field,
+                fields,
                 value,
                 ..
             } => {
                 let mut prelude = String::new();
                 let val_c = self.emit_expr(value, f, indent, &mut prelude);
                 self.out.push_str(&prelude);
+                let target_c = format!("{}.{}", object, fields.join("."));
                 let val_ty = self.type_info.expr_types.get(&value.span).cloned();
-                let rc_ct = val_ty.and_then(|t| {
-                    let ct = self.c_type(&t);
-                    if ct == "yant_str"
-                        || ct.starts_with("yant_struct_")
-                        || ct.starts_with("yant_vec_")
-                        || ct.starts_with("yant_map_")
-                    {
-                        Some(ct)
-                    } else {
-                        None
-                    }
-                });
+                let rc_ct = val_ty
+                    .filter(|t| self.is_managed_ty(t))
+                    .map(|t| self.c_type(&t));
                 if let Some(ct) = rc_ct {
                     let skip_immortal =
                         ct == "yant_str" && self.is_immortal_str_expr(&value.kind);
@@ -1356,18 +1348,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     } else {
                         val_c
                     };
-                    let tmp = if ct == "yant_str" {
+                    let tmp = if ct == "yant_str" && fields.len() == 1 {
                         "_yant_next_s".to_string()
                     } else {
                         self.fresh_tmp("next_rc")
                     };
                     self.out.push_str(&format!(
-                        "{}{{ {} {} = {}; {}_dec({}.{}); {}.{} = {}; }}\n",
-                        pad, ct, tmp, rhs_c, ct, object, field, object, field, tmp
+                        "{}{{ {} {} = {}; {}_dec({}); {} = {}; }}\n",
+                        pad, ct, tmp, rhs_c, ct, target_c, target_c, tmp
                     ));
                 } else {
                     self.out
-                        .push_str(&format!("{}{}.{} = {};\n", pad, object, field, val_c));
+                        .push_str(&format!("{}{} = {};\n", pad, target_c, val_c));
                 }
             }
             Stmt::If {

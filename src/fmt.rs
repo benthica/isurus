@@ -114,7 +114,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
         }
         Stmt::FieldAssign {
             object,
-            field,
+            fields,
             value,
             ..
         } => {
@@ -122,7 +122,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
                 "{}{}.{} = {}\n",
                 pad,
                 object,
-                field,
+                fields.join("."),
                 expr_to_string(value)
             ));
         }
