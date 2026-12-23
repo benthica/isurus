@@ -1,7 +1,8 @@
 # HTTP Load Benchmark Methodology (`bench/http_load_bench.py`)
 
-> **Status:** Methodology & reporting contract only. **No benchmark numbers are recorded in this document.**
-> Every unrun, missing, or failed target cell MUST be reported as `N/A`.
+> **Status:** Methodology & reporting contract, plus one archived run (Windows/MSVC host) stored in
+> [`http_baselines/windows_msvc_results.json`](./http_baselines/windows_msvc_results.json).
+> Every unrun, missing, or failed target cell is reported as `N/A` with a reason.
 
 This document defines the standardized methodology, equivalent target matrix, metrics schema, and honesty policy for comparing HTTP server performance across **Isurus**, **C99 (POSIX sockets)**, **Rust (`std::net`, plus optional Axum)**, and **Go (`net/http`)**, complementing the compute-focused harness in [`CROSS_LANG.md`](./CROSS_LANG.md) and [`cross_lang_bench.py`](./cross_lang_bench.py).
 
@@ -105,27 +106,39 @@ All targets MUST implement the same HTTP/1.1 route(s), status code, `Content-Typ
 
 ---
 
-## 3. Results Table Template (Unrun Baseline)
+## 3. Archived Run: Windows / MSVC Host
 
-All values below are `N/A` until produced by an actual run of `bench/http_load_bench.py`.
+Source artifact: [`http_baselines/windows_msvc_results.json`](./http_baselines/windows_msvc_results.json).
+Host: Windows, MSVC 2022 BuildTools, `rustc`/`go` on PATH, no POSIX C toolchain.
+`isurus` target = `bench/http_baselines/isurus_server_reactor_v2.isr` (single-threaded reactor, port `18380`).
+Requests: `1000` (`close`) / `2000` (`keep-alive`); warmup `100` / `200`. All measured cells had `0` errors and `200` status only.
 
 | Target | Mode | `c` | Req/s | p50 (ms) | p95 (ms) | p99 (ms) | Max (ms) | Errors | RSS Idle (KiB) | RSS Peak (KiB) | Compile (ms) | Binary (KiB) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `isurus` | `keep-alive` | 1 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `isurus` | `keep-alive` | 16 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `isurus` | `keep-alive` | 64 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `c99` | `keep-alive` | 1 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `c99` | `keep-alive` | 16 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `c99` | `keep-alive` | 64 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `rust-std` | `keep-alive` | 1 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `rust-std` | `keep-alive` | 16 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `rust-std` | `keep-alive` | 64 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `go-nethttp` | `keep-alive` | 1 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `go-nethttp` | `keep-alive` | 16 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `go-nethttp` | `keep-alive` | 64 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
-| `rust-axum` *(opt)* | `keep-alive` | 1 / 16 / 64 | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| `isurus` | `keep-alive` | 1 | 5606.3 | 0.14 | 0.29 | 0.37 | 12.51 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `isurus` | `keep-alive` | 16 | 7314.8 | 1.89 | 4.70 | 6.50 | 11.17 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `isurus` | `keep-alive` | 64 | 6438.3 | 5.49 | 17.09 | 24.01 | 37.61 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `isurus` | `close` | 1 | 75.0 | 15.34 | 16.42 | 21.04 | 27.09 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `isurus` | `close` | 16 | 4239.6 | 3.57 | 5.62 | 6.54 | 8.13 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `isurus` | `close` | 64 | 3150.4 | 15.12 | 30.05 | 36.14 | 44.15 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `rust-std` | `close` | 1 | 78.1 | 15.28 | 16.42 | 24.34 | 26.51 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `rust-std` | `close` | 16 | 3498.4 | 4.37 | 6.41 | 7.97 | 10.21 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `rust-std` | `close` | 64 | 3154.3 | 16.71 | 26.56 | 30.47 | 35.66 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `go-nethttp` | `close` | 1 | 84.0 | 15.16 | 16.59 | 25.21 | 26.82 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `go-nethttp` | `close` | 16 | 3077.7 | 4.93 | 7.97 | 9.33 | 15.07 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `go-nethttp` | `close` | 64 | 2789.8 | 18.32 | 33.04 | 39.82 | 47.48 | 0 | N/A¹ | N/A¹ | N/A² | N/A² |
+| `c99` | `keep-alive` | 1 / 16 / 64 | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ |
+| `c99` | `close` | 1 / 16 / 64 | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ | N/A³ |
+| `rust-std` | `keep-alive` | 1 / 16 / 64 | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ |
+| `go-nethttp` | `keep-alive` | 1 / 16 / 64 | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ | N/A⁴ |
+| `rust-axum` *(opt)* | `keep-alive` / `close` | 1 / 16 / 64 | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ | N/A⁵ |
 
-*(Repeat an identical table block for `close` / connection-per-request mode. Do not combine `keep-alive` and `close`.)*
+Reasons: ¹ `rss_unavailable` — the harness samples `/proc/<pid>/status` (Linux only). ² `not_captured` in this run.
+³ `missing_toolchain` / `compile_error` — `c99_server.c` uses POSIX sockets, not available on Windows/MSVC.
+⁴ `server_close_only` — the `rust-std` and `go-nethttp` baselines always send `Connection: close`, so keep-alive mode is not meaningful for them.
+⁵ `not_run` — optional Axum target was not built.
+
+Caveats (per §4.7): single virtualized host, no CPU governor control, Python-thread load generator; absolute numbers are host-dependent and only comparable **within this table**. The `close`-mode `c=1` cells (~75–84 req/s) are dominated by client-side connection setup, not server throughput.
 
 ---
 
