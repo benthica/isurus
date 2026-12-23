@@ -29,6 +29,40 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Wave N-P artifacts (fast lint)
+        shell: bash
+        run: |
+          set -eu
+          if command -v sh >/dev/null 2>&1 && [ -f install.sh ]; then
+            sh -n install.sh
+            sh install.sh --dry-run >/dev/null
+          fi
+          if command -v node >/dev/null 2>&1 && [ -f editors/tree-sitter-isurus/grammar.js ]; then
+            node -c editors/tree-sitter-isurus/grammar.js
+          fi
+          PY_BIN=""
+          if command -v python3 >/dev/null 2>&1; then
+            PY_BIN="python3"
+          elif command -v python >/dev/null 2>&1; then
+            PY_BIN="python"
+          fi
+          if [ -n "$PY_BIN" ]; then
+            "$PY_BIN" - << 'PY'
+          import glob, json, os
+          for jf in sorted(glob.glob("editors/vscode/**/*.json", recursive=True)):
+              with open(jf, encoding="utf-8") as fh:
+                  json.load(fh)
+          if os.path.isfile(".github/actions/setup-isurus/action.yml"):
+              try:
+                  import yaml
+              except ImportError:
+                  print("SKIP: PyYAML not installed; skipping action.yml YAML parse")
+              else:
+                  with open(".github/actions/setup-isurus/action.yml", encoding="utf-8") as fh:
+                      data = yaml.safe_load(fh)
+                  assert isinstance(data, dict) and data.get("name"), "invalid action.yml"
+          PY
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v4
         with:

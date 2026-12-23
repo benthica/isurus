@@ -1907,6 +1907,20 @@ static inline void isurus_closure_env_dec(void* env) {
         NAME o; memset(&o, 0, sizeof(o)); o.is_some = false; return o; \
     }
 
+/* Opt-in Perceus-RC value-struct helpers for opt[T] when T is managed */
+#define ISURUS_DEFINE_OPT_RC_DECL(NAME) \
+    static inline NAME NAME##_inc(NAME o); \
+    static inline void NAME##_dec(NAME o);
+
+#define ISURUS_DEFINE_OPT_RC(NAME, T_INC, T_DEC) \
+    static inline NAME NAME##_inc(NAME o) { \
+        if (o.is_some) { T_INC(o.value); } \
+        return o; \
+    } \
+    static inline void NAME##_dec(NAME o) { \
+        if (o.is_some) { T_DEC(o.value); } \
+    }
+
 /* Result value template: res[T, E] */
 #define ISURUS_DEFINE_RES(NAME, T, E) \
     typedef struct { \
@@ -1921,6 +1935,20 @@ static inline void isurus_closure_env_dec(void* env) {
     } \
     static inline NAME NAME##_err(E e) { \
         NAME r; r.is_ok = false; r.data.err = e; return r; \
+    }
+
+/* Opt-in Perceus-RC value-struct helpers for res[T, E] when T and/or E is managed */
+#define ISURUS_DEFINE_RES_RC_DECL(NAME) \
+    static inline NAME NAME##_inc(NAME r); \
+    static inline void NAME##_dec(NAME r);
+
+#define ISURUS_DEFINE_RES_RC(NAME, T_INC, T_DEC, E_INC, E_DEC) \
+    static inline NAME NAME##_inc(NAME r) { \
+        if (r.is_ok) { T_INC(r.data.ok); } else { E_INC(r.data.err); } \
+        return r; \
+    } \
+    static inline void NAME##_dec(NAME r) { \
+        if (r.is_ok) { T_DEC(r.data.ok); } else { E_DEC(r.data.err); } \
     }
 
 /* Perceus-RC Vec template: vec[T] with unique in-place reuse & COW on shared rc > 1 */

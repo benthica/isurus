@@ -357,7 +357,7 @@ fn update_fail_on_escalation_exits_nonzero_when_dep_adds_capability() {
         "--dry-run --fail-on-escalation must not modify isurus.lock"
     );
 
-    // Without --dry-run: also exits non-zero on escalation.
+    // Without --dry-run: also exits non-zero on escalation and preserves isurus.lock.
     let esc = Command::new(isurus_bin())
         .current_dir(proj.path())
         .arg("update")
@@ -377,9 +377,19 @@ fn update_fail_on_escalation_exits_nonzero_when_dep_adds_capability() {
         esc_stdout
     );
     assert!(
+        !esc_stdout.contains("updated "),
+        "must not report isurus.lock updated on escalation failure:\n{}",
+        esc_stdout
+    );
+    assert!(
         esc_stderr.contains("capability escalation detected (--fail-on-escalation)"),
         "expected escalation error in stderr:\n{}",
         esc_stderr
+    );
+    assert_eq!(
+        proj.read_lockfile(),
+        original_lock,
+        "--fail-on-escalation must not modify isurus.lock"
     );
 }
 
