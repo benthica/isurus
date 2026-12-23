@@ -59,7 +59,7 @@ fn print_usage() {
     eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] [--no-manifest] <file.yant>");
     eprintln!("  yant emit-c [--debug] [--hardened] <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.yant>] [-o <out>]");
-    eprintln!("  yant run [--backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [--no-manifest] [<file.yant>]");
     eprintln!("  yant cache gc [--manifest <yant.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
@@ -286,7 +286,7 @@ fn resolve_backend(parsed: &ParsedArgs) -> Result<Backend, String> {
             return parse_backend(&val);
         }
     }
-    Ok(Backend::Auto)
+    Ok(Backend::C99)
 }
 
 fn find_yant_cranelift() -> Option<PathBuf> {
@@ -308,6 +308,20 @@ fn find_yant_cranelift() -> Option<PathBuf> {
             let sibling = dir.join(bin_name);
             if sibling.is_file() {
                 return Some(sibling);
+            }
+            // Dev checkout auto-discovery: <repo>/target/{release,debug}/yant -> <repo>/tools/yant-cranelift/target/{release,debug}/yant-cranelift
+            if let Some(repo_root) = dir.parent().and_then(|p| p.parent()) {
+                for profile in ["release", "debug"] {
+                    let dev_bin = repo_root
+                        .join("tools")
+                        .join("yant-cranelift")
+                        .join("target")
+                        .join(profile)
+                        .join(bin_name);
+                    if dev_bin.is_file() {
+                        return Some(dev_bin);
+                    }
+                }
             }
         }
     }
@@ -448,6 +462,9 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--manifest" if i + 1 < args.len() => {
                 manifest_opt = Some(args[i + 1].clone());
                 i += 1;
+            }
+            "--jit" => {
+                backend_opt = Some(Backend::Cranelift);
             }
             "--backend" if i + 1 < args.len() => {
                 match parse_backend(&args[i + 1]) {
@@ -2269,20 +2286,21 @@ fn main() {
                                         Some(helper) => {
                                             use std::io::Write;
                                             use std::process::Stdio;
+                                            let capture = backend == Backend::Auto;
                                             match Command::new(&helper)
                                                 .args(["--run", "--entry", "main", "-"])
                                                 .stdin(Stdio::piped())
-                                                .stdout(Stdio::inherit())
-                                                .stderr(Stdio::inherit())
+                                                .stdout(if capture { Stdio::piped() } else { Stdio::inherit() })
+                                                .stderr(if capture { Stdio::piped() } else { Stdio::inherit() })
                                                 .spawn()
                                             {
                                                 Ok(mut child) => {
                                                     if let Some(mut stdin) = child.stdin.take() {
                                                         let _ = stdin.write_all(ydir_json.as_bytes());
                                                     }
-                                                    match child.wait() {
-                                                        Ok(status) => {
-                                                            match status.code() {
+                                                    match child.wait_with_output() {
+                                                        Ok(out) => {
+                                                            match out.status.code() {
                                                                 Some(c)
                                                                     if c == codegen_ydir::UNSUPPORTED_EXIT_CODE =>
                                                                 {
@@ -2291,7 +2309,13 @@ fn main() {
                                                                         codegen_ydir::UNSUPPORTED_EXIT_CODE
                                                                     ))
                                                                 }
-                                                                Some(code) => exit(code),
+                                                                Some(code) => {
+                                                                    if capture {
+                                                                        let _ = std::io::stdout().write_all(&out.stdout);
+                                                                        let _ = std::io::stderr().write_all(&out.stderr);
+                                                                    }
+                                                                    exit(code)
+                                                                }
                                                                 None => exit(1),
                                                             }
                                                         }

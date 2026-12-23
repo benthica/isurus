@@ -5,12 +5,12 @@
 //! or builtin returns `ExecError::Unsupported`, which maps to exit code `75`
 //! (`UNSUPPORTED_EXIT_CODE`) so core `yant` can fall back to the C99 backend.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::{self, Write};
 
-use crate::ir_types::{YdirExpr, YdirFunction, YdirModule, YdirStmt, UNSUPPORTED_EXIT_CODE};
-use crate::rt::{ARITH_TRAP_EXIT_CODE, CONTRACT_TRAP_EXIT_CODE};
+use crate::ir_types::{YdirExpr, YdirFunction, YdirModule, YdirPattern, YdirStmt, UNSUPPORTED_EXIT_CODE};
+use crate::rt::{ARITH_TRAP_EXIT_CODE, BOUNDS_TRAP_EXIT_CODE, CONTRACT_TRAP_EXIT_CODE};
 
 /// Maximum recursive/nested call depth before aborting.
 pub const MAX_CALL_DEPTH: usize = 256;
@@ -29,6 +29,19 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Unit,
+    Struct {
+        name: String,
+        fields: BTreeMap<String, Value>,
+    },
+    Enum {
+        enum_name: String,
+        variant: String,
+        payload: Option<Box<Value>>,
+    },
+    Vec(Vec<Value>),
+    Map(Vec<(Value, Value)>),
+    Opt(Option<Box<Value>>),
+    Res(Result<Box<Value>, Box<Value>>),
 }
 
 impl fmt::Display for Value {
@@ -43,18 +56,54 @@ impl fmt::Display for Value {
             Value::Bool(v) => write!(f, "{v}"),
             Value::Str(s) => write!(f, "{s}"),
             Value::Unit => write!(f, "()"),
+            Value::Struct { name, fields } => {
+                write!(f, "{name} {{")?;
+                for (idx, (k, v)) in fields.iter().enumerate() {
+                    if idx > 0 { write!(f, ", ")?; }
+                    write!(f, "{k}: {v}")?;
+                }
+                write!(f, "}}")
+            }
+            Value::Enum { enum_name, variant, payload } => match payload {
+                Some(p) => write!(f, "{enum_name}::{variant}({p})"),
+                None => write!(f, "{enum_name}::{variant}"),
+            },
+            Value::Vec(items) => {
+                write!(f, "[")?;
+                for (idx, item) in items.iter().enumerate() {
+                    if idx > 0 { write!(f, ", ")?; }
+                    write!(f, "{item}")?;
+                }
+                write!(f, "]")
+            }
+            Value::Map(entries) => {
+                write!(f, "{{")?;
+                for (idx, (k, v)) in entries.iter().enumerate() {
+                    if idx > 0 { write!(f, ", ")?; }
+                    write!(f, "{k}: {v}")?;
+                }
+                write!(f, "}}")
+            }
+            Value::Opt(Some(v)) => write!(f, "Some({v})"),
+            Value::Opt(None) => write!(f, "None"),
+            Value::Res(Ok(v)) => write!(f, "Ok({v})"),
+            Value::Res(Err(e)) => write!(f, "Err({e})"),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ExecError {
     /// Construct or builtin outside evaluator support -> exit `75`.
     Unsupported(String),
     /// Failed `assert_eq` check -> exit `101`.
     AssertionFailed(String),
+    /// Out-of-bounds index access -> exit `102`.
+    BoundsTrap(String),
     /// Checked integer overflow or division/modulo by zero -> exit `106`.
     ArithTrap(String),
+    /// Internal `?` early-return propagation (caught at function boundary).
+    EarlyReturn(Value),
     /// Runtime error (unbound variable, step/depth limit, etc.) -> exit `1`.
     Runtime(String),
 }
@@ -64,7 +113,9 @@ impl ExecError {
         match self {
             ExecError::Unsupported(_) => UNSUPPORTED_EXIT_CODE as u8,
             ExecError::AssertionFailed(_) => CONTRACT_TRAP_EXIT_CODE as u8,
+            ExecError::BoundsTrap(_) => BOUNDS_TRAP_EXIT_CODE as u8,
             ExecError::ArithTrap(_) => ARITH_TRAP_EXIT_CODE as u8,
+            ExecError::EarlyReturn(_) => 1,
             ExecError::Runtime(_) => 1,
         }
     }
@@ -75,7 +126,9 @@ impl fmt::Display for ExecError {
         match self {
             ExecError::Unsupported(msg) => write!(f, "fallback to C99: {msg}"),
             ExecError::AssertionFailed(msg) => write!(f, "assertion failed: {msg}"),
+            ExecError::BoundsTrap(msg) => write!(f, "bounds trap: {msg}"),
             ExecError::ArithTrap(msg) => write!(f, "arithmetic trap: {msg}"),
+            ExecError::EarlyReturn(v) => write!(f, "early return: {v}"),
             ExecError::Runtime(msg) => write!(f, "runtime error: {msg}"),
         }
     }
@@ -122,15 +175,54 @@ impl Env {
         None
     }
 
+    fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(v) = scope.get_mut(name) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
     fn assign(&mut self, name: &str, value: Value) -> Result<(), ExecError> {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(slot) = scope.get_mut(name) {
                 let target_ty = value_type_name(slot);
-                *slot = coerce_value(value, target_ty)?;
+                *slot = coerce_value(value, &target_ty)?;
                 return Ok(());
             }
         }
         Err(ExecError::Runtime(format!("undefined variable '{name}'")))
+    }
+
+    fn assign_field(&mut self, object: &str, fields: &[String], value: Value) -> Result<(), ExecError> {
+        let root = self
+            .get_mut(object)
+            .ok_or_else(|| ExecError::Runtime(format!("undefined variable '{object}'")))?;
+        let mut cur = root;
+        for (i, fname) in fields.iter().enumerate() {
+            let is_last = i + 1 == fields.len();
+            match cur {
+                Value::Struct { name, fields: map } => {
+                    let entry = map.get_mut(fname).ok_or_else(|| {
+                        ExecError::Runtime(format!("struct '{name}' has no field '{fname}'"))
+                    })?;
+                    if is_last {
+                        let target_ty = value_type_name(entry);
+                        *entry = coerce_value(value, &target_ty)?;
+                        return Ok(());
+                    } else {
+                        cur = entry;
+                    }
+                }
+                other => {
+                    return Err(ExecError::Runtime(format!(
+                        "cannot assign field '{fname}' on non-struct {other}"
+                    )));
+                }
+            }
+        }
+        Err(ExecError::Runtime("empty field assignment path".to_string()))
     }
 }
 
@@ -406,15 +498,18 @@ impl<'a, W: Write> Evaluator<'a, W> {
     }
 
     fn call_function(&mut self, name: &str, args: Vec<Value>) -> Result<Value, ExecError> {
-        // Builtins first.
-        if let Some(res) = self.eval_builtin(name, &args) {
-            return res;
-        }
-
-        let func = *self
-            .functions
-            .get(name)
-            .ok_or_else(|| ExecError::Unsupported(format!("unsupported call/builtin '{name}'")))?;
+        // User-defined functions take precedence over builtins (matching C99 semantics).
+        let func = match self.functions.get(name) {
+            Some(f) => *f,
+            None => {
+                if let Some(res) = self.eval_builtin(name, &args) {
+                    return res;
+                }
+                return Err(ExecError::Unsupported(format!(
+                    "unsupported call/builtin '{name}'"
+                )));
+            }
+        };
 
         if args.len() != func.params.len() {
             return Err(ExecError::Runtime(format!(
@@ -438,7 +533,7 @@ impl<'a, W: Write> Evaluator<'a, W> {
             env.define(param.name.clone(), coerced);
         }
 
-        let result = (|| -> Result<Value, ExecError> {
+        let result = match (|| -> Result<Value, ExecError> {
             match self.eval_block(&func.body, &mut env)? {
                 Flow::Return(v) => coerce_value(v, &func.ret_ty),
                 Flow::None => Ok(Value::Unit),
@@ -449,7 +544,10 @@ impl<'a, W: Write> Evaluator<'a, W> {
                     "'break' outside loop in fn '{name}'"
                 ))),
             }
-        })();
+        })() {
+            Err(ExecError::EarlyReturn(v)) => coerce_value(v, &func.ret_ty),
+            other => other,
+        };
 
         self.depth -= 1;
         result
@@ -488,6 +586,11 @@ impl<'a, W: Write> Evaluator<'a, W> {
                 env.assign(name, val)?;
                 Ok(Flow::None)
             }
+            YdirStmt::FieldAssign { object, fields, value } => {
+                let val = self.eval_expr(value, env)?;
+                env.assign_field(object, fields, val)?;
+                Ok(Flow::None)
+            }
             YdirStmt::If {
                 cond,
                 then_body,
@@ -515,6 +618,61 @@ impl<'a, W: Write> Evaluator<'a, W> {
                     }
                 }
                 Ok(Flow::None)
+            }
+            YdirStmt::For { var, iter, body } => {
+                let iter_val = self.eval_expr(iter, env)?;
+                let elems = match iter_val {
+                    Value::Vec(v) => v,
+                    other => {
+                        return Err(ExecError::Runtime(format!(
+                            "for-loop requires vec, got {other}"
+                        )));
+                    }
+                };
+                for item in elems {
+                    self.tick()?;
+                    env.push_scope();
+                    env.define(var.clone(), item);
+                    let flow = (|| -> Result<Flow, ExecError> {
+                        for s in body {
+                            match self.eval_stmt(s, env)? {
+                                Flow::None => {}
+                                fl => return Ok(fl),
+                            }
+                        }
+                        Ok(Flow::None)
+                    })();
+                    env.pop_scope();
+                    match flow? {
+                        Flow::None | Flow::Continue => continue,
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                    }
+                }
+                Ok(Flow::None)
+            }
+            YdirStmt::Match { scrutinee, arms } => {
+                let scrut = self.eval_expr(scrutinee, env)?;
+                for arm in arms {
+                    if let Some(binding) = match_pattern(&arm.pattern, &scrut)? {
+                        env.push_scope();
+                        if let Some((bname, bval)) = binding {
+                            env.define(bname, bval);
+                        }
+                        let flow = (|| -> Result<Flow, ExecError> {
+                            for s in &arm.body {
+                                match self.eval_stmt(s, env)? {
+                                    Flow::None => {}
+                                    fl => return Ok(fl),
+                                }
+                            }
+                            Ok(Flow::None)
+                        })();
+                        env.pop_scope();
+                        return flow;
+                    }
+                }
+                Err(ExecError::Runtime(format!("non-exhaustive match on {scrut}")))
             }
             YdirStmt::Continue => Ok(Flow::Continue),
             YdirStmt::Break => Ok(Flow::Break),
@@ -585,24 +743,301 @@ impl<'a, W: Write> Evaluator<'a, W> {
                 }
                 self.call_function(callee, evaluated)
             }
+            YdirExpr::StructLit { name, fields } => {
+                let mut map = BTreeMap::new();
+                for f in fields {
+                    let v = self.eval_expr(&f.value, env)?;
+                    map.insert(f.name.clone(), v);
+                }
+                Ok(Value::Struct {
+                    name: name.clone(),
+                    fields: map,
+                })
+            }
+            YdirExpr::EnumLit {
+                enum_name,
+                variant,
+                payload,
+            } => {
+                let p = match payload {
+                    Some(pe) => Some(Box::new(self.eval_expr(pe, env)?)),
+                    None => None,
+                };
+                Ok(Value::Enum {
+                    enum_name: enum_name.clone(),
+                    variant: variant.clone(),
+                    payload: p,
+                })
+            }
+            YdirExpr::Field { object, field } => {
+                let obj = self.eval_expr(object, env)?;
+                match obj {
+                    Value::Struct { name, fields } => fields.get(field).cloned().ok_or_else(|| {
+                        ExecError::Runtime(format!("struct '{name}' has no field '{field}'"))
+                    }),
+                    other => Err(ExecError::Runtime(format!(
+                        "cannot access field '{field}' on {other}"
+                    ))),
+                }
+            }
+            YdirExpr::VecLit { elems } => {
+                let mut out = Vec::with_capacity(elems.len());
+                for e in elems {
+                    out.push(self.eval_expr(e, env)?);
+                }
+                Ok(Value::Vec(out))
+            }
+            YdirExpr::MapLit => Ok(Value::Map(Vec::new())),
+            YdirExpr::OptSome { value } => {
+                let v = self.eval_expr(value, env)?;
+                Ok(Value::Opt(Some(Box::new(v))))
+            }
+            YdirExpr::OptNone => Ok(Value::Opt(None)),
+            YdirExpr::ResOk { value } => {
+                let v = self.eval_expr(value, env)?;
+                Ok(Value::Res(Ok(Box::new(v))))
+            }
+            YdirExpr::ResErr { value } => {
+                let v = self.eval_expr(value, env)?;
+                Ok(Value::Res(Err(Box::new(v))))
+            }
+            YdirExpr::Try { expr } => {
+                let val = self.eval_expr(expr, env)?;
+                match val {
+                    Value::Opt(Some(inner)) => Ok(*inner),
+                    Value::Opt(None) => Err(ExecError::EarlyReturn(Value::Opt(None))),
+                    Value::Res(Ok(inner)) => Ok(*inner),
+                    Value::Res(Err(e)) => Err(ExecError::EarlyReturn(Value::Res(Err(e)))),
+                    other => Err(ExecError::Runtime(format!(
+                        "'?' requires opt or res, got {other}"
+                    ))),
+                }
+            }
+            YdirExpr::Index { object, index } => {
+                let obj = self.eval_expr(object, env)?;
+                let idx_val = self.eval_expr(index, env)?;
+                let idx = as_i64(&idx_val, "index")?;
+                match obj {
+                    Value::Vec(items) => {
+                        if idx < 0 || (idx as usize) >= items.len() {
+                            return Err(ExecError::BoundsTrap(format!(
+                                "vec index {idx} out of bounds (len {})",
+                                items.len()
+                            )));
+                        }
+                        Ok(items[idx as usize].clone())
+                    }
+                    other => Err(ExecError::Unsupported(format!(
+                        "indexing on {other}"
+                    ))),
+                }
+            }
+            YdirExpr::MethodCall {
+                receiver,
+                method,
+                args,
+            } => self.eval_method_call(receiver, method, args, env),
+            YdirExpr::MatchExpr { scrutinee, arms } => {
+                let scrut = self.eval_expr(scrutinee, env)?;
+                for arm in arms {
+                    if let Some(binding) = match_pattern(&arm.pattern, &scrut)? {
+                        env.push_scope();
+                        if let Some((bname, bval)) = binding {
+                            env.define(bname, bval);
+                        }
+                        let res = self.eval_expr(&arm.expr, env);
+                        env.pop_scope();
+                        return res;
+                    }
+                }
+                Err(ExecError::Runtime(format!("non-exhaustive match on {scrut}")))
+            }
             YdirExpr::Unsupported => {
                 Err(ExecError::Unsupported("unsupported expression kind".to_string()))
             }
         }
     }
+
+    fn eval_method_call(
+        &mut self,
+        receiver: &YdirExpr,
+        method: &str,
+        args: &[YdirExpr],
+        env: &mut Env,
+    ) -> Result<Value, ExecError> {
+        let mut eval_args = Vec::with_capacity(args.len());
+        for a in args {
+            eval_args.push(self.eval_expr(a, env)?);
+        }
+
+        // Mutating methods on variable receivers (`v.push(x)`, `v.pop()`, `m.set(k,v)`, `m.remove(k)`).
+        if matches!(method, "push" | "pop" | "set" | "remove") {
+            let var_name = match receiver {
+                YdirExpr::Ident { name } => name.as_str(),
+                _ => {
+                    return Err(ExecError::Unsupported(format!(
+                        "mutating method '.{method}' on non-identifier receiver"
+                    )));
+                }
+            };
+            let slot = env
+                .get_mut(var_name)
+                .ok_or_else(|| ExecError::Runtime(format!("undefined variable '{var_name}'")))?;
+            return match (slot, method) {
+                (Value::Vec(items), "push") => {
+                    if eval_args.len() != 1 {
+                        return Err(ExecError::Runtime("vec.push expects 1 arg".to_string()));
+                    }
+                    items.push(eval_args.remove(0));
+                    Ok(Value::Unit)
+                }
+                (Value::Vec(items), "pop") => {
+                    if !eval_args.is_empty() {
+                        return Err(ExecError::Runtime("vec.pop expects 0 args".to_string()));
+                    }
+                    Ok(Value::Opt(items.pop().map(Box::new)))
+                }
+                (Value::Map(entries), "set") => {
+                    if eval_args.len() != 2 {
+                        return Err(ExecError::Runtime("map.set expects 2 args".to_string()));
+                    }
+                    let v = eval_args.pop().unwrap();
+                    let k = eval_args.pop().unwrap();
+                    if let Some((_, existing)) = entries.iter_mut().find(|(ek, _)| values_equal(ek, &k)) {
+                        *existing = v;
+                    } else {
+                        entries.push((k, v));
+                    }
+                    Ok(Value::Unit)
+                }
+                (Value::Map(entries), "remove") => {
+                    if eval_args.len() != 1 {
+                        return Err(ExecError::Runtime("map.remove expects 1 arg".to_string()));
+                    }
+                    let k = &eval_args[0];
+                    if let Some(pos) = entries.iter().position(|(ek, _)| values_equal(ek, k)) {
+                        let (_, removed) = entries.remove(pos);
+                        Ok(Value::Opt(Some(Box::new(removed))))
+                    } else {
+                        Ok(Value::Opt(None))
+                    }
+                }
+                (other, m) => Err(ExecError::Unsupported(format!(
+                    "method '.{m}' on {other}"
+                ))),
+            };
+        }
+
+        // Read-only methods (`len`, `get`, `has`).
+        let recv = self.eval_expr(receiver, env)?;
+        match (&recv, method) {
+            (Value::Str(s), "len") => Ok(Value::I64(s.len() as i64)),
+            (Value::Vec(items), "len") => Ok(Value::I64(items.len() as i64)),
+            (Value::Vec(items), "get") => {
+                if eval_args.len() != 1 {
+                    return Err(ExecError::Runtime("vec.get expects 1 arg".to_string()));
+                }
+                let idx = as_i64(&eval_args[0], "vec.get")?;
+                if idx < 0 || (idx as usize) >= items.len() {
+                    Ok(Value::Opt(None))
+                } else {
+                    Ok(Value::Opt(Some(Box::new(items[idx as usize].clone()))))
+                }
+            }
+            (Value::Map(entries), "len") => Ok(Value::I64(entries.len() as i64)),
+            (Value::Map(entries), "get") => {
+                if eval_args.len() != 1 {
+                    return Err(ExecError::Runtime("map.get expects 1 arg".to_string()));
+                }
+                let k = &eval_args[0];
+                if let Some((_, v)) = entries.iter().find(|(ek, _)| values_equal(ek, k)) {
+                    Ok(Value::Opt(Some(Box::new(v.clone()))))
+                } else {
+                    Ok(Value::Opt(None))
+                }
+            }
+            (Value::Map(entries), "has") => {
+                if eval_args.len() != 1 {
+                    return Err(ExecError::Runtime("map.has expects 1 arg".to_string()));
+                }
+                let k = &eval_args[0];
+                Ok(Value::Bool(entries.iter().any(|(ek, _)| values_equal(ek, k))))
+            }
+            (other, m) => Err(ExecError::Unsupported(format!(
+                "method '.{m}' on {other}"
+            ))),
+        }
+    }
 }
 
-fn value_type_name(val: &Value) -> &'static str {
+fn match_pattern(
+    pat: &YdirPattern,
+    val: &Value,
+) -> Result<Option<Option<(String, Value)>>, ExecError> {
+    match pat {
+        YdirPattern::Wildcard => Ok(Some(None)),
+        YdirPattern::Int { value } => match val {
+            Value::I64(n) if *n == *value => Ok(Some(None)),
+            Value::U8(n) if (*n as i64) == *value => Ok(Some(None)),
+            Value::U32(n) if (*n as i64) == *value => Ok(Some(None)),
+            Value::U64(n) if *value >= 0 && *n == (*value as u64) => Ok(Some(None)),
+            _ => Ok(None),
+        },
+        YdirPattern::EnumVariant {
+            enum_name,
+            variant,
+            binding,
+        } => match val {
+            Value::Enum {
+                enum_name: en,
+                variant: var,
+                payload,
+            } if en == enum_name && var == variant => {
+                let bound = match (binding, payload) {
+                    (Some(b), Some(p)) => Some((b.clone(), (**p).clone())),
+                    _ => None,
+                };
+                Ok(Some(bound))
+            }
+            _ => Ok(None),
+        },
+        YdirPattern::OptSome { binding } => match val {
+            Value::Opt(Some(inner)) => Ok(Some(binding.as_ref().map(|b| (b.clone(), (**inner).clone())))),
+            _ => Ok(None),
+        },
+        YdirPattern::OptNone => match val {
+            Value::Opt(None) => Ok(Some(None)),
+            _ => Ok(None),
+        },
+        YdirPattern::ResOk { binding } => match val {
+            Value::Res(Ok(inner)) => Ok(Some(binding.as_ref().map(|b| (b.clone(), (**inner).clone())))),
+            _ => Ok(None),
+        },
+        YdirPattern::ResErr { binding } => match val {
+            Value::Res(Err(inner)) => Ok(Some(binding.as_ref().map(|b| (b.clone(), (**inner).clone())))),
+            _ => Ok(None),
+        },
+        YdirPattern::Unsupported => Err(ExecError::Unsupported("unsupported match pattern".to_string())),
+    }
+}
+
+fn value_type_name(val: &Value) -> String {
     match val {
-        Value::I64(_) => "i64",
-        Value::U8(_) => "u8",
-        Value::U32(_) => "u32",
-        Value::U64(_) => "u64",
-        Value::F32(_) => "f32",
-        Value::F64(_) => "f64",
-        Value::Bool(_) => "bool",
-        Value::Str(_) => "str",
-        Value::Unit => "unit",
+        Value::I64(_) => "i64".to_string(),
+        Value::U8(_) => "u8".to_string(),
+        Value::U32(_) => "u32".to_string(),
+        Value::U64(_) => "u64".to_string(),
+        Value::F32(_) => "f32".to_string(),
+        Value::F64(_) => "f64".to_string(),
+        Value::Bool(_) => "bool".to_string(),
+        Value::Str(_) => "str".to_string(),
+        Value::Unit => "unit".to_string(),
+        Value::Struct { name, .. } => name.clone(),
+        Value::Enum { enum_name, .. } => enum_name.clone(),
+        Value::Vec(_) => "vec[...]".to_string(),
+        Value::Map(_) => "map[...]".to_string(),
+        Value::Opt(_) => "opt[...]".to_string(),
+        Value::Res(_) => "res[...]".to_string(),
     }
 }
 
@@ -702,6 +1137,12 @@ fn coerce_value(val: Value, ty: &str) -> Result<Value, ExecError> {
             .map_err(|_| ExecError::Runtime(format!("integer {n} out of range for i64"))),
         (Value::F64(f), "f32") => Ok(Value::F32(f as f32)),
         (Value::F32(f), "f64") => Ok(Value::F64(f as f64)),
+        (v @ Value::Vec(_), t) if t.starts_with("vec[") => Ok(v),
+        (v @ Value::Map(_), t) if t.starts_with("map[") => Ok(v),
+        (v @ Value::Opt(_), t) if t.starts_with("opt[") => Ok(v),
+        (v @ Value::Res(_, ), t) if t.starts_with("res[") => Ok(v),
+        (v @ Value::Struct { .. }, _) => Ok(v),
+        (v @ Value::Enum { .. }, _) => Ok(v),
         (other, "unit") => Err(ExecError::Runtime(format!(
             "type mismatch: expected unit, got {other}"
         ))),
@@ -729,6 +1170,28 @@ fn values_equal(a: &Value, b: &Value) -> bool {
         (Value::U32(x), Value::I64(y)) => *y >= 0 && (*x as u64) == (*y as u64),
         (Value::I64(x), Value::U64(y)) => *x >= 0 && (*x as u64) == *y,
         (Value::U64(x), Value::I64(y)) => *y >= 0 && *x == (*y as u64),
+        (Value::Opt(a), Value::Opt(b)) => match (a, b) {
+            (Some(x), Some(y)) => values_equal(x, y),
+            (None, None) => true,
+            _ => false,
+        },
+        (Value::Res(a), Value::Res(b)) => match (a, b) {
+            (Ok(x), Ok(y)) | (Err(x), Err(y)) => values_equal(x, y),
+            _ => false,
+        },
+        (
+            Value::Enum { enum_name: e1, variant: v1, payload: p1 },
+            Value::Enum { enum_name: e2, variant: v2, payload: p2 },
+        ) => e1 == e2 && v1 == v2 && match (p1, p2) {
+            (Some(x), Some(y)) => values_equal(x, y),
+            (None, None) => true,
+            _ => false,
+        },
+        (
+            Value::Struct { name: n1, fields: f1 },
+            Value::Struct { name: n2, fields: f2 },
+        ) => n1 == n2 && f1.len() == f2.len() && f1.iter().all(|(k, v)| f2.get(k).map_or(false, |v2| values_equal(v, v2))),
+        (Value::Vec(a), Value::Vec(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| values_equal(x, y)),
         _ => false,
     }
 }
