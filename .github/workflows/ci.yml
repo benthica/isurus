@@ -71,11 +71,19 @@ jobs:
           "$ISURUS_BIN" test packages/json_snapshot/test_json_snapshot.isr
           "$ISURUS_BIN" test packages/json_codec/test_json_codec.isr
           "$ISURUS_BIN" test packages/http_guard/test_http_guard.isr
+          "$ISURUS_BIN" test packages/env_config/test_env_config.isr
+          "$ISURUS_BIN" test packages/openapi/test_openapi.isr
+          "$ISURUS_BIN" test packages/obs_log/test_obs_log.isr
+          "$ISURUS_BIN" test packages/db_migrate/test_db_migrate.isr
+          "$ISURUS_BIN" test examples/api_service_kit/test_service.isr
+          "$ISURUS_BIN" check examples/loop_invariant_proof.isr
+          "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
           (cd packages/ffi_sqlite && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
           (cd packages/ffi_postgres && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
           if command -v z3 >/dev/null 2>&1; then
             "$ISURUS_BIN" prove examples/contracts.isr
             "$ISURUS_BIN" prove --ieee754 examples/contracts.isr
+            "$ISURUS_BIN" prove examples/loop_invariant_proof.isr
           fi
       - name: Run v3.1 Performance Benchmark (Linux)
         if: matrix.os == 'ubuntu-latest'
