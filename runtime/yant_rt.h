@@ -2813,7 +2813,9 @@ static inline yant_str yant_honey_decrypt_raw(const uint8_t key[32], const uint8
     free(material);
     yant_str tail = yant_bytes_to_hex(digest, 16U);
     yant_zeroize(digest, sizeof(digest));
-    return yant_str_concat(decoy_prefix ? decoy_prefix : "yant_canary_", tail);
+    yant_str out = yant_str_concat(decoy_prefix ? decoy_prefix : "yant_canary_", tail);
+    free((void*)tail);
+    return out;
 }
 
 /* === v2.6 Hybrid Post-Quantum KEM & Signature Envelopes (ML-KEM-768 / ML-DSA) ===
@@ -2960,7 +2962,7 @@ static inline yant_str yant_pqc_sign(yant_str sk_hex, yant_str msg) {
     yant_pqc_derive_pk(pk, sk);
     yant_pqc_bytes32_to_hex_buf(pk_hex, pk);
     yant_pqc_compute_sig(sig, pk_hex, msg ? msg : "");
-    yant_str out = yant_bytes_to_hex(sig, 32U);
+    yant_str out = yant_str_own((char*)yant_bytes_to_hex(sig, 32U));
     yant_zeroize(sk, sizeof(sk));
     yant_zeroize(pk, sizeof(pk));
     yant_zeroize(sig, sizeof(sig));
@@ -4534,7 +4536,7 @@ static inline char* yant_raw_hwkey_seal(yant_str data) {
     }
     char* hex = (char*)yant_bytes_to_hex(out_blob.pbData, (size_t)out_blob.cbData);
     LocalFree(out_blob.pbData);
-    return hex;
+    return yant_str_own(hex);
 }
 
 static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {

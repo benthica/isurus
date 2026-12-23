@@ -38,7 +38,7 @@ fn extract_url_host(url: &str) -> &str {
     &rest[..end]
 }
 
-fn cap_satisfies(allowed: &str, req: &str) -> bool {
+pub fn cap_satisfies(allowed: &str, req: &str) -> bool {
     let (a_base, a_scope) = split_cap(allowed);
     let (r_base, r_scope) = split_cap(req);
     if a_base != r_base {
@@ -5083,5 +5083,81 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
         Stmt::Expr { expr, .. } => collect_free_vars_expr(expr, bound, out),
         Stmt::Continue { .. } | Stmt::Break { .. } => {}
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lexer, parser};
+
+    fn check_src(src: &str) -> Vec<Diagnostic> {
+        let tokens = lexer::tokenize("test.yant", src).expect("lex");
+        let module = parser::parse_module("test.yant", &tokens).expect("parse");
+        check_module("test.yant", &module).diags
+    }
+
+    #[test]
+    fn split_and_satisfies_scoped_ffi() {
+        assert_eq!(split_cap("FFI(\"sqlite3\")"), ("FFI", Some("sqlite3")));
+        assert_eq!(split_cap("FFI"), ("FFI", None));
+
+        assert!(cap_satisfies("FFI(\"sqlite3\")", "FFI(\"sqlite3\")"));
+        assert!(!cap_satisfies("FFI(\"sqlite3\")", "FFI(\"tls\")"));
+        assert!(!cap_satisfies("FFI(\"sqlite3\")", "FFI"));
+        assert!(cap_satisfies("FFI", "FFI(\"sqlite3\")"));
+        assert!(cap_satisfies("FFI", "FFI"));
+    }
+
+    #[test]
+    fn scoped_ffi_extern_fn_and_caller_enforcement() {
+        let ok_scoped = check_src(
+            r#"
+mod ok_scoped
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+fn main() -> unit uses [FFI("sqlite3")] {
+    let _ = sqlite3_open()
+}
+"#,
+        );
+        assert!(ok_scoped.is_empty(), "unexpected diags: {:?}", ok_scoped);
+
+        let ok_unscoped_caller = check_src(
+            r#"
+mod ok_unscoped
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+fn main() -> unit uses [FFI] {
+    let _ = sqlite3_open()
+}
+"#,
+        );
+        assert!(ok_unscoped_caller.is_empty(), "unexpected diags: {:?}", ok_unscoped_caller);
+
+        let bad_scope = check_src(
+            r#"
+mod bad_scope
+extern fn tls_connect() -> i64 uses [FFI("tls")]
+fn main() -> unit uses [FFI("sqlite3")] {
+    let _ = tls_connect()
+}
+"#,
+        );
+        assert!(
+            bad_scope.iter().any(|d| d.code == "E221_CAPABILITY_SCOPE_EXCEEDED"),
+            "expected E221_CAPABILITY_SCOPE_EXCEEDED, got: {:?}",
+            bad_scope
+        );
+
+        let lure_scoped = check_src(
+            r#"
+mod lure_scoped
+fn decoy() -> unit uses [Deception.Alert, FFI("sqlite3")] {}
+"#,
+        );
+        assert!(
+            lure_scoped.iter().any(|d| d.code == "E226_FORBIDDEN_LURE_CAPABILITY"),
+            "expected E226_FORBIDDEN_LURE_CAPABILITY, got: {:?}",
+            lure_scoped
+        );
     }
 }

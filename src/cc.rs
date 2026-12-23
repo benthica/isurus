@@ -16,6 +16,7 @@ pub enum OptLevel {
 pub enum CompilerKind {
     GccLike,
     Msvc,
+    Tcc,
 }
 
 /// Ensure executable path has `.exe` extension on Windows.
@@ -110,6 +111,54 @@ fn is_msvc_name(prog: &str) -> bool {
     lower == "cl" || lower == "cl.exe"
 }
 
+fn is_tcc_name(prog: &str) -> bool {
+    let lower = Path::new(prog)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(prog)
+        .to_ascii_lowercase();
+    lower == "tcc" || lower == "tcc.exe"
+}
+
+/// Classify a compiler binary name or path into its `CompilerKind`.
+pub fn classify_compiler(prog: &str) -> CompilerKind {
+    if is_msvc_name(prog) {
+        CompilerKind::Msvc
+    } else if is_tcc_name(prog) {
+        CompilerKind::Tcc
+    } else {
+        CompilerKind::GccLike
+    }
+}
+
+const ERR_NATIVE_CC_UNSUPPORTED: &str = "E255_NATIVE_CC_UNSUPPORTED";
+
+/// Verify that the active C compiler satisfies a wrapper's `native_min_cc` requirement.
+/// Valid values are `"tcc"`, `"zig"`, and `"any"` (case-insensitive).
+/// Returns an `E255_NATIVE_CC_UNSUPPORTED` error when incompatible.
+#[allow(dead_code)]
+pub fn check_native_min_cc(
+    native_min_cc: &str,
+    compiler: &str,
+    kind: CompilerKind,
+) -> Result<(), String> {
+    match native_min_cc.trim().to_ascii_lowercase().as_str() {
+        "any" | "tcc" => Ok(()),
+        "zig" => {
+            if kind == CompilerKind::Tcc {
+                Err(format!(
+                    "{ERR_NATIVE_CC_UNSUPPORTED}: active C compiler '{compiler}' (tcc) cannot satisfy native_min_cc = \"zig\"; use zig, clang, gcc, or msvc"
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        other => Err(format!(
+            "{ERR_NATIVE_CC_UNSUPPORTED}: invalid native_min_cc '{other}'; expected \"tcc\", \"zig\", or \"any\""
+        )),
+    }
+}
+
 fn probe_compiler(prog: &str) -> bool {
     if is_msvc_name(prog) {
         Command::new(prog).output().is_ok()
@@ -124,28 +173,18 @@ pub fn detect_compiler() -> (String, CompilerKind) {
     if let Ok(cc_env) = env::var("CC") {
         let trimmed = cc_env.trim();
         if !trimmed.is_empty() {
-            let kind = if is_msvc_name(trimmed) {
-                CompilerKind::Msvc
-            } else {
-                CompilerKind::GccLike
-            };
-            return (trimmed.to_string(), kind);
+            return (trimmed.to_string(), classify_compiler(trimmed));
         }
     }
 
     #[cfg(windows)]
-    let candidates = ["clang", "gcc", "cc", "cl", "zig"];
+    let candidates = ["clang", "gcc", "cc", "cl", "zig", "tcc"];
     #[cfg(not(windows))]
-    let candidates = ["cc", "clang", "gcc", "zig"];
+    let candidates = ["cc", "clang", "gcc", "zig", "tcc"];
 
     for cand in candidates {
         if probe_compiler(cand) {
-            let kind = if is_msvc_name(cand) {
-                CompilerKind::Msvc
-            } else {
-                CompilerKind::GccLike
-            };
-            return (cand.to_string(), kind);
+            return (cand.to_string(), classify_compiler(cand));
         }
     }
 
@@ -159,6 +198,65 @@ pub fn detect_compiler() -> (String, CompilerKind) {
 /// Returns the actual executable path (with `.exe` appended on Windows).
 pub fn compile_c(src_c: &Path, out_path: &Path, opt: OptLevel) -> Result<PathBuf, String> {
     compile_c_target(src_c, out_path, opt, None)
+}
+
+/// Build safe command-line arguments for Tiny C Compiler (`tcc`).
+/// Omits unsupported GCC/Clang flags such as `-fstack-protector-strong`, `-O3`,
+/// `-std=c99`, and `--target=<triple>`.
+pub fn build_tcc_args(
+    compiler: &str,
+    src_c: &Path,
+    final_out: &Path,
+    opt: OptLevel,
+    target: Option<&str>,
+    target_is_windows: bool,
+    target_is_wasm: bool,
+) -> Result<Vec<String>, String> {
+    if let Some(t) = target {
+        return Err(format!(
+            "TCC '{}' cannot cross-compile to target '{}'; set CC=zig or CC=clang",
+            compiler, t
+        ));
+    }
+    let mut args = Vec::new();
+    match opt {
+        OptLevel::O1 => {
+            args.push("-O1".to_string());
+        }
+        OptLevel::O2 => {
+            args.push("-O2".to_string());
+        }
+        OptLevel::Release => {
+            args.push("-O2".to_string());
+            args.push("-DNDEBUG".to_string());
+        }
+        OptLevel::Hardened => {
+            args.push("-O2".to_string());
+            args.push("-DYANT_HARDENED=1".to_string());
+            // Omit `-fstack-protector-strong` (unsupported by tcc).
+        }
+        OptLevel::Debug => {
+            args.push("-O0".to_string());
+            args.push("-g".to_string());
+        }
+    }
+    if !target_is_windows && !target_is_wasm {
+        args.push("-pthread".to_string());
+    }
+    if let Ok(extra) = std::env::var("YANT_CC_FLAGS") {
+        for flag in extra.split_whitespace() {
+            args.push(flag.to_string());
+        }
+    }
+    args.push(src_c.display().to_string());
+    args.push("-o".to_string());
+    args.push(final_out.display().to_string());
+    if target_is_windows {
+        args.push("-lws2_32".to_string());
+        args.push("-lbcrypt".to_string());
+        args.push("-lcrypt32".to_string());
+    }
+    Ok(args)
 }
 
 /// Compile a generated C99 file into a native or cross-compiled executable.
@@ -274,6 +372,18 @@ pub fn compile_c_target(
                 .arg("crypt32.lib");
             tmp_obj = Some(obj);
         }
+        CompilerKind::Tcc => {
+            let args = build_tcc_args(
+                &compiler,
+                src_c,
+                &final_out,
+                opt,
+                target,
+                target_is_windows,
+                target_is_wasm,
+            )?;
+            cmd.args(args);
+        }
     }
 
     let output = cmd
@@ -335,5 +445,84 @@ mod tests {
             target_exe_path(Path::new("app"), Some("x86_64-unknown-linux-gnu")),
             PathBuf::from("app")
         );
+    }
+
+    #[test]
+    fn test_classify_compiler() {
+        assert_eq!(classify_compiler("tcc"), CompilerKind::Tcc);
+        assert_eq!(classify_compiler("tcc.exe"), CompilerKind::Tcc);
+        assert_eq!(classify_compiler("/usr/local/bin/tcc"), CompilerKind::Tcc);
+        assert_eq!(classify_compiler("cl"), CompilerKind::Msvc);
+        assert_eq!(classify_compiler("cl.exe"), CompilerKind::Msvc);
+        assert_eq!(classify_compiler("gcc"), CompilerKind::GccLike);
+        assert_eq!(classify_compiler("clang"), CompilerKind::GccLike);
+        assert_eq!(classify_compiler("zig"), CompilerKind::GccLike);
+    }
+
+    #[test]
+    fn test_build_tcc_args_omits_unsupported_flags() {
+        let src = Path::new("main.c");
+        let out = Path::new("app");
+
+        let hardened = build_tcc_args("tcc", src, out, OptLevel::Hardened, None, false, false)
+            .expect("tcc hardened args");
+        assert!(hardened.contains(&"-O2".to_string()));
+        assert!(hardened.contains(&"-DYANT_HARDENED=1".to_string()));
+        assert!(hardened.contains(&"-pthread".to_string()));
+        assert!(!hardened.contains(&"-fstack-protector-strong".to_string()));
+        assert!(!hardened.contains(&"-std=c99".to_string()));
+        assert!(!hardened.contains(&"-O3".to_string()));
+
+        let release = build_tcc_args("tcc", src, out, OptLevel::Release, None, false, false)
+            .expect("tcc release args");
+        assert!(release.contains(&"-O2".to_string()));
+        assert!(release.contains(&"-DNDEBUG".to_string()));
+        assert!(!release.contains(&"-O3".to_string()));
+        assert!(!release.contains(&"-fstack-protector-strong".to_string()));
+
+        let debug = build_tcc_args("tcc", src, out, OptLevel::Debug, None, false, false)
+            .expect("tcc debug args");
+        assert!(debug.contains(&"-O0".to_string()));
+        assert!(debug.contains(&"-g".to_string()));
+
+        let win = build_tcc_args("tcc.exe", src, out, OptLevel::O1, None, true, false)
+            .expect("tcc windows args");
+        assert!(win.contains(&"-O1".to_string()));
+        assert!(!win.contains(&"-pthread".to_string()));
+        assert!(win.contains(&"-lws2_32".to_string()));
+        assert!(win.contains(&"-lbcrypt".to_string()));
+        assert!(win.contains(&"-lcrypt32".to_string()));
+
+        let cross = build_tcc_args(
+            "tcc",
+            src,
+            out,
+            OptLevel::O2,
+            Some("aarch64-unknown-linux-gnu"),
+            false,
+            false,
+        );
+        assert!(cross.is_err());
+        assert!(cross.unwrap_err().contains("CC=zig"));
+    }
+
+    #[test]
+    fn test_check_native_min_cc() {
+        assert!(check_native_min_cc("any", "tcc", CompilerKind::Tcc).is_ok());
+        assert!(check_native_min_cc("any", "zig", CompilerKind::GccLike).is_ok());
+        assert!(check_native_min_cc("any", "cl", CompilerKind::Msvc).is_ok());
+
+        assert!(check_native_min_cc("tcc", "tcc", CompilerKind::Tcc).is_ok());
+        assert!(check_native_min_cc("tcc", "gcc", CompilerKind::GccLike).is_ok());
+        assert!(check_native_min_cc("tcc", "cl", CompilerKind::Msvc).is_ok());
+
+        let err = check_native_min_cc("zig", "tcc", CompilerKind::Tcc).unwrap_err();
+        assert!(err.contains("E255_NATIVE_CC_UNSUPPORTED"));
+        assert!(check_native_min_cc("zig", "zig", CompilerKind::GccLike).is_ok());
+        assert!(check_native_min_cc("zig", "clang", CompilerKind::GccLike).is_ok());
+        assert!(check_native_min_cc("zig", "cl", CompilerKind::Msvc).is_ok());
+
+        let bad = check_native_min_cc("bogus", "gcc", CompilerKind::GccLike).unwrap_err();
+        assert!(bad.contains("E255_NATIVE_CC_UNSUPPORTED"));
     }
 }

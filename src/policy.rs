@@ -59,7 +59,7 @@ pub fn check_policy(file: &str, module: &Module, policy: &CapabilityPolicy) -> V
             let denied_by_allowlist = policy
                 .allow
                 .as_ref()
-                .map(|set| !set.contains(cap) && !set.contains(base))
+                .map(|set| !set.iter().any(|a| crate::checker::cap_satisfies(a, cap)))
                 .unwrap_or(false);
             if denied_explicit || denied_by_allowlist {
                 let reason = if denied_explicit {
@@ -111,4 +111,90 @@ pub fn check_policy(file: &str, module: &Module, policy: &CapabilityPolicy) -> V
         }
     }
     diags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lexer, parser};
+
+    fn parse(src: &str) -> Module {
+        let tokens = lexer::tokenize("test.yant", src).expect("lex");
+        parser::parse_module("test.yant", &tokens).expect("parse")
+    }
+
+    #[test]
+    fn scoped_ffi_allowlist_permits_match_and_rejects_mismatch() {
+        let mut policy = CapabilityPolicy::default();
+        policy.allow = Some(["FFI(\"sqlite3\")".to_string()].into_iter().collect());
+
+        let ok_mod = parse(
+            r#"
+mod ok
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+fn main() -> unit uses [FFI("sqlite3")] {
+    let _ = sqlite3_open()
+}
+"#,
+        );
+        assert!(check_policy("test.yant", &ok_mod, &policy).is_empty());
+
+        let bad_scope = parse(
+            r#"
+mod bad_scope
+extern fn tls_connect() -> i64 uses [FFI("tls")]
+fn main() -> unit uses [FFI("tls")] {
+    let _ = tls_connect()
+}
+"#,
+        );
+        let diags = check_policy("test.yant", &bad_scope, &policy);
+        assert!(!diags.is_empty());
+        assert!(diags.iter().all(|d| d.code == "E210_POLICY_DENIED_CAPABILITY"));
+
+        let unscoped = parse(
+            r#"
+mod unscoped
+fn main() -> unit uses [FFI] {}
+"#,
+        );
+        let diags = check_policy("test.yant", &unscoped, &policy);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "E210_POLICY_DENIED_CAPABILITY");
+    }
+
+    #[test]
+    fn unscoped_ffi_allowlist_remains_backward_compatible() {
+        let mut policy = CapabilityPolicy::default();
+        policy.allow = Some(["FFI".to_string()].into_iter().collect());
+
+        let m = parse(
+            r#"
+mod compat
+extern fn raw_c() -> i64 uses [FFI]
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+fn main() -> unit uses [FFI, FFI("sqlite3")] {
+    let _ = raw_c()
+    let _ = sqlite3_open()
+}
+"#,
+        );
+        assert!(check_policy("test.yant", &m, &policy).is_empty());
+    }
+
+    #[test]
+    fn scoped_ffi_denylist_targets_single_id() {
+        let mut policy = CapabilityPolicy::default();
+        policy.deny = ["FFI(\"tls\")".to_string()].into_iter().collect();
+
+        let ok_mod = parse(r#"mod ok
+fn main() -> unit uses [FFI("sqlite3")] {}"#);
+        assert!(check_policy("test.yant", &ok_mod, &policy).is_empty());
+
+        let bad_mod = parse(r#"mod bad
+fn main() -> unit uses [FFI("tls")] {}"#);
+        let diags = check_policy("test.yant", &bad_mod, &policy);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "E210_POLICY_DENIED_CAPABILITY");
+    }
 }

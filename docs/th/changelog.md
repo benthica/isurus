@@ -9,6 +9,23 @@ description: ประวัติการพัฒนาและเวอร�
 
 สามารถดูแท็กและไฟล์ดาวน์โหลดของทุกเวอร์ชันได้ที่ [GitHub Releases](https://github.com/yantna/yant/releases)
 
+## ยังไม่ปล่อย (หลัง v2.7.0)
+
+### `75e094b` — แพตช์เอนจินและเอกสารออกแบบ
+- Lexer: รองรับ hex escape แบบ ASCII `\xNN` (`0x01`..=`0x7f`) พร้อมปฏิเสธ NUL, non-ASCII, รูปแบบไม่ครบ และอักขระที่ไม่ใช่เลขฐานสิบหกด้วย `E101_LEX_ERROR`
+- Control flow: เพิ่ม `continue` และ `break` ในลูป `while`/`for` (`E252_CONTINUE_OUTSIDE_LOOP`, `E253_BREAK_OUTSIDE_LOOP`) พร้อมคืนทรัพยากร Perceus RC และ `zeroize` ข้ามสโคปที่ซ้อนกัน
+- Structs: เพิ่ม `Stmt::FieldAssign` (`x.f = expr`) ครบทั้ง parser, checker, formatter, loader, monomorphizer, audit, prover (แจ้งข้อผิดพลาดว่ายังไม่รองรับอย่างชัดเจน) และ C99 codegen (ปลอดภัยต่อ Perceus RC สำหรับฟิลด์ `str`)
+- Runtime และ Perceus RC: แก้บั๊ก UAF ใน `YANT_DEFINE_MAP_set` (ลด RC ค่าเดิมหลัง retain ค่าใหม่), ห่อค่าคืนใน runtime helper C99 จำนวน 15 ฟังก์ชัน (24 จุด) ด้วย `yant_str_own`, ขยาย `is_borrowed_alias` ให้ครอบคลุม `.get`/`.at` และ `?` และเพิ่ม `_dec` สำหรับตัวแปรชั่วคราวใน `map.set`/`vec.push`
+- Debugging: เพิ่มคำสั่ง `#line` ระดับ statement เมื่อเปิด `--debug` (`emit_c_with_options`, escape ชื่อโมดูลด้วย `c_escape`)
+- ประสิทธิภาพ: ปรับ `ml_cosine_sim` เป็น single-pass, แคชพอยน์เตอร์ใน `ml_dot`, hoist พอยน์เตอร์แถวใน tensor `matmul` และปรับ `yant_str_replace` ให้ออกเร็วเมื่อไม่พบคำค้นพร้อมคำนวณความยาวท้ายครั้งเดียว
+- เอกสารออกแบบ (Proposed): เพิ่ม [`2026-12-23-cranelift-backend-design.md`](../docs/superpowers/specs/2026-12-23-cranelift-backend-design.md) และ [`2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md`](../docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md)
+
+### `5069abb` — ปรับปรุง UX ของ CLI และข้อความวินิจฉัย
+- CLI: ปฏิเสธ flag `-`/`--` ที่ไม่รู้จักใน `parse_common_args` ด้วย `E001_IO_ERROR` (แนะนำให้ใช้ `--` ก่อนส่ง flag ให้โปรแกรม)
+- Parser: ปรับข้อความเมื่อขาดจุลภาคใน struct declaration/literal เป็น `"expected ',' after struct field (or '}' to close struct)"`
+- Checker: เพิ่มคำแนะนำสำหรับ `vec.at` ให้ใช้ `v[i]` หรือ `v.get(i)` (`E201_UNKNOWN_SYMBOL`) โดยคืนชนิดของ element เพื่อป้องกัน error ลุกลามเป็น `i64`
+- Codegen: escape ไบต์ควบคุม ASCII (`0x00`..=`0x1f`, `0x7f`) เป็นเลขฐานแปด 3 หลักใน `c_escape`
+
 ## v2.7.0
 - เพิ่มชนิดข้อมูล `f32` และ `tensor[T, ...]` แบบ static shape
 - เพิ่มรองรับ WebSocket frames, streaming stdout และ `Crypto.HardwareKey` แบบ native

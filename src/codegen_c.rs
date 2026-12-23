@@ -248,6 +248,35 @@ impl<'a> CGen<'a> {
         }
     }
 
+    fn struct_has_rc_fields_inner(&self, name: &str, visited: &mut HashSet<String>) -> bool {
+        if !visited.insert(name.to_string()) {
+            return false;
+        }
+        let Some(s) = self.structs.get(name) else {
+            return false;
+        };
+        s.fields.iter().any(|f| match &f.ty {
+            Type::Str => true,
+            t if t.is_rc() => true,
+            Type::Named(n) => self.struct_has_rc_fields_inner(n, visited),
+            _ => false,
+        })
+    }
+
+    fn struct_has_rc_fields(&self, name: &str) -> bool {
+        let mut visited = HashSet::new();
+        self.struct_has_rc_fields_inner(name, &mut visited)
+    }
+
+    fn is_managed_ty(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Str => true,
+            t if t.is_rc() => true,
+            Type::Named(n) => self.struct_has_rc_fields(n),
+            _ => false,
+        }
+    }
+
     fn collect_types(&self) -> (Vec<Type>, Vec<Type>) {
         let mut seen = HashSet::new();
         let mut ordered = Vec::new();
@@ -782,6 +811,47 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             self.out.push('\n');
         }
 
+        // 4b. Perceus RC helpers for structs containing str or RC fields
+        let rc_structs: Vec<&StructDecl> = self
+            .pqc_structs
+            .iter()
+            .chain(&self.module.structs)
+            .filter(|s| self.struct_has_rc_fields(&s.name))
+            .collect();
+        for s in &rc_structs {
+            let ct = format!("yant_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
+                ct, ct, ct, ct, ct
+            ));
+        }
+        for s in &rc_structs {
+            let ct = format!("yant_struct_{}", s.name);
+            self.out
+                .push_str(&format!("static inline {} {}_inc({} s) {{\n", ct, ct, ct));
+            for field in &s.fields {
+                if self.is_managed_ty(&field.ty) {
+                    let fct = self.c_type(&field.ty);
+                    self.out
+                        .push_str(&format!("    {}_inc(s.{});\n", fct, field.name));
+                }
+            }
+            self.out.push_str("    return s;\n}\n");
+            self.out
+                .push_str(&format!("static inline void {}_dec({} s) {{\n", ct, ct));
+            for field in &s.fields {
+                if self.is_managed_ty(&field.ty) {
+                    let fct = self.c_type(&field.ty);
+                    self.out
+                        .push_str(&format!("    {}_dec(s.{});\n", fct, field.name));
+                }
+            }
+            self.out.push_str("}\n");
+        }
+        if !rc_structs.is_empty() {
+            self.out.push('\n');
+        }
+
         let pqc_insert_pos = self.out.len();
 
         // 5. Forward declarations
@@ -985,6 +1055,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         }
     }
 
+    fn is_self_rc_update(name: &str, kind: &ExprKind) -> bool {
+        match kind {
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if matches!(method.as_str(), "push" | "set") => match &receiver.kind {
+                ExprKind::Ident(r) => r == name,
+                other => Self::is_self_rc_update(name, other),
+            },
+            _ => false,
+        }
+    }
+
     fn collect_returned_vars(expr: &Expr, out: &mut Vec<String>) {
         match &expr.kind {
             ExprKind::Ident(v) => out.push(v.clone()),
@@ -993,7 +1075,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             }
             ExprKind::StructLit { fields, .. } => {
                 for (_, fval) in fields {
-                    Self::collect_returned_vars(fval, out);
+                    if !Self::is_borrowed_alias(&fval.kind) {
+                        Self::collect_returned_vars(fval, out);
+                    }
                 }
             }
             ExprKind::EnumLit {
@@ -1128,9 +1212,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     self.fn_locals.insert(name.clone());
                 }
                 self.out.push_str(&prelude);
-                // If aliasing an existing RC vec/map/str variable or borrowing a str field/index, increment refcount (Perceus RC)
-                let needs_inc = (resolved_ty.is_rc() || resolved_ty == Type::Str)
-                    && Self::is_borrowed_alias(&value.kind);
+                // If aliasing an existing RC vec/map/str/struct variable or borrowing a field/index, increment refcount (Perceus RC)
+                let is_managed = self.is_managed_ty(&resolved_ty);
+                let needs_inc = is_managed && Self::is_borrowed_alias(&value.kind);
                 if needs_inc {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
@@ -1145,7 +1229,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         zscope.push(name.clone());
                     }
                 }
-                if resolved_ty.is_rc() || resolved_ty == Type::Str {
+                if is_managed {
                     if let Some(scope) = self.rc_scopes.last_mut() {
                         scope.push((name.clone(), ct));
                     }
@@ -1155,24 +1239,34 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let mut prelude = String::new();
                 let val_c = self.emit_expr(value, f, indent, &mut prelude);
                 self.out.push_str(&prelude);
-                let is_str_rc = self
+                let rc_ct = self
                     .rc_scopes
                     .iter()
                     .rev()
                     .flat_map(|s| s.iter())
                     .find(|(vn, _)| vn == name)
-                    .map(|(_, ct)| ct == "yant_str")
-                    .unwrap_or(false);
-                if is_str_rc {
-                    let rhs_c = if Self::is_borrowed_alias(&value.kind) {
-                        format!("yant_str_inc({})", val_c)
+                    .map(|(_, ct)| ct.clone());
+                if let Some(ct) = rc_ct.filter(|c| {
+                    c == "yant_str"
+                        || c.starts_with("yant_struct_")
+                        || c.starts_with("yant_vec_")
+                        || c.starts_with("yant_map_")
+                }) {
+                    if ct != "yant_str" && Self::is_self_rc_update(name, &value.kind) {
+                        self.out
+                            .push_str(&format!("{}{} = {};\n", pad, name, val_c));
                     } else {
-                        val_c
-                    };
-                    self.out.push_str(&format!(
-                        "{}{{ yant_str _yant_next_s = {}; yant_str_dec({}); {} = _yant_next_s; }}\n",
-                        pad, rhs_c, name, name
-                    ));
+                        let rhs_c = if Self::is_borrowed_alias(&value.kind) {
+                            format!("{}_inc({})", ct, val_c)
+                        } else {
+                            val_c
+                        };
+                        let tmp = self.fresh_tmp("next_rc");
+                        self.out.push_str(&format!(
+                            "{}{{ {} {} = {}; {}_dec({}); {} = {}; }}\n",
+                            pad, ct, tmp, rhs_c, ct, name, name, tmp
+                        ));
+                    }
                 } else {
                     self.out
                         .push_str(&format!("{}{} = {};\n", pad, name, val_c));
@@ -1481,7 +1575,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             .iter()
                             .any(|sc| sc.iter().any(|(vn, _)| vn == v))
                     };
-                    let ret_is_managed = f.ret_ty == Type::Str || f.ret_ty.is_rc();
+                    let ret_is_managed = self.is_managed_ty(&f.ret_ty);
                     let val_c = match &expr.kind {
                         ExprKind::Ident(v) if ret_is_managed && !in_rc_scope(v) => {
                             let ct = self.c_type(&f.ret_ty);
@@ -1905,13 +1999,13 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 if is_intrinsic && callee == "crypto_bytes_to_hex" {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
-                    return format!("yant_bytes_to_hex(({a0}).data, 32U)");
+                    return format!("yant_str_own((char*)yant_bytes_to_hex(({a0}).data, 32U))");
                 }
                 if is_intrinsic && (callee == "crypto_aead_encrypt" || callee == "honey_encrypt") {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
-                    return format!("yant_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2})");
+                    return format!("yant_str_own((char*)yant_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2}))");
                 }
                 if is_intrinsic && callee == "crypto_aead_decrypt" {
                     let pad = "    ".repeat(indent);
@@ -2329,7 +2423,20 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let mut inits = Vec::new();
                 for (fname, fval) in fields {
                     let vc = self.emit_expr(fval, f, indent, prelude);
-                    inits.push(format!(".{} = {}", fname, vc));
+                    let fty = self
+                        .structs
+                        .get(name)
+                        .and_then(|s| s.fields.iter().find(|sf| sf.name == *fname))
+                        .map(|sf| sf.ty.clone())
+                        .or_else(|| self.type_info.expr_types.get(&fval.span).cloned());
+                    let init_c = match fty {
+                        Some(ref t) if self.is_managed_ty(t) && Self::is_borrowed_alias(&fval.kind) => {
+                            let fct = self.c_type(t);
+                            format!("{}_inc({})", fct, vc)
+                        }
+                        _ => vc,
+                    };
+                    inits.push(format!(".{} = {}", fname, init_c));
                 }
                 format!("((yant_struct_{}){{ {} }})", name, inits.join(", "))
             }
@@ -2524,13 +2631,83 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         format!("{}_remove(&{}, {})", self.c_type(&recv_ty), rc, kc)
                     }
                     (Type::Map(_, _), "set") => {
+                        let mc = self.c_type(&recv_ty);
                         let kc = self.emit_expr(&args[0], f, indent, prelude);
                         let vc = self.emit_expr(&args[1], f, indent, prelude);
-                        format!("{}_set({}, {}, {})", self.c_type(&recv_ty), rc, kc, vc)
+                        let k_dec = self
+                            .type_info
+                            .expr_types
+                            .get(&args[0].span)
+                            .cloned()
+                            .filter(|t| {
+                                (t.is_rc() || *t == Type::Str)
+                                    && !Self::is_borrowed_alias(&args[0].kind)
+                            })
+                            .map(|t| (self.fresh_tmp("mkey"), self.c_type(&t)));
+                        let v_dec = self
+                            .type_info
+                            .expr_types
+                            .get(&args[1].span)
+                            .cloned()
+                            .filter(|t| {
+                                (t.is_rc() || *t == Type::Str)
+                                    && !Self::is_borrowed_alias(&args[1].kind)
+                            })
+                            .map(|t| (self.fresh_tmp("mval"), self.c_type(&t)));
+                        if k_dec.is_some() || v_dec.is_some() {
+                            let k_arg = if let Some((ref tmp, ref ct)) = k_dec {
+                                prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, kc));
+                                tmp.clone()
+                            } else {
+                                kc
+                            };
+                            let v_arg = if let Some((ref tmp, ref ct)) = v_dec {
+                                prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, vc));
+                                tmp.clone()
+                            } else {
+                                vc
+                            };
+                            let rtmp = self.fresh_tmp("mset");
+                            prelude.push_str(&format!(
+                                "{}{} {} = {}_set({}, {}, {});\n",
+                                pad, mc, rtmp, mc, rc, k_arg, v_arg
+                            ));
+                            if let Some((tmp, ct)) = k_dec {
+                                prelude.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                            }
+                            if let Some((tmp, ct)) = v_dec {
+                                prelude.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                            }
+                            rtmp
+                        } else {
+                            format!("{}_set({}, {}, {})", mc, rc, kc, vc)
+                        }
                     }
                     (Type::Vec(_), "push") => {
+                        let vc = self.c_type(&recv_ty);
                         let arg_c = self.emit_expr(&args[0], f, indent, prelude);
-                        format!("{}_push({}, {})", self.c_type(&recv_ty), rc, arg_c)
+                        let a_dec = self
+                            .type_info
+                            .expr_types
+                            .get(&args[0].span)
+                            .cloned()
+                            .filter(|t| {
+                                (t.is_rc() || *t == Type::Str)
+                                    && !Self::is_borrowed_alias(&args[0].kind)
+                            })
+                            .map(|t| (self.fresh_tmp("varg"), self.c_type(&t)));
+                        if let Some((tmp, ct)) = a_dec {
+                            let rtmp = self.fresh_tmp("vpush");
+                            prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, arg_c));
+                            prelude.push_str(&format!(
+                                "{}{} {} = {}_push({}, {});\n",
+                                pad, vc, rtmp, vc, rc, tmp
+                            ));
+                            prelude.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                            rtmp
+                        } else {
+                            format!("{}_push({}, {})", vc, rc, arg_c)
+                        }
                     }
                     _ => {
                         if let Some(mangled) = self.type_info.resolved_methods.get(&expr.span).cloned() {
@@ -2572,7 +2749,28 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 prelude.push_str(&format!("{}{} {} = {}_new();\n", pad, vc, tmp, vc));
                 for e in elems {
                     let ec = self.emit_expr(e, f, indent, prelude);
-                    prelude.push_str(&format!("{}{} = {}_push({}, {});\n", pad, tmp, vc, tmp, ec));
+                    let e_dec = self
+                        .type_info
+                        .expr_types
+                        .get(&e.span)
+                        .cloned()
+                        .filter(|t| {
+                            (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&e.kind)
+                        })
+                        .map(|t| (self.fresh_tmp("velem"), self.c_type(&t)));
+                    if let Some((etmp, ect)) = e_dec {
+                        prelude.push_str(&format!("{}{} {} = {};\n", pad, ect, etmp, ec));
+                        prelude.push_str(&format!(
+                            "{}{} = {}_push({}, {});\n",
+                            pad, tmp, vc, tmp, etmp
+                        ));
+                        prelude.push_str(&format!("{}{}_dec({});\n", pad, ect, etmp));
+                    } else {
+                        prelude.push_str(&format!(
+                            "{}{} = {}_push({}, {});\n",
+                            pad, tmp, vc, tmp, ec
+                        ));
+                    }
                 }
                 tmp
             }
@@ -2588,7 +2786,27 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .cloned()
                     .unwrap_or_else(|| Type::Opt(Box::new(Type::I64)));
                 let oc = self.c_type(&oty);
-                let ic = self.emit_expr(inner, f, indent, prelude);
+                let mut ic = self.emit_expr(inner, f, indent, prelude);
+                if let Type::Opt(inner_ty) = &oty {
+                    if let Type::Named(n) = inner_ty.as_ref() {
+                        if self.struct_has_rc_fields(n) {
+                            let in_rc_scope = |v: &str| {
+                                self.rc_scopes
+                                    .iter()
+                                    .any(|sc| sc.iter().any(|(vn, _)| vn == v))
+                            };
+                            let needs_inc = match &inner.kind {
+                                ExprKind::Ident(v) => !in_rc_scope(v),
+                                ExprKind::FieldAccess { .. } | ExprKind::Index { .. } => true,
+                                _ => false,
+                            };
+                            if needs_inc {
+                                let ict = self.c_type(inner_ty);
+                                ic = format!("{}_inc({})", ict, ic);
+                            }
+                        }
+                    }
+                }
                 format!("{}_some({})", oc, ic)
             }
             ExprKind::OptNone => {
@@ -2609,7 +2827,27 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .cloned()
                     .unwrap_or_else(|| Type::Res(Box::new(Type::I64), Box::new(Type::Str)));
                 let rc = self.c_type(&rty);
-                let ic = self.emit_expr(inner, f, indent, prelude);
+                let mut ic = self.emit_expr(inner, f, indent, prelude);
+                if let Type::Res(ok_ty, _) = &rty {
+                    if let Type::Named(n) = ok_ty.as_ref() {
+                        if self.struct_has_rc_fields(n) {
+                            let in_rc_scope = |v: &str| {
+                                self.rc_scopes
+                                    .iter()
+                                    .any(|sc| sc.iter().any(|(vn, _)| vn == v))
+                            };
+                            let needs_inc = match &inner.kind {
+                                ExprKind::Ident(v) => !in_rc_scope(v),
+                                ExprKind::FieldAccess { .. } | ExprKind::Index { .. } => true,
+                                _ => false,
+                            };
+                            if needs_inc {
+                                let ict = self.c_type(ok_ty);
+                                ic = format!("{}_inc({})", ict, ic);
+                            }
+                        }
+                    }
+                }
                 format!("{}_ok({})", rc, ic)
             }
             ExprKind::ResErr(inner) => {
@@ -2620,7 +2858,27 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .cloned()
                     .unwrap_or_else(|| Type::Res(Box::new(Type::I64), Box::new(Type::Str)));
                 let rc = self.c_type(&rty);
-                let ic = self.emit_expr(inner, f, indent, prelude);
+                let mut ic = self.emit_expr(inner, f, indent, prelude);
+                if let Type::Res(_, err_ty) = &rty {
+                    if let Type::Named(n) = err_ty.as_ref() {
+                        if self.struct_has_rc_fields(n) {
+                            let in_rc_scope = |v: &str| {
+                                self.rc_scopes
+                                    .iter()
+                                    .any(|sc| sc.iter().any(|(vn, _)| vn == v))
+                            };
+                            let needs_inc = match &inner.kind {
+                                ExprKind::Ident(v) => !in_rc_scope(v),
+                                ExprKind::FieldAccess { .. } | ExprKind::Index { .. } => true,
+                                _ => false,
+                            };
+                            if needs_inc {
+                                let ict = self.c_type(err_ty);
+                                ic = format!("{}_inc({})", ict, ic);
+                            }
+                        }
+                    }
+                }
                 format!("{}_err({})", rc, ic)
             }
             ExprKind::Try(inner) => {
@@ -2762,7 +3020,16 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let mut arm_pre = String::new();
                     let arm_val = self.emit_expr(&arm.expr, f, indent + 1, &mut arm_pre);
                     prelude.push_str(&arm_pre);
-                    prelude.push_str(&format!("{}    {} = {};\n", pad, rtmp, arm_val));
+                    let retain_arm = self.is_managed_ty(&res_ty)
+                        && Self::is_borrowed_alias(&arm.expr.kind);
+                    if retain_arm {
+                        prelude.push_str(&format!(
+                            "{}    {} = {}_inc({});\n",
+                            pad, rtmp, rct, arm_val
+                        ));
+                    } else {
+                        prelude.push_str(&format!("{}    {} = {};\n", pad, rtmp, arm_val));
+                    }
                     if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
                         prelude.push_str(&format!(
                             "{pad}    yant_secret_barrier(&{name}, sizeof({name}));\n{pad}    yant_zeroize(&{name}, sizeof({name}));\n"

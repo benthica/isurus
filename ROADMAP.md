@@ -168,6 +168,10 @@ already tracked under v1.4 item 2.)
   - Shipped: static reference cycle detection (`check_type_cycles` in
     `src/checker.rs`) alongside DAG cycle checks in module loading
     (`src/loader.rs`) and package resolution (`src/resolver.rs`, `src/lockfile.rs`).
+  - Shipped (`75e094b`): `YANT_DEFINE_MAP_set` overwrite UAF fix (retain new value
+    before decrementing old), `yant_str_own` wrapping across 15 runtime helpers
+    (24 return sites), `is_borrowed_alias` tracking for `.get`/`.at` and `?`, and
+    temporary `_dec` cleanup for `map.set`/`vec.push` arguments.
 - [x] **21. First-class functions, closures, and interfaces (traits)** (shipped: `ExprKind::Closure` + `trait`/`impl` with `E229`–`E231`)
   - Shipped: closures (`ExprKind::Closure`) with capability, linear-capture, and
     `Send` spawn checks in `src/checker.rs`.
@@ -201,11 +205,17 @@ already tracked under v1.4 item 2.)
     lines and support debug-symbol builds (`-g`).
   - Report readable `.yant` stack traces on contract failures, arithmetic traps,
     and bounds failures; explore DAP/GDB/LLDB integration.
+  - Shipped (`75e094b`): statement-level `#line` directives gated by `--debug`
+    (`emit_c_with_options`, escaping module names via `c_escape`).
 - [~] **24. Safe C FFI (`extern fn`)** (`extern fn` declarations gated by `uses [FFI]` and direct C99 linking shipped)
   - Explicit `extern fn` declarations with safe type marshaling across the C99
     boundary (SQLite, zlib, TLS/crypto libraries, OS/GPU APIs), strictly gated
     by `uses [FFI]`.
   - Keep FFI boundaries visible in `yant audit` and `yant.lock` capability budgets.
+  - Proposed (`75e094b`): [`docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md`](docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md)
+    (scoped `FFI("<id>")`, `[native]` registry `schema = 3`, curated wrappers
+    `sqlite`/`tls`/`http2`/`zstd`/`blas`, optional tiny C toolchain `zig`/`tcc`,
+    `E254`/`E255`).
 - [~] **25. Package management and incremental builds**
   - Git/registry dependency fetching, semver resolution, and content checksums in
     `yant.lock` alongside existing capability budgets.
@@ -306,7 +316,10 @@ escalations rather than constant manual approvals.
 
 ## Later — tooling and execution
 
-- [ ] Cranelift fast dev backend.
+- [ ] Cranelift fast dev backend (proposed spec in `75e094b`:
+  [`docs/superpowers/specs/2026-12-23-cranelift-backend-design.md`](docs/superpowers/specs/2026-12-23-cranelift-backend-design.md),
+  companion `tools/yant-cranelift/` binary, YDIR v1, `--backend <auto|cranelift|c99>`,
+  automatic C99 fallback for `--hardened`/`--release`/`--target`/`FFI`/`secret[T]`/`canary[T]`).
 
 ---
 

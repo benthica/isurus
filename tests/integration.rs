@@ -5988,3 +5988,88 @@ pub fn main() {}
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v31_collection_rvalue_and_match_expr_rc() {
+    let dir = std::env::temp_dir().join(format!(
+        "yant_test_v31_rc_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p_ok = dir.join("rc_fixes.yant");
+    std::fs::write(
+        &p_ok,
+        r#"
+mod rc_fixes
+
+fn test_all() uses [IO] {
+    // 1. VecLit with owned str rvalues
+    let mut v = [str_concat("a", "b"), str_concat("c", "d")]
+    print(v[0])
+    print(v[1])
+
+    // 2. push/set with owned str rvalues
+    v.push(str_concat("e", "f"))
+    print(v[2])
+
+    let mut m: map[str, str] = map[str, str]()
+    m.set(str_concat("k", "1"), str_concat("v", "1"))
+    match m.get("k1") {
+        Some(val) => print(val),
+        None => print("missing"),
+    }
+
+    // 3. Non-self reassignment for RC vec and map (must free previous buffer)
+    v = [str_concat("x", "y")]
+    print(v[0])
+    m = map[str, str]()
+    m.set(str_concat("k", "2"), str_concat("v", "2"))
+    match m.get("k2") {
+        Some(val) => print(val),
+        None => print("missing"),
+    }
+
+    // 4. MatchExpr mixing borrowed and owned arms
+    let existing = str_concat("kept_", "str")
+    let r1: str = match m.get("k2") {
+        Some(_) => existing,
+        None => str_concat("new_", "str"),
+    }
+    let r2: str = match m.get("missing") {
+        Some(_) => existing,
+        None => str_concat("new_", "str"),
+    }
+    print(r1)
+    print(r2)
+}
+
+pub fn main() uses [IO] {
+    test_all()
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        "ab\ncd\nef\nv1\nxy\nv2\nkept_str\nnew_str\n0\n0"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

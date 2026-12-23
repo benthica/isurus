@@ -112,7 +112,7 @@ fn enforce_dep_caps(
     let full_str = entry_file.to_string_lossy().to_string();
     if let Some(allowed) = manifest.dep_caps.get(dep_name) {
         for c in caps {
-            if !allowed.contains(c) {
+            if !allowed.iter().any(|a| crate::checker::cap_satisfies(a, c)) {
                 diags.push(
                     Diagnostic::new(
                         "E214_DEPENDENCY_CAP_EXCEEDED",
@@ -1885,7 +1885,7 @@ pub fn verify_lockfile(
 
         if let Some(allowed) = manifest.dep_caps.get(dep_name) {
             for c in &caps_for_budget {
-                if !allowed.contains(c) {
+                if !allowed.iter().any(|a| crate::checker::cap_satisfies(a, c)) {
                     diags.push(Diagnostic::new(
                         "E214_DEPENDENCY_CAP_EXCEEDED",
                         &lock_str,
@@ -1911,7 +1911,7 @@ pub fn verify_lockfile(
         {
             if let Some(allowed) = manifest.dep_caps.get(&entry.name) {
                 for c in &actual_caps {
-                    if !allowed.contains(c) {
+                    if !allowed.iter().any(|a| crate::checker::cap_satisfies(a, c)) {
                         diags.push(Diagnostic::new(
                             "E214_DEPENDENCY_CAP_EXCEEDED",
                             &lock_str,
@@ -2068,4 +2068,66 @@ pub fn fetch_locked(
         return Err(diags);
     }
     verify_lockfile(manifest_path, manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest_with_dep_caps(dep: &str, caps_toml: &str) -> Manifest {
+        let dir = std::env::temp_dir().join(format!(
+            "yant_lockfile_ffi_test_{}_{}",
+            std::process::id(),
+            caps_toml.len()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("yant.toml");
+        fs::write(
+            &path,
+            format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n[dep_caps]\n{} = {}\n",
+                dep, caps_toml
+            ),
+        )
+        .expect("write manifest");
+        let manifest = Manifest::load(&path).expect("load manifest");
+        let _ = fs::remove_dir_all(&dir);
+        manifest
+    }
+
+    #[test]
+    fn dep_caps_scoped_ffi_permits_match_and_rejects_mismatch() {
+        let manifest = manifest_with_dep_caps("db", r#"["FFI(\"sqlite3\")"]"#);
+        let entry = Path::new("deps/db/lib.yant");
+
+        let mut ok_diags = Vec::new();
+        enforce_dep_caps("db", &["FFI(\"sqlite3\")".to_string()], &manifest, entry, &mut ok_diags);
+        assert!(ok_diags.is_empty(), "unexpected diags: {:?}", ok_diags);
+
+        let mut bad_scope_diags = Vec::new();
+        enforce_dep_caps("db", &["FFI(\"tls\")".to_string()], &manifest, entry, &mut bad_scope_diags);
+        assert_eq!(bad_scope_diags.len(), 1);
+        assert_eq!(bad_scope_diags[0].code, "E214_DEPENDENCY_CAP_EXCEEDED");
+
+        let mut unscoped_diags = Vec::new();
+        enforce_dep_caps("db", &["FFI".to_string()], &manifest, entry, &mut unscoped_diags);
+        assert_eq!(unscoped_diags.len(), 1);
+        assert_eq!(unscoped_diags[0].code, "E214_DEPENDENCY_CAP_EXCEEDED");
+    }
+
+    #[test]
+    fn dep_caps_unscoped_ffi_remains_backward_compatible() {
+        let manifest = manifest_with_dep_caps("legacy", r#"["FFI"]"#);
+        let entry = Path::new("deps/legacy/lib.yant");
+
+        let mut diags = Vec::new();
+        enforce_dep_caps(
+            "legacy",
+            &["FFI".to_string(), "FFI(\"sqlite3\")".to_string()],
+            &manifest,
+            entry,
+            &mut diags,
+        );
+        assert!(diags.is_empty(), "unexpected diags: {:?}", diags);
+    }
 }

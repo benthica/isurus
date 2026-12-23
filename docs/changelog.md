@@ -8,6 +8,23 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/yantna/yant/releases).
 
+## Unreleased (post-v2.7.0)
+
+### `75e094b` — Engine patches & design specs
+- Lexer: `\xNN` ASCII hex escapes (`0x01`..=`0x7f`); rejects NUL, non-ASCII, truncated, and non-hex escapes with `E101_LEX_ERROR`
+- Control flow: `continue` and `break` inside `while`/`for` loops (`E252_CONTINUE_OUTSIDE_LOOP`, `E253_BREAK_OUTSIDE_LOOP`) with Perceus RC and `zeroize` cleanup across nested loop scopes
+- Structs: `Stmt::FieldAssign` (`x.f = expr`) across parser, checker (`mut`, struct, field, and type checks), formatter, loader, monomorphizer, audit, prover (explicit unsupported error), and C99 codegen (Perceus RC-safe for `str` fields)
+- Runtime & Perceus RC: fixed `YANT_DEFINE_MAP_set` overwrite UAF (decrement old value after retaining new), wrapped 15 heap-returning C99 helpers (24 return sites) in `yant_str_own`, extended `is_borrowed_alias` for `.get`/`.at` and `?`, and emitted temp `_dec` cleanup on `map.set`/`vec.push`
+- Debugging: statement-level `#line` directives gated by `--debug` (`emit_c_with_options`, escaping module names with `c_escape`)
+- Performance: single-pass `ml_cosine_sim`, `const double*` pointer caching in `ml_dot`, hoisted row pointers in tensor `matmul`, and early exit / single-pass length calculation in `yant_str_replace`
+- Design specs (proposed): added [`docs/superpowers/specs/2026-12-23-cranelift-backend-design.md`](superpowers/specs/2026-12-23-cranelift-backend-design.md) and [`docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md`](superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md)
+
+### `5069abb` — CLI & diagnostic UX fixes
+- CLI: reject unknown `-`/`--` flags in `parse_common_args` with `E001_IO_ERROR` (suggesting `--` before program flags)
+- Parser: clearer `"expected ',' after struct field (or '}' to close struct)"` diagnostic for struct declarations and literals
+- Checker: `vec.at` hint suggesting `v[i]` or `v.get(i)` (`E201_UNKNOWN_SYMBOL`) while returning the element type to avoid cascading `i64` errors
+- Codegen: escape ASCII control bytes (`0x00`..=`0x1f`, `0x7f`) as 3-digit octal in `c_escape`
+
 ## v2.7.0
 - Native `f32` and statically shaped `tensor[T, ...]` primitives
 - WebSocket framing, streaming stdout, and native `Crypto.HardwareKey` support
