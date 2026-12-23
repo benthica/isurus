@@ -555,6 +555,19 @@ pub fn detect_compiler() -> (String, CompilerKind) {
     return ("cc".to_string(), CompilerKind::GccLike);
 }
 
+/// Appends `ISURUS_CC_LINK_FLAGS` (space-separated) to a compiler command.
+///
+/// Unlike `ISURUS_CC_FLAGS`, these are emitted after the source/object file so
+/// they can reference its symbols: `-L/dir -lshim`, `-Wl,-rpath,/dir`, or a
+/// Windows `.lib` path.
+fn append_link_flags(cmd: &mut Command) {
+    if let Ok(extra) = std::env::var("ISURUS_CC_LINK_FLAGS") {
+        for flag in extra.split_whitespace() {
+            cmd.arg(flag);
+        }
+    }
+}
+
 /// Compile a generated C99 file into a native executable for the current OS.
 /// Returns the actual executable path (with `.exe` appended on Windows).
 pub fn compile_c(src_c: &Path, out_path: &Path, opt: OptLevel) -> Result<PathBuf, String> {
@@ -641,6 +654,8 @@ pub fn compile_c_target(
                 cmd.arg(f);
             }
 
+            append_link_flags(&mut cmd);
+
             if target_is_windows {
                 cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
             }
@@ -678,6 +693,7 @@ pub fn compile_c_target(
                 }
             }
             cmd.arg(src_c).arg("-o").arg(&final_out);
+            append_link_flags(&mut cmd);
             if target_is_windows {
                 cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
             }
@@ -717,6 +733,7 @@ pub fn compile_c_target(
                 .arg("ws2_32.lib")
                 .arg("bcrypt.lib")
                 .arg("crypt32.lib");
+            append_link_flags(&mut cmd);
             tmp_obj = Some(obj);
         }
     }
