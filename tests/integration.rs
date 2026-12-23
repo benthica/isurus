@@ -5786,3 +5786,729 @@ pub fn main() uses [IO] {
     let out = stdout_norm(&run);
     assert_eq!(out.trim(), "4\na|b|c|\n1\nhello\n0\n0", "out:\n{out}");
 }
+
+#[test]
+fn v30_struct_field_assign_and_rc() {
+    let dir = std::env::temp_dir().join(format!("yant_v30_field_assign_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Mutable struct field assignment (i64 + str literal + borrowed alias + self-assign)
+    let p_ok = dir.join("field_assign_ok.yant");
+    std::fs::write(
+        &p_ok,
+        r#"mod field_assign_ok
+struct Pair {
+    n: i64,
+    label: str,
+}
+fn run_test() uses [IO] {
+    let mut p = Pair { n: 10, label: "init" }
+    p.n = p.n + 5
+    print_i64(p.n)
+    p.label = "replaced"
+    print(p.label)
+    let other = "alias"
+    p.label = other
+    print(p.label)
+    p.label = p.label
+    print(p.label)
+    let dyn_s = str_concat("hi_", "there")
+    p.label = str_concat(dyn_s, "!")
+    print(p.label)
+    p.label = "done"
+    print(p.label)
+}
+pub fn main() uses [IO] {
+    run_test()
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        "15\nreplaced\nalias\nalias\nhi_there!\ndone\n0"
+    );
+
+    // 2. Verify emit-c generates RC-safe swap with yant_str_inc for borrowed alias and yant_str_dec
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let c_src = stdout_norm(&emit);
+    assert!(
+        c_src.contains("yant_str _yant_next_s = other; yant_str_dec(p.label); p.label = _yant_next_s;"),
+        "expected RC-safe immortal-elided swap for p.label = other"
+    );
+    assert!(
+        c_src.contains("yant_str _yant_next_s = yant_str_inc((p).label); yant_str_dec(p.label); p.label = _yant_next_s;"),
+        "expected RC-safe self-swap for p.label = p.label"
+    );
+
+    // 3. Immutable struct field assignment -> E203_IMMUTABLE_ASSIGN
+    let p_imm = dir.join("field_assign_imm.yant");
+    std::fs::write(
+        &p_imm,
+        r#"mod field_assign_imm
+struct S { x: i64 }
+pub fn main() {
+    let s = S { x: 1 }
+    s.x = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_imm.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E203_IMMUTABLE_ASSIGN"), "got:\n{err}");
+
+    // 4. Unknown field -> E201_UNKNOWN_SYMBOL
+    let p_unk = dir.join("field_assign_unk.yant");
+    std::fs::write(
+        &p_unk,
+        r#"mod field_assign_unk
+struct S { x: i64 }
+pub fn main() {
+    let mut s = S { x: 1 }
+    s.nope = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_unk.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E201_UNKNOWN_SYMBOL"), "got:\n{err}");
+
+    // 5. Type mismatch -> E202_TYPE_MISMATCH
+    let p_ty = dir.join("field_assign_ty.yant");
+    std::fs::write(
+        &p_ty,
+        r#"mod field_assign_ty
+struct S { x: i64 }
+pub fn main() {
+    let mut s = S { x: 1 }
+    s.x = "bad"
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_ty.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E202_TYPE_MISMATCH"), "got:\n{err}");
+
+    // 6. Taint preservation: secret[i64] -> i64 field rejected, untrusted[str] -> str field rejected
+    let p_sec = dir.join("field_assign_secret.yant");
+    std::fs::write(
+        &p_sec,
+        r#"mod field_assign_secret
+struct S { x: i64 }
+pub fn f(tok: secret[i64]) {
+    let mut s = S { x: 1 }
+    s.x = tok
+}
+pub fn main() {}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_sec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E202_TYPE_MISMATCH"), "got:\n{err}");
+
+    let p_unt = dir.join("field_assign_untrusted.yant");
+    std::fs::write(
+        &p_unt,
+        r#"mod field_assign_untrusted
+struct S { msg: str }
+pub fn f(raw: untrusted[str]) {
+    let mut s = S { msg: "ok" }
+    s.msg = raw
+}
+pub fn main() {}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_unt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E202_TYPE_MISMATCH"), "got:\n{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v31_collection_rvalue_and_match_expr_rc() {
+    let dir = std::env::temp_dir().join(format!(
+        "yant_test_v31_rc_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p_ok = dir.join("rc_fixes.yant");
+    std::fs::write(
+        &p_ok,
+        r#"
+mod rc_fixes
+
+fn test_all() uses [IO] {
+    // 1. VecLit with owned str rvalues
+    let mut v = [str_concat("a", "b"), str_concat("c", "d")]
+    print(v[0])
+    print(v[1])
+
+    // 2. push/set with owned str rvalues
+    v.push(str_concat("e", "f"))
+    print(v[2])
+
+    let mut m: map[str, str] = map[str, str]()
+    m.set(str_concat("k", "1"), str_concat("v", "1"))
+    match m.get("k1") {
+        Some(val) => print(val),
+        None => print("missing"),
+    }
+
+    // 3. Non-self reassignment for RC vec and map (must free previous buffer)
+    v = [str_concat("x", "y")]
+    print(v[0])
+    m = map[str, str]()
+    m.set(str_concat("k", "2"), str_concat("v", "2"))
+    match m.get("k2") {
+        Some(val) => print(val),
+        None => print("missing"),
+    }
+
+    // 4. MatchExpr mixing borrowed and owned arms
+    let existing = str_concat("kept_", "str")
+    let r1: str = match m.get("k2") {
+        Some(_) => existing,
+        None => str_concat("new_", "str"),
+    }
+    let r2: str = match m.get("missing") {
+        Some(_) => existing,
+        None => str_concat("new_", "str"),
+    }
+    print(r1)
+    print(r2)
+}
+
+pub fn main() uses [IO] {
+    test_all()
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        "ab\ncd\nef\nv1\nxy\nv2\nkept_str\nnew_str\n0\n0"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multilevel_field_assign_and_rc() {
+    let dir = std::env::temp_dir().join(format!("yant_multilevel_fa_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. 2-level and 3-level nested struct field mutation + self-swap + managed struct swap + ASan/UBSan
+    let p_ok = dir.join("nested_fa_ok.yant");
+    std::fs::write(
+        &p_ok,
+        r#"mod nested_fa_ok
+
+struct Leaf {
+    n: i64,
+    s: str,
+}
+
+struct Mid {
+    tag: str,
+    leaf: Leaf,
+}
+
+struct Outer {
+    mid: Mid,
+}
+
+fn run_test() uses [IO] {
+    let mut o = Outer {
+        mid: Mid {
+            tag: str_concat("t", "0"),
+            leaf: Leaf {
+                n: 10,
+                s: str_concat("init_", "val"),
+            },
+        },
+    }
+
+    // 2-level mutation (str)
+    o.mid.tag = str_concat("t", "1")
+    print(o.mid.tag)
+
+    // 3-level mutation (primitive i64)
+    o.mid.leaf.n = o.mid.leaf.n + 32
+    print_i64(o.mid.leaf.n)
+
+    // 3-level mutation (owned str -> owned str, then literal)
+    o.mid.leaf.s = str_concat("hello_", "world")
+    print(o.mid.leaf.s)
+
+    // 3-level self-swap (must inc before dec!)
+    o.mid.leaf.s = o.mid.leaf.s
+    print(o.mid.leaf.s)
+
+    // 3-level mutation to borrowed alias
+    let alias = str_concat("ali", "ased")
+    o.mid.leaf.s = alias
+    print(o.mid.leaf.s)
+
+    // 3-level mutation to immortal literal
+    o.mid.leaf.s = "literal"
+    print(o.mid.leaf.s)
+
+    // 1-level managed struct swap
+    let next_mid = Mid {
+        tag: str_concat("m", "2"),
+        leaf: Leaf {
+            n: 99,
+            s: str_concat("fresh_", "leaf"),
+        },
+    }
+    o.mid = next_mid
+    print(o.mid.tag)
+    print_i64(o.mid.leaf.n)
+    print(o.mid.leaf.s)
+}
+
+pub fn main() uses [IO] {
+    run_test()
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "emit-c stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let c_path = dir.join("nested_fa_ok.c");
+    let bin_path = dir.join("nested_fa_ok_asan");
+    std::fs::write(&c_path, stdout_norm(&emit)).unwrap();
+
+    let mut gcc_cmd = Command::new("gcc");
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    if cfg!(unix) {
+        gcc_cmd.arg("-fsanitize=address,undefined");
+    }
+    let gcc = gcc_cmd
+        .args([
+            "-pthread",
+            c_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&gcc.stdout),
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+
+    let run = Command::new(&bin_path).output().unwrap();
+    assert!(
+        run.status.success(),
+        "asan binary failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        "t1\n42\nhello_world\nhello_world\naliased\nliteral\nm2\n99\nfresh_leaf\n0\n0"
+    );
+
+    // 2. Immutable root binding -> E203_IMMUTABLE_ASSIGN
+    let p_imm = dir.join("nested_fa_imm.yant");
+    std::fs::write(
+        &p_imm,
+        r#"mod nested_fa_imm
+struct Leaf { n: i64 }
+struct Mid { leaf: Leaf }
+struct Outer { mid: Mid }
+pub fn main() {
+    let o = Outer { mid: Mid { leaf: Leaf { n: 1 } } }
+    o.mid.leaf.n = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_imm = Command::new(yant_bin())
+        .args(["check", p_imm.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_imm.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk_imm.stderr).contains("E203_IMMUTABLE_ASSIGN"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&chk_imm.stderr)
+    );
+
+    // 3. Unknown intermediate field -> E201_UNKNOWN_SYMBOL
+    let p_bad_field = dir.join("nested_fa_bad_field.yant");
+    std::fs::write(
+        &p_bad_field,
+        r#"mod nested_fa_bad_field
+struct Leaf { n: i64 }
+struct Mid { leaf: Leaf }
+struct Outer { mid: Mid }
+pub fn main() {
+    let mut o = Outer { mid: Mid { leaf: Leaf { n: 1 } } }
+    o.nope.leaf.n = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_bad_field = Command::new(yant_bin())
+        .args(["check", p_bad_field.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_bad_field.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk_bad_field.stderr).contains("E201_UNKNOWN_SYMBOL"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&chk_bad_field.stderr)
+    );
+
+    // 4. Leaf type mismatch -> E202_TYPE_MISMATCH
+    let p_bad_ty = dir.join("nested_fa_bad_ty.yant");
+    std::fs::write(
+        &p_bad_ty,
+        r#"mod nested_fa_bad_ty
+struct Leaf { n: i64 }
+struct Mid { leaf: Leaf }
+struct Outer { mid: Mid }
+pub fn main() {
+    let mut o = Outer { mid: Mid { leaf: Leaf { n: 1 } } }
+    o.mid.leaf.n = "oops"
+}
+"#,
+    )
+    .unwrap();
+    let chk_bad_ty = Command::new(yant_bin())
+        .args(["check", p_bad_ty.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_bad_ty.status.success());
+    assert!(
+        String::from_utf8_lossy(&chk_bad_ty.stderr).contains("E202_TYPE_MISMATCH"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&chk_bad_ty.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn match_int_patterns() {
+    let dir = std::env::temp_dir().join(format!("yant_match_int_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let p_ok = dir.join("ok.yt");
+    std::fs::write(
+        &p_ok,
+        r#"
+mod main
+
+fn classify(x: i64) -> str {
+    let borrowed = str_concat("bor", "rowed")
+    let out: str = match x {
+        0 => "zero",
+        1 => "one",
+        -1 => borrowed,
+        42 => str_concat("ans", "wer"),
+        _ => "other",
+    }
+    return out
+}
+
+fn stmt_match(x: i64) -> i64 {
+    let mut r: i64 = 0
+    match x {
+        0 => { r = 100 },
+        1 => { r = 101 },
+        -1 => { r = 99 },
+        42 => { r = 420 },
+        _ => { r = -999 },
+    }
+    return r
+}
+
+fn loop_match() -> i64 uses [IO] {
+    let mut i: i64 = -2
+    let mut sum: i64 = 0
+    while i < 50 {
+        i = i + 1
+        let tmp = str_concat("iter_", "tmp")
+        match i {
+            -1 => {
+                print(tmp)
+                continue
+            },
+            0 => { continue },
+            1 => { sum = sum + 1 },
+            42 => {
+                sum = sum + 42
+                break
+            },
+            _ => { sum = sum + 0 },
+        }
+    }
+    return sum
+}
+
+pub fn main() uses [IO] {
+    print(classify(0))
+    print(classify(1))
+    print(classify(-1))
+    print(classify(42))
+    print(classify(7))
+
+    print_i64(stmt_match(0))
+    print_i64(stmt_match(1))
+    print_i64(stmt_match(-1))
+    print_i64(stmt_match(42))
+    print_i64(stmt_match(7))
+
+    print_i64(loop_match())
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    // 1. Run via yant run
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "yant run stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let expected = "zero\none\nborrowed\nanswer\nother\n100\n101\n99\n420\n-999\niter_tmp\n43\n0\n0";
+    assert_eq!(stdout_norm(&run).trim(), expected);
+
+    // 2. Emit C and compile/run under strict C99 + ASan + UBSan
+    let c_path = dir.join("ok.c");
+    let bin_path = dir.join("ok_asan");
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "emit-c stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    std::fs::write(&c_path, &emit.stdout).unwrap();
+    let mut gcc_cmd = Command::new("gcc");
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    if cfg!(unix) {
+        gcc_cmd.arg("-fsanitize=address,undefined");
+    }
+    let gcc = gcc_cmd
+        .args([
+            "-pthread",
+            c_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc stderr:\n{}",
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+    let run_asan = Command::new(&bin_path).output().unwrap();
+    assert!(
+        run_asan.status.success(),
+        "asan stderr:\n{}",
+        String::from_utf8_lossy(&run_asan.stderr)
+    );
+    assert_eq!(stdout_norm(&run_asan).trim(), expected);
+
+    // 3. Reject missing wildcard on integer match
+    let p_no_wc = dir.join("no_wc.yt");
+    std::fs::write(
+        &p_no_wc,
+        r#"
+mod main
+
+pub fn main() -> i64 {
+    let x: i64 = 1
+    match x {
+        0 => { return 0 },
+        1 => { return 1 },
+    }
+    return 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_wc = Command::new(yant_bin())
+        .args(["check", p_no_wc.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_wc.status.success());
+    let stderr_wc = String::from_utf8_lossy(&chk_wc.stderr);
+    assert!(
+        stderr_wc.contains("E207_NON_EXHAUSTIVE_MATCH"),
+        "expected E207_NON_EXHAUSTIVE_MATCH, got:\n{}",
+        stderr_wc
+    );
+
+    // 4. Reject integer pattern on non-integer scrutinee
+    let p_bad_ty = dir.join("bad_ty.yt");
+    std::fs::write(
+        &p_bad_ty,
+        r#"
+mod main
+
+pub fn main() -> i64 {
+    let s: str = "hi"
+    match s {
+        0 => { return 0 },
+        _ => { return 1 },
+    }
+    return 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_ty = Command::new(yant_bin())
+        .args(["check", p_bad_ty.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_ty.status.success());
+    let stderr_ty = String::from_utf8_lossy(&chk_ty.stderr);
+    assert!(
+        stderr_ty.contains("E202_TYPE_MISMATCH"),
+        "expected E202_TYPE_MISMATCH, got:\n{}",
+        stderr_ty
+    );
+
+    // 5. Reject negative integer pattern on u64 scrutinee
+    let p_neg_u64 = dir.join("neg_u64.yt");
+    std::fs::write(
+        &p_neg_u64,
+        r#"
+mod main
+
+pub fn main() -> i64 {
+    let u: u64 = 1
+    match u {
+        -1 => { return 0 },
+        _ => { return 1 },
+    }
+    return 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_neg = Command::new(yant_bin())
+        .args(["check", p_neg_u64.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_neg.status.success());
+    let stderr_neg = String::from_utf8_lossy(&chk_neg.stderr);
+    assert!(
+        stderr_neg.contains("E202_TYPE_MISMATCH"),
+        "expected E202_TYPE_MISMATCH, got:\n{}",
+        stderr_neg
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+

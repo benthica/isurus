@@ -39,6 +39,12 @@ impl<'a> Parser<'a> {
             .unwrap_or_else(|| self.tokens.last().unwrap())
     }
 
+    fn peek_at(&self, offset: usize) -> &Token {
+        self.tokens
+            .get(self.pos + offset)
+            .unwrap_or_else(|| self.tokens.last().unwrap())
+    }
+
     fn advance(&mut self) -> &Token {
         let idx = self.pos.min(self.tokens.len().saturating_sub(1));
         if !matches!(self.tokens[idx].kind, TokenKind::Eof) {
@@ -248,6 +254,12 @@ impl<'a> Parser<'a> {
             });
             if self.peek().kind == TokenKind::Comma {
                 self.advance();
+            } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                let sp = self.peek().span;
+                self.err(sp, "expected ',' after struct field (or '}' to close struct)");
+                if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                    break;
+                }
             } else {
                 break;
             }
@@ -671,6 +683,31 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RParen, "')'");
                 Some(Pattern::ResErr(binding))
             }
+            TokenKind::Int(n) => {
+                self.advance();
+                Some(Pattern::Int(n))
+            }
+            TokenKind::Minus => {
+                self.advance();
+                let next = self.peek().clone();
+                match next.kind {
+                    TokenKind::Int(n) => {
+                        self.advance();
+                        Some(Pattern::Int(-n))
+                    }
+                    TokenKind::UInt(n) if n == (i64::MAX as u64) + 1 => {
+                        self.advance();
+                        Some(Pattern::Int(i64::MIN))
+                    }
+                    _ => {
+                        self.err(
+                            next.span,
+                            "expected integer literal after '-' in match pattern",
+                        );
+                        None
+                    }
+                }
+            }
             TokenKind::Ident(s) if s == "_" => {
                 self.advance();
                 Some(Pattern::Wildcard)
@@ -854,6 +891,14 @@ impl<'a> Parser<'a> {
                 };
                 Some(Stmt::Return { value, span: sp })
             }
+            TokenKind::Continue => {
+                self.advance();
+                Some(Stmt::Continue { span: sp })
+            }
+            TokenKind::Break => {
+                self.advance();
+                Some(Stmt::Break { span: sp })
+            }
             TokenKind::Ident(name) if self.peek_next().kind == TokenKind::Eq => {
                 self.advance();
                 self.advance();
@@ -864,11 +909,43 @@ impl<'a> Parser<'a> {
                     span: sp,
                 })
             }
+            TokenKind::Ident(object) if self.looks_like_field_assign() => {
+                self.advance();
+                let mut fields = Vec::new();
+                while self.peek().kind == TokenKind::Dot {
+                    self.advance();
+                    let (field, _) = self.expect_ident("field name after '.'")?;
+                    fields.push(field);
+                }
+                if !self.expect(TokenKind::Eq, "'=' after field path") {
+                    return None;
+                }
+                let value = self.parse_expr()?;
+                Some(Stmt::FieldAssign {
+                    object,
+                    fields,
+                    value,
+                    span: sp,
+                })
+            }
             _ => {
                 let expr = self.parse_expr()?;
                 Some(Stmt::Expr { expr, span: sp })
             }
         }
+    }
+
+    fn looks_like_field_assign(&self) -> bool {
+        let mut i = 1;
+        let mut saw_field = false;
+        while self.peek_at(i).kind == TokenKind::Dot {
+            if !matches!(self.peek_at(i + 1).kind, TokenKind::Ident(_)) {
+                return false;
+            }
+            saw_field = true;
+            i += 2;
+        }
+        saw_field && self.peek_at(i).kind == TokenKind::Eq
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
@@ -1425,6 +1502,12 @@ impl<'a> Parser<'a> {
                         fields.push((fname, val));
                         if self.peek().kind == TokenKind::Comma {
                             self.advance();
+                        } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                            let sp = self.peek().span;
+                            self.err(sp, "expected ',' after struct field (or '}' to close struct)");
+                            if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                                break;
+                            }
                         } else {
                             break;
                         }
@@ -1513,6 +1596,7 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
             Some(name) => format!("Err({})", name),
             None => "Err(_)".to_string(),
         },
+        Pattern::Int(n) => n.to_string(),
         Pattern::Wildcard => "_".to_string(),
     }
 }

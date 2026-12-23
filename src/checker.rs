@@ -38,7 +38,7 @@ fn extract_url_host(url: &str) -> &str {
     &rest[..end]
 }
 
-fn cap_satisfies(allowed: &str, req: &str) -> bool {
+pub fn cap_satisfies(allowed: &str, req: &str) -> bool {
     let (a_base, a_scope) = split_cap(allowed);
     let (r_base, r_scope) = split_cap(req);
     if a_base != r_base {
@@ -1570,6 +1570,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             current_post: cur_post,
             non_send_closures: HashSet::new(),
             scope_depth: 0,
+            loop_depth: 0,
             ai_ratchet_latched: false,
         };
 
@@ -1646,6 +1647,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 current_post: &[],
                 non_send_closures: HashSet::new(),
                 scope_depth: 0,
+                loop_depth: 0,
                 ai_ratchet_latched: false,
             };
             for p in &f.params {
@@ -1785,6 +1787,7 @@ struct FnChecker<'a> {
     current_post: &'a [(String, Expr)],
     non_send_closures: HashSet<String>,
     scope_depth: usize,
+    loop_depth: usize,
     ai_ratchet_latched: bool,
 }
 
@@ -2165,6 +2168,85 @@ impl<'a> FnChecker<'a> {
                 }
                 self.update_existing_interval(name, new_iv);
             }
+            Stmt::FieldAssign {
+                object,
+                fields,
+                value,
+                span,
+            } => {
+                let field_path = fields.join(".");
+                let Some(info) = self.lookup_var(object) else {
+                    self.err(
+                        *span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown variable '{}'", object),
+                    );
+                    let _ = self.check_expr(value, None);
+                    return;
+                };
+                if !info.mutable {
+                    self.err_patch(
+                        *span,
+                        "E203_IMMUTABLE_ASSIGN",
+                        format!(
+                            "cannot assign to field '{}' of immutable variable '{}'",
+                            field_path, object
+                        ),
+                        format!("declare with 'let mut {} = ...'", object),
+                    );
+                }
+                let mut cur_ty = info.ty.clone();
+                for field in fields {
+                    let Type::Named(sname) = &cur_ty else {
+                        self.err(
+                            *span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "cannot assign field '{}' on non-struct type {}",
+                                field,
+                                cur_ty.display()
+                            ),
+                        );
+                        let _ = self.check_expr(value, None);
+                        return;
+                    };
+                    let Some(sdecl) = self.structs.get(sname).copied() else {
+                        self.err(
+                            *span,
+                            "E202_TYPE_MISMATCH",
+                            format!("type '{}' is not a struct", sname),
+                        );
+                        let _ = self.check_expr(value, None);
+                        return;
+                    };
+                    let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *field) else {
+                        self.err(
+                            *span,
+                            "E201_UNKNOWN_SYMBOL",
+                            format!("struct '{}' has no field '{}'", sname, field),
+                        );
+                        let _ = self.check_expr(value, None);
+                        return;
+                    };
+                    cur_ty = fdecl.ty.clone();
+                }
+                let expected_ty = cur_ty;
+                if let Some(actual) = self.check_expr(value, Some(&expected_ty)) {
+                    if actual != expected_ty {
+                        self.err(
+                            *span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "cannot assign {} to '{}.{}' of type {}",
+                                actual.display(),
+                                object,
+                                field_path,
+                                expected_ty.display()
+                            ),
+                        );
+                    }
+                }
+            }
             Stmt::If {
                 cond,
                 then_body,
@@ -2251,9 +2333,11 @@ impl<'a> FnChecker<'a> {
                 }
                 self.scopes.push(HashMap::new());
                 self.intervals.push(HashMap::new());
+                self.loop_depth += 1;
                 for s in body {
                     self.check_stmt(s);
                 }
+                self.loop_depth -= 1;
                 self.intervals.pop();
                 self.scopes.pop();
             }
@@ -2279,9 +2363,11 @@ impl<'a> FnChecker<'a> {
                 self.type_info.for_elem_types.insert(*span, elem_ty.clone());
                 self.scopes.push(HashMap::new());
                 self.insert_var(var.clone(), elem_ty, false);
+                self.loop_depth += 1;
                 for s in body {
                     self.check_stmt(s);
                 }
+                self.loop_depth -= 1;
                 self.scopes.pop();
             }
             Stmt::Match {
@@ -2432,6 +2518,26 @@ impl<'a> FnChecker<'a> {
                     }
                 }
             }
+            Stmt::Continue { span } => {
+                if self.loop_depth == 0 {
+                    self.err_patch(
+                        *span,
+                        "E252_CONTINUE_OUTSIDE_LOOP",
+                        "'continue' can only be used inside a 'while' or 'for' loop",
+                        "move 'continue' inside a loop body or remove it",
+                    );
+                }
+            }
+            Stmt::Break { span } => {
+                if self.loop_depth == 0 {
+                    self.err_patch(
+                        *span,
+                        "E253_BREAK_OUTSIDE_LOOP",
+                        "'break' can only be used inside a 'while' or 'for' loop",
+                        "move 'break' inside a loop body or remove it",
+                    );
+                }
+            }
             Stmt::Return { value, span } => match value {
                 Some(expr) => {
                     let expected = self.ret_ty.clone();
@@ -2524,6 +2630,56 @@ impl<'a> FnChecker<'a> {
             Pattern::Wildcard => {
                 *has_wildcard = true;
             }
+            Pattern::Int(n) => match scrut_ty {
+                Type::I64 => {
+                    covered.insert(n.to_string());
+                }
+                Type::U8 => {
+                    if *n < 0 || *n > u8::MAX as i64 {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!("integer pattern {} is out of range for type u8", n),
+                        );
+                    } else {
+                        covered.insert(n.to_string());
+                    }
+                }
+                Type::U32 => {
+                    if *n < 0 || *n > u32::MAX as i64 {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!("integer pattern {} is out of range for type u32", n),
+                        );
+                    } else {
+                        covered.insert(n.to_string());
+                    }
+                }
+                Type::U64 => {
+                    if *n < 0 {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "negative integer pattern {} does not match unsigned type u64",
+                                n
+                            ),
+                        );
+                    } else {
+                        covered.insert(n.to_string());
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!(
+                        "integer pattern {} does not match type {}",
+                        n,
+                        scrut_ty.display()
+                    ),
+                ),
+            },
             Pattern::OptSome(binding) => match scrut_ty {
                 Type::Opt(inner) => {
                     covered.insert("Some".to_string());
@@ -2679,6 +2835,7 @@ impl<'a> FnChecker<'a> {
                 }
                 m
             }
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 => vec!["_".to_string()],
             _ => Vec::new(),
         };
 
@@ -4417,6 +4574,14 @@ impl<'a> FnChecker<'a> {
                             }
                             self.type_info.resolved_methods.insert(expr.span, mangled.clone());
                             Some(sig.ret.clone())
+                        } else if let (Type::Vec(elem), "at") = (&recv_ty, method.as_str()) {
+                            self.err_patch(
+                                expr.span,
+                                "E201_UNKNOWN_SYMBOL",
+                                format!("no method 'at' on type {}", recv_ty.display()),
+                                "use indexing v[i] or v.get(i) (returns opt[T])",
+                            );
+                            Some((**elem).clone())
                         } else {
                             self.err(
                                 expr.span,
@@ -4688,10 +4853,12 @@ impl<'a> FnChecker<'a> {
                 }
                 let saved_caps = self.allowed_caps.clone();
                 let saved_ret = self.ret_ty.clone();
+                let saved_loop_depth = self.loop_depth;
                 if !uses.is_empty() {
                     self.allowed_caps = uses.iter().cloned().collect();
                 }
                 self.ret_ty = ret_ty.clone();
+                self.loop_depth = 0;
                 self.scopes.push(HashMap::new());
                 for pr in params {
                     self.insert_var(pr.name.clone(), pr.ty.clone(), false);
@@ -4702,6 +4869,7 @@ impl<'a> FnChecker<'a> {
                 self.scopes.pop();
                 self.allowed_caps = saved_caps;
                 self.ret_ty = saved_ret;
+                self.loop_depth = saved_loop_depth;
                 let param_tys = params.iter().map(|p| p.ty.clone()).collect();
                 Some(Type::Fn(param_tys, Box::new(ret_ty.clone()), uses.clone()))
             }
@@ -4915,6 +5083,12 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             }
             collect_free_vars_expr(value, bound, out);
         }
+        Stmt::FieldAssign { object, value, .. } => {
+            if !bound.contains(object) && !out.contains(object) {
+                out.push(object.clone());
+            }
+            collect_free_vars_expr(value, bound, out);
+        }
         Stmt::If { cond, then_body, else_body, .. } => {
             collect_free_vars_expr(cond, bound, out);
             let mut b1 = bound.clone();
@@ -4963,6 +5137,83 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             }
         }
         Stmt::Expr { expr, .. } => collect_free_vars_expr(expr, bound, out),
+        Stmt::Continue { .. } | Stmt::Break { .. } => {}
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lexer, parser};
+
+    fn check_src(src: &str) -> Vec<Diagnostic> {
+        let tokens = lexer::tokenize("test.yant", src).expect("lex");
+        let module = parser::parse_module("test.yant", &tokens).expect("parse");
+        check_module("test.yant", &module).diags
+    }
+
+    #[test]
+    fn split_and_satisfies_scoped_ffi() {
+        assert_eq!(split_cap("FFI(\"sqlite3\")"), ("FFI", Some("sqlite3")));
+        assert_eq!(split_cap("FFI"), ("FFI", None));
+
+        assert!(cap_satisfies("FFI(\"sqlite3\")", "FFI(\"sqlite3\")"));
+        assert!(!cap_satisfies("FFI(\"sqlite3\")", "FFI(\"tls\")"));
+        assert!(!cap_satisfies("FFI(\"sqlite3\")", "FFI"));
+        assert!(cap_satisfies("FFI", "FFI(\"sqlite3\")"));
+        assert!(cap_satisfies("FFI", "FFI"));
+    }
+
+    #[test]
+    fn scoped_ffi_extern_fn_and_caller_enforcement() {
+        let ok_scoped = check_src(
+            r#"
+mod ok_scoped
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+fn main() -> unit uses [FFI("sqlite3")] {
+    let _ = sqlite3_open()
+}
+"#,
+        );
+        assert!(ok_scoped.is_empty(), "unexpected diags: {:?}", ok_scoped);
+
+        let ok_unscoped_caller = check_src(
+            r#"
+mod ok_unscoped
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+fn main() -> unit uses [FFI] {
+    let _ = sqlite3_open()
+}
+"#,
+        );
+        assert!(ok_unscoped_caller.is_empty(), "unexpected diags: {:?}", ok_unscoped_caller);
+
+        let bad_scope = check_src(
+            r#"
+mod bad_scope
+extern fn tls_connect() -> i64 uses [FFI("tls")]
+fn main() -> unit uses [FFI("sqlite3")] {
+    let _ = tls_connect()
+}
+"#,
+        );
+        assert!(
+            bad_scope.iter().any(|d| d.code == "E221_CAPABILITY_SCOPE_EXCEEDED"),
+            "expected E221_CAPABILITY_SCOPE_EXCEEDED, got: {:?}",
+            bad_scope
+        );
+
+        let lure_scoped = check_src(
+            r#"
+mod lure_scoped
+fn decoy() -> unit uses [Deception.Alert, FFI("sqlite3")] {}
+"#,
+        );
+        assert!(
+            lure_scoped.iter().any(|d| d.code == "E226_FORBIDDEN_LURE_CAPABILITY"),
+            "expected E226_FORBIDDEN_LURE_CAPABILITY, got: {:?}",
+            lure_scoped
+        );
     }
 }

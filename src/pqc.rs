@@ -20,6 +20,12 @@ pub(crate) const MLDSA_VERIFY: &str = "crypto_mldsa65_verify";
 pub(crate) const MLDSA_KEY_PAIR: &str = "MlDsa65KeyPair";
 pub(crate) const MLDSA_PUBLIC_KEY: Type = Type::Bytes(1952);
 pub(crate) const MLDSA_SIGNATURE: Type = Type::Bytes(3309);
+pub(crate) const HYBRID_SIG_KEYGEN: &str = "crypto_hybrid_sig_keygen";
+pub(crate) const HYBRID_SIG_SIGN: &str = "crypto_hybrid_sig_sign";
+pub(crate) const HYBRID_SIG_VERIFY: &str = "crypto_hybrid_sig_verify";
+pub(crate) const HYBRID_SIG_KEY_PAIR: &str = "HybridSigKeyPair";
+pub(crate) const HYBRID_SIG_PUBLIC_KEY: Type = Type::Bytes(1984);
+pub(crate) const HYBRID_SIG_SIGNATURE: Type = Type::Bytes(3381);
 
 pub(crate) struct Builtin {
     pub params: Vec<Type>,
@@ -27,9 +33,10 @@ pub(crate) struct Builtin {
     pub rng: bool,
     pub xwing: bool,
     pub mldsa: bool,
+    pub hybrid_sig: bool,
 }
 
-pub(crate) const BUILTINS: [&str; 9] = [
+pub(crate) const BUILTINS: [&str; 12] = [
     KEYGEN,
     ENCAPS,
     DECAPS,
@@ -39,27 +46,32 @@ pub(crate) const BUILTINS: [&str; 9] = [
     MLDSA_KEYGEN,
     MLDSA_SIGN,
     MLDSA_VERIFY,
+    HYBRID_SIG_KEYGEN,
+    HYBRID_SIG_SIGN,
+    HYBRID_SIG_VERIFY,
 ];
 
 pub(crate) fn builtin(name: &str) -> Option<Builtin> {
     let result = |ty| Type::Res(Box::new(ty), Box::new(Type::Str));
     let named = |name: &str| Type::Named(name.into());
-    let (params, ret, rng, xwing, mldsa) = match name {
-        KEYGEN => (vec![], named(KEY_PAIR), true, false, false),
-        ENCAPS => (vec![PUBLIC_KEY], result(named(ENCAPSULATION)), true, false, false),
+    let (params, ret, rng, xwing, mldsa, hybrid_sig) = match name {
+        KEYGEN => (vec![], named(KEY_PAIR), true, false, false, false),
+        ENCAPS => (vec![PUBLIC_KEY], result(named(ENCAPSULATION)), true, false, false, false),
         DECAPS => (
             vec![private_key(), CIPHERTEXT],
             result(shared_secret()),
             false,
             false,
             false,
+            false,
         ),
-        XWING_KEYGEN => (vec![], named(XWING_KEY_PAIR), true, true, false),
+        XWING_KEYGEN => (vec![], named(XWING_KEY_PAIR), true, true, false, false),
         XWING_ENCAPS => (
             vec![XWING_PUBLIC_KEY],
             result(named(XWING_ENCAPSULATION)),
             true,
             true,
+            false,
             false,
         ),
         XWING_DECAPS => (
@@ -68,18 +80,38 @@ pub(crate) fn builtin(name: &str) -> Option<Builtin> {
             false,
             true,
             false,
+            false,
         ),
-        MLDSA_KEYGEN => (vec![], named(MLDSA_KEY_PAIR), true, false, true),
+        MLDSA_KEYGEN => (vec![], named(MLDSA_KEY_PAIR), true, false, true, false),
         MLDSA_SIGN => (
             vec![mldsa_private_key(), Type::Str],
             result(MLDSA_SIGNATURE),
             true,
             false,
             true,
+            false,
         ),
         MLDSA_VERIFY => (
             vec![MLDSA_PUBLIC_KEY, Type::Str, MLDSA_SIGNATURE],
             Type::Bool,
+            false,
+            false,
+            true,
+            false,
+        ),
+        HYBRID_SIG_KEYGEN => (vec![], named(HYBRID_SIG_KEY_PAIR), true, false, false, true),
+        HYBRID_SIG_SIGN => (
+            vec![hybrid_sig_private_key(), Type::Str],
+            result(HYBRID_SIG_SIGNATURE),
+            true,
+            false,
+            false,
+            true,
+        ),
+        HYBRID_SIG_VERIFY => (
+            vec![HYBRID_SIG_PUBLIC_KEY, Type::Str, HYBRID_SIG_SIGNATURE],
+            Type::Bool,
+            false,
             false,
             false,
             true,
@@ -92,6 +124,7 @@ pub(crate) fn builtin(name: &str) -> Option<Builtin> {
         rng,
         xwing,
         mldsa,
+        hybrid_sig,
     })
 }
 
@@ -103,11 +136,15 @@ pub(crate) fn mldsa_private_key() -> Type {
     Type::Secret(Box::new(Type::Bytes(4032)))
 }
 
+pub(crate) fn hybrid_sig_private_key() -> Type {
+    Type::Secret(Box::new(Type::Bytes(4064)))
+}
+
 pub(crate) fn shared_secret() -> Type {
     Type::Secret(Box::new(Type::Bytes(32)))
 }
 
-pub(crate) fn structs() -> [StructDecl; 5] {
+pub(crate) fn structs() -> [StructDecl; 6] {
     let span = Span { file_id: 0, line: 0, col: 0 };
     let make_struct = |name: &str, fields: [(&str, Type); 2]| StructDecl {
         is_pub: true,
@@ -156,6 +193,13 @@ pub(crate) fn structs() -> [StructDecl; 5] {
                 ("private_key", mldsa_private_key()),
             ],
         ),
+        make_struct(
+            HYBRID_SIG_KEY_PAIR,
+            [
+                ("public_key", HYBRID_SIG_PUBLIC_KEY),
+                ("private_key", hybrid_sig_private_key()),
+            ],
+        ),
     ]
 }
 
@@ -164,7 +208,12 @@ pub(crate) fn contains_secret(ty: &Type) -> bool {
         Type::Secret(_) => true,
         Type::Named(name) => matches!(
             name.as_str(),
-            KEY_PAIR | ENCAPSULATION | XWING_KEY_PAIR | XWING_ENCAPSULATION | MLDSA_KEY_PAIR
+            KEY_PAIR
+                | ENCAPSULATION
+                | XWING_KEY_PAIR
+                | XWING_ENCAPSULATION
+                | MLDSA_KEY_PAIR
+                | HYBRID_SIG_KEY_PAIR
         ),
         Type::Res(ok, err) => contains_secret(ok) || contains_secret(err),
         Type::Opt(inner) => contains_secret(inner),

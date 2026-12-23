@@ -131,7 +131,7 @@ fn subst_stmt(stmt: &mut Stmt, subst: &HashMap<String, Type>) {
             }
             subst_expr(value, subst);
         }
-        Stmt::Assign { value, .. } => subst_expr(value, subst),
+        Stmt::Assign { value, .. } | Stmt::FieldAssign { value, .. } => subst_expr(value, subst),
         Stmt::Expr { expr, .. } => subst_expr(expr, subst),
         Stmt::If { cond, then_body, else_body, .. } => {
             subst_expr(cond, subst);
@@ -177,6 +177,7 @@ fn subst_stmt(stmt: &mut Stmt, subst: &HashMap<String, Type>) {
                 subst_expr(v, subst);
             }
         }
+        Stmt::Continue { .. } | Stmt::Break { .. } => {}
     }
 }
 
@@ -323,7 +324,9 @@ impl MonoCtx {
                     env.insert(name.clone(), t);
                 }
             }
-            Stmt::Assign { value, .. } => self.rewrite_expr(value, env),
+            Stmt::Assign { value, .. } | Stmt::FieldAssign { value, .. } => {
+                self.rewrite_expr(value, env)
+            }
             Stmt::Expr { expr, .. } => self.rewrite_expr(expr, env),
             Stmt::If { cond, then_body, else_body, .. } => {
                 self.rewrite_expr(cond, env);
@@ -375,6 +378,7 @@ impl MonoCtx {
                     self.rewrite_expr(v, env);
                 }
             }
+            Stmt::Continue { .. } | Stmt::Break { .. } => {}
         }
     }
 }

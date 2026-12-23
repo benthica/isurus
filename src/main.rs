@@ -5,6 +5,7 @@ mod cc;
 mod pqc;
 mod checker;
 mod codegen_c;
+mod codegen_ydir;
 mod diag;
 mod fmt;
 mod fuzz;
@@ -16,6 +17,7 @@ mod manifest;
 mod mcp;
 mod mldsa_host;
 mod mono;
+mod native_spec;
 mod parser;
 mod pkg;
 mod policy;
@@ -51,7 +53,7 @@ fn print_usage() {
     eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
     eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] <file.yant>");
-    eprintln!("  yant emit-c <file.yant>");
+    eprintln!("  yant emit-c [--debug] [--hardened] <file.yant>");
     eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [--no-cache] [<file.yant>] [-o <out>]");
     eprintln!("  yant run [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [<file.yant>]");
@@ -90,19 +92,6 @@ fn load_and_check_with_policy_ctx(
     } else {
         Err(res.diags)
     }
-}
-
-fn load_and_check_with_policy(
-    path: &str,
-    pol: &policy::CapabilityPolicy,
-) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
-    load_and_check_with_policy_ctx(path, pol, None)
-}
-
-fn load_and_check(
-    path: &str,
-) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
-    load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
 }
 
 fn load_and_check_ctx(
@@ -207,7 +196,7 @@ fn compile_to_bin(
         }
     }
 
-    let mut c_code = codegen_c::emit_c_hardened(&module, &type_info, hardened);
+    let mut c_code = codegen_c::emit_c_with_options(&module, &type_info, hardened, debug);
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
     }
@@ -280,6 +269,13 @@ struct ParsedArgs {
     pass_args: Vec<String>,
 }
 
+fn is_unknown_flag(arg: &str) -> bool {
+    arg.starts_with("--")
+        || (arg.starts_with('-')
+            && arg.len() >= 2
+            && arg.chars().nth(1).map(|c| c.is_ascii_alphabetic()).unwrap_or(false))
+}
+
 fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut allow: Option<String> = None;
     let mut deny: Option<String> = None;
@@ -332,6 +328,20 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "-o" if i + 1 < args.len() => {
                 out_opt = Some(args[i + 1].clone());
                 i += 1;
+            }
+            other if is_unknown_flag(other) => {
+                eprintln!(
+                    "{}",
+                    diag::Diagnostic::new(
+                        "E001_IO_ERROR",
+                        "cli",
+                        0,
+                        0,
+                        format!("unknown flag '{}' (use '--' before passing flags to the program)", other),
+                    )
+                    .format_human()
+                );
+                exit(1);
             }
             other => positional.push(other.to_string()),
         }
@@ -776,6 +786,9 @@ fn main() {
     match args[1].as_str() {
         "--version" | "-V" => {
             println!("yant {}", env!("CARGO_PKG_VERSION"));
+        }
+        "--help" | "-h" => {
+            print_usage();
         }
         "mcp" => {
             mcp::run_mcp_server();
@@ -1276,11 +1289,37 @@ fn main() {
                 exit(1);
             }
             let mut hardened = false;
+            let mut debug = false;
             let mut path_opt: Option<&str> = None;
+            let mut after_double_dash = false;
             for a in &args[2..] {
-                if a == "--hardened" {
-                    hardened = true;
-                } else if path_opt.is_none() {
+                if !after_double_dash && a == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if !after_double_dash {
+                    if a == "--hardened" {
+                        hardened = true;
+                        continue;
+                    } else if a == "--debug" {
+                        debug = true;
+                        continue;
+                    } else if is_unknown_flag(a) {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new(
+                                "E001_IO_ERROR",
+                                "cli",
+                                0,
+                                0,
+                                format!("unknown flag '{}'", a),
+                            )
+                            .format_human()
+                        );
+                        exit(1);
+                    }
+                }
+                if path_opt.is_none() {
                     path_opt = Some(a.as_str());
                 }
             }
@@ -1305,7 +1344,7 @@ fn main() {
                 }
             }
             match load_and_check_ctx(path, Some(&load_ctx)) {
-                Ok((m, ti)) => print!("{}", codegen_c::emit_c_hardened(&m, &ti, hardened)),
+                Ok((m, ti)) => print!("{}", codegen_c::emit_c_with_options(&m, &ti, hardened, debug)),
                 Err(diags) => {
                     for d in &diags {
                         eprintln!("{}", d.format_human());
@@ -1460,6 +1499,20 @@ fn main() {
                     exit(1);
                 }
             }
+        }
+        other if is_unknown_flag(other) => {
+            eprintln!(
+                "{}",
+                diag::Diagnostic::new(
+                    "E001_IO_ERROR",
+                    "cli",
+                    0,
+                    0,
+                    format!("unknown flag '{}'", other),
+                )
+                .format_human()
+            );
+            exit(1);
         }
         _ => {
             print_usage();

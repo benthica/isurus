@@ -235,6 +235,7 @@ pub enum Pattern {
     OptNone,
     ResOk(Option<String>),
     ResErr(Option<String>),
+    Int(i64),
     Wildcard,
 }
 
@@ -263,6 +264,12 @@ pub enum Stmt {
     },
     Assign {
         name: String,
+        value: Expr,
+        span: Span,
+    },
+    FieldAssign {
+        object: String,
+        fields: Vec<String>,
         value: Expr,
         span: Span,
     },
@@ -299,6 +306,12 @@ pub enum Stmt {
     },
     Return {
         value: Option<Expr>,
+        span: Span,
+    },
+    Continue {
+        span: Span,
+    },
+    Break {
         span: Span,
     },
     Expr {

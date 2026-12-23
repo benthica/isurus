@@ -30,6 +30,8 @@ pub enum TokenKind {
     Scope,
     Spawn,
     Return,
+    Continue,
+    Break,
     True,
     False,
     Some,
@@ -147,6 +149,65 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                         't' => s.push('\t'),
                         '"' => s.push('"'),
                         '\\' => s.push('\\'),
+                        'x' => {
+                            let esc_line = line;
+                            let esc_col = col;
+                            if i + 3 >= chars.len() {
+                                diags.push(Diagnostic::new(
+                                    "E101_LEX_ERROR",
+                                    file,
+                                    esc_line,
+                                    esc_col,
+                                    "incomplete hex escape sequence '\\xNN'",
+                                ));
+                                i += 2;
+                                col += 2;
+                                continue;
+                            }
+                            let h1 = chars[i + 2];
+                            let h2 = chars[i + 3];
+                            match (h1.to_digit(16), h2.to_digit(16)) {
+                                (Some(d1), Some(d2)) => {
+                                    let byte = ((d1 << 4) | d2) as u8;
+                                    if (0x01..=0x7f).contains(&byte) {
+                                        s.push(byte as char);
+                                    } else {
+                                        diags.push(Diagnostic::new(
+                                            "E101_LEX_ERROR",
+                                            file,
+                                            esc_line,
+                                            esc_col,
+                                            format!(
+                                                "hex escape '\\x{}{}' out of allowed ASCII range 0x01..=0x7f",
+                                                h1, h2
+                                            ),
+                                        ));
+                                    }
+                                    i += 4;
+                                    col += 4;
+                                }
+                                _ => {
+                                    diags.push(Diagnostic::new(
+                                        "E101_LEX_ERROR",
+                                        file,
+                                        esc_line,
+                                        esc_col,
+                                        "invalid or incomplete hex escape sequence '\\xNN'",
+                                    ));
+                                    if h1 == '"' || h1 == '\n' {
+                                        i += 2;
+                                        col += 2;
+                                    } else if h2 == '"' || h2 == '\n' {
+                                        i += 3;
+                                        col += 3;
+                                    } else {
+                                        i += 4;
+                                        col += 4;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         other => s.push(other),
                     }
                     i += 2;
@@ -251,6 +312,8 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 "scope" => TokenKind::Scope,
                 "spawn" => TokenKind::Spawn,
                 "return" => TokenKind::Return,
+                "continue" => TokenKind::Continue,
+                "break" => TokenKind::Break,
                 "true" => TokenKind::True,
                 "false" => TokenKind::False,
                 "Some" => TokenKind::Some,
@@ -342,5 +405,53 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
         Ok(tokens)
     } else {
         Err(diags)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lex_str(src: &str) -> Result<String, Vec<Diagnostic>> {
+        let tokens = tokenize("test.yt", src)?;
+        match &tokens[0].kind {
+            TokenKind::Str(s) => Ok(s.clone()),
+            other => panic!("expected Str token, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn hex_escape_valid_ascii() {
+        assert_eq!(lex_str(r#""\x01""#).unwrap(), "\u{01}");
+        assert_eq!(lex_str(r#""\x1b""#).unwrap(), "\u{1b}");
+        assert_eq!(lex_str(r#""\x1B""#).unwrap(), "\u{1b}");
+        assert_eq!(lex_str(r#""\x41""#).unwrap(), "A");
+        assert_eq!(lex_str(r#""\x7f""#).unwrap(), "\u{7f}");
+        assert_eq!(lex_str(r#""\x7F""#).unwrap(), "\u{7f}");
+        assert_eq!(lex_str(r#""a\x1b[31mhi\x7f""#).unwrap(), "a\u{1b}[31mhi\u{7f}");
+    }
+
+    #[test]
+    fn hex_escape_rejects_nul_and_non_ascii() {
+        for bad in [r#""\x00""#, r#""\x80""#, r#""\xff""#, r#""\xFF""#] {
+            let err = tokenize("test.yt", bad).unwrap_err();
+            assert_eq!(err[0].code, "E101_LEX_ERROR", "input: {bad}");
+        }
+    }
+
+    #[test]
+    fn hex_escape_rejects_truncated_and_non_hex() {
+        for bad in [
+            r#""\x""#,
+            r#""\x4""#,
+            r#""\x"#,
+            r#""\x4"#,
+            r#""\xzz""#,
+            r#""\x4g""#,
+            r#""\xg4""#,
+        ] {
+            let err = tokenize("test.yt", bad).unwrap_err();
+            assert_eq!(err[0].code, "E101_LEX_ERROR", "input: {bad}");
+        }
     }
 }

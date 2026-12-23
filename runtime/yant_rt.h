@@ -1,13 +1,11 @@
 #ifndef YANT_RT_H
 #define YANT_RT_H
 
-#ifndef _WIN32
-#ifndef _POSIX_C_SOURCE
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
-#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#if !defined(_WIN32) && defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
-#endif
 #endif
 
 #include <stdint.h>
@@ -600,6 +598,16 @@ static inline void yant_str_rc_grow(void) {
     yant_str_rc_cap = new_cap;
 }
 
+static inline int64_t yant_str_rc_live_fast(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(&yant_str_rc_live_allocs, __ATOMIC_ACQUIRE);
+#elif defined(_MSC_VER)
+    return InterlockedCompareExchange64((volatile LONG64*)&yant_str_rc_live_allocs, 0, 0);
+#else
+    return yant_str_rc_live_allocs;
+#endif
+}
+
 static inline char* yant_str_own(char* ptr) {
     if (!ptr) return NULL;
     yant_str_rc_lock();
@@ -626,13 +634,19 @@ static inline char* yant_str_own(char* ptr) {
     yant_str_rc_tab[ins].ptr = key;
     yant_str_rc_tab[ins].rc = 1U;
     yant_str_rc_tab[ins].state = 1U;
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&yant_str_rc_live_allocs, yant_str_rc_live_allocs + 1, __ATOMIC_RELEASE);
+#elif defined(_MSC_VER)
+    InterlockedIncrement64((volatile LONG64*)&yant_str_rc_live_allocs);
+#else
     yant_str_rc_live_allocs++;
+#endif
     yant_str_rc_unlock();
     return ptr;
 }
 
 static inline yant_str yant_str_inc(yant_str s) {
-    if (!s) return s;
+    if (!s || yant_str_rc_live_fast() == 0) return s;
     yant_str_rc_lock();
     if (yant_str_rc_cap > 0U) {
         size_t mask = yant_str_rc_cap - 1U;
@@ -651,7 +665,7 @@ static inline yant_str yant_str_inc(yant_str s) {
 }
 
 static inline void yant_str_dec(yant_str s) {
-    if (!s) return;
+    if (!s || yant_str_rc_live_fast() == 0) return;
     uintptr_t to_free = 0U;
     yant_str_rc_lock();
     if (yant_str_rc_cap > 0U) {
@@ -665,7 +679,13 @@ static inline void yant_str_dec(yant_str s) {
                     yant_str_rc_tab[idx].ptr = 0U;
                     yant_str_rc_tab[idx].rc = 0U;
                     yant_str_rc_tab[idx].state = 2U;
+#if defined(__GNUC__) || defined(__clang__)
+                    __atomic_store_n(&yant_str_rc_live_allocs, yant_str_rc_live_allocs - 1, __ATOMIC_RELEASE);
+#elif defined(_MSC_VER)
+                    InterlockedDecrement64((volatile LONG64*)&yant_str_rc_live_allocs);
+#else
                     yant_str_rc_live_allocs--;
+#endif
                 } else {
                     yant_str_rc_tab[idx].rc--;
                 }
@@ -927,44 +947,103 @@ static inline int64_t yant_args_len(void) {
     return (int64_t)yant_g_argc;
 }
 
+static inline const char* yant_str_find_needle(const char* p, const char* end,
+                                               const char* needle, size_t nlen) {
+    if (nlen == 1) {
+        return (const char*)memchr(p, (int)(unsigned char)needle[0], (size_t)(end - p));
+    }
+    return strstr(p, needle);
+}
+
 static inline yant_str yant_str_replace(yant_str s, yant_str from, yant_str to) {
     const char* src = s ? s : "";
     const char* needle = from ? from : "";
     const char* repl = to ? to : "";
     size_t nlen = strlen(needle);
+    size_t slen = strlen(src);
     if (nlen == 0) {
-        size_t slen = strlen(src);
         char* copy = (char*)malloc(slen + 1);
         if (!copy) yant_oom();
         memcpy(copy, src, slen + 1);
-        return copy;
+        return yant_str_own(copy);
     }
     size_t rlen = strlen(repl);
+    const char* end = src + slen;
+    /* Single-pass fast path when replacement length equals needle length:
+       out_len == slen is already known without a counting pass. */
+    if (rlen == nlen) {
+        char* out = (char*)malloc(slen + 1);
+        if (!out) yant_oom();
+        memcpy(out, src, slen + 1);
+        const char* scan = src;
+        const char* hit = NULL;
+        while ((hit = yant_str_find_needle(scan, end, needle, nlen)) != NULL) {
+            memcpy(out + (size_t)(hit - src), repl, nlen);
+            scan = hit + nlen;
+        }
+        return yant_str_own(out);
+    }
+    /* General case (rlen != nlen): single search pass caching match offsets
+       on the stack (up to 64 matches) with heap fallback for larger counts. */
+    size_t stack_offs[64];
+    size_t* offs = stack_offs;
+    size_t cap = 64;
     size_t count = 0;
     const char* scan = src;
-    while ((scan = strstr(scan, needle)) != NULL) {
-        count++;
-        scan += nlen;
-    }
-    size_t slen = strlen(src);
-    size_t out_len = slen + count * (rlen >= nlen ? (rlen - nlen) : 0);
-    if (rlen < nlen) out_len = slen - count * (nlen - rlen);
-    char* out = (char*)malloc(out_len + 1);
-    if (!out) yant_oom();
-    char* dst = out;
-    scan = src;
     const char* hit = NULL;
-    while ((hit = strstr(scan, needle)) != NULL) {
-        size_t chunk = (size_t)(hit - scan);
-        memcpy(dst, scan, chunk);
-        dst += chunk;
-        memcpy(dst, repl, rlen);
-        dst += rlen;
+    while ((hit = yant_str_find_needle(scan, end, needle, nlen)) != NULL) {
+        if (count == cap) {
+            size_t new_cap = cap * 2;
+            size_t* next = NULL;
+            if (offs == stack_offs) {
+                next = (size_t*)malloc(new_cap * sizeof(size_t));
+                if (!next) yant_oom();
+                memcpy(next, stack_offs, count * sizeof(size_t));
+            } else {
+                next = (size_t*)realloc(offs, new_cap * sizeof(size_t));
+                if (!next) {
+                    free(offs);
+                    yant_oom();
+                }
+            }
+            offs = next;
+            cap = new_cap;
+        }
+        offs[count++] = (size_t)(hit - src);
         scan = hit + nlen;
     }
-    size_t tail = strlen(scan);
-    memcpy(dst, scan, tail + 1);
-    return out;
+    if (count == 0) {
+        char* copy = (char*)malloc(slen + 1);
+        if (!copy) yant_oom();
+        memcpy(copy, src, slen + 1);
+        return yant_str_own(copy);
+    }
+    size_t out_len = (rlen >= nlen)
+        ? slen + count * (rlen - nlen)
+        : slen - count * (nlen - rlen);
+    char* out = (char*)malloc(out_len + 1);
+    if (!out) {
+        if (offs != stack_offs) free(offs);
+        yant_oom();
+    }
+    char* dst = out;
+    size_t pos = 0;
+    for (size_t i = 0; i < count; i++) {
+        size_t off = offs[i];
+        size_t chunk = off - pos;
+        if (chunk > 0) {
+            memcpy(dst, src + pos, chunk);
+            dst += chunk;
+        }
+        if (rlen > 0) {
+            memcpy(dst, repl, rlen);
+            dst += rlen;
+        }
+        pos = off + nlen;
+    }
+    memcpy(dst, src + pos, (slen - pos) + 1);
+    if (offs != stack_offs) free(offs);
+    return yant_str_own(out);
 }
 
 static inline yant_str yant_path_join(yant_str a, yant_str b) {
@@ -1080,7 +1159,7 @@ static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
             if (!out) yant_oom();
             memcpy(out, start, len);
             out[len] = '\0';
-            return out;
+            return yant_str_own(out);
         } else {
             const char* start = p;
             while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') p++;
@@ -1090,7 +1169,7 @@ static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
             if (!out) yant_oom();
             memcpy(out, start, len);
             out[len] = '\0';
-            return out;
+            return yant_str_own(out);
         }
     }
     free(pat);
@@ -1161,7 +1240,7 @@ static inline char* yant_raw_http_serve_once(int64_t port, yant_str body) {
     }
     free(resp);
     yant_close_sock(cfd);
-    return path_out;
+    return yant_str_own(path_out);
 }
 
 static inline int64_t yant_raw_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) {
@@ -1937,7 +2016,7 @@ static inline char* yant_raw_proc_run(yant_str cmd) {
         return NULL;
     }
 #endif
-    return buf;
+    return yant_str_own(buf);
 }
 
 static inline int64_t yant_raw_proc_status(yant_str cmd) {
@@ -2050,7 +2129,7 @@ static inline char* yant_raw_https_curl(yant_str method, yant_str url, yant_str 
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     if (exit_code != 0) { free(buf); return NULL; }
-    return buf;
+    return yant_str_own(buf);
 #else
     int pfd[2];
     if (pipe(pfd) != 0) return NULL;
@@ -2092,7 +2171,7 @@ static inline char* yant_raw_https_curl(yant_str method, yant_str url, yant_str 
         free(buf);
         return NULL;
     }
-    return buf;
+    return yant_str_own(buf);
 #endif
 }
 
@@ -2199,7 +2278,7 @@ static inline char* yant_raw_http_request(yant_str method, yant_str url, yant_st
     if (!out) { free(resp); yant_oom(); }
     memcpy(out, body_start, out_len + 1);
     free(resp);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline char* yant_raw_http_get(yant_str url) {
@@ -2279,9 +2358,10 @@ static inline bool yant_eq_str(yant_str a, yant_str b) {
         m = NAME##_ensure_unique(m); \
         for (int64_t i = 0; i < m->len; i++) { \
             if (EQ_FN(m->entries[i].key, key)) { \
-                VAL_DEC(m->entries[i].val); \
+                V old = m->entries[i].val; \
                 VAL_INC(val); \
                 m->entries[i].val = val; \
+                VAL_DEC(old); \
                 return m; \
             } \
         } \
@@ -2336,7 +2416,7 @@ static inline bool yant_eq_str(yant_str a, yant_str b) {
     }
 
 
-/* === Deception & Tarpit runtime helpers (v1.8) === */
+/* === Deception & Tarpit runtime helpers (v1.8 / ROADMAP #18) === */
 static inline void yant_deception_alert(const char* tag) {
     fprintf(stderr, "YANT DECEPTION ALERT: %s\n", tag ? tag : "canary-triggered");
 }
@@ -2349,19 +2429,294 @@ static inline uint64_t yant_fnv1a_mix(uint64_t h, const char* s) {
     return h;
 }
 
+/* Self-contained FIPS 180-4 SHA-256 (strict ISO C99, zero external deps) */
+typedef struct {
+    uint32_t state[8];
+    uint64_t bitlen;
+    uint8_t data[64];
+    uint32_t datalen;
+} yant_sha256_ctx;
+
+static inline uint32_t yant_sha256_rotr32(uint32_t x, unsigned n) {
+    return (x >> n) | (x << (32U - n));
+}
+
+static inline void yant_sha256_transform(yant_sha256_ctx* ctx, const uint8_t data[64]) {
+    static const uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    uint32_t m[64];
+    for (uint32_t i = 0u; i < 16u; i++) {
+        uint32_t j = i * 4u;
+        m[i] = ((uint32_t)data[j] << 24)
+             | ((uint32_t)data[j + 1u] << 16)
+             | ((uint32_t)data[j + 2u] << 8)
+             | ((uint32_t)data[j + 3u]);
+    }
+    for (uint32_t i = 16u; i < 64u; i++) {
+        uint32_t s0 = yant_sha256_rotr32(m[i - 15u], 7u)
+                    ^ yant_sha256_rotr32(m[i - 15u], 18u)
+                    ^ (m[i - 15u] >> 3);
+        uint32_t s1 = yant_sha256_rotr32(m[i - 2u], 17u)
+                    ^ yant_sha256_rotr32(m[i - 2u], 19u)
+                    ^ (m[i - 2u] >> 10);
+        m[i] = m[i - 16u] + s0 + m[i - 7u] + s1;
+    }
+
+    uint32_t a = ctx->state[0];
+    uint32_t b = ctx->state[1];
+    uint32_t c = ctx->state[2];
+    uint32_t d = ctx->state[3];
+    uint32_t e = ctx->state[4];
+    uint32_t f = ctx->state[5];
+    uint32_t g = ctx->state[6];
+    uint32_t h = ctx->state[7];
+
+    for (uint32_t i = 0u; i < 64u; i++) {
+        uint32_t S1 = yant_sha256_rotr32(e, 6u)
+                    ^ yant_sha256_rotr32(e, 11u)
+                    ^ yant_sha256_rotr32(e, 25u);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t temp1 = h + S1 + ch + k[i] + m[i];
+        uint32_t S0 = yant_sha256_rotr32(a, 2u)
+                    ^ yant_sha256_rotr32(a, 13u)
+                    ^ yant_sha256_rotr32(a, 22u);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t temp2 = S0 + maj;
+
+        h = g;
+        g = f;
+        f = e;
+        e = d + temp1;
+        d = c;
+        c = b;
+        b = a;
+        a = temp1 + temp2;
+    }
+
+    ctx->state[0] += a;
+    ctx->state[1] += b;
+    ctx->state[2] += c;
+    ctx->state[3] += d;
+    ctx->state[4] += e;
+    ctx->state[5] += f;
+    ctx->state[6] += g;
+    ctx->state[7] += h;
+}
+
+static inline void yant_sha256_init(yant_sha256_ctx* ctx) {
+    ctx->datalen = 0u;
+    ctx->bitlen = 0ULL;
+    ctx->state[0] = 0x6a09e667u;
+    ctx->state[1] = 0xbb67ae85u;
+    ctx->state[2] = 0x3c6ef372u;
+    ctx->state[3] = 0xa54ff53au;
+    ctx->state[4] = 0x510e527fu;
+    ctx->state[5] = 0x9b05688cu;
+    ctx->state[6] = 0x1f83d9abu;
+    ctx->state[7] = 0x5be0cd19u;
+}
+
+static inline void yant_sha256_update(yant_sha256_ctx* ctx, const uint8_t* data, size_t len) {
+    for (size_t i = 0u; i < len; i++) {
+        ctx->data[ctx->datalen++] = data[i];
+        if (ctx->datalen == 64u) {
+            yant_sha256_transform(ctx, ctx->data);
+            ctx->bitlen += 512ULL;
+            ctx->datalen = 0u;
+        }
+    }
+}
+
+static inline void yant_sha256_final(yant_sha256_ctx* ctx, uint8_t hash[32]) {
+    uint32_t i = ctx->datalen;
+    ctx->bitlen += (uint64_t)ctx->datalen * 8ULL;
+    ctx->data[i++] = 0x80u;
+    if (i > 56u) {
+        while (i < 64u) {
+            ctx->data[i++] = 0x00u;
+        }
+        yant_sha256_transform(ctx, ctx->data);
+        i = 0u;
+    }
+    while (i < 56u) {
+        ctx->data[i++] = 0x00u;
+    }
+    for (int j = 7; j >= 0; j--) {
+        ctx->data[i++] = (uint8_t)((ctx->bitlen >> ((unsigned)j * 8u)) & 0xffu);
+    }
+    yant_sha256_transform(ctx, ctx->data);
+
+    for (uint32_t j = 0u; j < 8u; j++) {
+        hash[j * 4u]      = (uint8_t)((ctx->state[j] >> 24) & 0xffu);
+        hash[j * 4u + 1u] = (uint8_t)((ctx->state[j] >> 16) & 0xffu);
+        hash[j * 4u + 2u] = (uint8_t)((ctx->state[j] >> 8) & 0xffu);
+        hash[j * 4u + 3u] = (uint8_t)(ctx->state[j] & 0xffu);
+    }
+}
+
+static inline void yant_sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
+    yant_sha256_ctx ctx;
+    yant_sha256_init(&ctx);
+    if (data && len > 0u) {
+        yant_sha256_update(&ctx, data, len);
+    }
+    yant_sha256_final(&ctx, out);
+}
+
+#ifndef YANT_POW_MAX_CHALLENGE_LEN
+#define YANT_POW_MAX_CHALLENGE_LEN 4096u
+#endif
+
+static inline uint32_t yant_deception_pow_difficulty(uint32_t load_level, uint32_t base_bits, uint32_t max_bits) {
+    uint32_t cap = (max_bits > 256u) ? 256u : max_bits;
+    uint32_t base = (base_bits > cap) ? cap : base_bits;
+    if (load_level > cap - base) {
+        return cap;
+    }
+    return base + load_level;
+}
+
+static inline int yant_deception_pow_issue(char* out_buf, size_t out_cap, const char* domain, uint32_t difficulty_bits) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t rnd[16];
+    char nonce_hex[33];
+    const char* dom = (domain && domain[0] != '\0') ? domain : "default";
+    size_t dom_len = 0u;
+    if (!out_buf || out_cap == 0u) return -1;
+    out_buf[0] = '\0';
+    if (difficulty_bits > 256u) return -1;
+    if (!yant_check_max_bytes(dom, 128u, &dom_len)) return -1;
+
+    yant_csprng_fill(rnd, sizeof(rnd));
+    for (size_t i = 0u; i < sizeof(rnd); i++) {
+        nonce_hex[i * 2u]      = hex[(rnd[i] >> 4) & 0x0fu];
+        nonce_hex[i * 2u + 1u] = hex[rnd[i] & 0x0fu];
+    }
+    nonce_hex[32] = '\0';
+
+    int n = snprintf(out_buf, out_cap, "yant-pow-v1:%s:%u:%s", dom, (unsigned)difficulty_bits, nonce_hex);
+    if (n < 0 || (size_t)n >= out_cap) {
+        out_buf[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+static inline bool yant_deception_pow_verify_sha256(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
+    static const uint8_t tag[12] = {'y', 'a', 'n', 't', '-', 'p', 'o', 'w', '-', 'v', '1', ':'};
+    if (zero_bits > 256u) return false;
+    if (!challenge) return false;
+    size_t chal_len = 0u;
+    if (!yant_check_max_bytes(challenge, YANT_POW_MAX_CHALLENGE_LEN, &chal_len)) return false;
+    if (zero_bits == 0u) return true;
+
+    uint8_t len_be[4];
+    len_be[0] = (uint8_t)((chal_len >> 24) & 0xffu);
+    len_be[1] = (uint8_t)((chal_len >> 16) & 0xffu);
+    len_be[2] = (uint8_t)((chal_len >> 8) & 0xffu);
+    len_be[3] = (uint8_t)(chal_len & 0xffu);
+
+    uint8_t nonce_be[8];
+    for (int i = 7; i >= 0; i--) {
+        nonce_be[7 - i] = (uint8_t)((nonce >> ((unsigned)i * 8u)) & 0xffu);
+    }
+
+    uint8_t digest[32];
+    yant_sha256_ctx ctx;
+    yant_sha256_init(&ctx);
+    yant_sha256_update(&ctx, tag, sizeof(tag));
+    yant_sha256_update(&ctx, len_be, sizeof(len_be));
+    if (chal_len > 0u) {
+        yant_sha256_update(&ctx, (const uint8_t*)challenge, chal_len);
+    }
+    yant_sha256_update(&ctx, nonce_be, sizeof(nonce_be));
+    yant_sha256_final(&ctx, digest);
+
+    uint32_t acc = 0u;
+    for (uint32_t i = 0u; i < 32u; i++) {
+        uint32_t bit_start = i * 8u;
+        uint8_t mask = 0u;
+        if (zero_bits >= bit_start + 8u) {
+            mask = 0xffu;
+        } else if (zero_bits > bit_start) {
+            uint32_t rem = zero_bits - bit_start;
+            mask = (uint8_t)(0xffu << (8u - rem));
+        }
+        acc |= (uint32_t)(digest[i] & mask);
+    }
+    return acc == 0u;
+}
+
 static inline bool yant_deception_pow_verify(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
-    if (zero_bits == 0) return true;
-    if (zero_bits > 64) return false;
-    uint64_t h = yant_fnv1a_mix(14695981039346656037ULL, challenge);
-    h ^= nonce;
-    h *= 1099511628211ULL;
-    h ^= (h >> 30);
-    h *= 0xbf58476d1ce4e5b9ULL;
-    h ^= (h >> 27);
-    h *= 0x94d049bb133111ebULL;
-    h ^= (h >> 31);
-    uint64_t mask = (zero_bits == 64) ? ~0ULL : (~0ULL << (64U - zero_bits));
-    return (h & mask) == 0ULL;
+    return yant_deception_pow_verify_sha256(challenge, nonce, zero_bits);
+}
+
+/* Non-blocking, deadline-bounded byte-drip tarpit state machine (zero heap alloc, no blocking sleep) */
+#define YANT_TARPIT_WAIT 0
+#define YANT_TARPIT_DRIP 1
+#define YANT_TARPIT_DONE 2
+
+typedef struct {
+    uint64_t start_ms;
+    uint64_t deadline_ms;
+    uint64_t next_drip_ms;
+    uint32_t drip_interval_ms;
+    uint32_t bytes_sent;
+    uint32_t max_bytes;
+    bool finished;
+} yant_tarpit_state;
+
+static inline void yant_tarpit_init(yant_tarpit_state* st, uint64_t now_ms, uint64_t max_duration_ms, uint32_t drip_interval_ms, uint32_t max_bytes) {
+    if (!st) return;
+    st->start_ms = now_ms;
+    st->deadline_ms = (max_duration_ms > UINT64_MAX - now_ms) ? UINT64_MAX : (now_ms + max_duration_ms);
+    st->next_drip_ms = now_ms;
+    st->drip_interval_ms = drip_interval_ms;
+    st->bytes_sent = 0u;
+    st->max_bytes = max_bytes;
+    st->finished = (max_duration_ms == 0ULL || max_bytes == 0u);
+}
+
+static inline int yant_tarpit_step(yant_tarpit_state* st, uint64_t now_ms, uint8_t* out_byte) {
+    static const uint8_t drip_pattern[] = "X-Yant-Wait: 0\r\n";
+    static const uint32_t drip_len = (uint32_t)(sizeof(drip_pattern) - 1u);
+    if (!st || st->finished) return YANT_TARPIT_DONE;
+    if (now_ms >= st->deadline_ms || st->bytes_sent >= st->max_bytes) {
+        st->finished = true;
+        return YANT_TARPIT_DONE;
+    }
+    if (now_ms < st->next_drip_ms) {
+        return YANT_TARPIT_WAIT;
+    }
+    if (out_byte) {
+        *out_byte = drip_pattern[st->bytes_sent % drip_len];
+    }
+    st->bytes_sent++;
+    if (st->drip_interval_ms > UINT64_MAX - now_ms) {
+        st->next_drip_ms = UINT64_MAX;
+    } else {
+        st->next_drip_ms = now_ms + (uint64_t)st->drip_interval_ms;
+    }
+    if (st->bytes_sent >= st->max_bytes) {
+        st->finished = true;
+    }
+    return YANT_TARPIT_DRIP;
 }
 
 /* === Audited C99 Cryptographic Primitives & Honey Encryption (v1.6 / v1.8) === */
@@ -2765,7 +3120,7 @@ static inline char* yant_crypto_aead_decrypt_raw(const uint8_t key[32], const ui
     yant_zeroize(expected_tag, sizeof(expected_tag));
     yant_zeroize(raw, raw_len);
     free(raw);
-    return pt;
+    return yant_str_own(pt);
 }
 
 static inline void yant_crypto_kdf_raw(uint8_t out[32], yant_str password, const uint8_t salt[16], uint32_t rounds) {
@@ -2806,7 +3161,9 @@ static inline yant_str yant_honey_decrypt_raw(const uint8_t key[32], const uint8
     free(material);
     yant_str tail = yant_bytes_to_hex(digest, 16U);
     yant_zeroize(digest, sizeof(digest));
-    return yant_str_concat(decoy_prefix ? decoy_prefix : "yant_canary_", tail);
+    yant_str out = yant_str_concat(decoy_prefix ? decoy_prefix : "yant_canary_", tail);
+    free((void*)tail);
+    return out;
 }
 
 /* === v2.6 Hybrid Post-Quantum KEM & Signature Envelopes (ML-KEM-768 / ML-DSA) ===
@@ -2896,7 +3253,7 @@ static inline yant_str yant_pqc_kem_keygen(void) {
     yant_zeroize(pk, sizeof(pk));
     yant_zeroize(pk_hex, sizeof(pk_hex));
     yant_zeroize(sk_hex, sizeof(sk_hex));
-    return out;
+    return yant_str_own(out);
 }
 
 static inline yant_str yant_pqc_kem_encap(yant_str pk_hex) {
@@ -2918,7 +3275,7 @@ static inline yant_str yant_pqc_kem_encap(yant_str pk_hex) {
     yant_zeroize(ss, sizeof(ss));
     yant_zeroize(eph_hex, sizeof(eph_hex));
     yant_zeroize(ss_hex, sizeof(ss_hex));
-    return out;
+    return yant_str_own(out);
 }
 
 static inline bool yant_pqc_kem_decap_raw(uint8_t ss_out[32], yant_str sk_hex, yant_str ct_hex) {
@@ -2953,7 +3310,7 @@ static inline yant_str yant_pqc_sign(yant_str sk_hex, yant_str msg) {
     yant_pqc_derive_pk(pk, sk);
     yant_pqc_bytes32_to_hex_buf(pk_hex, pk);
     yant_pqc_compute_sig(sig, pk_hex, msg ? msg : "");
-    yant_str out = yant_bytes_to_hex(sig, 32U);
+    yant_str out = yant_str_own((char*)yant_bytes_to_hex(sig, 32U));
     yant_zeroize(sk, sizeof(sk));
     yant_zeroize(pk, sizeof(pk));
     yant_zeroize(sig, sizeof(sig));
@@ -3002,7 +3359,7 @@ static inline bool yant_policy_ai_model_allowed(const char* model) {
 static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
     if (!yant_policy_ai_model_allowed(model)) return NULL;
     char* rep = yant_trace_replay_next("AI");
-    if (rep) return rep;
+    if (rep) return yant_str_own(rep);
     const char* mock = getenv("YANT_AI_MOCK");
     if (mock) {
         size_t n = strlen(mock);
@@ -3010,7 +3367,7 @@ static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
         if (!out) yant_oom();
         memcpy(out, mock, n + 1U);
         yant_trace_record_line("AI", out);
-        return out;
+        return yant_str_own(out);
     }
     const char* endpoint = getenv("YANT_AI_ENDPOINT");
     if (endpoint && endpoint[0] != '\0') {
@@ -3039,7 +3396,7 @@ static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
     if (!out) yant_oom();
     snprintf(out, cap, "[%s] %s", m, p);
     yant_trace_record_line("AI", out);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline char* yant_raw_ai_infer_retry(yant_str model, yant_str prompt, yant_str fallback_model, int64_t max_retries) {
@@ -3056,13 +3413,37 @@ static inline char* yant_raw_ai_infer_retry(yant_str model, yant_str prompt, yan
 
 static inline double yant_f64_sqrt_portable(double x) {
     if (x <= 0.0) return 0.0;
-    double g = x > 1.0 ? x : 1.0;
-    for (int i = 0; i < 40; i++) {
-        double next = 0.5 * (g + x / g);
-        if (next == g) break;
-        g = next;
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    int64_t exp = (int64_t)((bits >> 52) & 0x7ffULL);
+    if (exp == 0x7ff) return x; /* +Inf or NaN */
+    if (exp == 0) {
+        /* Subnormal positive double: scale up by 2^54 to normalize. */
+        x *= 18014398509481984.0;
+        memcpy(&bits, &x, sizeof(bits));
+        exp = (int64_t)((bits >> 52) & 0x7ffULL) - 54;
     }
-    return g;
+    int64_t e = exp - 1023;
+    int64_t half_e = (e < 0 && (e & 1)) ? (e / 2 - 1) : (e / 2);
+    int64_t odd = e - 2 * half_e; /* 0 or 1 */
+    uint64_t m_bits = (bits & 0x000fffffffffffffULL) | ((uint64_t)(1023 + odd) << 52);
+    double m;
+    memcpy(&m, &m_bits, sizeof(m));
+    /* Fast IEEE-754 initial estimate for sqrt(m), m in [1, 4). */
+    uint64_t g_bits = (m_bits >> 1) + 0x1ff8000000000000ULL;
+    double g;
+    memcpy(&g, &g_bits, sizeof(g));
+    /* 6 Newton-Raphson iterations yield full 53-bit double precision. */
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    g = 0.5 * (g + m / g);
+    uint64_t scale_bits = (uint64_t)(half_e + 1023) << 52;
+    double scale;
+    memcpy(&scale, &scale_bits, sizeof(scale));
+    return g * scale;
 }
 
 static inline bool yant_human_approve(yant_str action, yant_str detail) {
@@ -4173,14 +4554,14 @@ static inline yant_str yant_raw_json_obj_get(yant_str json, yant_str key) {
                 if (!out) yant_oom();
                 memcpy(out, vs + 1, len);
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             } else {
                 size_t len = (size_t)(ve - vs);
                 char* out = (char*)malloc(len + 1);
                 if (!out) yant_oom();
                 memcpy(out, vs, len);
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             }
         }
         p = yant_json_skip_ws(ve);
@@ -4218,7 +4599,7 @@ static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
                     }
                 }
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             } else {
                 const char* s = p;
                 while (*p && *p != ',' && *p != '\r' && *p != '\n') p++;
@@ -4227,7 +4608,7 @@ static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
                 if (!out) yant_oom();
                 memcpy(out, s, len);
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             }
         }
         if (*p == '"') {
@@ -4304,7 +4685,7 @@ static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_st
                         if (!out) yant_oom();
                         memcpy(out, vs, len);
                         out[len] = '\0';
-                        return out;
+                        return yant_str_own(out);
                     } else {
                         const char* vs = p;
                         while (*p && *p != '\n' && *p != '\r' && *p != '#') p++;
@@ -4315,7 +4696,7 @@ static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_st
                         if (!out) yant_oom();
                         memcpy(out, vs, len);
                         out[len] = '\0';
-                        return out;
+                        return yant_str_own(out);
                     }
                 }
             }
@@ -4485,37 +4866,198 @@ static inline void yant_reactor_close(int64_t rx) { (void)rx; }
 
 #endif
 
-/* HardwareKey fail-closed stubs (no silent plaintext fallback) */
+/* HardwareKey backend dispatch and fail-closed diagnostics.
+ *
+ * Supported provider probes:
+ *   - Windows: DPAPI (CryptProtectData / CryptUnprotectData) for seal/unseal.
+ *   - macOS:   Keychain hook (compile with -DYANT_HWKEY_ENABLE_KEYCHAIN).
+ *   - Linux:   TPM2 TSS2 device probe (/dev/tpmrm0, /dev/tpm0; compile with
+ *              -DYANT_HWKEY_ENABLE_TPM2) and freedesktop Secret Service /
+ *              secret-tool probe (compile with -DYANT_HWKEY_ENABLE_SECRET_TOOL).
+ *
+ * Signing/handle operations (open/sign/pubkey) always fail closed with an
+ * explicit E245_HWKEY_BACKEND_UNAVAILABLE diagnostic unless a real hardware
+ * provider backend is compiled in and available at runtime.
+ */
+typedef enum {
+    YANT_HWKEY_PROVIDER_NONE           = 0,
+    YANT_HWKEY_PROVIDER_WINDOWS_DPAPI  = 1,
+    YANT_HWKEY_PROVIDER_MACOS_KEYCHAIN = 2,
+    YANT_HWKEY_PROVIDER_TPM2_TSS2      = 3,
+    YANT_HWKEY_PROVIDER_SECRET_TOOL    = 4
+} yant_hwkey_provider_t;
+
+static inline const char* yant_hwkey_provider_name(yant_hwkey_provider_t p) {
+    switch (p) {
+        case YANT_HWKEY_PROVIDER_WINDOWS_DPAPI:  return "windows_dpapi";
+        case YANT_HWKEY_PROVIDER_MACOS_KEYCHAIN: return "macos_keychain";
+        case YANT_HWKEY_PROVIDER_TPM2_TSS2:      return "tpm2_tss2";
+        case YANT_HWKEY_PROVIDER_SECRET_TOOL:    return "secret_tool";
+        default:                                 return "none";
+    }
+}
+
+static inline char* yant_hwkey_err_buf(void) {
+#if defined(_MSC_VER)
+    static __declspec(thread) char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+    static _Thread_local char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#elif defined(__GNUC__) || defined(__clang__)
+    static __thread char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#else
+    static char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#endif
+    return buf;
+}
+
+static inline void yant_hwkey_set_error(const char* msg) {
+    char* buf = yant_hwkey_err_buf();
+    if (!msg) msg = "E245_HWKEY_BACKEND_UNAVAILABLE: unknown hardware keystore error";
+    (void)snprintf(buf, 256U, "%s", msg);
+}
+
+static inline const char* yant_hwkey_last_error(void) {
+    return yant_hwkey_err_buf();
+}
+
+#ifndef _WIN32
+static inline int yant_hwkey_probe_file_exists(const char* path) {
+    return (path && access(path, F_OK) == 0) ? 1 : 0;
+}
+
+static inline yant_hwkey_provider_t yant_hwkey_probe_provider(void) {
+#if defined(__APPLE__)
+    if (yant_hwkey_probe_file_exists("/usr/bin/security")) {
+        return YANT_HWKEY_PROVIDER_MACOS_KEYCHAIN;
+    }
+#endif
+    if (yant_hwkey_probe_file_exists("/dev/tpmrm0") || yant_hwkey_probe_file_exists("/dev/tpm0")) {
+        return YANT_HWKEY_PROVIDER_TPM2_TSS2;
+    }
+    if ((yant_hwkey_probe_file_exists("/usr/bin/secret-tool") ||
+         yant_hwkey_probe_file_exists("/bin/secret-tool")) &&
+        getenv("DBUS_SESSION_BUS_ADDRESS") != NULL) {
+        return YANT_HWKEY_PROVIDER_SECRET_TOOL;
+    }
+    return YANT_HWKEY_PROVIDER_NONE;
+}
+
+static inline void yant_hwkey_set_unavailable_error(const char* op) {
+    char msg[256];
+    yant_hwkey_provider_t p = yant_hwkey_probe_provider();
+    const char* name = yant_hwkey_provider_name(p);
+    if (p == YANT_HWKEY_PROVIDER_MACOS_KEYCHAIN) {
+        (void)snprintf(msg, sizeof(msg),
+            "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (detected=%s; rebuild with -DYANT_HWKEY_ENABLE_KEYCHAIN)",
+            op, name);
+    } else if (p == YANT_HWKEY_PROVIDER_TPM2_TSS2) {
+        (void)snprintf(msg, sizeof(msg),
+            "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (detected=%s; rebuild with -DYANT_HWKEY_ENABLE_TPM2)",
+            op, name);
+    } else if (p == YANT_HWKEY_PROVIDER_SECRET_TOOL) {
+        (void)snprintf(msg, sizeof(msg),
+            "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (detected=%s; rebuild with -DYANT_HWKEY_ENABLE_SECRET_TOOL)",
+            op, name);
+    } else {
+        (void)snprintf(msg, sizeof(msg),
+            "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (probed=macos_keychain,tpm2_tss2,secret_tool; none available)",
+            op);
+    }
+    yant_hwkey_set_error(msg);
+}
+#else
+static inline yant_hwkey_provider_t yant_hwkey_probe_provider(void) {
+    return YANT_HWKEY_PROVIDER_WINDOWS_DPAPI;
+}
+
+static inline void yant_hwkey_set_unavailable_error(const char* op) {
+    char msg[256];
+    (void)snprintf(msg, sizeof(msg),
+        "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (provider=windows_dpapi does not expose asymmetric key handles)",
+        op);
+    yant_hwkey_set_error(msg);
+}
+#endif
+
 static inline int yant_raw_hwkey_open(const char* label, int64_t* out_handle) {
-    (void)label;
     if (out_handle) *out_handle = -1;
+    if (!label || label[0] == '\0') {
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey_open rejected empty key label");
+        return 0;
+    }
+#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+    return yant_hwkey_keychain_open(label, out_handle);
+#elif defined(YANT_HWKEY_ENABLE_TPM2) && !defined(_WIN32)
+    return yant_hwkey_tpm2_open(label, out_handle);
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL) && !defined(_WIN32)
+    return yant_hwkey_secret_tool_open(label, out_handle);
+#else
+    yant_hwkey_set_unavailable_error("hwkey_open");
     return 0;
+#endif
 }
 
 static inline char* yant_raw_hwkey_sign(int64_t handle, const char* msg) {
-    (void)handle;
-    (void)msg;
+    if (handle < 0 || !msg) {
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey_sign rejected invalid handle or message");
+        return NULL;
+    }
+#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+    return yant_hwkey_keychain_sign(handle, msg);
+#elif defined(YANT_HWKEY_ENABLE_TPM2) && !defined(_WIN32)
+    return yant_hwkey_tpm2_sign(handle, msg);
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL) && !defined(_WIN32)
+    return yant_hwkey_secret_tool_sign(handle, msg);
+#else
+    yant_hwkey_set_unavailable_error("hwkey_sign");
     return NULL;
+#endif
 }
 
 static inline char* yant_raw_hwkey_pubkey(int64_t handle) {
-    (void)handle;
+    if (handle < 0) {
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey_pubkey rejected invalid handle");
+        return NULL;
+    }
+#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+    return yant_hwkey_keychain_pubkey(handle);
+#elif defined(YANT_HWKEY_ENABLE_TPM2) && !defined(_WIN32)
+    return yant_hwkey_tpm2_pubkey(handle);
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL) && !defined(_WIN32)
+    return yant_hwkey_secret_tool_pubkey(handle);
+#else
+    yant_hwkey_set_unavailable_error("hwkey_pubkey");
     return NULL;
+#endif
 }
 
 static inline void yant_hwkey_close(int64_t handle) {
+    if (handle < 0) return;
+#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+    yant_hwkey_keychain_close(handle);
+#elif defined(YANT_HWKEY_ENABLE_TPM2) && !defined(_WIN32)
+    yant_hwkey_tpm2_close(handle);
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL) && !defined(_WIN32)
+    yant_hwkey_secret_tool_close(handle);
+#else
     (void)handle;
+    yant_hwkey_set_unavailable_error("hwkey_close");
+#endif
 }
 
 /* Native hardware-bound key sealing/unsealing under Crypto.HardwareKey.
  * On Windows, uses real DPAPI (CryptProtectData / CryptUnprotectData).
- * On Unix (Linux/macOS), uses a portable host-keyed XChaCha20-Poly1305 AEAD fallback;
- * macOS Keychain / Linux Kernel Keyring backends can swap in at this boundary. */
+ * On Unix (Linux/macOS), dispatches to compiled provider hooks when enabled,
+ * or falls back to portable host-keyed XChaCha20-Poly1305 AEAD unless
+ * YANT_HWKEY_REQUIRE_HARDWARE is defined (in which case it fails closed). */
 #ifdef _WIN32
 static inline char* yant_raw_hwkey_seal(yant_str data) {
     const char* src = data ? data : "";
     size_t len = strlen(src);
-    if (len > (size_t)0x7FFFFFFFU) return NULL;
+    if (len > (size_t)0x7FFFFFFFU) {
+        yant_hwkey_set_error("hwkey_seal failed: input exceeds DPAPI limit");
+        return NULL;
+    }
     DATA_BLOB in_blob;
     DATA_BLOB out_blob;
     in_blob.cbData = (DWORD)len;
@@ -4523,11 +5065,12 @@ static inline char* yant_raw_hwkey_seal(yant_str data) {
     out_blob.cbData = 0;
     out_blob.pbData = NULL;
     if (!CryptProtectData(&in_blob, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_blob)) {
+        yant_hwkey_set_error("hwkey_seal failed: CryptProtectData error");
         return NULL;
     }
     char* hex = (char*)yant_bytes_to_hex(out_blob.pbData, (size_t)out_blob.cbData);
     LocalFree(out_blob.pbData);
-    return hex;
+    return yant_str_own(hex);
 }
 
 static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
@@ -4535,6 +5078,7 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     size_t raw_len = 0;
     if (!yant_hex_decode(blob_hex, &raw, &raw_len) || raw_len == 0 || raw_len > (size_t)0x7FFFFFFFU) {
         free(raw);
+        yant_hwkey_set_error("hwkey_unseal failed: malformed hex blob");
         return NULL;
     }
     DATA_BLOB in_blob;
@@ -4545,7 +5089,10 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     out_blob.pbData = NULL;
     BOOL ok = CryptUnprotectData(&in_blob, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_blob);
     free(raw);
-    if (!ok) return NULL;
+    if (!ok) {
+        yant_hwkey_set_error("hwkey_unseal failed: CryptUnprotectData error");
+        return NULL;
+    }
     char* pt = (char*)malloc((size_t)out_blob.cbData + 1U);
     if (!pt) {
         LocalFree(out_blob.pbData);
@@ -4555,7 +5102,7 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     pt[out_blob.cbData] = '\0';
     yant_zeroize(out_blob.pbData, (size_t)out_blob.cbData);
     LocalFree(out_blob.pbData);
-    return pt;
+    return yant_str_own(pt);
 }
 #else
 static inline void yant_hwkey_derive_host_key(uint8_t key[32]) {
@@ -4594,6 +5141,17 @@ static inline void yant_hwkey_derive_host_key(uint8_t key[32]) {
 }
 
 static inline char* yant_raw_hwkey_seal(yant_str data) {
+#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+    return yant_hwkey_keychain_seal(data);
+#elif defined(YANT_HWKEY_ENABLE_TPM2)
+    return yant_hwkey_tpm2_seal(data);
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL)
+    return yant_hwkey_secret_tool_seal(data);
+#elif defined(YANT_HWKEY_REQUIRE_HARDWARE)
+    (void)data;
+    yant_hwkey_set_unavailable_error("hwkey_seal");
+    return NULL;
+#else
     uint8_t key[32];
     uint8_t nonce[24];
     yant_hwkey_derive_host_key(key);
@@ -4617,13 +5175,31 @@ static inline char* yant_raw_hwkey_seal(yant_str data) {
     free((void*)ct_hex);
     yant_zeroize(key, sizeof(key));
     yant_zeroize(nonce, sizeof(nonce));
-    return out;
+    return yant_str_own(out);
+#endif
 }
 
 static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
-    if (!blob_hex) return NULL;
+#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+    return yant_hwkey_keychain_unseal(blob_hex);
+#elif defined(YANT_HWKEY_ENABLE_TPM2)
+    return yant_hwkey_tpm2_unseal(blob_hex);
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL)
+    return yant_hwkey_secret_tool_unseal(blob_hex);
+#elif defined(YANT_HWKEY_REQUIRE_HARDWARE)
+    (void)blob_hex;
+    yant_hwkey_set_unavailable_error("hwkey_unseal");
+    return NULL;
+#else
+    if (!blob_hex) {
+        yant_hwkey_set_error("hwkey_unseal failed: null blob");
+        return NULL;
+    }
     size_t hlen = strlen(blob_hex);
-    if (hlen < 48U + 32U) return NULL;
+    if (hlen < 48U + 32U) {
+        yant_hwkey_set_error("hwkey_unseal failed: blob too short");
+        return NULL;
+    }
     char nonce_hex[49];
     memcpy(nonce_hex, blob_hex, 48U);
     nonce_hex[48] = '\0';
@@ -4631,6 +5207,7 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     size_t nonce_len = 0;
     if (!yant_hex_decode(nonce_hex, &nonce_raw, &nonce_len) || nonce_len != 24U) {
         free(nonce_raw);
+        yant_hwkey_set_error("hwkey_unseal failed: malformed nonce hex");
         return NULL;
     }
     uint8_t key[32];
@@ -4639,7 +5216,11 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     yant_zeroize(key, sizeof(key));
     yant_zeroize(nonce_raw, nonce_len);
     free(nonce_raw);
+    if (!pt) {
+        yant_hwkey_set_error("hwkey_unseal failed: authentication tag mismatch or corrupted blob");
+    }
     return pt;
+#endif
 }
 #endif
 

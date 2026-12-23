@@ -8,6 +8,32 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/yantna/yant/releases).
 
+## Unreleased (post-v2.7.0)
+
+### `02f0ad3` (`feat/mega-swarm-all`) — Hardening, hybrid PQC signatures, PoW/tarpit, RC elision & YDIR validator
+- Compiler hardening (`1916daa`, `#15` `[~]`): target/compiler-aware `--hardened` flags in `src/cc.rs` — PIE (`-fPIE`/`-pie`), Full RELRO (`-Wl,-z,relro,-z,now`), NX stack (`-Wl,-z,noexecstack`), stack canary, `-U_FORTIFY_SOURCE` + `-D_FORTIFY_SOURCE=3` (`=2` fallback), CET `endbr64` (`-fcf-protection=full` on x86_64; `-mbranch-protection=standard` on aarch64 Linux), `-fzero-call-used-regs=used-gpr`, and opt-in Clang CFI (`YANT_ENABLE_CFI=1`), preserving `check_native_min_cc` (`E255`)
+- Hybrid PQC signatures (`5ae6393`, `#12` `[~]`): `Ed25519 + ML-DSA-65` (`runtime/yant_hybrid_sig.h`, `runtime/yant_hybrid_sig_core.h`, `tests/hybrid_sig.rs`), RFC 8032 verified — 5,619 keygen/s, 2,033 sign/s, 3,837 verify/s, 0/1,000 false accepts
+- Hardware keys (`5ae6393`, `#13` `[~]`): Unix `hwkey` provider probes (`macos_keychain`, `tpm2_tss2`, `secret_tool`) with fail-closed `E245_HWKEY_BACKEND_UNAVAILABLE` diagnostics when no native backend binding is enabled
+- Deception runtime (`d698a47`, `#18` `[~]`): adaptive FIPS 180-4 SHA-256 PoW (`yant_deception_pow_difficulty`, `yant_deception_pow_issue`, `yant_deception_pow_verify_sha256`, 1.16M H/s) and bounded non-blocking tarpit helper
+- Perceus RC (`02f0ad3`, `#20` `[~]`): immortal static string RC elision (803M ops/s) and empty-table atomic fast path (`yant_str_rc_live_fast` in `runtime/yant_rt.h`)
+- Cranelift companion (`77aad63` `[~]`): standalone `tools/yant-cranelift/` YDIR v1 validator (zero root deps, 15/15 CLI cases, exit `75` fallback to C99; live JIT lowering remains future work)
+- Tooling benchmarks (debug): `yant check` — `1.54 ms` small / `2.63 ms` medium / `23.55 ms` large; `yant mcp` `yant_check` (p50) — `0.35 ms` small / `1.52 ms` medium / `7.99 ms` large
+
+### `75e094b` — Engine patches & design specs
+- Lexer: `\xNN` ASCII hex escapes (`0x01`..=`0x7f`); rejects NUL, non-ASCII, truncated, and non-hex escapes with `E101_LEX_ERROR`
+- Control flow: `continue` and `break` inside `while`/`for` loops (`E252_CONTINUE_OUTSIDE_LOOP`, `E253_BREAK_OUTSIDE_LOOP`) with Perceus RC and `zeroize` cleanup across nested loop scopes
+- Structs: `Stmt::FieldAssign` (`x.f = expr`) across parser, checker (`mut`, struct, field, and type checks), formatter, loader, monomorphizer, audit, prover (explicit unsupported error), and C99 codegen (Perceus RC-safe for `str` fields)
+- Runtime & Perceus RC: fixed `YANT_DEFINE_MAP_set` overwrite UAF (decrement old value after retaining new), wrapped 15 heap-returning C99 helpers (24 return sites) in `yant_str_own`, extended `is_borrowed_alias` for `.get`/`.at` and `?`, and emitted temp `_dec` cleanup on `map.set`/`vec.push`
+- Debugging: statement-level `#line` directives gated by `--debug` (`emit_c_with_options`, escaping module names with `c_escape`)
+- Performance: single-pass `ml_cosine_sim`, `const double*` pointer caching in `ml_dot`, hoisted row pointers in tensor `matmul`, and early exit / single-pass length calculation in `yant_str_replace`
+- Design specs (proposed): added [`docs/superpowers/specs/2026-12-23-cranelift-backend-design.md`](superpowers/specs/2026-12-23-cranelift-backend-design.md) and [`docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md`](superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md)
+
+### `5069abb` — CLI & diagnostic UX fixes
+- CLI: reject unknown `-`/`--` flags in `parse_common_args` with `E001_IO_ERROR` (suggesting `--` before program flags)
+- Parser: clearer `"expected ',' after struct field (or '}' to close struct)"` diagnostic for struct declarations and literals
+- Checker: `vec.at` hint suggesting `v[i]` or `v.get(i)` (`E201_UNKNOWN_SYMBOL`) while returning the element type to avoid cascading `i64` errors
+- Codegen: escape ASCII control bytes (`0x00`..=`0x1f`, `0x7f`) as 3-digit octal in `c_escape`
+
 ## v2.7.0
 - Native `f32` and statically shaped `tensor[T, ...]` primitives
 - WebSocket framing, streaming stdout, and native `Crypto.HardwareKey` support

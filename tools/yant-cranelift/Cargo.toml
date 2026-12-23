@@ -1,0 +1,28 @@
+[package]
+name = "yant-cranelift"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone optional Cranelift fast dev companion for Yant (consumes YDIR v1 JSON)"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "yant-cranelift"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Cranelift JIT backend crates are intentionally NOT enabled by default so this
+# companion crate stays fast to check/test offline in environments without cached
+# cranelift-* crates. Enable when wiring the live cranelift-jit lowering pass:
+#
+# [dependencies.cranelift-codegen]
+# version = "0.116"
+# [dependencies.cranelift-frontend]
+# version = "0.116"
+# [dependencies.cranelift-jit]
+# version = "0.116"
+# [dependencies.cranelift-module]
+# version = "0.116"
