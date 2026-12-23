@@ -1,0 +1,15 @@
+[package]
+name = "ffi_postgres"
+version = "0.1.0"
+entry = "lib.isr"
+
+[policy]
+allow = ["FFI(\"pq\")"]
+allow_ffi = ["pq"]
+
+[native]
+native_id = "pq"
+native_mode = "system_lib"
+native_defines = ["ISURUS_PG_SSLMODE_VERIFY_DEFAULT=1"]
+native_link_libs = ["pq"]
+native_min_cc = "any"
