@@ -6,31 +6,31 @@ title: Quick start
 
 # Quick start
 
-[Download Yant](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands.
+[Download Isurus](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands.
 
 ```bash
-git clone https://github.com/yantna/yant.git
-cd yant
+git clone https://github.com/__ORG_ISURUSNA__/isurus.git
+cd isurus
 cargo test --locked --release
 cargo install --locked --path .
 ```
 
 ## Initialize a project
 
-Create a project directory containing `yant.toml` and `src/main.yant`:
+Create a project directory containing `isurus.toml` and `src/main.isr`:
 
 ```bash
-yant init my_app
+isurus init my_app
 cd my_app
 ```
 
-Default `yant.toml`:
+Default `isurus.toml`:
 
 ```toml
 [package]
 name = "my_app"
 version = "0.1.0"
-entry = "src/main.yant"
+entry = "src/main.isr"
 
 [policy]
 allow = ["IO"]
@@ -40,44 +40,44 @@ deny = ["Proc", "Net.Http", "FFI"]
 iters = 500
 ```
 
-When no `.yant` file is passed, `yant` loads `./yant.toml` automatically (or pass `--manifest <path>`):
+When no `.isr` file is passed, `isurus` loads `./isurus.toml` automatically (or pass `--manifest <path>`):
 
 ```bash
-yant check
-yant run
-yant build
-yant audit
-yant fuzz --ai
+isurus check
+isurus run
+isurus build
+isurus audit
+isurus fuzz --ai
 ```
 
 ## Command reference
 
 | Command | Action |
 | --- | --- |
-| `yant init [dir]` | Scaffold `yant.toml` and `src/main.yant` |
-| `yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]` | Check types, capabilities, and policy |
-| `yant run [--release] [--manifest <yant.toml>] [<file.yant>] [-- <args...>]` | Compile to ISO C99 native binary and execute with optional CLI args |
-| `yant build [--release] [--manifest <yant.toml>] [<file.yant>] [-o <out>]` | Build a native binary (`--release` enables `-O3 -DNDEBUG`) |
-| `yant audit [--sarif] [--manifest <yant.toml>] [<file.yant>]` | Print the 10% human audit surface (or SARIF 2.1.0 JSON) |
-| `yant audit --diff [--ai] <old.yant> <new.yant>` | Compare capability and contract changes between revisions |
-| `yant test [--ai] [--manifest <yant.toml>] [<file.yant>]` | Run built-in `test_*` unit tests |
-| `yant fuzz [--ai] [--iters N] [<file.yant>]` | Fuzz pure contracted functions for counterexamples |
-| `yant lock [--ai] [--manifest <yant.toml>]` | Generate `yant.lock` and verify `[dep_caps]` budgets |
-| `yant lsp` | Start the built-in Language Server over stdio |
-| `yant fmt [--check \| --stdout] <file.yant>` | Format source to canonical layout |
-| `yant mcp` | Start the 8-tool JSON-RPC 2.0 MCP stdio server |
+| `isurus init [dir]` | Scaffold `isurus.toml` and `src/main.isr` |
+| `isurus check [--ai] [--manifest <isurus.toml>] [--allow <caps>] [--deny <caps>] [<file.isr>]` | Check types, capabilities, and policy |
+| `isurus run [--release] [--manifest <isurus.toml>] [<file.isr>] [-- <args...>]` | Compile to ISO C99 native binary and execute with optional CLI args |
+| `isurus build [--release] [--manifest <isurus.toml>] [<file.isr>] [-o <out>]` | Build a native binary (`--release` enables `-O3 -DNDEBUG`) |
+| `isurus audit [--sarif] [--manifest <isurus.toml>] [<file.isr>]` | Print the 10% human audit surface (or SARIF 2.1.0 JSON) |
+| `isurus audit --diff [--ai] <old.isr> <new.isr>` | Compare capability and contract changes between revisions |
+| `isurus test [--ai] [--manifest <isurus.toml>] [<file.isr>]` | Run built-in `test_*` unit tests |
+| `isurus fuzz [--ai] [--iters N] [<file.isr>]` | Fuzz pure contracted functions for counterexamples |
+| `isurus lock [--ai] [--manifest <isurus.toml>]` | Generate `isurus.lock` and verify `[dep_caps]` budgets |
+| `isurus lsp` | Start the built-in Language Server over stdio |
+| `isurus fmt [--check \| --stdout] <file.isr>` | Format source to canonical layout |
+| `isurus mcp` | Start the 8-tool JSON-RPC 2.0 MCP stdio server |
 
 ## Connect an agent over MCP
 
 ```json
 {
   "mcpServers": {
-    "yant": {
-      "command": "/path/to/yant",
+    "isurus": {
+      "command": "/path/to/isurus",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-Tools exposed by `yant mcp`: `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c`, and `yant_run`.
+Tools exposed by `isurus mcp`: `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c`, and `isurus_run`.

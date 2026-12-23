@@ -8,10 +8,10 @@ use std::process::Command;
 
 #[test]
 fn xwing_round_trip_and_secret_boundaries() {
-    let dir = std::env::temp_dir().join(format!("yant_xwing_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("isurus_xwing_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let source = dir.join("xwing.yant");
-    let compiler = std::path::PathBuf::from(env!("CARGO_BIN_EXE_yant"));
+    let source = dir.join("xwing.isr");
+    let compiler = std::path::PathBuf::from(env!("CARGO_BIN_EXE_isurus"));
     let program = r#"
 mod xwing
 fn receive(key: secret[bytes[32]], ct: bytes[1120]) -> secret[bytes[32]] {
@@ -85,7 +85,7 @@ fn append_hex_arrays(source: &mut String, fixture: &str) {
 }
 
 fn native_kat_source() -> String {
-    let mut source = String::from(include_str!("../runtime/yant_rt.h"));
+    let mut source = String::from(include_str!("../runtime/isurus_rt.h"));
     source.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
     append_hex_arrays(&mut source, include_str!("mlkem768_acvp.txt"));
     source.push_str(
@@ -98,22 +98,22 @@ int main(void) {
     uint8_t key[32];
     memcpy(coins, keygen_d, sizeof(keygen_d));
     memcpy(coins + sizeof(keygen_d), keygen_z, sizeof(keygen_z));
-    if (yant_mlkem_native_keypair_derand(pk, sk, coins) != 0 ||
+    if (isurus_mlkem_native_keypair_derand(pk, sk, coins) != 0 ||
         memcmp(pk, keygen_ek, sizeof(pk)) != 0 ||
         memcmp(sk, keygen_dk, sizeof(sk)) != 0) return 1;
-    if (yant_mlkem_native_enc_derand(ct, key, encaps_ek, encaps_m) != 0 ||
+    if (isurus_mlkem_native_enc_derand(ct, key, encaps_ek, encaps_m) != 0 ||
         memcmp(ct, encaps_c, sizeof(ct)) != 0 ||
         memcmp(key, encaps_k, sizeof(key)) != 0) return 2;
-    if (yant_mlkem_native_dec(key, decaps_c, decaps_dk) != 0 ||
+    if (isurus_mlkem_native_dec(key, decaps_c, decaps_dk) != 0 ||
         memcmp(key, decaps_k, sizeof(key)) != 0) return 3;
-    if (yant_mlkem_native_dec(key, implicit_rejection_c, implicit_rejection_dk) != 0 ||
+    if (isurus_mlkem_native_dec(key, implicit_rejection_c, implicit_rejection_dk) != 0 ||
         memcmp(key, implicit_rejection_k, sizeof(key)) != 0) return 4;
 
     /* A non-canonical public coefficient must fail the FIPS 203 key check. */
     memcpy(pk, encaps_ek, sizeof(pk));
     pk[0] = 0xff;
     pk[1] |= 0x0f;
-    if (yant_mlkem_native_enc_derand(ct, key, pk, encaps_m) == 0) return 5;
+    if (isurus_mlkem_native_enc_derand(ct, key, pk, encaps_m) == 0) return 5;
     return 0;
 }
 "#,
@@ -128,14 +128,14 @@ fn mlkem768_matches_nist_acvp() {
 
 #[test]
 fn xwing_matches_pinned_ietf_draft_vector() {
-    let mut source = String::from(include_str!("../runtime/yant_rt.h"));
+    let mut source = String::from(include_str!("../runtime/isurus_rt.h"));
     source.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
     source.push_str(&include_str!("../runtime/vendor/monocypher.c").replacen(
         "#include \"monocypher.h\"",
         include_str!("../runtime/vendor/monocypher.h"),
         1,
     ));
-    source.push_str(include_str!("../runtime/yant_xwing_core.h"));
+    source.push_str(include_str!("../runtime/isurus_xwing_core.h"));
     append_hex_arrays(&mut source, include_str!("xwing_v11.txt"));
     source.push_str(
         r#"
@@ -143,12 +143,12 @@ int main(void) {
     uint8_t pk[sizeof(xwing_pk)];
     uint8_t ct[sizeof(xwing_ct)];
     uint8_t ss[sizeof(xwing_ss)];
-    yant_xwing_keygen_derand(pk, xwing_seed);
+    isurus_xwing_keygen_derand(pk, xwing_seed);
     if (memcmp(pk, xwing_pk, sizeof(pk)) != 0) return 1;
-    if (yant_xwing_encaps_derand(ct, ss, xwing_pk, xwing_eseed) != 0 ||
+    if (isurus_xwing_encaps_derand(ct, ss, xwing_pk, xwing_eseed) != 0 ||
         memcmp(ct, xwing_ct, sizeof(ct)) != 0 ||
         memcmp(ss, xwing_ss, sizeof(ss)) != 0) return 2;
-    yant_xwing_decaps(ss, xwing_ct, xwing_seed);
+    isurus_xwing_decaps(ss, xwing_ct, xwing_seed);
     if (memcmp(ss, xwing_ss, sizeof(ss)) != 0) return 3;
     return 0;
 }
@@ -158,7 +158,7 @@ int main(void) {
 }
 
 fn run_native_kat(name: &str, contents: &str) {
-    let dir = std::env::temp_dir().join(format!("yant_{name}_kat_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("isurus_{name}_kat_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let source = dir.join("kat.c");
     fs::write(&source, contents).unwrap();
@@ -170,10 +170,10 @@ fn run_native_kat(name: &str, contents: &str) {
 
 #[test]
 fn mlkem768_round_trip_and_declared_capabilities() {
-    let dir = std::env::temp_dir().join(format!("yant_mlkem_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("isurus_mlkem_{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let source = dir.join("kem.yant");
-    let compiler = std::path::PathBuf::from(env!("CARGO_BIN_EXE_yant"));
+    let source = dir.join("kem.isr");
+    let compiler = std::path::PathBuf::from(env!("CARGO_BIN_EXE_isurus"));
     let program = r#"
 mod kem
 fn receive(key: secret[bytes[2400]], ciphertext: bytes[1088]) -> res[secret[bytes[32]], str] {

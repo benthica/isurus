@@ -1,8 +1,8 @@
-# Yant v0.6 — One-Page Language Specification (AI-Native 90/10)
+# Isurus v0.6 — One-Page Language Specification (AI-Native 90/10)
 
 ## 1. Design Invariants
-- **90/10 Split:** AI writes 90% of the code (`yant check --ai`, `yant fmt`, `yant fuzz`, `yant mcp`); humans audit 10% (`yant audit`, `yant audit --diff`, `--allow`/`--deny` policies).
-- **DAG Modules:** Multi-file `import <mod>` resolves `<mod>.yant` in strict topological DAG order; circular imports fail at compile time (`E211_CIRCULAR_IMPORT`). Only `pub` declarations are exported.
+- **90/10 Split:** AI writes 90% of the code (`isurus check --ai`, `isurus fmt`, `isurus fuzz`, `isurus mcp`); humans audit 10% (`isurus audit`, `isurus audit --diff`, `--allow`/`--deny` policies).
+- **DAG Modules:** Multi-file `import <mod>` resolves `<mod>.isr` in strict topological DAG order; circular imports fail at compile time (`E211_CIRCULAR_IMPORT`). Only `pub` declarations are exported.
 - **Perceus Reference Counting:** Value semantics by default; `vec[T]` and `map[K, V]` use deterministic RC with unique in-place reuse (`rc == 1`) and copy-on-write on shared aliases (`rc > 1`).
 - **Structured Concurrency:** `spawn fn(args...)` is only valid inside `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`), with automatic lexical thread join.
 
@@ -18,45 +18,45 @@
 
 ## 3. CLI & MCP Commands
 ```text
-yant mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
-yant fmt [--check | --stdout] <file.yant>
-yant check [--ai] [--allow <caps>] [--deny <caps>] <file.yant>
-yant audit <file.yant>
-yant audit --diff [--ai] <old.yant> <new.yant>
-yant fuzz [--ai] [--iters N] <file.yant>
-yant emit-c <file.yant>
-yant build [--allow <caps>] [--deny <caps>] <file.yant> [-o <out>]
-yant run [--allow <caps>] [--deny <caps>] <file.yant>
+isurus mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
+isurus fmt [--check | --stdout] <file.isr>
+isurus check [--ai] [--allow <caps>] [--deny <caps>] <file.isr>
+isurus audit <file.isr>
+isurus audit --diff [--ai] <old.isr> <new.isr>
+isurus fuzz [--ai] [--iters N] <file.isr>
+isurus emit-c <file.isr>
+isurus build [--allow <caps>] [--deny <caps>] <file.isr> [-o <out>]
+isurus run [--allow <caps>] [--deny <caps>] <file.isr>
 ```
 
 
 ## v0.7 Additions
 - **Network & Process Stdlib**:
-  - `http_get(url: str) -> res[str, str]` and `http_post(url: str, body: str) -> res[str, str]` (require `uses [Net.Http]`; pure POSIX TCP HTTP/1.0 client in `runtime/yant_rt.h`)
+  - `http_get(url: str) -> res[str, str]` and `http_post(url: str, body: str) -> res[str, str]` (require `uses [Net.Http]`; pure POSIX TCP HTTP/1.0 client in `runtime/isurus_rt.h`)
   - `proc_run(cmd: str) -> res[str, str]` and `proc_status(cmd: str) -> res[i64, str]` (require `uses [Proc]`)
-- **Project Manifest (`yant.toml`)**:
-  - Zero-dependency TOML manifest (`[package]`, `[policy]`, `[fuzz]`) auto-discovered when no `<file.yant>` is passed or via `--manifest <path>`, plus `yant init [dir]` (`E213_INVALID_MANIFEST`)
+- **Project Manifest (`isurus.toml`)**:
+  - Zero-dependency TOML manifest (`[package]`, `[policy]`, `[fuzz]`) auto-discovered when no `<file.isr>` is passed or via `--manifest <path>`, plus `isurus init [dir]` (`E213_INVALID_MANIFEST`)
 - **AI Self-Repair Benchmark**:
-  - Reproducible live harness in `bench/self_repair_bench.py` comparing `yant mcp` JSON-RPC self-repair loops against `rustc --error-format=json`
+  - Reproducible live harness in `bench/self_repair_bench.py` comparing `isurus mcp` JSON-RPC self-repair loops against `rustc --error-format=json`
 
 
 ## v0.8 – v1.0.0 Frozen Specification
-- **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `yant test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `yant_test`; `Net.Listen` (`http_serve_once`).
-- **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `yant.toml`); deterministic `yant.lock` lockfiles (`yant lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `yant lsp` Language Server (`publishDiagnostics`, `hover`).
-- **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `yant.toml` / `yant.lock` schemas, and the 8-tool `yant mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.
+- **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `isurus test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `isurus_test`; `Net.Listen` (`http_serve_once`).
+- **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `isurus.toml`); deterministic `isurus.lock` lockfiles (`isurus lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `isurus lsp` Language Server (`publishDiagnostics`, `hover`).
+- **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `isurus.toml` / `isurus.lock` schemas, and the 8-tool `isurus mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.
 
 
 ## v1.1.0 Additions (Backward-Compatible `1.x`)
 - **CLI Args, FS & String Stdlib**:
-  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [CLI]`; `yant run <file.yant> -- <args...>` forwards CLI arguments)
+  - `args_len() -> i64` and `args_get(idx: i64) -> opt[str]` (requires `uses [CLI]`; `isurus run <file.isr> -- <args...>` forwards CLI arguments)
   - `fs_exists(path: str) -> bool` (`FS.Read`) and `fs_remove(path: str) -> res[i64, str]` (`FS.Write`), both enforced by `allow_paths`
   - Pure `str_starts_with(s: str, prefix: str) -> bool` and `str_slice(s: str, start: i64, end: i64) -> str`
 - **4-Pillar Scoped Runtime Capability Sandbox**:
-  - `yant.toml` `[policy]` now enforces `allow_cmds` (`Proc` command prefix allowlist with shell-metacharacter rejection) and `allow_env` (`Env` exact key allowlist) alongside `allow_hosts` and `allow_paths`
+  - `isurus.toml` `[policy]` now enforces `allow_cmds` (`Proc` command prefix allowlist with shell-metacharacter rejection) and `allow_env` (`Env` exact key allowlist) alongside `allow_hosts` and `allow_paths`
 - **Security & Editor Tooling**:
-  - `yant audit --sarif <file.yant>`: SARIF 2.1.0 JSON export for GitHub Code Scanning
-  - `yant lsp`: adds `textDocument/definition` (jump to `fn`/`struct`/`enum`) and `textDocument/formatting`
-  - `yant build --release`: compiles C99 output with `-O3 -DNDEBUG`
+  - `isurus audit --sarif <file.isr>`: SARIF 2.1.0 JSON export for GitHub Code Scanning
+  - `isurus lsp`: adds `textDocument/definition` (jump to `fn`/`struct`/`enum`) and `textDocument/formatting`
+  - `isurus build --release`: compiles C99 output with `-O3 -DNDEBUG`
 
 
 ## v1.2.0 Additions (Backward-Compatible `1.x`)
@@ -76,18 +76,18 @@ yant run [--allow <caps>] [--deny <caps>] <file.yant>
 
 The language syntax is unchanged. Native execution uses Windows threads and Winsock on Windows, and pthreads and POSIX sockets on macOS and Linux.
 
-- `yant --version` and `yant -V` print the installed compiler version.
-- `yant emit-c` includes the runtime source. Compiling the generated C no longer requires a separate `yant_rt.h`.
-- `yant build`, `yant run`, `yant test` and `yant fuzz` use a host C compiler. Set `CC` to an executable path or name such as `zig`. Yant adds the `cc` subcommand for Zig.
-- `yant check`, `yant audit` and `yant lsp` work without a C compiler. The browser playground checks a single file without executing it.
+- `isurus --version` and `isurus -V` print the installed compiler version.
+- `isurus emit-c` includes the runtime source. Compiling the generated C no longer requires a separate `isurus_rt.h`.
+- `isurus build`, `isurus run`, `isurus test` and `isurus fuzz` use a host C compiler. Set `CC` to an executable path or name such as `zig`. Isurus adds the `cc` subcommand for Zig.
+- `isurus check`, `isurus audit` and `isurus lsp` work without a C compiler. The browser playground checks a single file without executing it.
 
 ## v1.4.0 Additions (Backward-Compatible `1.x`)
 
 Existing integer literals in the `i64` range still default to `i64` without an unsigned type context. The unsigned types and bitwise operators extend the language syntax.
 
 - **Checked `i64` arithmetic (no C signed-overflow UB)**:
-  - `+`, `-`, `*`, `/`, `%`, and unary `-` on `i64` lower to runtime helpers (`yant_i64_add`, `yant_i64_sub`, `yant_i64_mul`, `yant_i64_div`, `yant_i64_mod`, `yant_i64_neg`) instead of raw C operators.
-  - Overflow, division/modulo by zero, and `INT64_MIN / -1` / `INT64_MIN % -1` / `-INT64_MIN` trap with exit code `106` and `YANT ARITHMETIC FAILURE` on stderr.
+  - `+`, `-`, `*`, `/`, `%`, and unary `-` on `i64` lower to runtime helpers (`isurus_i64_add`, `isurus_i64_sub`, `isurus_i64_mul`, `isurus_i64_div`, `isurus_i64_mod`, `isurus_i64_neg`) instead of raw C operators.
+  - Overflow, division/modulo by zero, and `INT64_MIN / -1` / `INT64_MIN % -1` / `-INT64_MIN` trap with exit code `106` and `ISURUS ARITHMETIC FAILURE` on stderr.
   - `f64` operators and comparisons are unchanged.
 - **Explicit wrapping builtins (pure, no capability)**:
   - `wrapping_add(a: i64, b: i64) -> i64`, `wrapping_sub(a: i64, b: i64) -> i64`, `wrapping_mul(a: i64, b: i64) -> i64`, `wrapping_neg(a: i64) -> i64`
@@ -104,7 +104,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 - `secret[T]`: wraps any value `T` with compile-time taint tracking (`secret(x)` to wrap, `declassify(x)` to explicitly unwrap).
 - `ct_eq(a, b) -> bool`: constant-time comparison for `secret[T]`, `bytes[N]`, `str`, and primitives.
-- Zeroize on drop: `yant_zeroize` wipes `secret[T]` and `bytes[N]` locals on scope exit and early returns (`SecureZeroMemory` on Windows, volatile byte wipe + compiler barrier on Unix).
+- Zeroize on drop: `isurus_zeroize` wipes `secret[T]` and `bytes[N]` locals on scope exit and early returns (`SecureZeroMemory` on Windows, volatile byte wipe + compiler barrier on Unix).
 - Diagnostics:
   - `E216_SECRET_LEAK`: secret value passed to an I/O, formatting, network, filesystem, or process sink.
   - `E217_SECRET_IN_CONTROL_FLOW`: secret value used in `if`/`while` condition, `match` scrutinee, ordering comparison, or collection index.
@@ -141,20 +141,20 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - `untrusted[T]`: wraps external/AI/MCP values (`untrusted(x)` to wrap, `trust(x)` to unwrap after validation).
 - `E222_RAW_ENV_SECRET`: rejects raw `env_get(...)` flowing directly into `secret(...)`.
 - `E223_UNTRUSTED_SINK`: rejects `untrusted[T]` flowing into privileged sinks (`proc_run`, `proc_status`, `fs_read`, `fs_write`, `fs_remove`, `http_get`, `http_post`) without `trust(...)`.
-- `yant build --hardened`: compiles with `-DUR_HARDENED=1` (zero-oracle contract failure output) plus `-fstack-protector-strong` (Unix) or `/GS` (MSVC).
-- **Static Scoped Capabilities (`E221_CAPABILITY_SCOPE_EXCEEDED`)**: capabilities in `uses [...]` accept an optional string-literal scope pattern such as `Net.Https("api.service.internal")`, `Net.Https("*.service.internal")`, or `FS.Read("./public/*")`. Unscoped capabilities satisfy scoped requirements; scoped callers cannot call out-of-scope targets or wider callees (`E221_CAPABILITY_SCOPE_EXCEEDED`). Exact scopes are preserved by `yant fmt` and surfaced by `yant audit` / `yant audit --diff`.
+- `isurus build --hardened`: compiles with `-DUR_HARDENED=1` (zero-oracle contract failure output) plus `-fstack-protector-strong` (Unix) or `/GS` (MSVC).
+- **Static Scoped Capabilities (`E221_CAPABILITY_SCOPE_EXCEEDED`)**: capabilities in `uses [...]` accept an optional string-literal scope pattern such as `Net.Https("api.service.internal")`, `Net.Https("*.service.internal")`, or `FS.Read("./public/*")`. Unscoped capabilities satisfy scoped requirements; scoped callers cannot call out-of-scope targets or wider callees (`E221_CAPABILITY_SCOPE_EXCEEDED`). Exact scopes are preserved by `isurus fmt` and surfaced by `isurus audit` / `isurus audit --diff`.
 
 ## v1.9 General-Purpose Readiness (Practical Stdlib & Debugging)
 
 - `str_replace(s, from, to) -> str` (pure): non-overlapping substring replacement.
 - `path_join(a, b) -> str` (pure): cross-OS path joining handling `/` and `\`.
 - `stdin_read_line() -> opt[str]` (`uses [IO]`): reads one line from stdin, trimming trailing `\r`/`\n`.
-- `yant build --debug`: compiles with debug symbols (`-g -O0` on Unix, `/Zi /Od` on MSVC) and emits `#line` source-map directives referencing `.yant` lines.
+- `isurus build --debug`: compiles with debug symbols (`-g -O0` on Unix, `/Zi /Od` on MSVC) and emits `#line` source-map directives referencing `.isr` lines.
 
 ## Safe C FFI & Runtime Stack Traces (v1.9)
 
 - `extern fn <name>(<params>) -> <ret> uses [FFI]` declares a foreign C function linked directly by symbol name. Omitting `uses [FFI]` is rejected with `E210_MISSING_CAPABILITY`.
-- Non-hardened builds maintain a lightweight thread-local `.yant` call stack (`yant_frame_push` / `yant_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.
+- Non-hardened builds maintain a lightweight thread-local `.isr` call stack (`isurus_frame_push` / `isurus_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.
 
 ## Linear Types, Honeytokens & Deception Lures (v1.8)
 
@@ -167,22 +167,22 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 ## v2.0.0 AI-Native, ML Integration & Bounded Autonomy
 
 - **AI & Autonomy Capabilities**: `AI.Infer`, `AI.Embed`, `AI.Tool`, and `Human.Approve` (all support static string-literal scopes such as `AI.Infer("llama3")`).
-- **`yant.toml` `[ai]` Policy (`E227_AI_POLICY_EXCEEDED`)**: `allow_models = [...]`, `local_only = true|false`, `max_tokens`, and `max_steps` enforced statically on scoped `AI.Infer`/`AI.Embed` declarations and at runtime via `YANT_POLICY_AI_ALLOW_MODELS` / `YANT_POLICY_AI_LOCAL_ONLY`.
+- **`isurus.toml` `[ai]` Policy (`E227_AI_POLICY_EXCEEDED`)**: `allow_models = [...]`, `local_only = true|false`, `max_tokens`, and `max_steps` enforced statically on scoped `AI.Infer`/`AI.Embed` declarations and at runtime via `ISURUS_POLICY_AI_ALLOW_MODELS` / `ISURUS_POLICY_AI_LOCAL_ONLY`.
 - **AI & ML Builtins**:
   - `ai_infer(model: str, prompt: str) -> res[untrusted[str], str]` (`uses [AI.Infer]`): outputs are automatically tainted as `untrusted[str]` so prompt-injected responses cannot reach privileged sinks without validation (`E223_UNTRUSTED_SINK`), and `secret[T]` prompts are rejected (`E216_SECRET_LEAK`).
   - `ai_infer_retry(model: str, prompt: str, fallback_model: str, max_retries: i64) -> res[untrusted[str], str]` (`uses [AI.Infer]`): autonomous retry + fallback model execution.
   - `ai_embed(model: str, text: str) -> vec[f64]` (`uses [AI.Embed]`), pure `ml_dot(a: vec[f64], b: vec[f64]) -> f64`, and pure `ml_cosine_sim(a: vec[f64], b: vec[f64]) -> f64` (bounds-checked vector length matching, exit `102`).
   - `human_approve(action: str, detail: str) -> bool` (`uses [Human.Approve]`) and pure `autonomy_budget_check(step: i64, max_steps: i64) -> bool`.
 - **Autonomy Gate & Context Packing**:
-  - `yant audit --diff --autonomy-gate <old.yant> <new.yant>`: emits JSON `{"auto_approve":true|false,...}` and exits `0` when no new capabilities or contract regressions are introduced (exit `2` when human escalation is required).
-  - `yant context <file.yant> [<fn_name>]` and 9th MCP tool `yant_context_pack`: emit minimal exact signatures, types, capabilities, and contracts for single-pass AI editing.
+  - `isurus audit --diff --autonomy-gate <old.isr> <new.isr>`: emits JSON `{"auto_approve":true|false,...}` and exits `0` when no new capabilities or contract regressions are introduced (exit `2` when human escalation is required).
+  - `isurus context <file.isr> [<fn_name>]` and 9th MCP tool `isurus_context_pack`: emit minimal exact signatures, types, capabilities, and contracts for single-pass AI editing.
 
 ## v2.5 Deterministic Record & Replay, `uncertain[T]`, Capability Ratchet & Formal Prover
 
-- **Formal Contract Prover (`yant prove`)**: `yant prove [--emit-smt2 | --ai] [--fn <name>] <file.yant>` and 10th MCP tool `yant_prove` translate pure integer/boolean `pre`/`post` contracts into SMT-LIB2 (`QF_NIA`) and optionally discharge them with `z3`.
+- **Formal Contract Prover (`isurus prove`)**: `isurus prove [--emit-smt2 | --ai] [--fn <name>] <file.isr>` and 10th MCP tool `isurus_prove` translate pure integer/boolean `pre`/`post` contracts into SMT-LIB2 (`QF_NIA`) and optionally discharge them with `z3`.
 - **Deterministic Capability-Boundary Record & Replay**:
-  - `yant run --record <trace.ytrace> <file.yant>` records every non-deterministic capability boundary (`Clock` via `clock_now_ms`, `Crypto.Rng` via `csprng_u64`, and `AI.Infer` via `ai_infer`/`ai_infer_retry`) into a line-delimited `.ytrace` file.
-  - `yant replay <trace.ytrace> <file.yant>` replays the recorded boundary responses offline at zero API cost; sequence or capability mismatches abort with exit code `107`.
+  - `isurus run --record <trace.ytrace> <file.isr>` records every non-deterministic capability boundary (`Clock` via `clock_now_ms`, `Crypto.Rng` via `csprng_u64`, and `AI.Infer` via `ai_infer`/`ai_infer_retry`) into a line-delimited `.ytrace` file.
+  - `isurus replay <trace.ytrace> <file.isr>` replays the recorded boundary responses offline at zero API cost; sequence or capability mismatches abort with exit code `107`.
 - **Probabilistic Type `uncertain[T]` (`E248_UNCERTAIN_UNHANDLED`)**:
   - `uncertain[T]` wraps a value together with an `f64` confidence score: `uncertain(val, conf) -> uncertain[T]`, `confidence_of(u) -> f64`, and `settle(u, min_conf) -> opt[T]` (returns `Some(val)` iff `confidence >= min_conf`, else `None`).
   - Passing `uncertain[T]` where a deterministic `T` is expected is rejected at compile time with `E248_UNCERTAIN_UNHANDLED`.
@@ -201,29 +201,29 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - `pqc_sign(sk: secret[str], msg: str) -> str`: produces a hybrid post-quantum signature over `msg` using `sk`.
   - `pqc_verify(pk_hex: str, msg: str, sig_hex: str) -> bool`: verifies a hybrid post-quantum signature in constant time (pure, no capability required).
 - **MCP v2 Server (12 Tools)**:
-  - `yant_replay` (`trace_path`, `file_path`): invokes `yant replay <trace_path> <file_path>` and returns JSON `{ "ok": bool, "exit_code": i32, "stdout": "...", "stderr": "..." }`.
-  - `yant_trace_diff` (`old_trace`, `new_trace`): compares two `.ytrace` recordings line-by-line (normalizing `\r\n`, including length mismatches) and returns JSON `{ "identical": bool, "old_events": N, "new_events": M, "diffs": [ { "index": i, "old": "...", "new": "..." } ] }`.
+  - `isurus_replay` (`trace_path`, `file_path`): invokes `isurus replay <trace_path> <file_path>` and returns JSON `{ "ok": bool, "exit_code": i32, "stdout": "...", "stderr": "..." }`.
+  - `isurus_trace_diff` (`old_trace`, `new_trace`): compares two `.ytrace` recordings line-by-line (normalizing `\r\n`, including length mismatches) and returns JSON `{ "identical": bool, "old_events": N, "new_events": M, "diffs": [ { "index": i, "old": "...", "new": "..." } ] }`.
 
 ## v2.7 Package Registry, SemVer Resolution & Transitive Imports
 
-- **Registry Dependencies**: `yant.toml` `[dependencies]` accepts `{ version = "<semver range>" }` (optional `registry = "<url-or-dir>"`; otherwise `YANT_REGISTRY` or the default central registry). Path strings and `{ git = ..., tag|branch|rev = ... }` remain unchanged. Registry aliases must be valid package names and equal the canonical package name in v1.
-- **Git-Backed Registry Index**: the central registry (`github.com/yantna/registry`, override with `YANT_REGISTRY`) is a Git repository with immutable records at `packages/<name>/<version>.toml` containing `schema = 1` or `schema = 2`, `name`, `version`, `git`, full 40-hex `rev`, `entry`, `checksum = "sha256:..."`, optional `[dependencies]` SemVer requirements, and for schema 2 a `[signature]` section (`algorithm = "ML-DSA-65"`, `public_key`, `sig`) over the exact record bytes preceding `[signature]`. `yant keygen` creates the signing key, `yant publish` writes a signed record, and `yant registry verify [--require-signature]` validates an index. Publication is reviewed via PR; local directory registries using the same layout are supported. See `registry/README.md`.
+- **Registry Dependencies**: `isurus.toml` `[dependencies]` accepts `{ version = "<semver range>" }` (optional `registry = "<url-or-dir>"`; otherwise `ISURUS_REGISTRY` or the default central registry). Path strings and `{ git = ..., tag|branch|rev = ... }` remain unchanged. Registry aliases must be valid package names and equal the canonical package name in v1.
+- **Git-Backed Registry Index**: the central registry (`github.com/__ORG_ISURUSNA__/registry`, override with `ISURUS_REGISTRY`) is a Git repository with immutable records at `packages/<name>/<version>.toml` containing `schema = 1` or `schema = 2`, `name`, `version`, `git`, full 40-hex `rev`, `entry`, `checksum = "sha256:..."`, optional `[dependencies]` SemVer requirements, and for schema 2 a `[signature]` section (`algorithm = "ML-DSA-65"`, `public_key`, `sig`) over the exact record bytes preceding `[signature]`. `isurus keygen` creates the signing key, `isurus publish` writes a signed record, and `isurus registry verify [--require-signature]` validates an index. Publication is reviewed via PR; local directory registries using the same layout are supported. See `registry/README.md`.
 - **SemVer Resolution (`E251_PKG_SOLVE_FAILED`)**: pure-Rust SemVer 2.0.0 parsing and precedence, ranges (`1.2.3`, `=`, `>`, `>=`, `<`, `<=`, `^` incl. `0.x`/`0.0.x`, `~`, `*`/`x` wildcards, comma-separated AND, prerelease opt-in). The resolver selects one version per package, prefers still-valid lock pins, otherwise chooses deterministic highest matching versions with backtracking, and reports conflicts/cycles with chains.
-- **Lock Graph, Cache & Offline Verification**: `yant lock` resolves the transitive graph, fetches each package into `.yant/packages/<name>/<version>` at its pinned commit (git `core.autocrlf=false` for cross-OS checksum stability), verifies the SHA-256 tree checksum and manifest/name/version/entry/dependency agreement, rejects symlinks/unsafe paths, and records `version`, `checksum`, `git`, `rev`, `registry = "..."`, `dependencies = ["name@range"]`, and `capabilities`. `yant lock --check`, `yant check`, `yant build`, `yant run`, `yant test`, `yant fuzz`, `yant replay`, and `yant audit` verify the lock offline (`E249_PKG_CHECKSUM_MISMATCH` on tampering, `E240_PKG_FETCH_FAILED` when the cache is missing). `yant fetch` restores missing/tampered locked packages from pinned sources without consulting the registry index. `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`) apply to every loaded module of direct and transitive registry packages.
-- **Scoped Import Injection (`E250_PKG_IMPORT_AMBIGUOUS`)**: the loader resolves an `import <name>` first to a sibling `<name>.yant` and otherwise to a declared dependency alias bound to the verified package entry for the importing package; aliases are scoped per package. A local sibling colliding with a different package target reports `E250_PKG_IMPORT_AMBIGUOUS`.
+- **Lock Graph, Cache & Offline Verification**: `isurus lock` resolves the transitive graph, fetches each package into `.isr/packages/<name>/<version>` at its pinned commit (git `core.autocrlf=false` for cross-OS checksum stability), verifies the SHA-256 tree checksum and manifest/name/version/entry/dependency agreement, rejects symlinks/unsafe paths, and records `version`, `checksum`, `git`, `rev`, `registry = "..."`, `dependencies = ["name@range"]`, and `capabilities`. `isurus lock --check`, `isurus check`, `isurus build`, `isurus run`, `isurus test`, `isurus fuzz`, `isurus replay`, and `isurus audit` verify the lock offline (`E249_PKG_CHECKSUM_MISMATCH` on tampering, `E240_PKG_FETCH_FAILED` when the cache is missing). `isurus fetch` restores missing/tampered locked packages from pinned sources without consulting the registry index. `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`) apply to every loaded module of direct and transitive registry packages.
+- **Scoped Import Injection (`E250_PKG_IMPORT_AMBIGUOUS`)**: the loader resolves an `import <name>` first to a sibling `<name>.isr` and otherwise to a declared dependency alias bound to the verified package entry for the importing package; aliases are scoped per package. A local sibling colliding with a different package target reports `E250_PKG_IMPORT_AMBIGUOUS`.
 - **Seed Packages**: `packages/web_health` (loopback HTTP health responder) and `packages/json_snapshot` (whole-file single-writer JSON snapshot helper) are dependency-free community seeds.
 
 ## v2.6 Package Checksums, Git Dependencies & Incremental Build Cache
 
-- **Dependency Content Checksums (`E249_PKG_CHECKSUM_MISMATCH`)**: `yant lock` records a deterministic `checksum = "sha256:<64 hex>"` per dependency in `yant.lock`, computed with a pure-Rust SHA-256 over the sorted relative paths and bytes of the dependency source tree (for path dependencies: the entry `.yant` file plus transitively imported modules; for git dependencies: every file in the checkout except `.git`). The legacy `hash = "fnv1a64:..."` field is preserved. `yant lock --check`, `yant build`, and `yant check` (when a `yant.lock` exists next to the manifest) verify the checksum without network access and report `E249_PKG_CHECKSUM_MISMATCH` on tampering. Lockfiles without `checksum` fields remain readable and verifiable (legacy compatibility); git lock entries require a checksum.
-- **Git Dependencies**: `yant.toml` `[dependencies]` accepts inline tables alongside existing path strings:
+- **Dependency Content Checksums (`E249_PKG_CHECKSUM_MISMATCH`)**: `isurus lock` records a deterministic `checksum = "sha256:<64 hex>"` per dependency in `isurus.lock`, computed with a pure-Rust SHA-256 over the sorted relative paths and bytes of the dependency source tree (for path dependencies: the entry `.isr` file plus transitively imported modules; for git dependencies: every file in the checkout except `.git`). The legacy `hash = "fnv1a64:..."` field is preserved. `isurus lock --check`, `isurus build`, and `isurus check` (when a `isurus.lock` exists next to the manifest) verify the checksum without network access and report `E249_PKG_CHECKSUM_MISMATCH` on tampering. Lockfiles without `checksum` fields remain readable and verifiable (legacy compatibility); git lock entries require a checksum.
+- **Git Dependencies**: `isurus.toml` `[dependencies]` accepts inline tables alongside existing path strings:
   ```toml
   [dependencies]
-  mathlib = "deps/mathlib/lib.yant"                      # path dependency (unchanged)
+  mathlib = "deps/mathlib/lib.isr"                      # path dependency (unchanged)
   gitlib = { git = "https://host/repo.git", tag = "v1.2.3" }  # also: branch = "...", rev = "<sha>"
   ```
-  `tag` (annotated or lightweight), `branch`, `rev`, or default `HEAD` resolve to an exact 40-hex commit via `git ls-remote` (all git invocations use argument vectors, never a shell). `yant lock` fetches the pinned commit into `.yant/deps/<name>` and writes `path`, `git`, `rev`, `reference` (`tag:...`/`branch:...`/`rev:...`/`HEAD`), `version`, `hash`, `checksum`, and `capabilities` into `yant.lock`. When the existing lockfile pins the same URL + requested reference and the cache already holds that commit, `yant lock` reuses the pin without network access (offline re-lock). `yant lock --check` never accesses the network; a missing/moved cache or modified checkout reports `E240_PKG_FETCH_FAILED` / `E242_PKG_VERSION_CONFLICT` / `E249_PKG_CHECKSUM_MISMATCH`. `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`) apply to fetched git dependencies.
-- **Incremental Build Cache**: `yant build` caches compiled binaries in `<project>/.yant/cache/<fingerprint>.bin`, keyed by SHA-256 over compiler version, root + imported module source trees, path dependency trees, `yant.toml` and `yant.lock` content, effective policy macros, build flags (`--release`, `--hardened`, `--debug`), `--target`, and the output path. On a hit the cached binary is copied to the output path and C compilation is skipped, printing `yant: cached build -> <out>` to stderr. Any input or flag change invalidates the entry. Cache writes use temp-file-then-rename. Disable with `yant build --no-cache` or `YANT_NO_CACHE=1`. The `.yant_hash` sidecar is still written for compatibility.
+  `tag` (annotated or lightweight), `branch`, `rev`, or default `HEAD` resolve to an exact 40-hex commit via `git ls-remote` (all git invocations use argument vectors, never a shell). `isurus lock` fetches the pinned commit into `.isr/deps/<name>` and writes `path`, `git`, `rev`, `reference` (`tag:...`/`branch:...`/`rev:...`/`HEAD`), `version`, `hash`, `checksum`, and `capabilities` into `isurus.lock`. When the existing lockfile pins the same URL + requested reference and the cache already holds that commit, `isurus lock` reuses the pin without network access (offline re-lock). `isurus lock --check` never accesses the network; a missing/moved cache or modified checkout reports `E240_PKG_FETCH_FAILED` / `E242_PKG_VERSION_CONFLICT` / `E249_PKG_CHECKSUM_MISMATCH`. `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`) apply to fetched git dependencies.
+- **Incremental Build Cache**: `isurus build` caches compiled binaries in `<project>/.isr/cache/<fingerprint>.bin`, keyed by SHA-256 over compiler version, root + imported module source trees, path dependency trees, `isurus.toml` and `isurus.lock` content, effective policy macros, build flags (`--release`, `--hardened`, `--debug`), `--target`, and the output path. On a hit the cached binary is copied to the output path and C compilation is skipped, printing `isurus: cached build -> <out>` to stderr. Any input or flag change invalidates the entry. Cache writes use temp-file-then-rename. Disable with `isurus build --no-cache` or `ISURUS_NO_CACHE=1`. The `.isr_hash` sidecar is still written for compatibility.
 
 ## v2.6 Practical Standard Library: Strict JSON, CLI Flags & UTC Time
 
@@ -244,7 +244,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - **UTC Datetime Formatting & Parsing** (pure, proleptic Gregorian, no OS timezone APIs):
   - `time_format_utc(ms: i64, fmt: str) -> str` formats Unix milliseconds since `1970-01-01T00:00:00Z` with `%Y` (4-digit year), `%y`, `%m`, `%d`, `%H`, `%M`, `%S`, `%s` (Unix seconds, floor), and `%%`; unknown directives are preserved; negative timestamps floor toward the prior second/day.
   - `time_parse_utc(s: str) -> res[i64, str]` parses `YYYY-MM-DD` optionally followed by `T`/`t`/space and `HH:MM:SS`, optional fractional seconds (millisecond precision, truncated), and optional `Z`/`z` or `±HH:MM` offset (no suffix means UTC); validates real calendar dates including Gregorian leap years and returns Unix milliseconds.
-  - `clock_now_s() -> i64` and `clock_now_ns() -> i64` (`uses [Clock]`) read the wall clock at second/nanosecond precision and are trace-recorded for `yant run --record` / `yant replay` like `clock_now_ms`.
+  - `clock_now_s() -> i64` and `clock_now_ns() -> i64` (`uses [Clock]`) read the wall clock at second/nanosecond precision and are trace-recorded for `isurus run --record` / `isurus replay` like `clock_now_ms`.
 - **Embedded FIPS-204 ML-DSA-65 Signatures** (vendored single-file C99 `mldsa-native` v2.1.0):
   - `crypto_mldsa65_keygen() -> MlDsa65KeyPair` (`uses [Crypto.Rng]`): `{ public_key: bytes[1952], private_key: secret[bytes[4032]] }`.
   - `crypto_mldsa65_sign(private_key: secret[bytes[4032]], msg: str) -> res[bytes[3309], str]` (`uses [Crypto.Rng]`).

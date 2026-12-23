@@ -25,23 +25,23 @@ pub fn emit_fuzz_c(module: &Module, type_info: &TypeInfo, iters: usize) -> (Stri
     let mut stripped = module.clone();
     stripped.functions.retain(|f| f.name != "main");
 
-    // Intercept yant_contract_fail via setjmp/longjmp in fuzz mode
+    // Intercept isurus_contract_fail via setjmp/longjmp in fuzz mode
     let fuzz_hook = r#"
 #include <setjmp.h>
-static jmp_buf __yant_fuzz_jmp;
-static const char* __yant_fuzz_fail_kind = NULL;
-static const char* __yant_fuzz_fail_fn = NULL;
-static const char* __yant_fuzz_fail_expr = NULL;
-static int __yant_fuzz_fail_line = 0;
+static jmp_buf __isurus_fuzz_jmp;
+static const char* __isurus_fuzz_fail_kind = NULL;
+static const char* __isurus_fuzz_fail_fn = NULL;
+static const char* __isurus_fuzz_fail_expr = NULL;
+static int __isurus_fuzz_fail_line = 0;
 
-static void yant_fuzz_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
-    __yant_fuzz_fail_kind = kind;
-    __yant_fuzz_fail_fn = fn_name;
-    __yant_fuzz_fail_expr = expr;
-    __yant_fuzz_fail_line = line;
-    longjmp(__yant_fuzz_jmp, 1);
+static void isurus_fuzz_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
+    __isurus_fuzz_fail_kind = kind;
+    __isurus_fuzz_fail_fn = fn_name;
+    __isurus_fuzz_fail_expr = expr;
+    __isurus_fuzz_fail_line = line;
+    longjmp(__isurus_fuzz_jmp, 1);
 }
-#define yant_contract_fail yant_fuzz_contract_fail
+#define isurus_contract_fail isurus_fuzz_contract_fail
 "#;
 
     let mut base_c = codegen_c::emit_with_hook(&stripped, type_info, fuzz_hook);
@@ -50,38 +50,38 @@ static void yant_fuzz_contract_fail(const char* kind, const char* fn_name, const
 
     let mut harness = String::new();
     harness.push_str(r#"
-static uint64_t __yant_rng_state = 0x9e3779b97f4a7c15ULL;
-static uint64_t __yant_rng_next(void) {
-    uint64_t x = __yant_rng_state;
+static uint64_t __isurus_rng_state = 0x9e3779b97f4a7c15ULL;
+static uint64_t __isurus_rng_next(void) {
+    uint64_t x = __isurus_rng_state;
     x ^= x >> 12;
     x ^= x << 25;
     x ^= x >> 27;
-    __yant_rng_state = x;
+    __isurus_rng_state = x;
     return x * 0x2545F4914F6CDD1DULL;
 }
 
-static int64_t __yant_fuzz_i64(int iter) {
+static int64_t __isurus_fuzz_i64(int iter) {
     static const int64_t edges[] = {
         0, 1, -1, 2, -2, 10, -10, 42, -42, 100, -100,
         1024, 8080, 65535, 65536, -65536, 1000000, -1000000
     };
     int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
     if (iter < n_edges) return edges[iter];
-    int64_t r = (int64_t)(__yant_rng_next() % 200001ULL) - 100000LL;
+    int64_t r = (int64_t)(__isurus_rng_next() % 200001ULL) - 100000LL;
     return r;
 }
 
-static bool __yant_fuzz_bool(int iter) {
+static bool __isurus_fuzz_bool(int iter) {
     if (iter == 0) return false;
     if (iter == 1) return true;
-    return (__yant_rng_next() & 1ULL) != 0;
+    return (__isurus_rng_next() & 1ULL) != 0;
 }
 
-static yant_str __yant_fuzz_str(int iter) {
-    static const yant_str corpus[] = { "", "a", "yant", "hello", "12345", "long-test-string-value" };
+static isurus_str __isurus_fuzz_str(int iter) {
+    static const isurus_str corpus[] = { "", "a", "isurus", "hello", "12345", "long-test-string-value" };
     int n = (int)(sizeof(corpus) / sizeof(corpus[0]));
     if (iter < n) return corpus[iter];
-    return corpus[__yant_rng_next() % (uint64_t)n];
+    return corpus[__isurus_rng_next() % (uint64_t)n];
 }
 
 int main(void) {
@@ -101,35 +101,35 @@ int main(void) {
             let aname = format!("__a{}", idx);
             match p.ty {
                 Type::I64 => harness.push_str(&format!(
-                    "        int64_t {} = __yant_fuzz_i64(__i + {});\n",
+                    "        int64_t {} = __isurus_fuzz_i64(__i + {});\n",
                     aname, idx
                 )),
                 Type::Bool => harness.push_str(&format!(
-                    "        bool {} = __yant_fuzz_bool(__i + {});\n",
+                    "        bool {} = __isurus_fuzz_bool(__i + {});\n",
                     aname, idx
                 )),
                 Type::Str => harness.push_str(&format!(
-                    "        yant_str {} = __yant_fuzz_str(__i + {});\n",
+                    "        isurus_str {} = __isurus_fuzz_str(__i + {});\n",
                     aname, idx
                 )),
                 _ => {}
             }
             arg_names.push(aname);
         }
-        harness.push_str("        if (setjmp(__yant_fuzz_jmp) == 0) {\n");
+        harness.push_str("        if (setjmp(__isurus_fuzz_jmp) == 0) {\n");
         harness.push_str(&format!(
-            "            (void)yant_fn_{}({});\n",
+            "            (void)isurus_fn_{}({});\n",
             f.name,
             arg_names.join(", ")
         ));
         harness.push_str("            total_passed++;\n");
         harness.push_str("        } else {\n");
-        harness.push_str("            if (__yant_fuzz_fail_kind && strcmp(__yant_fuzz_fail_kind, \"pre\") == 0) {\n");
+        harness.push_str("            if (__isurus_fuzz_fail_kind && strcmp(__isurus_fuzz_fail_kind, \"pre\") == 0) {\n");
         harness.push_str("                total_skipped_pre++;\n");
         harness.push_str("            } else {\n");
         harness.push_str("                total_failed++;\n");
         harness.push_str(&format!(
-            "                printf(\"COUNTEREXAMPLE|{}|%s|%d|\", __yant_fuzz_fail_expr ? __yant_fuzz_fail_expr : \"\", __yant_fuzz_fail_line);\n",
+            "                printf(\"COUNTEREXAMPLE|{}|%s|%d|\", __isurus_fuzz_fail_expr ? __isurus_fuzz_fail_expr : \"\", __isurus_fuzz_fail_line);\n",
             f.name
         ));
         for (idx, p) in f.params.iter().enumerate() {
@@ -224,8 +224,8 @@ pub fn run_fuzz(
 ) -> Result<FuzzReport, String> {
     let (c_code, target_count) = emit_fuzz_c(module, type_info, iters);
     let pid = std::process::id();
-    let tmp_c = env::temp_dir().join(format!("yant_fuzz_{}.c", pid));
-    let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("yant_fuzz_{}", pid)));
+    let tmp_c = env::temp_dir().join(format!("isurus_fuzz_{}.c", pid));
+    let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("isurus_fuzz_{}", pid)));
 
     fs::write(&tmp_c, &c_code).map_err(|e| format!("failed to write fuzz C file: {}", e))?;
     let compile = crate::cc::compile_c(&tmp_c, &tmp_bin, crate::cc::OptLevel::O2);

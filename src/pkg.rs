@@ -23,7 +23,7 @@ pub fn normalize_rel(path: &Path) -> String {
 /// relative POSIX path -> file bytes. Deterministic across platforms.
 pub fn hash_tree(entries: &BTreeMap<String, Vec<u8>>) -> String {
     let mut h = Sha256::new();
-    h.update(b"yant-dep-tree-v1\n");
+    h.update(b"isurus-dep-tree-v1\n");
     for (key, bytes) in entries {
         h.update(key.as_bytes());
         h.update(&[0u8]);
@@ -33,7 +33,7 @@ pub fn hash_tree(entries: &BTreeMap<String, Vec<u8>>) -> String {
     format!("sha256:{}", h.finalize_hex())
 }
 
-/// Collects a module file plus all transitively imported `.yant` modules,
+/// Collects a module file plus all transitively imported `.isr` modules,
 /// keyed by path relative to the entry file's directory.
 pub fn collect_module_tree(root_file: &Path) -> Result<BTreeMap<String, Vec<u8>>, Diagnostic> {
     let base_dir = root_file
@@ -82,7 +82,7 @@ fn collect_module_file(
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."));
             for imp in &module.imports {
-                let dep_path = parent.join(format!("{}.yant", imp.name));
+                let dep_path = parent.join(format!("{}.isr", imp.name));
                 if dep_path.exists() {
                     collect_module_file(&dep_path, base_dir, out, seen)?;
                 }
@@ -206,7 +206,7 @@ pub fn is_valid_sha256_checksum(s: &str) -> bool {
 
 /// Returns the project-local cache directory for a fetched git dependency.
 pub fn git_cache_dir(project_dir: &Path, dep_name: &str) -> PathBuf {
-    project_dir.join(".yant").join("deps").join(sanitize_dep_name(dep_name))
+    project_dir.join(".isr").join("deps").join(sanitize_dep_name(dep_name))
 }
 
 pub fn sanitize_dep_name(name: &str) -> String {

@@ -1,0 +1,11 @@
+[package]
+name = "stream_guard"
+version = "0.1.0"
+entry = "src/main.isr"
+
+[policy]
+allow = ["IO"]
+deny = ["Proc", "Net.Http", "Net.Https", "Net.Listen", "FS.Read", "FS.Write", "FFI", "Env"]
+
+[fuzz]
+iters = 100

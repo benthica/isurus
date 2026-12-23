@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% if page.title %}{{ page.title }} — {{ site.title }}{% else %}Yant v2.8.0 — Write 90% with AI. Audit the 10% that matters.{% endif %}</title>
+  <title>{% if page.title %}{{ page.title }} — {{ site.title }}{% else %}Isurus v3.0.0 — Write 90% with AI. Audit the 10% that matters.{% endif %}</title>
   <meta name="description" content="{{ page.description | default: site.description }}">
   <link rel="icon" type="image/png" href="{{ '/assets/favicon.png' | relative_url }}">
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
@@ -102,8 +102,8 @@
           <circle cx="18" cy="25.5" r="1.4" fill="#F7F8FA"/>
         </svg>
         <div class="flex items-center gap-2">
-          <span class="text-lg font-extrabold tracking-tight text-keystone-ink dark:text-white">YANT</span>
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-keystone-teal/10 text-keystone-teal dark:bg-teal-400/15 dark:text-teal-300 border border-keystone-teal/20 dark:border-teal-400/30">v2.8.0</span>
+          <span class="text-lg font-extrabold tracking-tight text-keystone-ink dark:text-white">ISURUS</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-keystone-teal/10 text-keystone-teal dark:bg-teal-400/15 dark:text-teal-300 border border-keystone-teal/20 dark:border-teal-400/30">v3.0.0</span>
         </div>
       </a>
 
@@ -123,7 +123,7 @@
         <button id="btn-theme" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard hover:border-keystone-teal transition" title="Toggle theme">
           <span id="theme-icon">Dark</span>
         </button>
-        <a href="https://github.com/yantna/yant" target="_blank" rel="noopener noreferrer" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight transition">
+        <a href="https://github.com/__ORG_ISURUSNA__/isurus" target="_blank" rel="noopener noreferrer" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight transition">
           GitHub
         </a>
       </div>
@@ -148,21 +148,21 @@
           </h1>
 
           <p class="text-base sm:text-lg text-keystone-slate dark:text-slate-300 leading-relaxed max-w-xl" data-i18n="hero_lead">
-            Yant is a systems programming language engineered for human–AI collaboration. It enforces capabilities, memory ownership, post-quantum secrets, and formal contracts at compile time—without GC pauses or lifetime annotations.
+            Isurus is a systems programming language engineered for human–AI collaboration. It enforces capabilities, memory ownership, post-quantum secrets, and formal contracts at compile time—without GC pauses or lifetime annotations.
           </p>
 
           <!-- 90/10 Visual Ratio Bar -->
           <div class="space-y-2 max-w-xl">
             <div class="h-9 rounded-xl overflow-hidden flex font-mono text-xs font-semibold shadow-sm border border-slate-200 dark:border-keystone-nightBorder">
               <div class="w-[82%] sm:w-[86%] bg-keystone-teal text-white flex items-center px-3.5 truncate">
-                <span data-i18n="ratio_ai">90% generated &amp; self-repaired via yant mcp</span>
+                <span data-i18n="ratio_ai">90% generated &amp; self-repaired via isurus mcp</span>
               </div>
               <div class="w-[18%] sm:w-[14%] bg-keystone-ochre text-white flex items-center justify-center px-2 whitespace-nowrap">
                 <span data-i18n="ratio_human">10% audit</span>
               </div>
             </div>
             <p class="text-xs text-keystone-slate dark:text-slate-400" data-i18n="ratio_caption">
-              Review only declared capabilities (<code class="font-mono">uses [...]</code>), data layouts, and <code class="font-mono">pre</code>/<code class="font-mono">post</code> contracts with <code class="font-mono">yant audit</code>.
+              Review only declared capabilities (<code class="font-mono">uses [...]</code>), data layouts, and <code class="font-mono">pre</code>/<code class="font-mono">post</code> contracts with <code class="font-mono">isurus audit</code>.
             </p>
           </div>
 
@@ -179,12 +179,12 @@
             </div>
             <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-keystone-night font-mono text-xs text-keystone-ink dark:text-teal-200 overflow-x-auto">
               <span class="text-keystone-ochre select-none">$</span>
-              <code id="hero-install-cmd" class="whitespace-nowrap">curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh</code>
+              <code id="hero-install-cmd" class="whitespace-nowrap">curl -fsSL https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.sh | sh</code>
             </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-3 pt-1">
-            <a href="#install" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight shadow-sm transition" data-i18n="cta_download">Download v2.8.0</a>
+            <a href="#install" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight shadow-sm transition" data-i18n="cta_download">Download v3.0.0</a>
             <a href="#sandbox" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-white dark:bg-keystone-nightCard border border-slate-300 dark:border-keystone-nightBorder hover:border-keystone-teal transition" data-i18n="cta_try">Try MCP Simulator →</a>
           </div>
         </div>
@@ -195,9 +195,9 @@
             <!-- Window Header -->
             <div class="px-4 py-3 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-keystone-nightBorder flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5">
-                <button type="button" data-snippet="service" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-keystone-teal text-white transition">safe_service.yant</button>
-                <button type="button" data-snippet="pqc" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">pqc_secret.yant</button>
-                <button type="button" data-snippet="lure" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">deception.yant</button>
+                <button type="button" data-snippet="service" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-keystone-teal text-white transition">safe_service.isr</button>
+                <button type="button" data-snippet="pqc" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">pqc_secret.isr</button>
+                <button type="button" data-snippet="lure" class="snip-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-keystone-slate dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition">deception.isr</button>
               </div>
               <label class="inline-flex items-center gap-2 cursor-pointer select-none">
                 <span class="text-[11px] font-mono font-semibold text-keystone-ochre dark:text-amber-400">10% Audit View</span>
@@ -214,7 +214,7 @@
                 <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">PASS</span>
                 <span id="hero-audit-summary" class="text-keystone-slate dark:text-slate-300">uses [Net.Http, IO] · 2 contracts · 0 secret leaks</span>
               </div>
-              <span class="text-slate-400">yant_check: 0.35 ms</span>
+              <span class="text-slate-400">isurus_check: 0.35 ms</span>
             </div>
           </div>
         </div>
@@ -233,12 +233,12 @@
         <div class="space-y-1">
           <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-ochre dark:text-amber-400">0.35 ms</div>
           <div class="text-xs font-semibold text-keystone-ink dark:text-white" data-i18n="stat_2_t">MCP Check Latency (p50)</div>
-          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_2_s">12 JSON-RPC 2.0 tools built into yant mcp</div>
+          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_2_s">12 JSON-RPC 2.0 tools built into isurus mcp</div>
         </div>
         <div class="space-y-1">
           <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-teal dark:text-teal-300">38x</div>
           <div class="text-xs font-semibold text-keystone-ink dark:text-white" data-i18n="stat_3_t">Faster Dev-Loop Backend</div>
-          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_3_s">yant-cranelift (~2.3 ms) vs C99 (~90 ms)</div>
+          <div class="text-[11px] text-keystone-slate dark:text-slate-400" data-i18n="stat_3_s">isurus-cranelift (~2.3 ms) vs C99 (~90 ms)</div>
         </div>
         <div class="space-y-1">
           <div class="text-2xl sm:text-3xl font-extrabold font-mono text-keystone-ochre dark:text-amber-400">0 deps</div>
@@ -253,12 +253,12 @@
       <div class="max-w-2xl space-y-2">
         <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre" data-i18n="arch_kicker">Architecture &amp; Provable Security</span>
         <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="arch_title">One compiler. Dual backends. Four security layers.</h2>
-        <p class="text-sm text-keystone-slate dark:text-slate-300" data-i18n="arch_sub">Every Yant module passes through a single zero-dependency frontend before routing to hardened ISO C99 or the fast YDIR v1 dev backend.</p>
+        <p class="text-sm text-keystone-slate dark:text-slate-300" data-i18n="arch_sub">Every Isurus module passes through a single zero-dependency frontend before routing to hardened ISO C99 or the fast YDIR v1 dev backend.</p>
       </div>
 
       <!-- Custom Visual Pipeline Diagram (SVG) -->
       <div class="rounded-2xl bg-white dark:bg-keystone-nightCard border border-slate-200 dark:border-keystone-nightBorder p-5 sm:p-6 shadow-sm overflow-x-auto">
-        <svg viewBox="0 0 960 220" class="w-full min-w-[680px] h-auto" role="img" aria-label="Yant v2.8.0 Compiler Pipeline">
+        <svg viewBox="0 0 960 220" class="w-full min-w-[680px] h-auto" role="img" aria-label="Isurus v3.0.0 Compiler Pipeline">
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
@@ -266,7 +266,7 @@
           </defs>
           <!-- Box 1: Source -->
           <rect x="14" y="62" width="160" height="96" rx="12" fill="#F7F8FA" stroke="#134E4A" stroke-width="2"/>
-          <text x="94" y="96" text-anchor="middle" font-family="JetBrains Mono" font-size="13" font-weight="700" fill="#134E4A">.yant + yant.toml</text>
+          <text x="94" y="96" text-anchor="middle" font-family="JetBrains Mono" font-size="13" font-weight="700" fill="#134E4A">.isr + isurus.toml</text>
           <text x="94" y="118" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">uses [...] · pre/post</text>
           <text x="94" y="136" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">secret / untrusted</text>
 
@@ -293,7 +293,7 @@
 
           <!-- Box 3B: Cranelift Dev -->
           <rect x="520" y="122" width="220" height="80" rx="12" fill="#F7F8FA" stroke="#134E4A" stroke-width="2"/>
-          <text x="630" y="149" text-anchor="middle" font-family="JetBrains Mono" font-size="12" font-weight="700" fill="#134E4A">YDIR v1 / yant-cranelift</text>
+          <text x="630" y="149" text-anchor="middle" font-family="JetBrains Mono" font-size="12" font-weight="700" fill="#134E4A">YDIR v1 / isurus-cranelift</text>
           <text x="630" y="169" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">--backend auto (33–38x faster dev)</text>
           <text x="630" y="187" text-anchor="middle" font-family="Inter" font-size="11" fill="#475569">Auto-fallback to C99 on FFI/secret</text>
 
@@ -337,7 +337,7 @@
             <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="bench_title">Measured in CI, not marketing slides.</h2>
           </div>
           <div class="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
-            <button id="btab-repair" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-keystone-nightCard text-keystone-teal dark:text-teal-300 shadow-sm transition">AI Self-Repair (yant mcp vs rustc)</button>
+            <button id="btab-repair" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-keystone-nightCard text-keystone-teal dark:text-teal-300 shadow-sm transition">AI Self-Repair (isurus mcp vs rustc)</button>
             <button id="btab-cranelift" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-keystone-slate dark:text-slate-400 hover:text-keystone-ink dark:hover:text-white transition">Cranelift vs C99 Latency</button>
           </div>
         </div>
@@ -364,7 +364,7 @@
     <section id="sandbox" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-6">
       <div class="max-w-2xl space-y-1.5">
         <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre">Interactive Diagnostic Preview</span>
-        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="sim_title">See what <code class="font-mono text-keystone-teal dark:text-teal-300">yant check --ai</code> catches before runtime.</h2>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="sim_title">See what <code class="font-mono text-keystone-teal dark:text-teal-300">isurus check --ai</code> catches before runtime.</h2>
         <p class="text-sm text-keystone-slate dark:text-slate-300" data-i18n="sim_sub">Pick a common AI-generated systems defect and run the simulated compiler check to inspect the machine-actionable JSON diagnostic.</p>
       </div>
 
@@ -386,7 +386,7 @@
 
         <div class="lg:col-span-6 rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden shadow-sm flex flex-col">
           <div class="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs font-mono">
-            <span class="text-slate-400">$ yant check --ai sample.yant</span>
+            <span class="text-slate-400">$ isurus check --ai sample.isr</span>
             <span id="sim-status" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">EXIT 1 · 0.35 ms</span>
           </div>
           <pre id="sim-output" class="p-4 font-mono text-xs leading-6 text-teal-200 overflow-x-auto flex-1"></pre>
@@ -398,54 +398,54 @@
     <section id="ecosystem" class="border-t border-slate-200/80 dark:border-keystone-nightBorder bg-white dark:bg-keystone-nightCard py-14">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
         <div class="max-w-2xl space-y-1.5">
-          <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre">Yantna Ecosystem</span>
+          <span class="text-xs font-mono font-semibold uppercase tracking-wider text-keystone-ochre">__ORG_ISURUSNA_CAP__ Ecosystem</span>
           <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-keystone-ink dark:text-white" data-i18n="eco_title">Built and verified in lockstep.</h2>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <a href="https://github.com/yantna/yant" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+          <a href="https://github.com/__ORG_ISURUSNA__/isurus" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
             <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/yant</span>
-              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-teal/10 text-keystone-teal dark:text-teal-300">v2.8.0</span>
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">__ORG_ISURUSNA__/isurus</span>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-teal/10 text-keystone-teal dark:text-teal-300">v3.0.0</span>
             </div>
             <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Zero-dependency Pure Rust compiler to ISO C99, Perceus RC, PQC primitives, formal SMT prover, and 12-tool MCP server.</p>
           </a>
 
-          <a href="https://github.com/yantna/sonar" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+          <a href="https://github.com/__ORG_ISURUSNA__/sonar" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
             <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/sonar</span>
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">__ORG_ISURUSNA__/sonar</span>
               <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-ochre/10 text-keystone-ochre">v0.2.0</span>
             </div>
             <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Private, evolving acoustic dialect sealed with FIPS-203 X-Wing, FIPS-204 ML-DSA-65, Honey Encryption decoys, and forward-secrecy ratchet.</p>
           </a>
 
-          <a href="https://github.com/yantna/seabox" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+          <a href="https://github.com/__ORG_ISURUSNA__/seabox" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
             <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/seabox</span>
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">__ORG_ISURUSNA__/seabox</span>
               <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-teal/10 text-keystone-teal dark:text-teal-300">v0.8.0</span>
             </div>
             <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Autonomous ML ecosystem daemon with Scout/Healer/Guardian swimmers, Dream Mode, Multi-Pod Ocean, and Live Aquarium WebSocket UI.</p>
           </a>
 
-          <a href="https://github.com/yantna/kala" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+          <a href="https://github.com/__ORG_ISURUSNA__/shoal" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
             <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/kala</span>
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">__ORG_ISURUSNA__/shoal</span>
               <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">pure</span>
             </div>
             <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Deterministic, verifiable ML &amp; signed time package with pure <code class="font-mono">uses []</code> kernels, contracts, and BLAKE2b-256 checkpoints.</p>
           </a>
 
-          <a href="https://github.com/yantna/registry" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+          <a href="https://github.com/__ORG_ISURUSNA__/registry" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
             <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/registry</span>
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">__ORG_ISURUSNA__/registry</span>
               <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-keystone-ochre/10 text-keystone-ochre">ML-DSA-65</span>
             </div>
-            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Canonical Git-backed package index with immutable signed version records, SemVer 2.0 solver, and signed <code class="font-mono">yant yank</code> revocation.</p>
+            <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Canonical Git-backed package index with immutable signed version records, SemVer 2.0 solver, and signed <code class="font-mono">isurus yank</code> revocation.</p>
           </a>
 
-          <a href="https://github.com/yantna/showcase" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
+          <a href="https://github.com/__ORG_ISURUSNA__/showcase" target="_blank" rel="noopener noreferrer" class="group p-5 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder hover:border-keystone-teal transition space-y-2">
             <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">yantna/showcase</span>
+              <span class="font-mono font-bold text-sm text-keystone-teal dark:text-teal-300">__ORG_ISURUSNA__/showcase</span>
               <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">demos</span>
             </div>
             <p class="text-xs text-keystone-slate dark:text-slate-300 leading-relaxed">Production reference applications including a Zero-Trust AI Agent Sandbox and Honey Encryption Deception Vault.</p>
@@ -458,12 +458,12 @@
     <section id="install" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-6">
       <div class="rounded-2xl bg-keystone-teal text-white p-6 sm:p-8 shadow-lg grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         <div class="lg:col-span-7 space-y-3">
-          <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/15 text-teal-100">Release v2.8.0 · Linux · macOS · Windows</span>
+          <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/15 text-teal-100">Release v3.0.0 · Linux · macOS · Windows</span>
           <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight" data-i18n="dl_title">Start auditing your AI-generated systems code in 60 seconds.</h2>
-          <p class="text-sm text-teal-100/90 max-w-xl" data-i18n="dl_sub">Prebuilt binaries with SHA256SUMS, Homebrew tap, Scoop bucket, Cargo crate, and a GitHub Action (<code class="font-mono">yantna/setup-yant@v1</code>).</p>
+          <p class="text-sm text-teal-100/90 max-w-xl" data-i18n="dl_sub">Prebuilt binaries with SHA256SUMS, Homebrew tap, Scoop bucket, Cargo crate, and a GitHub Action (<code class="font-mono">__ORG_ISURUSNA__/setup-isurus@v1</code>).</p>
         </div>
         <div class="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col gap-2.5">
-          <a href="https://github.com/yantna/yant/releases/latest" target="_blank" rel="noopener noreferrer" class="text-center px-5 py-3 rounded-xl text-sm font-bold bg-white text-keystone-teal hover:bg-teal-50 transition">
+          <a href="https://github.com/__ORG_ISURUSNA__/isurus/releases/latest" target="_blank" rel="noopener noreferrer" class="text-center px-5 py-3 rounded-xl text-sm font-bold bg-white text-keystone-teal hover:bg-teal-50 transition">
             Download Latest Release (GitHub)
           </a>
           <a href="{% if page.lang == 'th' %}{{ '/th/playground' | relative_url }}{% else %}{{ '/playground' | relative_url }}{% endif %}" class="text-center px-5 py-3 rounded-xl text-sm font-semibold bg-white/10 hover:bg-white/20 border border-white/25 transition">
@@ -478,14 +478,14 @@
   <footer class="border-t border-slate-200 dark:border-keystone-nightBorder py-8 text-xs text-keystone-slate dark:text-slate-400">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
       <div class="flex items-center gap-2 font-mono">
-        <span class="font-bold text-keystone-teal dark:text-teal-300">YANT</span>
-        <span>v2.8.0 · MIT License · Capability Keystone Design</span>
+        <span class="font-bold text-keystone-teal dark:text-teal-300">ISURUS</span>
+        <span>v3.0.0 · MIT License · Capability Keystone Design</span>
       </div>
       <div class="flex items-center gap-4">
-        <a href="https://github.com/yantna/yant" target="_blank" rel="noopener noreferrer" class="hover:text-keystone-teal dark:hover:text-teal-300">GitHub</a>
+        <a href="https://github.com/__ORG_ISURUSNA__/isurus" target="_blank" rel="noopener noreferrer" class="hover:text-keystone-teal dark:hover:text-teal-300">GitHub</a>
         <a href="{% if page.lang == 'th' %}{{ '/th/getting-started' | relative_url }}{% else %}{{ '/getting-started' | relative_url }}{% endif %}" class="hover:text-keystone-teal dark:hover:text-teal-300">Docs</a>
         <a href="{% if page.lang == 'th' %}{{ '/th/benchmark' | relative_url }}{% else %}{{ '/benchmark' | relative_url }}{% endif %}" class="hover:text-keystone-teal dark:hover:text-teal-300">Benchmarks</a>
-        <a href="https://crates.io/crates/yant-lang" target="_blank" rel="noopener noreferrer" class="hover:text-keystone-teal dark:hover:text-teal-300">crates.io</a>
+        <a href="https://crates.io/crates/isurus" target="_blank" rel="noopener noreferrer" class="hover:text-keystone-teal dark:hover:text-teal-300">crates.io</a>
       </div>
     </div>
   </footer>
@@ -505,29 +505,29 @@
         hero_badge: 'Zero-Dep Pure Rust → ISO C99 · FIPS-203/204 · 12-Tool MCP',
         hero_h1_1: 'Write 90% with AI.',
         hero_h1_2: 'Audit the 10% that matters.',
-        hero_lead: 'Yant is a systems programming language engineered for human–AI collaboration. It enforces capabilities, memory ownership, post-quantum secrets, and formal contracts at compile time—without GC pauses or lifetime annotations.',
-        ratio_ai: '90% generated & self-repaired via yant mcp',
+        hero_lead: 'Isurus is a systems programming language engineered for human–AI collaboration. It enforces capabilities, memory ownership, post-quantum secrets, and formal contracts at compile time—without GC pauses or lifetime annotations.',
+        ratio_ai: '90% generated & self-repaired via isurus mcp',
         ratio_human: '10% audit',
-        ratio_caption: 'Review only declared capabilities (uses [...]), data layouts, and pre/post contracts with yant audit.',
-        cta_download: 'Download v2.8.0',
+        ratio_caption: 'Review only declared capabilities (uses [...]), data layouts, and pre/post contracts with isurus audit.',
+        cta_download: 'Download v3.0.0',
         cta_try: 'Try MCP Simulator →',
         stat_1_t: 'Invariants Caught Automatically',
         stat_1_s: '100% 1-round repair vs 3/10 on rustc',
         stat_2_t: 'MCP Check Latency (p50)',
-        stat_2_s: '12 JSON-RPC 2.0 tools built into yant mcp',
+        stat_2_s: '12 JSON-RPC 2.0 tools built into isurus mcp',
         stat_3_t: 'Faster Dev-Loop Backend',
-        stat_3_s: 'yant-cranelift (~2.3 ms) vs C99 (~90 ms)',
+        stat_3_s: 'isurus-cranelift (~2.3 ms) vs C99 (~90 ms)',
         stat_4_t: 'Pure Rust Compiler → ISO C99',
         stat_4_s: 'Zero external Cargo crates · Linux/macOS/Win',
         arch_kicker: 'Architecture & Provable Security',
         arch_title: 'One compiler. Dual backends. Four security layers.',
-        arch_sub: 'Every Yant module passes through a single zero-dependency frontend before routing to hardened ISO C99 or the fast YDIR v1 dev backend.',
+        arch_sub: 'Every Isurus module passes through a single zero-dependency frontend before routing to hardened ISO C99 or the fast YDIR v1 dev backend.',
         bench_title: 'Measured in CI, not marketing slides.',
-        sim_title: 'See what yant check --ai catches before runtime.',
+        sim_title: 'See what isurus check --ai catches before runtime.',
         sim_sub: 'Pick a common AI-generated systems defect and run the simulated compiler check to inspect the machine-actionable JSON diagnostic.',
         eco_title: 'Built and verified in lockstep.',
         dl_title: 'Start auditing your AI-generated systems code in 60 seconds.',
-        dl_sub: 'Prebuilt binaries with SHA256SUMS, Homebrew tap, Scoop bucket, Cargo crate, and a GitHub Action (yantna/setup-yant@v1).'
+        dl_sub: 'Prebuilt binaries with SHA256SUMS, Homebrew tap, Scoop bucket, Cargo crate, and a GitHub Action (__ORG_ISURUSNA__/setup-isurus@v1).'
       },
       th: {
         nav_audit: 'ตรวจ 10%',
@@ -539,29 +539,29 @@
         hero_badge: 'Pure Rust ไร้ dependency → ISO C99 · FIPS-203/204 · 12-Tool MCP',
         hero_h1_1: 'ให้ AI เขียน 90%',
         hero_h1_2: 'คนตรวจแค่ 10% ที่สำคัญ',
-        hero_lead: 'Yant คือภาษาโปรแกรมระดับระบบที่ออกแบบมาเพื่อการทำงานร่วมกันระหว่างคนกับ AI บังคับสิทธิ์ (capabilities), หน่วยความจำ, ความลับยุคควอนตัม และสัญญา pre/post ตั้งแต่ตอนคอมไพล์โดยไม่มี GC pause',
-        ratio_ai: '90% ให้ AI เขียนและซ่อมอัตโนมัติผ่าน yant mcp',
+        hero_lead: 'Isurus คือภาษาโปรแกรมระดับระบบที่ออกแบบมาเพื่อการทำงานร่วมกันระหว่างคนกับ AI บังคับสิทธิ์ (capabilities), หน่วยความจำ, ความลับยุคควอนตัม และสัญญา pre/post ตั้งแต่ตอนคอมไพล์โดยไม่มี GC pause',
+        ratio_ai: '90% ให้ AI เขียนและซ่อมอัตโนมัติผ่าน isurus mcp',
         ratio_human: 'ตรวจ 10%',
-        ratio_caption: 'คนรีวิวดูเฉพาะสิทธิ์ (uses [...]), โครงสร้างข้อมูล และสัญญา pre/post ผ่านคำสั่ง yant audit',
-        cta_download: 'ดาวน์โหลด v2.8.0',
+        ratio_caption: 'คนรีวิวดูเฉพาะสิทธิ์ (uses [...]), โครงสร้างข้อมูล และสัญญา pre/post ผ่านคำสั่ง isurus audit',
+        cta_download: 'ดาวน์โหลด v3.0.0',
         cta_try: 'ลองจำลอง MCP →',
         stat_1_t: 'จับบั๊กและข้อกำหนดอัตโนมัติ',
         stat_1_s: 'ซ่อมจบใน 1 รอบ 100% เทียบกับ 3/10 ของ rustc',
         stat_2_t: 'เวลาตรวจผ่าน MCP (p50)',
         stat_2_s: 'มาพร้อม 12 เครื่องมือ JSON-RPC 2.0 ในตัว',
         stat_3_t: 'Dev-Loop เร็วขึ้นสูงสุด',
-        stat_3_s: 'yant-cranelift (~2.3 ms) เทียบกับ C99 (~90 ms)',
+        stat_3_s: 'isurus-cranelift (~2.3 ms) เทียบกับ C99 (~90 ms)',
         stat_4_t: 'คอมไพเลอร์ Rust ล้วน → ISO C99',
         stat_4_s: 'ไม่พึ่ง crate ภายนอก · Linux / macOS / Windows',
         arch_kicker: 'สถาปัตยกรรมและความปลอดภัยที่พิสูจน์ได้',
         arch_title: 'คอมไพเลอร์เดียว สองแบ็กเอนด์ สี่ชั้นความปลอดภัย',
-        arch_sub: 'ทุกโมดูลของ Yant ผ่านตัวตรวจสอบสถิตชุดเดียวกัน ก่อนส่งต่อไปยัง ISO C99 แบบ hardened หรือแบ็กเอนด์ YDIR v1 ความเร็วสูง',
+        arch_sub: 'ทุกโมดูลของ Isurus ผ่านตัวตรวจสอบสถิตชุดเดียวกัน ก่อนส่งต่อไปยัง ISO C99 แบบ hardened หรือแบ็กเอนด์ YDIR v1 ความเร็วสูง',
         bench_title: 'วัดผลจริงใน CI ไม่ใช่ตัวเลขโฆษณา',
-        sim_title: 'ดูสิ่งที่ yant check --ai ดักจับได้ก่อนรันจริง',
+        sim_title: 'ดูสิ่งที่ isurus check --ai ดักจับได้ก่อนรันจริง',
         sim_sub: 'เลือกตัวอย่างบั๊กที่ AI มักเขียนพลาด แล้วกด Run Check เพื่อดู JSON diagnostic ที่ส่งกลับให้ Agent แก้โค้ดในรอบเดียว',
         eco_title: 'พัฒนาและตรวจสอบพร้อมกันทั้งระบบนิเวศ',
         dl_title: 'เริ่มตรวจโค้ดระบบที่ AI เขียนได้ภายใน 60 วินาที',
-        dl_sub: 'มีไบนารีพร้อม SHA256SUMS, Homebrew tap, Scoop bucket, Cargo และ GitHub Action (yantna/setup-yant@v1)'
+        dl_sub: 'มีไบนารีพร้อม SHA256SUMS, Homebrew tap, Scoop bucket, Cargo และ GitHub Action (__ORG_ISURUSNA__/setup-isurus@v1)'
       }
     };
 
@@ -649,10 +649,10 @@
     // 3. INSTALL TABS
     // =========================================================================
     const INSTALL_CMDS = {
-      sh: 'curl -fsSL https://raw.githubusercontent.com/yantna/setup-yant/main/install.sh | sh',
-      brew: 'brew install yantna/tap/yant',
-      ps1: 'irm https://raw.githubusercontent.com/yantna/setup-yant/main/install.ps1 | iex',
-      cargo: 'cargo install --locked yant-lang'
+      sh: 'curl -fsSL https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.sh | sh',
+      brew: 'brew install __ORG_ISURUSNA__/tap/isurus',
+      ps1: 'irm https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.ps1 | iex',
+      cargo: 'cargo install --locked isurus'
     };
     let activeInst = 'sh';
 
@@ -664,14 +664,14 @@
         badge: 'LAYER 01',
         codes: 'E214 · E221 · E254',
         title: 'Capability & Policy Isolation',
-        short: 'Transitive uses [...], scoped hosts/paths, and yant.lock budgets',
-        desc: 'Side effects are never hidden. Every function declares its exact capabilities transitively, and dependencies cannot exceed their [dep_caps] budget in yant.toml.',
+        short: 'Transitive uses [...], scoped hosts/paths, and isurus.lock budgets',
+        desc: 'Side effects are never hidden. Every function declares its exact capabilities transitively, and dependencies cannot exceed their [dep_caps] budget in isurus.toml.',
         points: [
           'Static scopes: Net.Https("api.service.internal"), FS.Read("./public/*"), FFI("sqlite")',
-          'Project-wide deny policies in yant.toml or --deny CLI flags',
-          'Signed ML-DSA-65 registry provenance & yant yank revocation (W252)'
+          'Project-wide deny policies in isurus.toml or --deny CLI flags',
+          'Signed ML-DSA-65 registry provenance & isurus yank revocation (W252)'
         ],
-        code: `// yant.toml\n[policy]\ndeny = ["Proc", "FS.Write", "FFI"]\nallow_hosts = ["api.service.internal"]`
+        code: `// isurus.toml\n[policy]\ndeny = ["Proc", "FS.Write", "FFI"]\nallow_hosts = ["api.service.internal"]`
       },
       {
         badge: 'LAYER 02',
@@ -703,12 +703,12 @@
         badge: 'LAYER 04',
         codes: 'E223 · E227',
         title: 'AI Bounded Autonomy & MCP',
-        short: 'untrusted[T], AI.Infer, Human.Approve & 12-tool yant mcp',
+        short: 'untrusted[T], AI.Infer, Human.Approve & 12-tool isurus mcp',
         desc: 'AI outputs enter as untrusted[T] and cannot reach privileged sinks without a contract-verified validator, while 12 built-in MCP tools power 1-round self-repair.',
         points: [
           'untrusted[str] blocked from Proc, FS, and Net until validated (E223)',
           'Risk-tiered autonomy: Full Auto → Guarded Auto → Human.Approve',
-          'Formal SMT-LIB2 proofs (yant prove) & auto-fuzzing (yant fuzz)'
+          'Formal SMT-LIB2 proofs (isurus prove) & auto-fuzzing (isurus fuzz)'
         ],
         code: `pub fn safe_cmd(raw: untrusted[str]) -> res[str, str] uses [AI.Infer] {\n  let clean = validate_slug(raw)? // post contract de-taints input\n  return Ok(clean)\n}`
       }
@@ -768,14 +768,14 @@
       const tickColor = isDark ? '#94A3B8' : '#475569';
 
       if (activeBenchTab === 'repair') {
-        document.getElementById('chart-title').textContent = 'AI Self-Repair Loop Time & Invariants (yant mcp vs rustc)';
+        document.getElementById('chart-title').textContent = 'AI Self-Repair Loop Time & Invariants (isurus mcp vs rustc)';
         document.getElementById('chart-source').textContent = 'docs/index.md · bench/self_repair_bench.py';
         benchChart = new Chart(ctx, {
           type: 'bar',
           data: {
             labels: ['Total Loop Time (ms)', 'Invariants Caught (×100)', 'v1.0.0 10-Task Loop (ms)'],
             datasets: [
-              { label: 'Yant (yant mcp)', data: [213.7, 1000, 333.1], backgroundColor: '#134E4A', borderRadius: 6 },
+              { label: 'Isurus (isurus mcp)', data: [213.7, 1000, 333.1], backgroundColor: '#134E4A', borderRadius: 6 },
               { label: 'rustc (--error-format=json)', data: [818.4, 300, 906.1], backgroundColor: '#B45309', borderRadius: 6 }
             ]
           },
@@ -794,7 +794,7 @@
           <div class="p-4 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
             <div class="text-xs font-mono text-keystone-ochre font-semibold">10 / 10 vs 3 / 10</div>
             <div class="text-sm font-bold mt-1">Invariants Caught Automatically</div>
-            <p class="text-xs text-keystone-slate dark:text-slate-400 mt-1">Yant catches missing capabilities, policy denials, detached spawns, and failing postconditions that standard type-checkers miss.</p>
+            <p class="text-xs text-keystone-slate dark:text-slate-400 mt-1">Isurus catches missing capabilities, policy denials, detached spawns, and failing postconditions that standard type-checkers miss.</p>
           </div>
           <div class="p-4 rounded-2xl bg-paper dark:bg-keystone-night border border-slate-200 dark:border-keystone-nightBorder">
             <div class="text-xs font-mono text-keystone-teal dark:text-teal-300 font-semibold">213.7 ms vs 818.4 ms</div>
@@ -811,7 +811,7 @@
             labels: ['hello_print', 'arith_prec', 'loop_sum_1k', 'fib_15', 'fib_22', 'trap_div0'],
             datasets: [
               { label: 'C99 E2E (ms)', data: [80.08, 95.76, 93.53, 95.31, 89.44, 88.02], backgroundColor: '#64748B', borderRadius: 6 },
-              { label: 'yant-cranelift E2E (ms)', data: [2.36, 2.52, 2.67, 2.85, 19.83, 2.29], backgroundColor: '#134E4A', borderRadius: 6 }
+              { label: 'isurus-cranelift E2E (ms)', data: [2.36, 2.52, 2.67, 2.85, 19.83, 2.29], backgroundColor: '#134E4A', borderRadius: 6 }
             ]
           },
           options: {
@@ -848,25 +848,25 @@
         status: 'EXIT 1 · E216 · 0.34 ms',
         ok: false,
         code: `mod leak_demo\n\npub fn debug_key(k: secret[str]) uses [IO] {\n  // AI tried to log a secret during debugging\n  print(k)\n}`,
-        json: `{\n  "ok": false,\n  "tool": "yant_check",\n  "elapsed_ms": 0.34,\n  "diagnostics": [\n    {\n      "code": "E216_SECRET_LEAK",\n      "severity": "error",\n      "line": 5,\n      "message": "secret[str] cannot flow into print() without explicit declassify()",\n      "hint": "Remove print(k) or redact before logging"\n    }\n  ]\n}`
+        json: `{\n  "ok": false,\n  "tool": "isurus_check",\n  "elapsed_ms": 0.34,\n  "diagnostics": [\n    {\n      "code": "E216_SECRET_LEAK",\n      "severity": "error",\n      "line": 5,\n      "message": "secret[str] cannot flow into print() without explicit declassify()",\n      "hint": "Remove print(k) or redact before logging"\n    }\n  ]\n}`
       },
       untrusted: {
         status: 'EXIT 1 · E223 · 0.36 ms',
         ok: false,
         code: `mod mcp_sink_demo\n\npub fn run_ai_path(p: untrusted[str]) -> res[str, str] uses [FS.Read] {\n  // Prompt-injected path reaches FS.Read unvalidated\n  return fs_read(p)\n}`,
-        json: `{\n  "ok": false,\n  "tool": "yant_check",\n  "elapsed_ms": 0.36,\n  "diagnostics": [\n    {\n      "code": "E223_UNTRUSTED_SINK",\n      "severity": "error",\n      "line": 5,\n      "message": "untrusted[str] cannot reach privileged sink FS.Read",\n      "hint": "Validate p through a function with a post contract first"\n    }\n  ]\n}`
+        json: `{\n  "ok": false,\n  "tool": "isurus_check",\n  "elapsed_ms": 0.36,\n  "diagnostics": [\n    {\n      "code": "E223_UNTRUSTED_SINK",\n      "severity": "error",\n      "line": 5,\n      "message": "untrusted[str] cannot reach privileged sink FS.Read",\n      "hint": "Validate p through a function with a post contract first"\n    }\n  ]\n}`
       },
       spawn: {
         status: 'EXIT 1 · E209 · 0.31 ms',
         ok: false,
         code: `mod detached_demo\n\nfn worker() uses [IO] { print("hi") }\n\npub fn main() uses [IO] {\n  spawn worker()\n}`,
-        json: `{\n  "ok": false,\n  "tool": "yant_check",\n  "elapsed_ms": 0.31,\n  "diagnostics": [\n    {\n      "code": "E209_SPAWN_OUTSIDE_SCOPE",\n      "severity": "error",\n      "line": 6,\n      "message": "spawn is only allowed inside a structured scope { ... } block",\n      "patch": "Wrap call in: scope { spawn worker() }"\n    }\n  ]\n}`
+        json: `{\n  "ok": false,\n  "tool": "isurus_check",\n  "elapsed_ms": 0.31,\n  "diagnostics": [\n    {\n      "code": "E209_SPAWN_OUTSIDE_SCOPE",\n      "severity": "error",\n      "line": 6,\n      "message": "spawn is only allowed inside a structured scope { ... } block",\n      "patch": "Wrap call in: scope { spawn worker() }"\n    }\n  ]\n}`
       },
       clean: {
         status: 'EXIT 0 · PASS · 0.32 ms',
         ok: true,
         code: `mod verified_clamp\n\npub fn clamp_bps(v: i64) -> i64\n  post (out) => out >= 0 && out <= 10000\n{\n  if v < 0 { return 0 }\n  if v > 10000 { return 10000 }\n  return v\n}`,
-        json: `{\n  "ok": true,\n  "tool": "yant_check",\n  "elapsed_ms": 0.32,\n  "capabilities": [],\n  "pure_module": true,\n  "contracts_verified": 1,\n  "diagnostics": []\n}`
+        json: `{\n  "ok": true,\n  "tool": "isurus_check",\n  "elapsed_ms": 0.32,\n  "capabilities": [],\n  "pure_module": true,\n  "contracts_verified": 1,\n  "diagnostics": []\n}`
       }
     };
     let activeSim = 'secret';
@@ -999,7 +999,7 @@
 
     document.getElementById('btn-run-sim').addEventListener('click', () => {
       renderSim();
-      showToast('yant check --ai completed');
+      showToast('isurus check --ai completed');
     });
 
     // Init

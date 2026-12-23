@@ -2,37 +2,37 @@
 set -euo pipefail
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-YANT_BIN="${YANT_BIN:-$(cd "$PKG_DIR/../.." && pwd)/target/release/yant}"
+ISURUS_BIN="${ISURUS_BIN:-$(cd "$PKG_DIR/../.." && pwd)/target/release/isurus}"
 BUILD_DIR="$PKG_DIR/.soak_build"
 
 mkdir -p "$BUILD_DIR"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 
 echo "=== ops_telemetry soak & sanitizer harness ==="
-echo "YANT_BIN: $YANT_BIN"
+echo "ISURUS_BIN: $ISURUS_BIN"
 echo "PKG_DIR:  $PKG_DIR"
 
 echo ""
-echo "--- [1/5] yant check ---"
-"$YANT_BIN" check --manifest "$PKG_DIR/yant.toml"
+echo "--- [1/5] isurus check ---"
+"$ISURUS_BIN" check --manifest "$PKG_DIR/isurus.toml"
 
 echo ""
-echo "--- [2/5] yant audit ---"
-"$YANT_BIN" audit --manifest "$PKG_DIR/yant.toml"
+echo "--- [2/5] isurus audit ---"
+"$ISURUS_BIN" audit --manifest "$PKG_DIR/isurus.toml"
 
 echo ""
-echo "--- [3/5] yant test ---"
-"$YANT_BIN" test --manifest "$PKG_DIR/yant.toml"
+echo "--- [3/5] isurus test ---"
+"$ISURUS_BIN" test --manifest "$PKG_DIR/isurus.toml"
 
 echo ""
-echo "--- [4/5] yant run (2,500-tick soak workload) ---"
-"$YANT_BIN" run --manifest "$PKG_DIR/yant.toml"
+echo "--- [4/5] isurus run (2,500-tick soak workload) ---"
+"$ISURUS_BIN" run --manifest "$PKG_DIR/isurus.toml"
 
 echo ""
 echo "--- [5/5] C99 emit-c + ASan/LSan probe ---"
 C_FILE="$BUILD_DIR/ops_telemetry.c"
 BIN_FILE="$BUILD_DIR/ops_telemetry_asan"
-"$YANT_BIN" emit-c "$PKG_DIR/src/main.yant" > "$C_FILE"
+"$ISURUS_BIN" emit-c "$PKG_DIR/src/main.isr" > "$C_FILE"
 echo "Emitted C99: $(wc -l < "$C_FILE") lines"
 
 if command -v cc >/dev/null 2>&1; then

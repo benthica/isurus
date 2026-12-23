@@ -36,32 +36,32 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 fn print_usage() {
-    eprintln!("Yant v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
+    eprintln!("Isurus v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
     eprintln!("Usage:");
-    eprintln!("  yant init [dir]");
-    eprintln!("  yant keygen [--out <file>] [--force]");
-    eprintln!("  yant publish [--manifest <yant.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
-    eprintln!("  yant yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
-    eprintln!("  yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
-    eprintln!("  yant mcp");
-    eprintln!("  yant lsp");
-    eprintln!("  yant doctor [--ai] [--manifest <yant.toml>] [--no-manifest]");
-    eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--no-manifest] [--check]");
-    eprintln!("  yant fetch [--ai] [--manifest <yant.toml>] [--no-manifest]");
-    eprintln!("  yant fmt [--check | --stdout] <file.yant>");
-    eprintln!("  yant doc <file.yant> [--out <path>]");
-    eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant audit [--manifest <yant.toml>] [--no-manifest] [--sarif] [<file.yant>]");
-    eprintln!("  yant audit --diff [--ai | --autonomy-gate] <old.yant> <new.yant>");
-    eprintln!("  yant context <file.yant> [<fn_name>]");
-    eprintln!("  yant test [--ai] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--no-manifest] [--iters N] [<file.yant>]");
-    eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] [--no-manifest] <file.yant>");
-    eprintln!("  yant emit-c [--debug] [--hardened] <file.yant>");
-    eprintln!("  yant build [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.yant>] [-o <out>]");
-    eprintln!("  yant run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.yant>]");
-    eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [--no-manifest] [<file.yant>]");
-    eprintln!("  yant cache gc [--manifest <yant.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
+    eprintln!("  isurus init [dir]");
+    eprintln!("  isurus keygen [--out <file>] [--force]");
+    eprintln!("  isurus publish [--manifest <isurus.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
+    eprintln!("  isurus yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
+    eprintln!("  isurus registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
+    eprintln!("  isurus mcp");
+    eprintln!("  isurus lsp");
+    eprintln!("  isurus doctor [--ai] [--manifest <isurus.toml>] [--no-manifest]");
+    eprintln!("  isurus lock [--ai] [--manifest <isurus.toml>] [--no-manifest] [--check]");
+    eprintln!("  isurus fetch [--ai] [--manifest <isurus.toml>] [--no-manifest]");
+    eprintln!("  isurus fmt [--check | --stdout] <file.isr>");
+    eprintln!("  isurus doc <file.isr> [--out <path>]");
+    eprintln!("  isurus check [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
+    eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
+    eprintln!("  isurus context <file.isr> [<fn_name>]");
+    eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [<file.isr>]");
+    eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
+    eprintln!("  isurus emit-c [--debug] [--hardened] <file.isr>");
+    eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
+    eprintln!("  isurus run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
+    eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -109,22 +109,22 @@ fn load_and_check_ctx(
 fn build_policy_header(pol: &policy::CapabilityPolicy) -> String {
     let mut pol_hdr = String::new();
     if !pol.allow_hosts.is_empty() {
-        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_HOSTS \"{}\"\n", pol.allow_hosts.join(",")));
+        pol_hdr.push_str(&format!("#define ISURUS_POLICY_ALLOW_HOSTS \"{}\"\n", pol.allow_hosts.join(",")));
     }
     if !pol.allow_paths.is_empty() {
-        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_PATHS \"{}\"\n", pol.allow_paths.join(",")));
+        pol_hdr.push_str(&format!("#define ISURUS_POLICY_ALLOW_PATHS \"{}\"\n", pol.allow_paths.join(",")));
     }
     if !pol.allow_cmds.is_empty() {
-        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_CMDS \"{}\"\n", pol.allow_cmds.join(",")));
+        pol_hdr.push_str(&format!("#define ISURUS_POLICY_ALLOW_CMDS \"{}\"\n", pol.allow_cmds.join(",")));
     }
     if !pol.allow_env.is_empty() {
-        pol_hdr.push_str(&format!("#define YANT_POLICY_ALLOW_ENV \"{}\"\n", pol.allow_env.join(",")));
+        pol_hdr.push_str(&format!("#define ISURUS_POLICY_ALLOW_ENV \"{}\"\n", pol.allow_env.join(",")));
     }
     if !pol.ai_allow_models.is_empty() {
-        pol_hdr.push_str(&format!("#define YANT_POLICY_AI_ALLOW_MODELS \"{}\"\n", pol.ai_allow_models.join(",")));
+        pol_hdr.push_str(&format!("#define ISURUS_POLICY_AI_ALLOW_MODELS \"{}\"\n", pol.ai_allow_models.join(",")));
     }
     if pol.ai_local_only {
-        pol_hdr.push_str("#define YANT_POLICY_AI_LOCAL_ONLY 1\n");
+        pol_hdr.push_str("#define ISURUS_POLICY_AI_LOCAL_ONLY 1\n");
     }
     pol_hdr
 }
@@ -156,7 +156,7 @@ fn compile_to_bin(
 
     // Incremental build cache: fingerprint all inputs before generating C.
     let cache_enabled = use_cache
-        && !matches!(std::env::var("YANT_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
+        && !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
     let mut flags: Vec<String> = Vec::new();
     if release {
         flags.push("--release".to_string());
@@ -191,12 +191,12 @@ fn compile_to_bin(
                 .map(|d| d.to_path_buf())
                 .unwrap_or_else(|| PathBuf::from("."))
         });
-    let cache_path = out_path.with_extension("yant_hash");
+    let cache_path = out_path.with_extension("isurus_hash");
     let final_out = cc::target_exe_path(out_path, target);
     if let Some(fp) = &fingerprint {
         if cache::try_hit(&project_root, fp, &final_out) {
             let _ = fs::write(&cache_path, &fp[..16]);
-            eprintln!("yant: cached build -> {}", out_path.display());
+            eprintln!("isurus: cached build -> {}", out_path.display());
             return 0;
         }
     }
@@ -205,7 +205,7 @@ fn compile_to_bin(
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
     }
-    let tmp_c = env::temp_dir().join(format!("yant_build_{}.c", std::process::id()));
+    let tmp_c = env::temp_dir().join(format!("isurus_build_{}.c", std::process::id()));
     if let Err(e) = fs::write(&tmp_c, &c_code) {
         eprintln!("failed to write temp C file: {}", e);
         return 1;
@@ -281,7 +281,7 @@ fn resolve_backend(parsed: &ParsedArgs) -> Result<Backend, String> {
     if let Some(b) = parsed.backend_opt {
         return Ok(b);
     }
-    if let Ok(val) = env::var("YANT_BACKEND") {
+    if let Ok(val) = env::var("ISURUS_BACKEND") {
         if !val.trim().is_empty() {
             return parse_backend(&val);
         }
@@ -289,8 +289,8 @@ fn resolve_backend(parsed: &ParsedArgs) -> Result<Backend, String> {
     Ok(Backend::C99)
 }
 
-fn find_yant_cranelift() -> Option<PathBuf> {
-    if let Ok(val) = env::var("YANT_CRANELIFT") {
+fn find_isurus_cranelift() -> Option<PathBuf> {
+    if let Ok(val) = env::var("ISURUS_CRANELIFT") {
         if !val.trim().is_empty() {
             let p = PathBuf::from(val.trim());
             if p.is_file() {
@@ -299,9 +299,9 @@ fn find_yant_cranelift() -> Option<PathBuf> {
         }
     }
     let bin_name = if cfg!(windows) {
-        "yant-cranelift.exe"
+        "isurus-cranelift.exe"
     } else {
-        "yant-cranelift"
+        "isurus-cranelift"
     };
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -309,12 +309,12 @@ fn find_yant_cranelift() -> Option<PathBuf> {
             if sibling.is_file() {
                 return Some(sibling);
             }
-            // Dev checkout auto-discovery: <repo>/target/{release,debug}/yant -> <repo>/tools/yant-cranelift/target/{release,debug}/yant-cranelift
+            // Dev checkout auto-discovery: <repo>/target/{release,debug}/isurus -> <repo>/tools/isurus-cranelift/target/{release,debug}/isurus-cranelift
             if let Some(repo_root) = dir.parent().and_then(|p| p.parent()) {
                 for profile in ["release", "debug"] {
                     let dev_bin = repo_root
                         .join("tools")
-                        .join("yant-cranelift")
+                        .join("isurus-cranelift")
                         .join("target")
                         .join(profile)
                         .join(bin_name);
@@ -580,7 +580,7 @@ fn normalize_path_lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Walks upward from `start_dir` looking for the nearest `yant.toml`.
+/// Walks upward from `start_dir` looking for the nearest `isurus.toml`.
 fn discover_manifest(start_dir: &Path) -> Option<PathBuf> {
     let abs = if start_dir.is_absolute() {
         start_dir.to_path_buf()
@@ -591,7 +591,7 @@ fn discover_manifest(start_dir: &Path) -> Option<PathBuf> {
     };
     let mut dir = normalize_path_lexical(&abs);
     loop {
-        let candidate = dir.join("yant.toml");
+        let candidate = dir.join("isurus.toml");
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -621,17 +621,17 @@ fn resolve_target_and_policy(
     } else {
         Err(vec![diag::Diagnostic::new(
             "E213_INVALID_MANIFEST",
-            "yant.toml",
+            "isurus.toml",
             0,
             0,
-            "no input file specified and no yant.toml found in current or parent directories",
+            "no input file specified and no isurus.toml found in current or parent directories",
         )
-        .with_patch("pass a <file.yant> argument or create a yant.toml with 'yant init'")])
+        .with_patch("pass a <file.isr> argument or create a isurus.toml with 'isurus init'")])
     }
 }
 
 /// Mirrors `resolve_target_and_policy` manifest discovery so build-cache keys
-/// and lockfile preflight checks can locate `yant.toml`.
+/// and lockfile preflight checks can locate `isurus.toml`.
 fn resolve_manifest_path(parsed: &ParsedArgs) -> Option<PathBuf> {
     if parsed.no_manifest {
         return None;
@@ -653,7 +653,7 @@ fn resolve_manifest_path(parsed: &ParsedArgs) -> Option<PathBuf> {
     }
 }
 
-/// Verifies `yant.lock` (when present) before `yant build` / `yant check` and
+/// Verifies `isurus.lock` (when present) before `isurus build` / `isurus check` and
 /// returns the verified package import bindings for the module loader.
 fn verify_lock_preflight(
     manifest_path: &Path,
@@ -663,7 +663,7 @@ fn verify_lock_preflight(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    if !base.join("yant.lock").exists() {
+    if !base.join("isurus.lock").exists() {
         return Ok(loader::LoadContext::default());
     }
     let locked = lockfile::verify_lockfile(manifest_path, manifest)?;
@@ -689,15 +689,15 @@ fn cmd_init(args: &[String]) -> i32 {
         .file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && *s != ".")
-        .unwrap_or("yant_app");
+        .unwrap_or("isurus_app");
 
     let src_dir = dir.join("src");
     if let Err(e) = fs::create_dir_all(&src_dir) {
         eprintln!("failed to create directory {}: {}", src_dir.display(), e);
         return 1;
     }
-    let manifest_path = dir.join("yant.toml");
-    let entry_path = src_dir.join("main.yant");
+    let manifest_path = dir.join("isurus.toml");
+    let entry_path = src_dir.join("main.isr");
     if !manifest_path.exists() {
         if let Err(e) = fs::write(&manifest_path, manifest::Manifest::default_template(name)) {
             eprintln!("failed to write {}: {}", manifest_path.display(), e);
@@ -715,7 +715,7 @@ fn cmd_init(args: &[String]) -> i32 {
             return 1;
         }
     }
-    println!("initialized Yant project at {}", manifest_path.display());
+    println!("initialized Isurus project at {}", manifest_path.display());
     0
 }
 
@@ -731,7 +731,7 @@ fn cmd_keygen(args: &[String]) -> i32 {
             }
             "--force" => force = true,
             other => {
-                eprintln!("unknown argument '{}' for yant keygen", other);
+                eprintln!("unknown argument '{}' for isurus keygen", other);
                 return 2;
             }
         }
@@ -811,14 +811,14 @@ fn cmd_publish(args: &[String]) -> i32 {
             "--dry-run" => dry_run = true,
             "--allow-dirty" => allow_dirty = true,
             other => {
-                eprintln!("unknown argument '{}' for yant publish", other);
+                eprintln!("unknown argument '{}' for isurus publish", other);
                 return 2;
             }
         }
         i += 1;
     }
 
-    let manifest_path = PathBuf::from(manifest_opt.unwrap_or_else(|| "yant.toml".to_string()));
+    let manifest_path = PathBuf::from(manifest_opt.unwrap_or_else(|| "isurus.toml".to_string()));
     let manifest = match manifest::Manifest::load(&manifest_path) {
         Ok(m) => m,
         Err(d) => {
@@ -884,7 +884,7 @@ fn cmd_publish(args: &[String]) -> i32 {
 
     let key_path = key_opt
         .map(PathBuf::from)
-        .or_else(|| env::var_os("YANT_SIGNING_KEY").map(PathBuf::from))
+        .or_else(|| env::var_os("ISURUS_SIGNING_KEY").map(PathBuf::from))
         .or_else(|| publish::default_key_path().ok());
     let Some(key_path) = key_path else {
         eprintln!("could not determine a signing key path; pass --key <file>");
@@ -894,7 +894,7 @@ fn cmd_publish(args: &[String]) -> i32 {
         Ok(k) => k,
         Err(e) => {
             eprintln!("{}", e);
-            eprintln!("run `yant keygen` to create a signing key");
+            eprintln!("run `isurus keygen` to create a signing key");
             return 1;
         }
     };
@@ -975,7 +975,7 @@ fn cmd_yank(args: &[String]) -> i32 {
             }
             "--dry-run" => dry_run = true,
             other if other.starts_with('-') => {
-                eprintln!("unknown argument '{}' for yant yank", other);
+                eprintln!("unknown argument '{}' for isurus yank", other);
                 return 2;
             }
             other => positional.push(other.to_string()),
@@ -983,7 +983,7 @@ fn cmd_yank(args: &[String]) -> i32 {
         i += 1;
     }
     if positional.len() != 2 {
-        eprintln!("usage: yant yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
+        eprintln!("usage: isurus yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
         return 2;
     }
     let name = positional[0].clone();
@@ -999,7 +999,7 @@ fn cmd_yank(args: &[String]) -> i32 {
 
     let key_path = key_opt
         .map(PathBuf::from)
-        .or_else(|| env::var_os("YANT_SIGNING_KEY").map(PathBuf::from))
+        .or_else(|| env::var_os("ISURUS_SIGNING_KEY").map(PathBuf::from))
         .or_else(|| publish::default_key_path().ok());
     let Some(key_path) = key_path else {
         eprintln!("could not determine a signing key path; pass --key <file>");
@@ -1009,7 +1009,7 @@ fn cmd_yank(args: &[String]) -> i32 {
         Ok(k) => k,
         Err(e) => {
             eprintln!("{}", e);
-            eprintln!("run `yant keygen` to create a signing key");
+            eprintln!("run `isurus keygen` to create a signing key");
             return 1;
         }
     };
@@ -1080,7 +1080,7 @@ fn cmd_yank(args: &[String]) -> i32 {
 
 fn cmd_registry(args: &[String]) -> i32 {
     if args.first().map(|s| s.as_str()) != Some("verify") {
-        eprintln!("usage: yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
+        eprintln!("usage: isurus registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
         return 2;
     }
     let mut registry_opt: Option<String> = None;
@@ -1096,7 +1096,7 @@ fn cmd_registry(args: &[String]) -> i32 {
             "--require-signature" => require_signature = true,
             "--check-sources" => check_sources = true,
             other => {
-                eprintln!("unknown argument '{}' for yant registry verify", other);
+                eprintln!("unknown argument '{}' for isurus registry verify", other);
                 return 2;
             }
         }
@@ -1164,7 +1164,7 @@ fn cmd_doctor(args: &[String]) -> i32 {
                 i += 1;
             }
             other => {
-                eprintln!("unknown argument '{}' for yant doctor", other);
+                eprintln!("unknown argument '{}' for isurus doctor", other);
                 print_usage();
                 return 2;
             }
@@ -1173,15 +1173,15 @@ fn cmd_doctor(args: &[String]) -> i32 {
     }
 
     let version = env!("CARGO_PKG_VERSION");
-    let git_sha = env!("YANT_GIT_SHA");
-    let build_date = env!("YANT_BUILD_DATE");
+    let git_sha = env!("ISURUS_GIT_SHA");
+    let build_date = env!("ISURUS_BUILD_DATE");
     let binary = env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "unknown".to_string());
 
     let mut checks: Vec<DoctorCheck> = Vec::new();
     checks.push(DoctorCheck {
-        name: "yant",
+        name: "isurus",
         status: "ok",
         detail: format!("v{} ({} {}) at {}", version, git_sha, build_date, binary),
     });
@@ -1189,8 +1189,8 @@ fn cmd_doctor(args: &[String]) -> i32 {
     // C99 toolchain probe routed strictly through src/cc.rs.
     let (compiler, kind) = cc::detect_compiler();
     let pid = std::process::id();
-    let tmp_c = env::temp_dir().join(format!("yant_doctor_{}.c", pid));
-    let tmp_out = env::temp_dir().join(format!("yant_doctor_{}", pid));
+    let tmp_c = env::temp_dir().join(format!("isurus_doctor_{}.c", pid));
+    let tmp_out = env::temp_dir().join(format!("isurus_doctor_{}", pid));
     let tmp_exe = cc::exe_path(&tmp_out);
     let cc_ok = match fs::write(&tmp_c, "int main(void){return 0;}\n") {
         Ok(()) => {
@@ -1271,7 +1271,7 @@ fn cmd_doctor(args: &[String]) -> i32 {
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."));
-                let lock_path = base.join("yant.lock");
+                let lock_path = base.join("isurus.lock");
                 if lock_path.is_file() {
                     match lockfile::verify_lockfile(&mp, &m) {
                         Ok(deps) => {
@@ -1304,7 +1304,7 @@ fn cmd_doctor(args: &[String]) -> i32 {
                         name: "lockfile",
                         status: "warn",
                         detail: format!(
-                            "{} missing ({} dependency(ies) declared; run `yant lock`)",
+                            "{} missing ({} dependency(ies) declared; run `isurus lock`)",
                             lock_path.display(),
                             m.dependencies.len()
                         ),
@@ -1313,11 +1313,11 @@ fn cmd_doctor(args: &[String]) -> i32 {
                     checks.push(DoctorCheck {
                         name: "lockfile",
                         status: "skip",
-                        detail: "no yant.lock (no dependencies declared)".to_string(),
+                        detail: "no isurus.lock (no dependencies declared)".to_string(),
                     });
                 }
 
-                let pkg_dir = base.join(".yant").join("packages");
+                let pkg_dir = base.join(".isr").join("packages");
                 if pkg_dir.is_dir() {
                     let count = fs::read_dir(&pkg_dir)
                         .map(|rd| rd.filter_map(Result::ok).count())
@@ -1358,7 +1358,7 @@ fn cmd_doctor(args: &[String]) -> i32 {
         checks.push(DoctorCheck {
             name: "manifest",
             status: "skip",
-            detail: "no yant.toml found in current or parent directories".to_string(),
+            detail: "no isurus.toml found in current or parent directories".to_string(),
         });
         checks.push(DoctorCheck {
             name: "lockfile",
@@ -1397,7 +1397,7 @@ fn cmd_doctor(args: &[String]) -> i32 {
             items.join(",")
         );
     } else {
-        println!("yant doctor");
+        println!("isurus doctor");
         for c in &checks {
             let tag = format!("[{}]", c.status);
             println!("  {:<6} {}: {}", tag, c.name, c.detail);
@@ -1417,10 +1417,10 @@ fn main() {
     match args[1].as_str() {
         "--version" | "-V" => {
             println!(
-                "yant {} ({} {})",
+                "isurus {} ({} {})",
                 env!("CARGO_PKG_VERSION"),
-                env!("YANT_GIT_SHA"),
-                env!("YANT_BUILD_DATE")
+                env!("ISURUS_GIT_SHA"),
+                env!("ISURUS_BUILD_DATE")
             );
         }
         "doctor" => {
@@ -1562,10 +1562,10 @@ fn main() {
                 print_diags(
                     &[diag::Diagnostic::new(
                         "E213_INVALID_MANIFEST",
-                        "yant.toml",
+                        "isurus.toml",
                         0,
                         0,
-                        "yant lock requires a manifest, but --no-manifest was passed",
+                        "isurus lock requires a manifest, but --no-manifest was passed",
                     )],
                     parsed.ai_mode,
                 );
@@ -1575,7 +1575,7 @@ fn main() {
                     .manifest_opt
                     .map(PathBuf::from)
                     .or_else(|| env::current_dir().ok().and_then(|d| discover_manifest(&d)))
-                    .unwrap_or_else(|| PathBuf::from("yant.toml"))
+                    .unwrap_or_else(|| PathBuf::from("isurus.toml"))
             };
             let m = match manifest::Manifest::load(&mp) {
                 Ok(m) => m,
@@ -1598,9 +1598,9 @@ fn main() {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else if check_only {
-                        println!("verified {} locked dependencies in yant.lock", deps.len());
+                        println!("verified {} locked dependencies in isurus.lock", deps.len());
                     } else {
-                        println!("locked {} dependencies in yant.lock", deps.len());
+                        println!("locked {} dependencies in isurus.lock", deps.len());
                     }
                 }
                 Err(diags) => {
@@ -1621,10 +1621,10 @@ fn main() {
                 print_diags(
                     &[diag::Diagnostic::new(
                         "E213_INVALID_MANIFEST",
-                        "yant.toml",
+                        "isurus.toml",
                         0,
                         0,
-                        "yant fetch requires a manifest, but --no-manifest was passed",
+                        "isurus fetch requires a manifest, but --no-manifest was passed",
                     )],
                     parsed.ai_mode,
                 );
@@ -1634,7 +1634,7 @@ fn main() {
                     .manifest_opt
                     .map(PathBuf::from)
                     .or_else(|| env::current_dir().ok().and_then(|d| discover_manifest(&d)))
-                    .unwrap_or_else(|| PathBuf::from("yant.toml"))
+                    .unwrap_or_else(|| PathBuf::from("isurus.toml"))
             };
             let m = match manifest::Manifest::load(&mp) {
                 Ok(m) => m,
@@ -1730,7 +1730,7 @@ fn main() {
                     out_path = Some(val.to_string());
                     i += 1;
                 } else if arg.starts_with('-') {
-                    eprintln!("unknown flag for yant doc: {}", arg);
+                    eprintln!("unknown flag for isurus doc: {}", arg);
                     exit(1);
                 } else {
                     file = Some(arg);
@@ -2103,8 +2103,8 @@ fn main() {
                 }
             };
             let mut load_ctx = loader::LoadContext::default();
-            if Path::new("yant.lock").exists() && Path::new("yant.toml").exists() {
-                let mp = PathBuf::from("yant.toml");
+            if Path::new("isurus.lock").exists() && Path::new("isurus.toml").exists() {
+                let mp = PathBuf::from("isurus.toml");
                 if let Ok(m) = manifest::Manifest::load(&mp) {
                     match verify_lock_preflight(&mp, &m) {
                         Ok(ctx) => load_ctx = ctx,
@@ -2304,7 +2304,7 @@ fn main() {
                                 Some(reason)
                             } else {
                                 match codegen_ydir::emit_ydir_json(&module, &type_info) {
-                                    Ok(ydir_json) => match find_yant_cranelift() {
+                                    Ok(ydir_json) => match find_isurus_cranelift() {
                                         Some(helper) => {
                                             use std::io::Write;
                                             use std::process::Stdio;
@@ -2327,7 +2327,7 @@ fn main() {
                                                                     if c == codegen_ydir::UNSUPPORTED_EXIT_CODE =>
                                                                 {
                                                                     Some(format!(
-                                                                        "yant-cranelift returned exit {} (unsupported construct)",
+                                                                        "isurus-cranelift returned exit {} (unsupported construct)",
                                                                         codegen_ydir::UNSUPPORTED_EXIT_CODE
                                                                     ))
                                                                 }
@@ -2342,7 +2342,7 @@ fn main() {
                                                             }
                                                         }
                                                         Err(e) => {
-                                                            eprintln!("failed to wait on yant-cranelift: {}", e);
+                                                            eprintln!("failed to wait on isurus-cranelift: {}", e);
                                                             exit(1);
                                                         }
                                                     }
@@ -2354,7 +2354,7 @@ fn main() {
                                                 )),
                                             }
                                         }
-                                        None => Some("yant-cranelift binary not found".to_string()),
+                                        None => Some("isurus-cranelift binary not found".to_string()),
                                     },
                                     Err(err) => Some(err.to_string()),
                                 }
@@ -2370,10 +2370,10 @@ fn main() {
                 if let Some(reason) = fallback_reason {
                     match backend {
                         Backend::Auto => {
-                            eprintln!("yant: falling back to C99 ({})", reason);
+                            eprintln!("isurus: falling back to C99 ({})", reason);
                         }
                         Backend::Cranelift => {
-                            eprintln!("yant: error: cranelift backend unavailable: {}", reason);
+                            eprintln!("isurus: error: cranelift backend unavailable: {}", reason);
                             exit(1);
                         }
                         Backend::C99 => unreachable!(),
@@ -2381,7 +2381,7 @@ fn main() {
                 }
             }
 
-            let out = cc::exe_path(&env::temp_dir().join(format!("yant_run_{}", std::process::id())));
+            let out = cc::exe_path(&env::temp_dir().join(format!("isurus_run_{}", std::process::id())));
             let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None, Some(&load_ctx));
             if code != 0 {
                 let _ = fs::remove_file(&out);
@@ -2391,7 +2391,7 @@ fn main() {
             cmd.args(&parsed.pass_args);
             if let Some(ref tr) = record_trace {
                 let _ = fs::write(tr, "");
-                cmd.env("YANT_TRACE_RECORD", tr);
+                cmd.env("ISURUS_TRACE_RECORD", tr);
             }
             let run_status = cmd.status();
             let _ = fs::remove_file(&out);
@@ -2427,7 +2427,7 @@ fn main() {
                     }
                 }
             }
-            let out = cc::exe_path(&env::temp_dir().join(format!("yant_replay_{}", std::process::id())));
+            let out = cc::exe_path(&env::temp_dir().join(format!("isurus_replay_{}", std::process::id())));
             let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None, Some(&load_ctx));
             if code != 0 {
                 let _ = fs::remove_file(&out);
@@ -2435,7 +2435,7 @@ fn main() {
             }
             let run_status = Command::new(&out)
                 .args(&parsed.pass_args)
-                .env("YANT_TRACE_REPLAY", &trace_path)
+                .env("ISURUS_TRACE_REPLAY", &trace_path)
                 .status();
             let _ = fs::remove_file(&out);
             match run_status {
@@ -2461,7 +2461,7 @@ fn main() {
                     "--manifest" => {
                         i += 1;
                         if i >= args.len() {
-                            eprintln!("yant cache gc: --manifest requires a path");
+                            eprintln!("isurus cache gc: --manifest requires a path");
                             exit(1);
                         }
                         manifest_opt = Some(args[i].clone());
@@ -2469,13 +2469,13 @@ fn main() {
                     "--max-mb" => {
                         i += 1;
                         if i >= args.len() {
-                            eprintln!("yant cache gc: --max-mb requires a number");
+                            eprintln!("isurus cache gc: --max-mb requires a number");
                             exit(1);
                         }
                         match args[i].parse::<u64>() {
                             Ok(n) => max_mb = Some(n),
                             Err(_) => {
-                                eprintln!("yant cache gc: invalid --max-mb value '{}'", args[i]);
+                                eprintln!("isurus cache gc: invalid --max-mb value '{}'", args[i]);
                                 exit(1);
                             }
                         }
@@ -2483,14 +2483,14 @@ fn main() {
                     "--max-age-days" => {
                         i += 1;
                         if i >= args.len() {
-                            eprintln!("yant cache gc: --max-age-days requires a number");
+                            eprintln!("isurus cache gc: --max-age-days requires a number");
                             exit(1);
                         }
                         match args[i].parse::<u64>() {
                             Ok(d) => max_age_days = Some(d),
                             Err(_) => {
                                 eprintln!(
-                                    "yant cache gc: invalid --max-age-days value '{}'",
+                                    "isurus cache gc: invalid --max-age-days value '{}'",
                                     args[i]
                                 );
                                 exit(1);
@@ -2499,7 +2499,7 @@ fn main() {
                     }
                     "--dry-run" => dry_run = true,
                     other => {
-                        eprintln!("yant cache gc: unknown argument '{}'", other);
+                        eprintln!("isurus cache gc: unknown argument '{}'", other);
                         exit(1);
                     }
                 }
@@ -2518,7 +2518,7 @@ fn main() {
                 Ok(r) => {
                     let prefix = if r.dry_run { " (dry-run)" } else { "" };
                     println!(
-                        "yant cache gc{}: kept={} evicted_age={} evicted_size={} freed_bytes={} reaped_stale={} cleaned_atime={} skipped_protected={} skipped_leased={} remaining_bytes={}",
+                        "isurus cache gc{}: kept={} evicted_age={} evicted_size={} freed_bytes={} reaped_stale={} cleaned_atime={} skipped_protected={} skipped_leased={} remaining_bytes={}",
                         prefix,
                         r.kept,
                         r.evicted_age,
@@ -2532,7 +2532,7 @@ fn main() {
                     );
                 }
                 Err(e) => {
-                    eprintln!("yant cache gc: {}", e);
+                    eprintln!("isurus cache gc: {}", e);
                     exit(1);
                 }
             }
@@ -2622,7 +2622,7 @@ mod tests {
 
     #[test]
     fn write_sha256sums_atomic_creates_file_without_tmp() {
-        let dir = env::temp_dir().join(format!("yant_sums_test_{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("isurus_sums_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let content = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  target/app\n";

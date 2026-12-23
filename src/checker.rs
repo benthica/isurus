@@ -1670,7 +1670,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 ));
                 continue;
             }
-            let mangled = format!("yant_trait_{}_{}_{}", im.trait_name, im.target_ty.c_mangled(), got.name);
+            let mangled = format!("isurus_trait_{}_{}_{}", im.trait_name, im.target_ty.c_mangled(), got.name);
             trait_methods.insert(
                 (im.target_ty.c_mangled(), got.name.clone()),
                 (
@@ -5420,9 +5420,9 @@ mod tests {
     use crate::{lexer, parser};
 
     fn check_src(src: &str) -> Vec<Diagnostic> {
-        let tokens = lexer::tokenize("test.yant", src).expect("lex");
-        let module = parser::parse_module("test.yant", &tokens).expect("parse");
-        check_module("test.yant", &module).diags
+        let tokens = lexer::tokenize("test.isr", src).expect("lex");
+        let module = parser::parse_module("test.isr", &tokens).expect("parse");
+        check_module("test.isr", &module).diags
     }
 
     #[test]

@@ -22,7 +22,7 @@ mod pqc;
 mod prove;
 mod run;
 
-const FILE: &str = "playground.yant";
+const FILE: &str = "playground.isr";
 const LIMIT: usize = 16384;
 
 fn check_source(src: &str) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
@@ -34,7 +34,7 @@ fn check_source(src: &str) -> Result<(ast::Module, checker::TypeInfo), Vec<diag:
             FILE,
             import.span.line,
             import.span.col,
-            "Check multi-file projects locally with yant check.",
+            "Check multi-file projects locally with isurus check.",
         )]);
     }
     mono::monomorphize_module(&mut module);
@@ -117,10 +117,10 @@ fn render_smt2(module: &ast::Module) -> String {
 }
 
 fn strip_runtime_header(c_src: &str) -> String {
-    let rt = include_str!("../runtime/yant_rt.h");
+    let rt = include_str!("../runtime/isurus_rt.h");
     let body = c_src.strip_prefix(rt).unwrap_or(c_src).trim_start();
     format!(
-        "/* #include \"yant_rt.h\" — embedded ISO C99 runtime omitted in browser preview */\n\n{}\n",
+        "/* #include \"isurus_rt.h\" — embedded ISO C99 runtime omitted in browser preview */\n\n{}\n",
         body
     )
 }

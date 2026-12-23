@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn yant_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_yant")
+fn isurus_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_isurus")
 }
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -13,7 +13,7 @@ fn temp_dir(name: &str) -> PathBuf {
         .unwrap()
         .as_nanos();
     let dir = std::env::temp_dir().join(format!(
-        "yant_track3_{}_{}_{}",
+        "isurus_track3_{}_{}_{}",
         name,
         std::process::id(),
         nanos
@@ -28,7 +28,7 @@ fn scoped_ffi_allow_missing_and_wrong_scope() {
     let dir = temp_dir("scope");
 
     // 1. Allowed exact scope: FFI("sqlite")
-    let ok = dir.join("ok.yant");
+    let ok = dir.join("ok.isr");
     fs::write(
         &ok,
         r#"
@@ -40,7 +40,7 @@ fn main() -> unit uses [FFI("sqlite")] {
 "#,
     )
     .unwrap();
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["check", "--no-manifest", ok.to_str().unwrap()])
         .output()
         .unwrap();
@@ -51,7 +51,7 @@ fn main() -> unit uses [FFI("sqlite")] {
     );
 
     // 2. Missing capability: E204_MISSING_CAPABILITY
-    let missing = dir.join("missing.yant");
+    let missing = dir.join("missing.isr");
     fs::write(
         &missing,
         r#"
@@ -63,7 +63,7 @@ fn main() -> unit {
 "#,
     )
     .unwrap();
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["check", "--no-manifest", missing.to_str().unwrap()])
         .output()
         .unwrap();
@@ -80,7 +80,7 @@ fn main() -> unit {
     );
 
     // 3. Wrong scope: FFI("tls") cannot call FFI("sqlite") extern
-    let wrong = dir.join("wrong.yant");
+    let wrong = dir.join("wrong.isr");
     fs::write(
         &wrong,
         r#"
@@ -92,7 +92,7 @@ fn main() -> unit uses [FFI("tls")] {
 "#,
     )
     .unwrap();
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["check", "--no-manifest", wrong.to_str().unwrap()])
         .output()
         .unwrap();
@@ -114,7 +114,7 @@ fn main() -> unit uses [FFI("tls")] {
 #[test]
 fn audit_reports_scoped_ffi_in_all_formats() {
     let dir = temp_dir("audit");
-    let src = dir.join("app.yant");
+    let src = dir.join("app.isr");
     fs::write(
         &src,
         r#"
@@ -128,7 +128,7 @@ pub fn open_db() -> i64 uses [FFI("sqlite")] {
     .unwrap();
 
     // Human
-    let human = Command::new(yant_bin())
+    let human = Command::new(isurus_bin())
         .args(["audit", "--no-manifest", src.to_str().unwrap()])
         .output()
         .unwrap();
@@ -138,7 +138,7 @@ pub fn open_db() -> i64 uses [FFI("sqlite")] {
     assert!(human_s.contains("ffi_scopes: [sqlite]"), "{}", human_s);
 
     // JSON (--ai)
-    let json = Command::new(yant_bin())
+    let json = Command::new(isurus_bin())
         .args(["audit", "--ai", "--no-manifest", src.to_str().unwrap()])
         .output()
         .unwrap();
@@ -148,13 +148,13 @@ pub fn open_db() -> i64 uses [FFI("sqlite")] {
     assert!(json_s.contains("FFI(\\\"sqlite\\\")"), "{}", json_s);
 
     // SARIF
-    let sarif = Command::new(yant_bin())
+    let sarif = Command::new(isurus_bin())
         .args(["audit", "--sarif", "--no-manifest", src.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(sarif.status.success());
     let sarif_s = String::from_utf8_lossy(&sarif.stdout);
-    assert!(sarif_s.contains("YANT_CAPABILITY_SURFACE"), "{}", sarif_s);
+    assert!(sarif_s.contains("ISURUS_CAPABILITY_SURFACE"), "{}", sarif_s);
     assert!(sarif_s.contains("sqlite"), "{}", sarif_s);
 
     let _ = fs::remove_dir_all(&dir);
@@ -163,8 +163,8 @@ pub fn open_db() -> i64 uses [FFI("sqlite")] {
 #[test]
 fn manifest_policy_allow_ffi_and_deny_enforced() {
     let dir = temp_dir("policy");
-    let manifest = dir.join("yant.toml");
-    let main_yant = dir.join("main.yant");
+    let manifest = dir.join("isurus.toml");
+    let main_isurus = dir.join("main.isr");
 
     fs::write(
         &manifest,
@@ -172,7 +172,7 @@ fn manifest_policy_allow_ffi_and_deny_enforced() {
 [package]
 name = "ffi_pol_test"
 version = "0.1.0"
-entry = "main.yant"
+entry = "main.isr"
 
 [policy]
 allow_ffi = ["sqlite"]
@@ -183,7 +183,7 @@ deny = ["FFI(\"tls\")"]
 
     // Allowed FFI("sqlite")
     fs::write(
-        &main_yant,
+        &main_isurus,
         r#"
 mod pol_ok
 extern fn sqlite_open() -> i64 uses [FFI("sqlite")]
@@ -193,7 +193,7 @@ fn main() -> unit uses [FFI("sqlite")] {
 "#,
     )
     .unwrap();
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["check", "--manifest", manifest.to_str().unwrap()])
         .output()
         .unwrap();
@@ -205,7 +205,7 @@ fn main() -> unit uses [FFI("sqlite")] {
 
     // Disallowed FFI("zstd") via allow_ffi
     fs::write(
-        &main_yant,
+        &main_isurus,
         r#"
 mod pol_bad_zstd
 extern fn zstd_ver() -> i64 uses [FFI("zstd")]
@@ -215,7 +215,7 @@ fn main() -> unit uses [FFI("zstd")] {
 "#,
     )
     .unwrap();
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["check", "--manifest", manifest.to_str().unwrap()])
         .output()
         .unwrap();
@@ -233,7 +233,7 @@ fn main() -> unit uses [FFI("zstd")] {
 
     // Denied FFI("tls") via deny
     fs::write(
-        &main_yant,
+        &main_isurus,
         r#"
 mod pol_bad_tls
 extern fn tls_open() -> i64 uses [FFI("tls")]
@@ -243,7 +243,7 @@ fn main() -> unit uses [FFI("tls")] {
 "#,
     )
     .unwrap();
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["check", "--manifest", manifest.to_str().unwrap()])
         .output()
         .unwrap();
@@ -271,26 +271,26 @@ fn curated_ffi_wrapper_packages_check_and_audit_cleanly() {
         ("ffi_zstd", "zstd"),
     ];
     for (pkg, expected_scope) in wrappers {
-        let manifest = root.join("packages").join(pkg).join("yant.toml");
-        let check = Command::new(yant_bin())
+        let manifest = root.join("packages").join(pkg).join("isurus.toml");
+        let check = Command::new(isurus_bin())
             .args(["check", "--manifest", manifest.to_str().unwrap()])
             .output()
             .unwrap();
         assert!(
             check.status.success(),
-            "yant check failed for {}:\nstdout: {}\nstderr: {}",
+            "isurus check failed for {}:\nstdout: {}\nstderr: {}",
             pkg,
             String::from_utf8_lossy(&check.stdout),
             String::from_utf8_lossy(&check.stderr)
         );
 
-        let audit = Command::new(yant_bin())
+        let audit = Command::new(isurus_bin())
             .args(["audit", "--manifest", manifest.to_str().unwrap()])
             .output()
             .unwrap();
         assert!(
             audit.status.success(),
-            "yant audit failed for {}:\nstderr: {}",
+            "isurus audit failed for {}:\nstderr: {}",
             pkg,
             String::from_utf8_lossy(&audit.stderr)
         );
@@ -303,7 +303,7 @@ fn curated_ffi_wrapper_packages_check_and_audit_cleanly() {
             audit_out
         );
 
-        let audit_json = Command::new(yant_bin())
+        let audit_json = Command::new(isurus_bin())
             .args(["audit", "--ai", "--manifest", manifest.to_str().unwrap()])
             .output()
             .unwrap();

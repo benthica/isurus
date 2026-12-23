@@ -246,7 +246,7 @@ fn resolve_source(args: &JsonVal) -> Result<(String, String), String> {
         let name = args
             .get("filename")
             .and_then(|v| v.as_str())
-            .unwrap_or("<inline.yant>")
+            .unwrap_or("<inline.isr>")
             .to_string();
         return Ok((name, code.to_string()));
     }
@@ -284,25 +284,25 @@ fn tool_result(text: &str, is_error: bool) -> String {
 }
 
 fn handle_tool_call(name: &str, args: &JsonVal) -> String {
-    if name == "yant_audit_diff" {
+    if name == "isurus_audit_diff" {
         let old_code = args.get("old_code").and_then(|v| v.as_str());
         let new_code = args.get("new_code").and_then(|v| v.as_str());
         let (Some(oc), Some(nc)) = (old_code, new_code) else {
             return tool_result("missing 'old_code' or 'new_code'", true);
         };
-        let old_toks = match lexer::tokenize("<old.yant>", oc) {
+        let old_toks = match lexer::tokenize("<old.isr>", oc) {
             Ok(t) => t,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
-        let old_mod = match parser::parse_module("<old.yant>", &old_toks) {
+        let old_mod = match parser::parse_module("<old.isr>", &old_toks) {
             Ok(m) => m,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
-        let new_toks = match lexer::tokenize("<new.yant>", nc) {
+        let new_toks = match lexer::tokenize("<new.isr>", nc) {
             Ok(t) => t,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
-        let new_mod = match parser::parse_module("<new.yant>", &new_toks) {
+        let new_mod = match parser::parse_module("<new.isr>", &new_toks) {
             Ok(m) => m,
             Err(d) => return tool_result(&format_json_report(&d), true),
         };
@@ -310,7 +310,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
         return tool_result(&audit::render_diff_json(&diff), false);
     }
 
-    if name == "yant_replay" {
+    if name == "isurus_replay" {
         let trace_path = args.get("trace_path").and_then(|v| v.as_str());
         let file_path = args.get("file_path").and_then(|v| v.as_str());
         let (Some(tp), Some(fp)) = (trace_path, file_path) else {
@@ -318,7 +318,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
         };
         let exe = match env::current_exe() {
             Ok(p) => p,
-            Err(e) => return tool_result(&format!("failed to locate yant binary: {}", e), true),
+            Err(e) => return tool_result(&format!("failed to locate isurus binary: {}", e), true),
         };
         match Command::new(&exe).args(["replay", tp, fp]).output() {
             Ok(out) => {
@@ -335,11 +335,11 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
                 );
                 return tool_result(&payload, !ok);
             }
-            Err(e) => return tool_result(&format!("failed to run yant replay: {}", e), true),
+            Err(e) => return tool_result(&format!("failed to run isurus replay: {}", e), true),
         }
     }
 
-    if name == "yant_trace_diff" {
+    if name == "isurus_trace_diff" {
         let old_trace = args.get("old_trace").and_then(|v| v.as_str());
         let new_trace = args.get("new_trace").and_then(|v| v.as_str());
         let (Some(ot), Some(nt)) = (old_trace, new_trace) else {
@@ -392,15 +392,15 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
     );
 
     match name {
-        "yant_check" => match check_src_with_policy(&file, &src, &pol) {
+        "isurus_check" => match check_src_with_policy(&file, &src, &pol) {
             Ok(_) => tool_result(&format_json_report(&[]), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "yant_audit" => match check_src_with_policy(&file, &src, &pol) {
+        "isurus_audit" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, _)) => tool_result(&audit::render_audit(&m), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "yant_fmt" => {
+        "isurus_fmt" => {
             let tokens = match lexer::tokenize(&file, &src) {
                 Ok(t) => t,
                 Err(diags) => return tool_result(&format_json_report(&diags), true),
@@ -412,7 +412,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             let formatted = fmt::format_module(&module);
             tool_result(&formatted, false)
         }
-        "yant_fuzz" => {
+        "isurus_fuzz" => {
             let iters = args
                 .get("iters")
                 .and_then(|v| v.as_u64())
@@ -425,23 +425,23 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
                 Err(diags) => tool_result(&format_json_report(&diags), true),
             }
         }
-        "yant_test" => match check_src_with_policy(&file, &src, &pol) {
+        "isurus_test" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => match tester::run_tests(&m, &ti) {
                 Ok(report) => tool_result(&report.to_json(), !report.ok),
                 Err(e) => tool_result(&e, true),
             },
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "yant_emit_c" => match check_src_with_policy(&file, &src, &pol) {
+        "isurus_emit_c" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => tool_result(&codegen_c::emit_c(&m, &ti), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "yant_run" => match check_src_with_policy(&file, &src, &pol) {
+        "isurus_run" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => {
                 let c_code = codegen_c::emit_c(&m, &ti);
                 let pid = std::process::id();
-                let tmp_c = env::temp_dir().join(format!("yant_mcp_{}.c", pid));
-                let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("yant_mcp_{}", pid)));
+                let tmp_c = env::temp_dir().join(format!("isurus_mcp_{}.c", pid));
+                let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("isurus_mcp_{}", pid)));
                 if let Err(e) = fs::write(&tmp_c, &c_code) {
                     return tool_result(&format!("failed to write temp C: {}", e), true);
                 }
@@ -471,7 +471,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             }
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
-        "yant_context_pack" => {
+        "isurus_context_pack" => {
             let (file, src) = match resolve_source(args) {
                 Ok(v) => v,
                 Err(e) => return tool_result(&e, true),
@@ -487,7 +487,7 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             };
             tool_result(&audit::render_context_pack(&m, target), false)
         }
-        "yant_prove" => {
+        "isurus_prove" => {
             let (file, src) = match resolve_source(args) {
                 Ok(v) => v,
                 Err(e) => return tool_result(&e, true),
@@ -522,18 +522,18 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
 fn tools_list_json() -> &'static str {
     concat!(
         r#"{"tools":["#,
-        r#"{"name":"yant_check","description":"Type-check, capability-check, and policy-check (--allow/--deny) Yant code, returning structured AI JSON diagnostics.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string","description":"Comma-separated capability allowlist"},"deny":{"type":"string","description":"Comma-separated denied capabilities"}}}},"#,
-        r#"{"name":"yant_audit","description":"Generate the 10% human audit summary (capabilities, structs, enums, signatures, pre/post contracts).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"yant_audit_diff","description":"Semantically diff two Yant modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
-        r#"{"name":"yant_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
-        r#"{"name":"yant_test","description":"Run built-in test_* unit tests in a Yant module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
-        r#"{"name":"yant_fmt","description":"Format Yant source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"yant_emit_c","description":"Transpile Yant source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
-        r#"{"name":"yant_run","description":"Compile Yant source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
-        r#"{"name":"yant_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}},"#,
-        r#"{"name":"yant_prove","description":"Formally prove pure pre/post contracts via SMT-LIB2 / Z3 or emit SMT-LIB2 proof obligations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"},"emit_smt2":{"type":"boolean"}}}},"#,
-        r#"{"name":"yant_replay","description":"Deterministically replay a recorded .ytrace capability trace against a Yant program offline.","inputSchema":{"type":"object","properties":{"trace_path":{"type":"string","description":"Path to the .ytrace recording file"},"file_path":{"type":"string","description":"Path to the .yant source file"}},"required":["trace_path","file_path"]}},"#,
-        r#"{"name":"yant_trace_diff","description":"Compare two .ytrace capability-boundary recordings line-by-line and return structured event diffs.","inputSchema":{"type":"object","properties":{"old_trace":{"type":"string","description":"Path to the baseline .ytrace file"},"new_trace":{"type":"string","description":"Path to the new .ytrace file"}},"required":["old_trace","new_trace"]}}"#,
+        r#"{"name":"isurus_check","description":"Type-check, capability-check, and policy-check (--allow/--deny) Isurus code, returning structured AI JSON diagnostics.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string","description":"Comma-separated capability allowlist"},"deny":{"type":"string","description":"Comma-separated denied capabilities"}}}},"#,
+        r#"{"name":"isurus_audit","description":"Generate the 10% human audit summary (capabilities, structs, enums, signatures, pre/post contracts).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_audit_diff","description":"Semantically diff two Isurus modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
+        r#"{"name":"isurus_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
+        r#"{"name":"isurus_test","description":"Run built-in test_* unit tests in a Isurus module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_fmt","description":"Format Isurus source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_emit_c","description":"Transpile Isurus source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_run","description":"Compile Isurus source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_context_pack","description":"Pack minimal exact signatures, types, capabilities, and contracts for a target function to reduce AI token usage.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_prove","description":"Formally prove pure pre/post contracts via SMT-LIB2 / Z3 or emit SMT-LIB2 proof obligations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"fn_name":{"type":"string"},"emit_smt2":{"type":"boolean"}}}},"#,
+        r#"{"name":"isurus_replay","description":"Deterministically replay a recorded .ytrace capability trace against a Isurus program offline.","inputSchema":{"type":"object","properties":{"trace_path":{"type":"string","description":"Path to the .ytrace recording file"},"file_path":{"type":"string","description":"Path to the .isr source file"}},"required":["trace_path","file_path"]}},"#,
+        r#"{"name":"isurus_trace_diff","description":"Compare two .ytrace capability-boundary recordings line-by-line and return structured event diffs.","inputSchema":{"type":"object","properties":{"old_trace":{"type":"string","description":"Path to the baseline .ytrace file"},"new_trace":{"type":"string","description":"Path to the new .ytrace file"}},"required":["old_trace","new_trace"]}}"#,
         r#"]}"#
     )
 }
@@ -579,7 +579,7 @@ pub fn run_mcp_server() {
 
         let response = match method {
             "initialize" => format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"yant-mcp\",\"version\":\"{}\"}}}}}}\n",
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"isurus-mcp\",\"version\":\"{}\"}}}}}}\n",
                 id_raw,
                 env!("CARGO_PKG_VERSION")
             ),

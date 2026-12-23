@@ -1,7 +1,7 @@
 use crate::ast::*;
 use crate::parser::expr_to_string;
 
-/// Generate Markdown API documentation for a parsed Yant module.
+/// Generate Markdown API documentation for a parsed Isurus module.
 ///
 /// Comments are not retained in the AST by the lexer/parser, so contiguous
 /// `//` / `///` comment blocks immediately preceding an item's source line
@@ -45,7 +45,7 @@ pub fn generate_markdown(module: &Module, src: &str) -> String {
                 out.push('\n');
             }
 
-            out.push_str("\n```yant\n");
+            out.push_str("\n```isurus\n");
             let vis = if s.is_pub { "pub " } else { "" };
             let lin = if s.is_linear { "linear " } else { "" };
             if s.fields.is_empty() {
@@ -83,7 +83,7 @@ pub fn generate_markdown(module: &Module, src: &str) -> String {
                 out.push('\n');
             }
 
-            out.push_str("\n```yant\n");
+            out.push_str("\n```isurus\n");
             let vis = if e.is_pub { "pub " } else { "" };
             if e.variants.is_empty() {
                 out.push_str(&format!("{}enum {} {{}}\n", vis, e.name));
@@ -194,7 +194,7 @@ pub fn generate_markdown(module: &Module, src: &str) -> String {
                 out.push('\n');
             }
 
-            out.push_str(&format!("\n```yant\n{}\n```\n", format_fn_signature(f)));
+            out.push_str(&format!("\n```isurus\n{}\n```\n", format_fn_signature(f)));
 
             if !f.pre.is_empty() || !f.post.is_empty() {
                 out.push_str("\n**Contracts:**\n\n");
@@ -303,8 +303,8 @@ mod tests {
     use crate::parser;
 
     fn doc_for(src: &str) -> String {
-        let tokens = lexer::tokenize("test.yant", src).expect("lex ok");
-        let module = parser::parse_module("test.yant", &tokens).expect("parse ok");
+        let tokens = lexer::tokenize("test.isr", src).expect("lex ok");
+        let module = parser::parse_module("test.isr", &tokens).expect("parse ok");
         generate_markdown(&module, src)
     }
 

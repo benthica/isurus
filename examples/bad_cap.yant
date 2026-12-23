@@ -1,6 +1,0 @@
-mod bad_cap
-
-// Missing `uses [IO]` — caught by `yant check --ai examples/bad_cap.yant`
-pub fn leak() -> unit {
-    print("should fail capability check")
-}

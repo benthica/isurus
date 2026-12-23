@@ -1,5 +1,5 @@
-//! `yant publish`: build an immutable registry record and sign it with
-//! ML-DSA-65, plus the signing-key file format shared with `yant keygen`.
+//! `isurus publish`: build an immutable registry record and sign it with
+//! ML-DSA-65, plus the signing-key file format shared with `isurus keygen`.
 
 use crate::manifest::{DependencySpec, Manifest};
 use crate::mldsa_host;
@@ -69,9 +69,9 @@ pub fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Default signing key: `~/.yant/keys/mldsa65.key`.
+/// Default signing key: `~/.isr/keys/mldsa65.key`.
 pub fn default_key_path() -> Result<PathBuf, String> {
-    Ok(mldsa_host::yant_root()?.join("keys").join("mldsa65.key"))
+    Ok(mldsa_host::isurus_root()?.join("keys").join("mldsa65.key"))
 }
 
 pub fn write_key(path: &Path, key: &SigningKey) -> Result<(), String> {
@@ -87,7 +87,7 @@ pub fn write_key(path: &Path, key: &SigningKey) -> Result<(), String> {
         ));
     }
     let text = format!(
-        "# Yant package signing key (ML-DSA-65). Keep the private key secret.\nalgorithm = \"{}\"\npublic_key = \"{}\"\nprivate_key = \"{}\"\n",
+        "# Isurus package signing key (ML-DSA-65). Keep the private key secret.\nalgorithm = \"{}\"\npublic_key = \"{}\"\nprivate_key = \"{}\"\n",
         SIGNATURE_ALGORITHM,
         hex_encode(&key.public_key),
         hex_encode(&key.secret_key)
@@ -314,7 +314,7 @@ impl TempDir {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "yant-{}-{}-{}",
+            "isurus-{}-{}-{}",
             prefix,
             std::process::id(),
             n
@@ -623,7 +623,7 @@ mod tests {
             version: "0.1.0".into(),
             git: "https://example.com/demo.git".into(),
             rev: "0".repeat(40),
-            entry: "src/main.yant".into(),
+            entry: "src/main.isr".into(),
             checksum: format!("sha256:{}", "a".repeat(64)),
             dependencies: BTreeMap::from([("dep".to_string(), "^0.1.0".to_string())]),
         };
@@ -638,12 +638,12 @@ mod tests {
     #[test]
     fn test_normalize_git_url() {
         assert_eq!(
-            normalize_git_url("git@github.com:yantna/kala.git"),
-            "https://github.com/yantna/kala.git"
+            normalize_git_url("git@github.com:__ORG_ISURUSNA__/kala.git"),
+            "https://github.com/__ORG_ISURUSNA__/kala.git"
         );
         assert_eq!(
-            normalize_git_url("https://github.com/yantna/kala.git"),
-            "https://github.com/yantna/kala.git"
+            normalize_git_url("https://github.com/__ORG_ISURUSNA__/kala.git"),
+            "https://github.com/__ORG_ISURUSNA__/kala.git"
         );
     }
 
@@ -661,7 +661,7 @@ mod tests {
             version: version.into(),
             git: "https://example.com/demo.git".into(),
             rev: "0".repeat(40),
-            entry: "src/main.yant".into(),
+            entry: "src/main.isr".into(),
             checksum: format!("sha256:{}", "a".repeat(64)),
             dependencies: BTreeMap::new(),
         }

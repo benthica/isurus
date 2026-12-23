@@ -170,7 +170,7 @@ fn diagnostics_notification(uri: &str, text: &str) -> String {
                 let line = d.line.saturating_sub(1);
                 let col = d.col.saturating_sub(1);
                 lsp_diags.push(format!(
-                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"yant\",\"message\":\"{}\"}}",
+                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"isurus\",\"message\":\"{}\"}}",
                     line,
                     col,
                     line,
@@ -185,7 +185,7 @@ fn diagnostics_notification(uri: &str, text: &str) -> String {
                 let line = d.line.saturating_sub(1);
                 let col = d.col.saturating_sub(1);
                 lsp_diags.push(format!(
-                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"yant\",\"message\":\"{}\"}}",
+                    "{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"severity\":1,\"code\":\"{}\",\"source\":\"isurus\",\"message\":\"{}\"}}",
                     line,
                     col,
                     line,
@@ -394,13 +394,13 @@ fn document_symbols_json(uri: &str, text: &str) -> String {
     format!("[{}]", items.join(","))
 }
 
-const YANT_KEYWORDS: &[&str] = &[
+const ISURUS_KEYWORDS: &[&str] = &[
     "mod", "import", "pub", "struct", "enum", "fn", "uses", "pre", "post", "let", "mut", "if",
     "else", "while", "for", "in", "match", "scope", "spawn", "return", "continue", "break", "true",
     "false", "Some", "None", "Ok", "Err",
 ];
 
-const YANT_TYPES: &[&str] = &[
+const ISURUS_TYPES: &[&str] = &[
     "i64", "u8", "u32", "u64", "f32", "f64", "bool", "str", "unit", "bytes", "tensor", "secret",
     "untrusted", "canary", "uncertain", "opt", "res", "vec", "map",
 ];
@@ -409,7 +409,7 @@ fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usi
     let prefix = word_at(text, line_zero, char_zero).unwrap_or_default();
     let matches_prefix = |label: &str| prefix.is_empty() || label.starts_with(&prefix);
     let mut items = Vec::new();
-    for kw in YANT_KEYWORDS {
+    for kw in ISURUS_KEYWORDS {
         if matches_prefix(kw) {
             items.push(format!(
                 "{{\"label\":\"{}\",\"kind\":14}}",
@@ -417,7 +417,7 @@ fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usi
             ));
         }
     }
-    for ty in YANT_TYPES {
+    for ty in ISURUS_TYPES {
         if matches_prefix(ty) {
             items.push(format!(
                 "{{\"label\":\"{}\",\"kind\":25}}",
@@ -473,7 +473,7 @@ fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<Str
         "initialize" => {
             if let Some(id_str) = id {
                 out.push(format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"yant-lsp\",\"version\":\"{}\"}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"isurus-lsp\",\"version\":\"{}\"}}}}}}",
                     id_str,
                     env!("CARGO_PKG_VERSION")
                 ));
@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn did_close_removes_doc_and_clears_diagnostics() {
         let mut docs = HashMap::new();
-        let uri = "file:///test.yant";
+        let uri = "file:///test.isr";
         let (open_resps, _) = handle_lsp_message(
             &format!(
                 r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","text":"fn main() -> i64 {{ return 1; }}"}}}}}}"#,
@@ -702,7 +702,7 @@ mod tests {
     #[test]
     fn hover_resolves_call_site_struct_and_header() {
         let mut docs = HashMap::new();
-        let uri = "file:///hover.yant";
+        let uri = "file:///hover.isr";
         let src = "mod h\npub struct Point {\n    x: i64,\n    y: i64,\n}\n\npub fn add(a: i64, b: i64) -> i64 {\n    return a + b\n}\n\npub fn main() -> i64 {\n    return add(1, 2)\n}\n";
         docs.insert(uri.to_string(), src.to_string());
 
@@ -731,7 +731,7 @@ mod tests {
     #[test]
     fn document_symbols_lists_structs_enums_and_functions() {
         let mut docs = HashMap::new();
-        let uri = "file:///sym.yant";
+        let uri = "file:///sym.isr";
         let src = "mod s\npub struct S {\n    x: i64,\n}\npub enum E {\n    A,\n    B,\n}\npub fn helper() -> i64 {\n    return 0\n}\n";
         docs.insert(uri.to_string(), src.to_string());
 
@@ -750,7 +750,7 @@ mod tests {
     #[test]
     fn completion_filters_by_prefix_and_includes_local_symbols() {
         let mut docs = HashMap::new();
-        let uri = "file:///comp.yant";
+        let uri = "file:///comp.isr";
         let src = "mod c\npub fn compute_sum(x: i64) -> i64 {\n    return x\n}\npub fn main() -> i64 {\n    return com\n}\n";
         docs.insert(uri.to_string(), src.to_string());
 

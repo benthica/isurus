@@ -6,9 +6,9 @@ Branch: `feat/package-registry-ecosystem`
 
 ## Outcome
 
-A clean Yant project can declare a registry dependency with a SemVer requirement,
-run `yant lock` to resolve a transitive dependency graph, then `yant run` or
-`yant build` offline from verified cache entries. Imports resolve against the
+A clean Isurus project can declare a registry dependency with a SemVer requirement,
+run `isurus lock` to resolve a transitive dependency graph, then `isurus run` or
+`isurus build` offline from verified cache entries. Imports resolve against the
 declared dependency aliases, not only sibling files. Capability budgets apply to
 every module in a package.
 
@@ -28,9 +28,9 @@ every module in a package.
 - Registry records pin Git source URL, full 40-hex commit, entry file, SHA-256
   source tree checksum, and registry dependency requirements. Records are
   immutable; yank markers are deferred.
-- `yant lock` resolves/fetches and writes the graph; `yant fetch` restores locked
-  packages from the lock without consulting the registry; `yant lock --check`,
-  `yant check`, and `yant build` are offline.
+- `isurus lock` resolves/fetches and writes the graph; `isurus fetch` restores locked
+  packages from the lock without consulting the registry; `isurus lock --check`,
+  `isurus check`, and `isurus build` are offline.
 - Loader receives verified alias-to-entry bindings per package. Local sibling
   imports keep priority; a local file colliding with a package alias is an error
   (`E250_PKG_IMPORT_AMBIGUOUS`).
@@ -42,13 +42,13 @@ every module in a package.
 
 - Hosted publish API, package ownership service, signed provenance, yank flow.
 - Multiple simultaneous versions of one package or namespaced packages.
-- Executable/global installs, `yant add`, incremental build cache redesign.
+- Executable/global installs, `isurus add`, incremental build cache redesign.
 - SQLite/native library package support.
 
 ## Safety and offline invariants
 
 - Registry content is verified against the index record checksum before cache
-  acceptance and verified again from `yant.lock` on offline commands.
+  acceptance and verified again from `isurus.lock` on offline commands.
 - Registry trees must not contain symlinks or out-of-root entry paths.
 - Capability summaries are recomputed from every loaded module in a package, and
   checked against the root manifest `[dep_caps]` budget.
@@ -63,4 +63,4 @@ every module in a package.
   transitive `import` + `run` offline, lock `--check`, `fetch` restore, tamper
   detection, over-budget leaf capability rejection, conflict/cycle diagnostics,
   deterministic re-lock and cross-OS path handling.
-- Verify seed packages with `yant check --ai`.
+- Verify seed packages with `isurus check --ai`.

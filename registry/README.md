@@ -1,10 +1,10 @@
-# Yant Package Registry
+# Isurus Package Registry
 
-The central registry for Yant packages is the Git repository
-[`github.com/yantna/registry`](https://github.com/yantna/registry). It is an
+The central registry for Isurus packages is the Git repository
+[`github.com/__ORG_ISURUSNA__/registry`](https://github.com/__ORG_ISURUSNA__/registry). It is an
 index, not a package store: package sources stay in their own Git repositories
 and every published record pins an exact commit and content checksum. The
-compiler defaults to that URL (`DEFAULT_REGISTRY_URL`); `YANT_REGISTRY` or a
+compiler defaults to that URL (`DEFAULT_REGISTRY_URL`); `ISURUS_REGISTRY` or a
 per-dependency `registry = "<url-or-dir>"` overrides it.
 
 ## Index layout
@@ -19,20 +19,20 @@ Each record is immutable and declares `schema = 1` (legacy, unsigned) or
 | Field | Meaning |
 | --- | --- |
 | `schema` | Record schema version: `1` (legacy) or `2` (signed) |
-| `name` | Package name; must match the directory name and the package's `yant.toml` `[package].name` |
+| `name` | Package name; must match the directory name and the package's `isurus.toml` `[package].name` |
 | `version` | Exact SemVer 2.0.0 version; must match `<version>.toml` and the package manifest |
 | `git` | Clone URL of the package's Git repository |
 | `rev` | Full 40-character lowercase hexadecimal commit SHA |
-| `entry` | Entry source file inside the repository tree (for example `lib.yant`) |
+| `entry` | Entry source file inside the repository tree (for example `lib.isr`) |
 | `checksum` | SHA-256 content checksum of the package source tree, in `sha256:<64 lowercase hex>` form |
 | `[dependencies]` | Map of dependency alias to SemVer requirement range; alias must equal the dependency package name |
 | `[signature]` | ML-DSA-65 signature over the record body (required for schema 2) |
 
-The `checksum` covers the deterministic source tree used by `yant lock` (sorted
+The `checksum` covers the deterministic source tree used by `isurus lock` (sorted
 relative paths and file bytes, excluding `.git` and any symlinks). Registry
 trees must not contain symlinks or entry paths that escape the package root.
-A package may expose a library entry (`lib.yant`) that differs from the
-executable entry in its `yant.toml`; both are covered by the same checksum.
+A package may expose a library entry (`lib.isr`) that differs from the
+executable entry in its `isurus.toml`; both are covered by the same checksum.
 
 `^`, `~`, exact versions, wildcards, and comparison ranges follow SemVer 2.0.0.
 One version of a package name is selected per dependency graph; prereleases are
@@ -51,33 +51,33 @@ The signed payload is the exact UTF-8 byte sequence of the record before the
 line containing only `[signature]` (including the blank line that precedes it).
 Records are immutable, so the signature covers the exact published bytes.
 
-Signing keys live in `~/.yant/keys/mldsa65.key` by default (override with
-`YANT_SIGNING_KEY` or `--key`). Create one with `yant keygen`.
+Signing keys live in `~/.isr/keys/mldsa65.key` by default (override with
+`ISURUS_SIGNING_KEY` or `--key`). Create one with `isurus keygen`.
 
 ## Publishing
 
 ```sh
 # in a clean checkout of the package repository (root == repository root)
-yant publish --registry ../registry --entry lib.yant
+isurus publish --registry ../registry --entry lib.isr
 # commit packages/<name>/<version>.toml in the registry checkout and open a PR
 ```
 
-`yant publish` requires a clean worktree, pins `origin` + `HEAD`, checksums the
+`isurus publish` requires a clean worktree, pins `origin` + `HEAD`, checksums the
 tree exactly as a consumer will check it out, signs the record with ML-DSA-65,
 verifies the signature, and refuses to overwrite an existing record.
 
 CI validates the index with:
 
 ```sh
-yant registry verify --registry . --require-signature --check-sources
+isurus registry verify --registry . --require-signature --check-sources
 ```
 
 ## Local registries
 
 For offline development, fixtures, and CI, a registry can also be a local
 directory with the same `packages/<name>/<version>.toml` tree, either passed as
-`registry = "<dir>"` per dependency or via `YANT_REGISTRY`. Resolution, fetch,
-and offline `yant fetch`/`yant lock --check` verify every tree against both the
+`registry = "<dir>"` per dependency or via `ISURUS_REGISTRY`. Resolution, fetch,
+and offline `isurus fetch`/`isurus lock --check` verify every tree against both the
 index record checksum and the lockfile checksum before acceptance or use.
 
 ## Seed packages

@@ -1,0 +1,60 @@
+{
+  "name": "Isurus",
+  "scopeName": "source.isr",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.isr",
+      "match": "//.*$"
+    },
+    {
+      "name": "string.quoted.double.isr",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.isr",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "match": "\\b(fn|struct|enum|trait|impl|mod|import)\\s+([a-zA-Z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.isr"
+        },
+        "2": {
+          "name": "entity.name.function.isr"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.isr",
+      "match": "\\b(if|else|while|for|in|match|return|scope|spawn|pre|post|uses)\\b"
+    },
+    {
+      "name": "storage.modifier.isr",
+      "match": "\\b(let|mut|pub|linear|extern)\\b"
+    },
+    {
+      "name": "storage.type.isr",
+      "match": "\\b(i64|u8|byte|u32|u64|f32|f64|bool|str|unit|bytes|tensor|opt|res|vec|map|secret|untrusted|canary|uncertain)\\b"
+    },
+    {
+      "name": "constant.language.isr",
+      "match": "\\b(true|false|Some|None|Ok|Err)\\b"
+    },
+    {
+      "name": "support.type.isr",
+      "match": "\\b(IO|FS\\.(Read|Write)|Net\\.(Http|Https|Listen)|Env|Clock|Proc|FFI|Crypto\\.(Rng|KeyStore|HardwareKey)|Deception\\.(Alert|Tarpit)|AI\\.(Infer|Embed|Tool)|Human\\.Approve)\\b"
+    },
+    {
+      "name": "constant.numeric.isr",
+      "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+    },
+    {
+      "name": "support.function.isr",
+      "match": "\\b[a-zA-Z_]\\w*(?=\\s*\\()"
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 # `ffi_tls` — Curated TLS FFI Wrapper
 
-Capability-gated Yant wrapper for TLS using scoped `FFI("tls")`.
+Capability-gated Isurus wrapper for TLS using scoped `FFI("tls")`.
 
 ## Capabilities
 
 - Primary: `FFI("tls")`
-- Secondary: `Net.Https` (mapped from the spec's `Net.Outbound` to Yant's current `VALID_CAPS` registry)
+- Secondary: `Net.Https` (mapped from the spec's `Net.Outbound` to Isurus's current `VALID_CAPS` registry)
 
 ## Hardening Rules
 

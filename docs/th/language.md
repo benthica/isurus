@@ -2,7 +2,7 @@
 title: ภาษาและไลบรารีมาตรฐาน
 lang: th
 alt_url: /language
-description: คู่มือไวยากรณ์ ชนิดข้อมูล Generics Perceus RC Concurrency Stdlib และรหัส Diagnostic ของภาษา Yant
+description: คู่มือไวยากรณ์ ชนิดข้อมูล Generics Perceus RC Concurrency Stdlib และรหัส Diagnostic ของภาษา Isurus
 ---
 
 # ภาษาและไลบรารีมาตรฐาน (Stdlib)
@@ -14,29 +14,29 @@ description: คู่มือไวยากรณ์ ชนิดข้อม
 - ข้อมูลเชิงประกอบ: `struct` พร้อมการเข้าถึงฟิลด์ และ tagged `enum` ที่แปลงเป็น C99 tagged union
 - `match` แบบครบทุกกรณี (Exhaustive): รองรับทั้งแบบ statement และ expression (`E207_NON_EXHAUSTIVE_MATCH`)
 - การจัดการ Error: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`) และตัวดำเนินการ `?` (`E208_INVALID_TRY_OP`)
-- สัญญาเงื่อนไข (Contracts): `pre <cond>` และ `post (r) => <cond>` ตรวจสอบทั้งตอนรันและผ่าน `yant fuzz`
+- สัญญาเงื่อนไข (Contracts): `pre <cond>` และ `post (r) => <cond>` ตรวจสอบทั้งตอนรันและผ่าน `isurus fuzz`
 - เลขคณิต `i64` แบบตรวจสอบ: `+`, `-`, `*`, `/`, `%` และ `-` หนึ่งตัวจะหยุดด้วย exit code `106` เมื่อล้นหรือหารด้วยศูนย์ ใช้ `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` เมื่อต้องการ wrap แบบสองส่วนเติมเต็ม
 - เลขคณิตจำนวนเต็มไม่มีเครื่องหมายตรวจสอบช่วงค่าเช่นกัน ใช้ `&`, `|`, `^`, `~`, `<<`, `>>` สำหรับการทำงานระดับบิต และ `rotl`/`rotr` สำหรับหมุนบิตตามความกว้างของชนิดข้อมูล ถ้าจำนวนบิตที่เลื่อนหรือหมุนอยู่นอกช่วง ค่าที่เขียนตรง ๆ จะถูกปฏิเสธตอนคอมไพล์ ส่วนค่าที่คำนวณตอนรันจะหยุดด้วย exit code `102`
 - `bytes[N]` คัดลอกทั้งค่าตอนกำหนดให้ตัวแปรใหม่ เช่น `let mut buffer: bytes[4] = bytes_zero()` สร้างข้อมูล 4 ไบต์ที่เริ่มต้นด้วยศูนย์ อ่านด้วย `buffer[0]` หรือ `buffer.get(0)` เขียนด้วย `buffer.set(0, 255)` และอ่านความยาวด้วย `buffer.len()`
 
 ## ระบบโมดูลหลายไฟล์แบบ DAG
 
-```yant
+```isurus
 mod app
 import v06_math
 ```
 
-ตัวโหลดโมดูลจะจัดเรียง `<mod>.yant` ตามลำดับ topological order เปิดให้เข้าถึงเฉพาะรายการที่ประกาศ `pub` และปฏิเสธการ import วนซ้ำตั้งแต่ตอนคอมไพล์ (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
+ตัวโหลดโมดูลจะจัดเรียง `<mod>.isr` ตามลำดับ topological order เปิดให้เข้าถึงเฉพาะรายการที่ประกาศ `pub` และปฏิเสธการ import วนซ้ำตั้งแต่ตอนคอมไพล์ (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`)
 
 ## คอลเลกชันแบบ Perceus RC
 
 - `vec[T]`: `vec[T]()`, `[1, 2, 3]`, `push`, `pop`, `get`, `len`, การเข้าถึงแบบตรวจขอบเขต `v[i]`, `for x in v`
 - `map[K, V]`: `map[K, V]()` รองรับคีย์ `i64`, `bool` หรือ `str` พร้อม `set`, `get`, `has`, `remove`, `len`
-- พฤติกรรมหน่วยความจำใน `runtime/yant_rt.h`: แก้ไขแบบ in-place เมื่อ `rc == 1`, ทำ copy-on-write เมื่อ `rc > 1` และตรวจสอบสถิติได้ผ่าน `rc_live()` และ `rc_reuses()`
+- พฤติกรรมหน่วยความจำใน `runtime/isurus_rt.h`: แก้ไขแบบ in-place เมื่อ `rc == 1`, ทำ copy-on-write เมื่อ `rc > 1` และตรวจสอบสถิติได้ผ่าน `rc_live()` และ `rc_reuses()`
 
 ## Structured Concurrency และความปลอดภัยจาก Data Race
 
-```yant
+```isurus
 scope {
   spawn worker("a")
   spawn worker("b")
@@ -81,10 +81,10 @@ scope {
 | `E207_NON_EXHAUSTIVE_MATCH` | `match` ไม่ครอบคลุมทุก variant ของ `enum` |
 | `E208_INVALID_TRY_OP` | ใช้ `?` ในฟังก์ชันที่ return type ไม่รองรับ |
 | `E209_SPAWN_OUTSIDE_SCOPE` | ใช้ `spawn` นอกบล็อก `scope { ... }` |
-| `E210_POLICY_DENIED_CAPABILITY` | Capability ถูกปฏิเสธโดย `--allow`, `--deny` หรือ `yant.toml` |
+| `E210_POLICY_DENIED_CAPABILITY` | Capability ถูกปฏิเสธโดย `--allow`, `--deny` หรือ `isurus.toml` |
 | `E211_CIRCULAR_IMPORT` | พบการ import วนลูปในกราฟโมดูล |
 | `E212_IMPORT_NOT_FOUND` | ไม่พบไฟล์โมดูลที่อ้างถึง |
-| `E213_INVALID_MANIFEST` | ไม่พบหรือรูปแบบไฟล์ `yant.toml` ไม่ถูกต้อง |
+| `E213_INVALID_MANIFEST` | ไม่พบหรือรูปแบบไฟล์ `isurus.toml` ไม่ถูกต้อง |
 | `E214_DEPENDENCY_CAP_EXCEEDED` | Dependency ใช้ Capability เกินโควต้าที่กำหนดใน `[dep_caps]` |
 | `E215_NON_SEND_SPAWN_ARG` | ส่ง Perceus RC handle ที่ไม่ `Send` (`vec`/`map`) เข้า `spawn` |
 | `E216_SECRET_LEAK` | ส่ง `secret[T]` เข้าฟังก์ชันพิมพ์, เครือข่าย, ไฟล์, โปรเซส หรือ prompt AI |
@@ -97,4 +97,4 @@ scope {
 | `E224_CANARY_SECRET_MIX` | ผสม `canary[T]` เหยื่อล่อกับ `secret[T]` จริง |
 | `E225_REAL_SECRET_IN_LURE` | ฟังก์ชันห้องกับดักรับพารามิเตอร์ `secret[T]` จริง |
 | `E226_FORBIDDEN_LURE_CAPABILITY` | ฟังก์ชันห้องกับดักขอสิทธิ์อันตราย (`FS.*`/`Proc`/`KeyStore`/`FFI`) |
-| `E227_AI_POLICY_EXCEEDED` | โมเดล AI ใน `AI.Infer`/`AI.Embed` ไม่อยู่ใน `[ai].allow_models` ของ `yant.toml` |
+| `E227_AI_POLICY_EXCEEDED` | โมเดล AI ใน `AI.Infer`/`AI.Embed` ไม่อยู่ใน `[ai].allow_models` ของ `isurus.toml` |

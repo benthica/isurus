@@ -1,18 +1,18 @@
 [package]
-name = "yant-lang"
-version = "2.8.0"
+name = "isurus"
+version = "3.0.0"
 edition = "2021"
-description = "Yant systems language compiler with capability checks, contracts, C99 code generation, MCP and LSP"
+description = "Isurus systems language compiler with capability checks, contracts, C99 code generation, MCP and LSP"
 license = "MIT"
-repository = "https://github.com/yantna/yant"
-homepage = "https://yantna.github.io/yant/"
+repository = "https://github.com/__ORG_ISURUSNA__/isurus"
+homepage = "https://__ORG_ISURUSNA__.github.io/isurus/"
 readme = "README.md"
 keywords = ["compiler", "language", "capabilities", "cli", "mcp"]
 categories = ["compilers", "command-line-utilities"]
 include = ["build.rs", "src/**", "runtime/**", "examples/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
 
 [[bin]]
-name = "yant"
+name = "isurus"
 path = "src/main.rs"
 
 [dependencies]

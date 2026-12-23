@@ -22,8 +22,8 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 #[derive(Debug, Clone)]
 pub struct LockedDep {
     pub name: String,
-    /// Project-relative path to the dependency's entry `.yant` file.
-    /// For git dependencies this points into `.yant/deps/<name>/...`.
+    /// Project-relative path to the dependency's entry `.isr` file.
+    /// For git dependencies this points into `.isr/deps/<name>/...`.
     pub path: String,
     pub version: Option<String>,
     /// Legacy FNV-1a 64-bit hash of the entry file source (kept for compatibility).
@@ -45,7 +45,7 @@ pub struct LockedDep {
 
 fn read_dep_version(dep_file: &Path) -> Option<String> {
     let dir = dep_file.parent()?;
-    let mpath = dir.join("yant.toml");
+    let mpath = dir.join("isurus.toml");
     if !mpath.exists() {
         return None;
     }
@@ -53,9 +53,9 @@ fn read_dep_version(dep_file: &Path) -> Option<String> {
     Some(m.version)
 }
 
-/// Locates the entry `.yant` file inside a fetched git dependency checkout.
+/// Locates the entry `.isr` file inside a fetched git dependency checkout.
 fn locate_git_entry(cache_dir: &Path) -> Result<PathBuf, String> {
-    let mpath = cache_dir.join("yant.toml");
+    let mpath = cache_dir.join("isurus.toml");
     if mpath.exists() {
         let m = Manifest::load(&mpath).map_err(|d| d.message)?;
         let entry = m.entry_path(&mpath);
@@ -67,20 +67,20 @@ fn locate_git_entry(cache_dir: &Path) -> Result<PathBuf, String> {
             m.entry
         ));
     }
-    for candidate in ["lib.yant", "src/main.yant", "main.yant"] {
+    for candidate in ["lib.isr", "src/main.isr", "main.isr"] {
         let p = cache_dir.join(candidate);
         if p.exists() {
             return Ok(p);
         }
     }
-    Err("fetched git dependency has no yant.toml and no lib.yant/src/main.yant".to_string())
+    Err("fetched git dependency has no isurus.toml and no lib.isr/src/main.isr".to_string())
 }
 
 /// Computes the project-relative lock path for a git dependency entry file.
 fn git_lock_rel_path(cache_dir: &Path, entry: &Path, dep_name: &str) -> String {
     let rel = entry.strip_prefix(cache_dir).unwrap_or(entry);
     format!(
-        ".yant/deps/{}/{}",
+        ".isr/deps/{}/{}",
         pkg::sanitize_dep_name(dep_name),
         pkg::normalize_rel(rel)
     )
@@ -153,7 +153,7 @@ fn scan_dep_source(
                     0,
                     format!("dependency '{}' not found at '{}': {}", dep_name, full_str, e),
                 )
-                .with_patch(format!("check [dependencies].{} in yant.toml", dep_name)),
+                .with_patch(format!("check [dependencies].{} in isurus.toml", dep_name)),
             );
             return None;
         }
@@ -210,7 +210,7 @@ fn scan_module_recursive(
     }
     let parent = file.parent().unwrap_or_else(|| Path::new("."));
     for imp in &module.imports {
-        let sibling = parent.join(format!("{}.yant", imp.name));
+        let sibling = parent.join(format!("{}.isr", imp.name));
         if sibling.is_file() {
             scan_module_recursive(&sibling, caps, seen, diags)?;
         }
@@ -238,7 +238,7 @@ impl<'a> PackageProvider for RegistryProvider<'a> {
 }
 
 fn solve_diagnostic(code: &'static str, message: String, patch: &str) -> Diagnostic {
-    Diagnostic::new(code, "yant.toml", 1, 1, message).with_patch(patch)
+    Diagnostic::new(code, "isurus.toml", 1, 1, message).with_patch(patch)
 }
 
 pub fn generate_lockfile(
@@ -248,7 +248,7 @@ pub fn generate_lockfile(
     let mut locked: Vec<LockedDep> = Vec::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    let lock_path = base_dir.join("yant.lock");
+    let lock_path = base_dir.join("isurus.lock");
     let existing: Vec<LockedDep> = fs::read_to_string(&lock_path)
         .ok()
         .and_then(|c| parse_lockfile(&lock_path, &c).ok())
@@ -287,7 +287,7 @@ pub fn generate_lockfile(
                 "multiple registry URLs in one project are not supported in v1: {:?}",
                 registry_urls
             ),
-            "use a single registry URL per project (or YANT_REGISTRY)",
+            "use a single registry URL per project (or ISURUS_REGISTRY)",
         ));
     } else if let Some(url) = registry_urls.iter().next() {
         if !registry_reqs.is_empty() {
@@ -296,7 +296,7 @@ pub fn generate_lockfile(
                     diags.push(solve_diagnostic(
                         "E240_PKG_FETCH_FAILED",
                         format!("failed to open registry '{}': {}", url, e),
-                        "check the registry URL/path and network access, or set YANT_REGISTRY",
+                        "check the registry URL/path and network access, or set ISURUS_REGISTRY",
                     ));
                 }
                 Ok(index) => {
@@ -460,7 +460,7 @@ pub fn generate_lockfile(
                             diags.push(
                                 Diagnostic::new(
                                     "E240_PKG_FETCH_FAILED",
-                                    "yant.toml",
+                                    "isurus.toml",
                                     1,
                                     1,
                                     format!(
@@ -472,7 +472,7 @@ pub fn generate_lockfile(
                                     ),
                                 )
                                 .with_patch(
-                                    "check the git URL/ref and network access, or run offline with a populated .yant/deps cache",
+                                    "check the git URL/ref and network access, or run offline with a populated .isr/deps cache",
                                 ),
                             );
                             continue;
@@ -484,7 +484,7 @@ pub fn generate_lockfile(
                     diags.push(
                         Diagnostic::new(
                             "E240_PKG_FETCH_FAILED",
-                            "yant.toml",
+                            "isurus.toml",
                             1,
                             1,
                             format!(
@@ -492,7 +492,7 @@ pub fn generate_lockfile(
                                 dep_name, url, rev, e
                             ),
                         )
-                        .with_patch("check network access and the git URL, then re-run `yant lock`"),
+                        .with_patch("check network access and the git URL, then re-run `isurus lock`"),
                     );
                     continue;
                 }
@@ -553,7 +553,7 @@ pub fn generate_lockfile(
         if !seen_names.insert(d.name.clone()) {
             return Err(vec![Diagnostic::new(
                 "E242_PKG_VERSION_CONFLICT",
-                "yant.toml",
+                "isurus.toml",
                 1,
                 1,
                 format!("dependency '{}' is declared from multiple sources", d.name),
@@ -562,7 +562,7 @@ pub fn generate_lockfile(
         }
     }
 
-    let mut out = String::from("# Auto-generated by `yant lock` — do not edit manually\n");
+    let mut out = String::from("# Auto-generated by `isurus lock` — do not edit manually\n");
     for d in &locked {
         let caps_toml: Vec<String> = d.capabilities.iter().map(|c| format!("\"{}\"", c)).collect();
         let ver_line = match &d.version {
@@ -613,7 +613,7 @@ pub fn generate_lockfile(
             lock_path.to_string_lossy().as_ref(),
             0,
             0,
-            format!("failed to write yant.lock: {}", e),
+            format!("failed to write isurus.lock: {}", e),
         )]);
     }
 
@@ -656,7 +656,7 @@ fn parse_toml_string_array(val: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Parses a `yant.lock` file into `LockedDep` entries, rejecting malformed entries
+/// Parses a `isurus.lock` file into `LockedDep` entries, rejecting malformed entries
 /// with `E243_PKG_INVALID_LOCKFILE`. Legacy lockfiles without `checksum` / git
 /// fields remain readable.
 pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
@@ -701,7 +701,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 &lock_str,
                 line,
                 1,
-                "incomplete [[dependency]] entry in yant.lock (requires name and hash)",
+                "incomplete [[dependency]] entry in isurus.lock (requires name and hash)",
             ));
             f.path = None;
             return;
@@ -713,7 +713,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 &lock_str,
                 line,
                 1,
-                format!("invalid checksum format '{}' for dependency '{}' in yant.lock", h, n),
+                format!("invalid checksum format '{}' for dependency '{}' in isurus.lock", h, n),
             ));
             return;
         }
@@ -725,7 +725,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     line,
                     1,
                     format!(
-                        "invalid content checksum format '{}' for dependency '{}' in yant.lock (expected sha256:<64 hex>)",
+                        "invalid content checksum format '{}' for dependency '{}' in isurus.lock (expected sha256:<64 hex>)",
                         c, n
                     ),
                 ));
@@ -741,7 +741,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     line,
                     1,
                     format!(
-                        "git dependency '{}' in yant.lock requires both 'git' and 'rev' fields",
+                        "git dependency '{}' in isurus.lock requires both 'git' and 'rev' fields",
                         n
                     ),
                 ));
@@ -754,7 +754,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     line,
                     1,
                     format!(
-                        "git dependency '{}' in yant.lock must pin a full 40-hex commit in 'rev'",
+                        "git dependency '{}' in isurus.lock must pin a full 40-hex commit in 'rev'",
                         n
                     ),
                 ));
@@ -779,7 +779,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     line,
                     1,
                     format!(
-                        "registry dependency '{}' in yant.lock requires exact 'version' and 'checksum'",
+                        "registry dependency '{}' in isurus.lock requires exact 'version' and 'checksum'",
                         n
                     ),
                 ));
@@ -791,7 +791,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
             None if is_git => {
                 // Git entries always carry `path` in lockfiles we generate; fall back
                 // to the conventional cache path for hand-written entries.
-                format!(".yant/deps/{}/lib.yant", pkg::sanitize_dep_name(&n))
+                format!(".isr/deps/{}/lib.isr", pkg::sanitize_dep_name(&n))
             }
             None => {
                 diags.push(Diagnostic::new(
@@ -799,7 +799,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line,
                     1,
-                    format!("incomplete [[dependency]] entry for '{}' in yant.lock (missing path)", n),
+                    format!("incomplete [[dependency]] entry for '{}' in isurus.lock (missing path)", n),
                 ));
                 return;
             }
@@ -825,7 +825,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                             n
                         ),
                     )
-                    .with_patch("keep a single resolved version per dependency in yant.lock"),
+                    .with_patch("keep a single resolved version per dependency in isurus.lock"),
                 );
                 return;
             }
@@ -876,7 +876,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 &lock_str,
                 line_no,
                 1,
-                format!("unexpected content outside [[dependency]] in yant.lock: '{}'", line),
+                format!("unexpected content outside [[dependency]] in isurus.lock: '{}'", line),
             ));
             continue;
         }
@@ -886,7 +886,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 &lock_str,
                 line_no,
                 1,
-                format!("malformed key-value line in yant.lock: '{}'", line),
+                format!("malformed key-value line in isurus.lock: '{}'", line),
             ));
             continue;
         };
@@ -898,7 +898,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency name in yant.lock must be a quoted string",
+                    "dependency name in isurus.lock must be a quoted string",
                 )),
             },
             "path" => match parse_toml_string(v) {
@@ -908,7 +908,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency path in yant.lock must be a quoted string",
+                    "dependency path in isurus.lock must be a quoted string",
                 )),
             },
             "version" => match parse_toml_string(v) {
@@ -918,7 +918,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency version in yant.lock must be a quoted string",
+                    "dependency version in isurus.lock must be a quoted string",
                 )),
             },
             "hash" => match parse_toml_string(v) {
@@ -928,7 +928,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency hash in yant.lock must be a quoted string",
+                    "dependency hash in isurus.lock must be a quoted string",
                 )),
             },
             "checksum" => match parse_toml_string(v) {
@@ -938,7 +938,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency checksum in yant.lock must be a quoted string",
+                    "dependency checksum in isurus.lock must be a quoted string",
                 )),
             },
             "git" => match parse_toml_string(v) {
@@ -948,7 +948,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency git URL in yant.lock must be a quoted string",
+                    "dependency git URL in isurus.lock must be a quoted string",
                 )),
             },
             "rev" => match parse_toml_string(v) {
@@ -958,7 +958,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency rev in yant.lock must be a quoted string",
+                    "dependency rev in isurus.lock must be a quoted string",
                 )),
             },
             "reference" => match parse_toml_string(v) {
@@ -968,7 +968,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency reference in yant.lock must be a quoted string",
+                    "dependency reference in isurus.lock must be a quoted string",
                 )),
             },
             "registry" => match parse_toml_string(v) {
@@ -978,7 +978,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency registry URL in yant.lock must be a quoted string",
+                    "dependency registry URL in isurus.lock must be a quoted string",
                 )),
             },
             "dependencies" => match parse_toml_string_array(v) {
@@ -1003,7 +1003,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                                 &lock_str,
                                 line_no,
                                 1,
-                                format!("invalid dependency package name '{}' in yant.lock", dep_name),
+                                format!("invalid dependency package name '{}' in isurus.lock", dep_name),
                             ));
                             continue;
                         }
@@ -1014,7 +1014,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                                 line_no,
                                 1,
                                 format!(
-                                    "invalid requirement '{}' for dependency '{}' in yant.lock: {}",
+                                    "invalid requirement '{}' for dependency '{}' in isurus.lock: {}",
                                     req, dep_name, e
                                 ),
                             ));
@@ -1030,7 +1030,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                                 &lock_str,
                                 line_no,
                                 1,
-                                format!("duplicate dependency edge '{}' in yant.lock", dep_name),
+                                format!("duplicate dependency edge '{}' in isurus.lock", dep_name),
                             ));
                         }
                     }
@@ -1040,7 +1040,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency edges in yant.lock must be a string array",
+                    "dependency edges in isurus.lock must be a string array",
                 )),
             },
             "capabilities" => match parse_toml_string_array(v) {
@@ -1050,7 +1050,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                     &lock_str,
                     line_no,
                     1,
-                    "dependency capabilities in yant.lock must be a string array",
+                    "dependency capabilities in isurus.lock must be a string array",
                 )),
             },
             other => diags.push(Diagnostic::new(
@@ -1058,7 +1058,7 @@ pub fn parse_lockfile(lock_path: &Path, content: &str) -> Result<Vec<LockedDep>,
                 &lock_str,
                 line_no,
                 1,
-                format!("unknown field '{}' in yant.lock", other),
+                format!("unknown field '{}' in isurus.lock", other),
             )),
         }
     }
@@ -1132,7 +1132,7 @@ fn verify_registry_node(
             1,
             1,
             format!(
-                "registry dependency '{}' in yant.lock requires git, rev, and checksum",
+                "registry dependency '{}' in isurus.lock requires git, rev, and checksum",
                 entry.name
             ),
         ));
@@ -1149,7 +1149,7 @@ fn verify_registry_node(
         return None;
     }
     let prefix = format!(
-        ".yant/packages/{}/{}/",
+        ".isr/packages/{}/{}/",
         pkg::sanitize_dep_name(&entry.name),
         pkg::sanitize_dep_name(&version_str)
     );
@@ -1170,7 +1170,7 @@ fn verify_registry_node(
         return None;
     }
     let cache_dir = base_dir
-        .join(".yant")
+        .join(".isr")
         .join("packages")
         .join(pkg::sanitize_dep_name(&entry.name))
         .join(pkg::sanitize_dep_name(&version_str));
@@ -1186,7 +1186,7 @@ fn verify_registry_node(
                     "locked registry package '{}' {} is not present in the local cache '{}'",
                     entry.name, version_str, cache_str
                 ),
-            ).with_patch("run `yant fetch` to restore locked packages from their pinned sources"));
+            ).with_patch("run `isurus fetch` to restore locked packages from their pinned sources"));
             return None;
         }
         Some(head) if head != rev => {
@@ -1196,10 +1196,10 @@ fn verify_registry_node(
                 1,
                 1,
                 format!(
-                    "registry package '{}' cache is at {}, but yant.lock pins {}",
+                    "registry package '{}' cache is at {}, but isurus.lock pins {}",
                     entry.name, head, rev
                 ),
-            ).with_patch("run `yant fetch` to restore the pinned commit"));
+            ).with_patch("run `isurus fetch` to restore the pinned commit"));
             return None;
         }
         Some(_) => {}
@@ -1233,7 +1233,7 @@ fn verify_registry_node(
                         "content checksum mismatch for registry package '{}': expected {}, got {}",
                         entry.name, checksum, actual
                     ),
-                ).with_patch("the cached package was modified; run `yant fetch` or re-lock"));
+                ).with_patch("the cached package was modified; run `isurus fetch` or re-lock"));
                 return None;
             }
         }
@@ -1268,7 +1268,7 @@ fn verify_registry_node(
                 "checksum mismatch for dependency '{}': expected {}, got {}",
                 entry.name, entry.hash, actual_hash
             ),
-        ).with_patch("revert the unexpected change or run `yant lock` if the update is intentional"));
+        ).with_patch("revert the unexpected change or run `isurus lock` if the update is intentional"));
     }
     if let Some(actual_ver) = read_dep_version(&entry_file) {
         if actual_ver != version_str {
@@ -1278,10 +1278,10 @@ fn verify_registry_node(
                 1,
                 1,
                 format!(
-                    "dependency '{}' version conflict: yant.lock pins '{}', dependency declares '{}'",
+                    "dependency '{}' version conflict: isurus.lock pins '{}', dependency declares '{}'",
                     entry.name, version_str, actual_ver
                 ),
-            ).with_patch("align dependency version or run `yant lock` to update"));
+            ).with_patch("align dependency version or run `isurus lock` to update"));
         }
     }
     // Verify transitive edges point at locked packages satisfying their ranges.
@@ -1293,10 +1293,10 @@ fn verify_registry_node(
                 1,
                 1,
                 format!(
-                    "registry package '{}' depends on '{}' which is missing from yant.lock",
+                    "registry package '{}' depends on '{}' which is missing from isurus.lock",
                     entry.name, dep_name
                 ),
-            ).with_patch("run `yant lock` to regenerate the dependency graph"));
+            ).with_patch("run `isurus lock` to regenerate the dependency graph"));
             continue;
         };
         if dep.registry.is_none() {
@@ -1322,10 +1322,10 @@ fn verify_registry_node(
                             1,
                             1,
                             format!(
-                                "registry package '{}' requires '{}' {}, but yant.lock pins {}",
+                                "registry package '{}' requires '{}' {}, but isurus.lock pins {}",
                                 entry.name, dep_name, req_str, dep_ver_str
                             ),
-                        ).with_patch("run `yant lock` to resolve a compatible version"));
+                        ).with_patch("run `isurus lock` to resolve a compatible version"));
                     }
                 }
                 _ => diags.push(Diagnostic::new(
@@ -1355,13 +1355,13 @@ fn verify_registry_node(
                     "capability summary mismatch for registry package '{}': lock records {:?}, source uses {:?}",
                     entry.name, entry.capabilities, caps
                 ),
-            ).with_patch("run `yant lock` to regenerate the verified capability summary"));
+            ).with_patch("run `isurus lock` to regenerate the verified capability summary"));
         }
     } else {
         diags.append(&mut caps_diags);
     }
     // Ensure the source manifest matches the locked version and dependency edges.
-    let manifest_path = cache_dir.join("yant.toml");
+    let manifest_path = cache_dir.join("isurus.toml");
     match Manifest::load(&manifest_path) {
         Ok(m) => {
             if m.name != entry.name || m.version != version_str {
@@ -1383,7 +1383,7 @@ fn verify_registry_node(
                     1,
                     1,
                     format!(
-                        "registry package '{}' manifest dependencies do not match yant.lock graph",
+                        "registry package '{}' manifest dependencies do not match isurus.lock graph",
                         entry.name
                     ),
                 ));
@@ -1396,7 +1396,7 @@ fn verify_registry_node(
                             1,
                             1,
                             format!(
-                                "registry package '{}' manifest dependency '{}' is missing from yant.lock",
+                                "registry package '{}' manifest dependency '{}' is missing from isurus.lock",
                                 entry.name, alias
                             ),
                         ));
@@ -1411,7 +1411,7 @@ fn verify_registry_node(
                             1,
                             1,
                             format!(
-                                "registry package '{}' dependency '{}' differs from yant.lock",
+                                "registry package '{}' dependency '{}' differs from isurus.lock",
                                 entry.name, alias
                             ),
                         )),
@@ -1476,14 +1476,14 @@ fn registry_graph_has_cycle(locked: &[LockedDep]) -> Option<Vec<String>> {
     None
 }
 
-/// Verifies that `yant.lock` matches the current manifest and on-disk dependency
+/// Verifies that `isurus.lock` matches the current manifest and on-disk dependency
 /// checksums without modifying the lockfile or accessing the network.
 pub fn verify_lockfile(
     manifest_path: &Path,
     manifest: &Manifest,
 ) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    let lock_path = base_dir.join("yant.lock");
+    let lock_path = base_dir.join("isurus.lock");
     let lock_str = lock_path.to_string_lossy().to_string();
     let content = fs::read_to_string(&lock_path).map_err(|e| {
         vec![Diagnostic::new(
@@ -1491,9 +1491,9 @@ pub fn verify_lockfile(
             &lock_str,
             0,
             0,
-            format!("failed to read yant.lock: {}", e),
+            format!("failed to read isurus.lock: {}", e),
         )
-        .with_patch("run `yant lock` to generate yant.lock")]
+        .with_patch("run `isurus lock` to generate isurus.lock")]
     })?;
     let locked = parse_lockfile(&lock_path, &content)?;
     let mut diags = Vec::new();
@@ -1506,9 +1506,9 @@ pub fn verify_lockfile(
                     &lock_str,
                     1,
                     1,
-                    format!("dependency '{}' in yant.toml is missing from yant.lock", dep_name),
+                    format!("dependency '{}' in isurus.toml is missing from isurus.lock", dep_name),
                 )
-                .with_patch("run `yant lock` to update yant.lock"),
+                .with_patch("run `isurus lock` to update isurus.lock"),
             );
             continue;
         };
@@ -1545,11 +1545,11 @@ pub fn verify_lockfile(
                             1,
                             1,
                             format!(
-                                "dependency '{}' source conflict: yant.toml declares a path dependency, yant.lock pins a git dependency",
+                                "dependency '{}' source conflict: isurus.toml declares a path dependency, isurus.lock pins a git dependency",
                                 dep_name
                             ),
                         )
-                        .with_patch("run `yant lock` after verifying the intended dependency source"),
+                        .with_patch("run `isurus lock` after verifying the intended dependency source"),
                     );
                     continue;
                 }
@@ -1561,11 +1561,11 @@ pub fn verify_lockfile(
                             1,
                             1,
                             format!(
-                                "dependency '{}' path conflict: yant.toml specifies '{}', yant.lock pins '{}'",
+                                "dependency '{}' path conflict: isurus.toml specifies '{}', isurus.lock pins '{}'",
                                 dep_name, rel_path, entry.path
                             ),
                         )
-                        .with_patch("run `yant lock` after verifying the intended dependency path"),
+                        .with_patch("run `isurus lock` after verifying the intended dependency path"),
                     );
                 }
                 if let (Some(locked_ver), Some(actual_ver)) =
@@ -1579,11 +1579,11 @@ pub fn verify_lockfile(
                                 1,
                                 1,
                                 format!(
-                                    "dependency '{}' version conflict: yant.lock pins '{}', dependency declares '{}'",
+                                    "dependency '{}' version conflict: isurus.lock pins '{}', dependency declares '{}'",
                                     dep_name, locked_ver, actual_ver
                                 ),
                             )
-                            .with_patch("align dependency version or run `yant lock` to update"),
+                            .with_patch("align dependency version or run `isurus lock` to update"),
                         );
                     }
                 }
@@ -1600,7 +1600,7 @@ pub fn verify_lockfile(
                                 dep_name, entry.hash, actual_hash
                             ),
                         )
-                        .with_patch("revert the unexpected change or run `yant lock` if the update is intentional"),
+                        .with_patch("revert the unexpected change or run `isurus lock` if the update is intentional"),
                     );
                 }
                 // Content checksum verification (skipped for legacy lockfiles
@@ -1621,7 +1621,7 @@ pub fn verify_lockfile(
                                         ),
                                     )
                                     .with_patch(
-                                        "revert the unexpected change or run `yant lock` if the update is intentional",
+                                        "revert the unexpected change or run `isurus lock` if the update is intentional",
                                     ),
                                 );
                             }
@@ -1640,11 +1640,11 @@ pub fn verify_lockfile(
                             1,
                             1,
                             format!(
-                                "dependency '{}' source conflict: yant.toml specifies git '{}', yant.lock pins {:?}",
+                                "dependency '{}' source conflict: isurus.toml specifies git '{}', isurus.lock pins {:?}",
                                 dep_name, url, entry.git
                             ),
                         )
-                        .with_patch("run `yant lock` after verifying the intended git URL"),
+                        .with_patch("run `isurus lock` after verifying the intended git URL"),
                     );
                     continue;
                 }
@@ -1656,11 +1656,11 @@ pub fn verify_lockfile(
                             1,
                             1,
                             format!(
-                                "dependency '{}' reference conflict: yant.toml requests '{}', yant.lock pins {:?}",
+                                "dependency '{}' reference conflict: isurus.toml requests '{}', isurus.lock pins {:?}",
                                 dep_name, requested, entry.reference
                             ),
                         )
-                        .with_patch("run `yant lock` to re-resolve the git dependency"),
+                        .with_patch("run `isurus lock` to re-resolve the git dependency"),
                     );
                 }
                 let Some(rev) = entry.rev.as_deref() else {
@@ -1669,7 +1669,7 @@ pub fn verify_lockfile(
                         &lock_str,
                         1,
                         1,
-                        format!("git dependency '{}' in yant.lock is missing pinned 'rev'", dep_name),
+                        format!("git dependency '{}' in isurus.lock is missing pinned 'rev'", dep_name),
                     ));
                     continue;
                 };
@@ -1688,7 +1688,7 @@ pub fn verify_lockfile(
                                     dep_name, cache_str
                                 ),
                             )
-                            .with_patch("run `yant lock` to fetch the pinned commit"),
+                            .with_patch("run `isurus lock` to fetch the pinned commit"),
                         );
                         continue;
                     }
@@ -1700,11 +1700,11 @@ pub fn verify_lockfile(
                                 1,
                                 1,
                                 format!(
-                                    "git dependency '{}' cache is at {}, but yant.lock pins {}",
+                                    "git dependency '{}' cache is at {}, but isurus.lock pins {}",
                                     dep_name, head, rev
                                 ),
                             )
-                            .with_patch("run `yant lock` to restore the pinned commit"),
+                            .with_patch("run `isurus lock` to restore the pinned commit"),
                         );
                         continue;
                     }
@@ -1750,7 +1750,7 @@ pub fn verify_lockfile(
                                 dep_name, entry.hash, actual_hash
                             ),
                         )
-                        .with_patch("revert the unexpected change or run `yant lock` if the update is intentional"),
+                        .with_patch("revert the unexpected change or run `isurus lock` if the update is intentional"),
                     );
                 }
                 match &entry.checksum {
@@ -1762,11 +1762,11 @@ pub fn verify_lockfile(
                                 1,
                                 1,
                                 format!(
-                                    "git dependency '{}' in yant.lock is missing a content checksum",
+                                    "git dependency '{}' in isurus.lock is missing a content checksum",
                                     dep_name
                                 ),
                             )
-                            .with_patch("run `yant lock` to regenerate yant.lock with SHA-256 checksums"),
+                            .with_patch("run `isurus lock` to regenerate isurus.lock with SHA-256 checksums"),
                         );
                     }
                     Some(expected) => match pkg::checksum_git_checkout(&cache_dir) {
@@ -1784,7 +1784,7 @@ pub fn verify_lockfile(
                                         ),
                                     )
                                     .with_patch(
-                                        "the cached checkout was modified; remove it and run `yant lock` to re-fetch",
+                                        "the cached checkout was modified; remove it and run `isurus lock` to re-fetch",
                                     ),
                                 );
                             }
@@ -1803,11 +1803,11 @@ pub fn verify_lockfile(
                                 1,
                                 1,
                                 format!(
-                                    "dependency '{}' version conflict: yant.lock pins '{}', dependency declares '{}'",
+                                    "dependency '{}' version conflict: isurus.lock pins '{}', dependency declares '{}'",
                                     dep_name, locked_ver, actual_ver
                                 ),
                             )
-                            .with_patch("align dependency version or run `yant lock` to update"),
+                            .with_patch("align dependency version or run `isurus lock` to update"),
                         );
                     }
                 }
@@ -1825,11 +1825,11 @@ pub fn verify_lockfile(
                             1,
                             1,
                             format!(
-                                "dependency '{}' registry conflict: yant.toml resolves via '{}', yant.lock pins {:?}",
+                                "dependency '{}' registry conflict: isurus.toml resolves via '{}', isurus.lock pins {:?}",
                                 dep_name, url, entry.registry
                             ),
                         )
-                        .with_patch("run `yant lock` after verifying the intended registry URL"),
+                        .with_patch("run `isurus lock` after verifying the intended registry URL"),
                     );
                 }
                 if entry.reference.as_deref() != Some("registry") {
@@ -1839,7 +1839,7 @@ pub fn verify_lockfile(
                         1,
                         1,
                         format!(
-                            "registry dependency '{}' in yant.lock must use reference = \"registry\"",
+                            "registry dependency '{}' in isurus.lock must use reference = \"registry\"",
                             dep_name
                         ),
                     ));
@@ -1854,10 +1854,10 @@ pub fn verify_lockfile(
                                     1,
                                     1,
                                     format!(
-                                        "dependency '{}' version conflict: yant.toml requires '{}', yant.lock pins '{}'",
+                                        "dependency '{}' version conflict: isurus.toml requires '{}', isurus.lock pins '{}'",
                                         dep_name, requirement, ver_str
                                     ),
-                                ).with_patch("run `yant lock` to resolve a compatible version"));
+                                ).with_patch("run `isurus lock` to resolve a compatible version"));
                             }
                         }
                         Err(e) => diags.push(Diagnostic::new(
@@ -1934,7 +1934,7 @@ pub fn verify_lockfile(
             &lock_str,
             1,
             1,
-            format!("dependency cycle in yant.lock: {}", cycle.join(" -> ")),
+            format!("dependency cycle in isurus.lock: {}", cycle.join(" -> ")),
         ).with_patch("break the package dependency cycle and re-lock"));
     }
 
@@ -1945,14 +1945,14 @@ pub fn verify_lockfile(
     }
 }
 
-/// Restores missing cached packages from pinned sources recorded in `yant.lock`
+/// Restores missing cached packages from pinned sources recorded in `isurus.lock`
 /// without consulting the registry index or rewriting the lockfile.
 pub fn fetch_locked(
     manifest_path: &Path,
     manifest: &Manifest,
 ) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    let lock_path = base_dir.join("yant.lock");
+    let lock_path = base_dir.join("isurus.lock");
     let lock_str = lock_path.to_string_lossy().to_string();
     let content = fs::read_to_string(&lock_path).map_err(|e| {
         vec![Diagnostic::new(
@@ -1960,9 +1960,9 @@ pub fn fetch_locked(
             &lock_str,
             0,
             0,
-            format!("failed to read yant.lock: {}", e),
+            format!("failed to read isurus.lock: {}", e),
         )
-        .with_patch("run `yant lock` to generate yant.lock")]
+        .with_patch("run `isurus lock` to generate isurus.lock")]
     })?;
     let locked = parse_lockfile(&lock_path, &content)?;
     let mut diags = Vec::new();
@@ -1989,7 +1989,7 @@ pub fn fetch_locked(
                 continue;
             };
             let prefix = format!(
-                ".yant/packages/{}/{}/",
+                ".isr/packages/{}/{}/",
                 pkg::sanitize_dep_name(&entry.name),
                 pkg::sanitize_dep_name(ver_str)
             );
@@ -2055,7 +2055,7 @@ pub fn fetch_locked(
                 if let Err(e) = pkg::ensure_git_checkout(&cache_dir, git, rev) {
                     diags.push(Diagnostic::new(
                         "E240_PKG_FETCH_FAILED",
-                        "yant.lock",
+                        "isurus.lock",
                         1,
                         1,
                         format!(
@@ -2079,16 +2079,16 @@ mod tests {
 
     fn manifest_with_dep_caps(dep: &str, caps_toml: &str) -> Manifest {
         let dir = std::env::temp_dir().join(format!(
-            "yant_lockfile_ffi_test_{}_{}",
+            "isurus_lockfile_ffi_test_{}_{}",
             std::process::id(),
             caps_toml.len()
         ));
         let _ = fs::create_dir_all(&dir);
-        let path = dir.join("yant.toml");
+        let path = dir.join("isurus.toml");
         fs::write(
             &path,
             format!(
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"main.yant\"\n[dep_caps]\n{} = {}\n",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"main.isr\"\n[dep_caps]\n{} = {}\n",
                 dep, caps_toml
             ),
         )
@@ -2101,7 +2101,7 @@ mod tests {
     #[test]
     fn dep_caps_scoped_ffi_permits_match_and_rejects_mismatch() {
         let manifest = manifest_with_dep_caps("db", r#"["FFI(\"sqlite3\")"]"#);
-        let entry = Path::new("deps/db/lib.yant");
+        let entry = Path::new("deps/db/lib.isr");
 
         let mut ok_diags = Vec::new();
         enforce_dep_caps("db", &["FFI(\"sqlite3\")".to_string()], &manifest, entry, &mut ok_diags);
@@ -2121,7 +2121,7 @@ mod tests {
     #[test]
     fn dep_caps_unscoped_ffi_remains_backward_compatible() {
         let manifest = manifest_with_dep_caps("legacy", r#"["FFI"]"#);
-        let entry = Path::new("deps/legacy/lib.yant");
+        let entry = Path::new("deps/legacy/lib.isr");
 
         let mut diags = Vec::new();
         enforce_dep_caps(

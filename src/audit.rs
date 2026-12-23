@@ -392,7 +392,7 @@ pub fn yanked_lock_warnings(manifest_path: &std::path::Path) -> Vec<crate::diag:
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
-    let lock_path = base_dir.join("yant.lock");
+    let lock_path = base_dir.join("isurus.lock");
     let Ok(content) = std::fs::read_to_string(&lock_path) else {
         return Vec::new();
     };
@@ -423,7 +423,7 @@ pub fn yanked_lock_warnings(manifest_path: &std::path::Path) -> Vec<crate::diag:
             warnings.push(
                 crate::diag::Diagnostic::new(
                     "W252_PKG_YANKED",
-                    "yant.lock",
+                    "isurus.lock",
                     1,
                     1,
                     format!(
@@ -431,7 +431,7 @@ pub fn yanked_lock_warnings(manifest_path: &std::path::Path) -> Vec<crate::diag:
                         dep.name, version, reason_suffix
                     ),
                 )
-                .with_patch("upgrade to a non-yanked version and re-run `yant lock`"),
+                .with_patch("upgrade to a non-yanked version and re-run `isurus lock`"),
             );
         }
     }
@@ -460,7 +460,7 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
         if !f.uses.is_empty() {
             let msg = format!("function '{}' uses capabilities [{}]", f.name, f.uses.join(", "));
             results.push(format!(
-                "{{\"ruleId\":\"YANT_CAPABILITY_SURFACE\",\"level\":\"note\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
+                "{{\"ruleId\":\"ISURUS_CAPABILITY_SURFACE\",\"level\":\"note\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
                 json_escape(&msg),
                 json_escape(file),
                 f.span.line.max(1),
@@ -469,7 +469,7 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
         }
     }
     format!(
-        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"yant\",\"version\":\"{}\"}}}},\"results\":[{}]}}]}}",
+        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"isurus\",\"version\":\"{}\"}}}},\"results\":[{}]}}]}}",
         env!("CARGO_PKG_VERSION"),
         results.join(",")
     )
@@ -620,12 +620,12 @@ mod tests {
         };
         let warn = Diagnostic::new(
             "W252_PKG_YANKED",
-            "yant.lock",
+            "isurus.lock",
             1,
             1,
             "locked dependency 'demo' 0.1.0 has been yanked (reason: security fix)",
         );
-        let sarif = render_sarif("src/main.yant", &m, &[warn]);
+        let sarif = render_sarif("src/main.isr", &m, &[warn]);
         assert!(sarif.contains("\"ruleId\":\"W252_PKG_YANKED\""), "{}", sarif);
         assert!(sarif.contains("\"level\":\"warning\""), "{}", sarif);
         assert!(!sarif.contains("\"level\":\"error\""), "{}", sarif);
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn test_audit_reports_scoped_ffi_in_human_json_and_sarif() {
         let tokens = crate::lexer::tokenize(
-            "ffi.yant",
+            "ffi.isr",
             r#"
 mod ffi_demo
 extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
@@ -644,7 +644,7 @@ pub fn open_db() -> i64 uses [FFI("sqlite3")] {
 "#,
         )
         .expect("lex");
-        let m = crate::parser::parse_module("ffi.yant", &tokens).expect("parse");
+        let m = crate::parser::parse_module("ffi.isr", &tokens).expect("parse");
 
         let human = render_audit(&m);
         assert!(human.contains("FFI(\"sqlite3\")"), "{}", human);
@@ -654,8 +654,8 @@ pub fn open_db() -> i64 uses [FFI("sqlite3")] {
         assert!(json.contains("\"ffi_scopes\":[\"sqlite3\"]"), "{}", json);
         assert!(json.contains("FFI(\\\"sqlite3\\\")"), "{}", json);
 
-        let sarif = render_sarif("ffi.yant", &m, &[]);
-        assert!(sarif.contains("YANT_CAPABILITY_SURFACE"), "{}", sarif);
+        let sarif = render_sarif("ffi.isr", &m, &[]);
+        assert!(sarif.contains("ISURUS_CAPABILITY_SURFACE"), "{}", sarif);
         assert!(sarif.contains("sqlite3"), "{}", sarif);
     }
 }

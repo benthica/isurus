@@ -2,7 +2,7 @@
 *.out
 *.c.gen
 .DS_Store
-.yant/
+.isr/
 
 /editors/vscode/node_modules/
 /editors/vscode/*.vsix

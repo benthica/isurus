@@ -6,11 +6,11 @@ use crate::ast::{
 use crate::checker::TypeInfo;
 use crate::diag::json_escape;
 
-/// Yant Dev IR schema version emitted by this module.
+/// Isurus Dev IR schema version emitted by this module.
 pub const YDIR_VERSION: u32 = 1;
 
 /// Exit status defined by the Cranelift backend spec for unsupported IR constructs,
-/// signaling core `yant` to fall back to the C99 backend.
+/// signaling core `isurus` to fall back to the C99 backend.
 pub const UNSUPPORTED_EXIT_CODE: i32 = 75;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,7 +255,7 @@ fn expr_fallback_reason(expr: &Expr) -> Option<String> {
     }
 }
 
-/// Emit Yant Dev IR v1 JSON for a checked, monomorphized module.
+/// Emit Isurus Dev IR v1 JSON for a checked, monomorphized module.
 pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, YdirError> {
     if let Some(reason) = needs_c99_fallback(module) {
         return Err(YdirError::C99Fallback(reason));
@@ -724,9 +724,9 @@ mod tests {
     use crate::parser::parse_module;
 
     fn parse_and_check(src: &str) -> (Module, TypeInfo) {
-        let tokens = tokenize("test.yant", src).expect("lex failed");
-        let module = parse_module("test.yant", &tokens).expect("parse failed");
-        let res = check_module("test.yant", &module);
+        let tokens = tokenize("test.isr", src).expect("lex failed");
+        let module = parse_module("test.isr", &tokens).expect("parse failed");
+        let res = check_module("test.isr", &module);
         assert!(res.diags.is_empty(), "check failed: {:?}", res.diags);
         (module, res.type_info)
     }

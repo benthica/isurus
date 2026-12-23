@@ -103,9 +103,9 @@
       } else if (action === 'audit') {
         show('ok', t('✓ 10% Audit', '✓ Audit 10%'), data.text, t('Capabilities, types & contracts', 'สิทธิ์ โครงสร้างข้อมูล และสัญญา'));
       } else if (action === 'prove') {
-        show('ok', t('✓ SMT-LIB2', '✓ SMT-LIB2'), data.text, t('Run locally with yant prove --emit-smt2', 'รันพิสูจน์บนเครื่องด้วย yant prove --emit-smt2'));
+        show('ok', t('✓ SMT-LIB2', '✓ SMT-LIB2'), data.text, t('Run locally with isurus prove --emit-smt2', 'รันพิสูจน์บนเครื่องด้วย isurus prove --emit-smt2'));
       } else if (action === 'emit_c') {
-        show('ok', t('✓ ISO C99', '✓ ISO C99'), data.text, t('Generated from playground.yant', 'สร้างจาก playground.yant'));
+        show('ok', t('✓ ISO C99', '✓ ISO C99'), data.text, t('Generated from playground.isr', 'สร้างจาก playground.isr'));
       } else {
         const ok = data.exit === '0';
         show(ok ? 'ok' : 'bad', ok ? t('✓ Success', '✓ สำเร็จ') : t('Nonzero exit', 'จบด้วยรหัสผิดพลาด'),
@@ -129,7 +129,7 @@
   };
   $('save').onclick = () => {
     const link = document.createElement('a');
-    link.download = 'playground.yant';
+    link.download = 'playground.isr';
     link.href = URL.createObjectURL(new Blob([source.value], {type: 'text/plain'}));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);

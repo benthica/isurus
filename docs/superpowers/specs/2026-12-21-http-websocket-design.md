@@ -7,7 +7,7 @@ Related: `2026-12-21-async-tcp-design.md`, `2026-12-21-filesystem-time-shutdown-
 
 ## Goal
 
-Turn Yant's single-response HTTP helpers into a real server surface for
+Turn Isurus's single-response HTTP helpers into a real server surface for
 backend work: exact method/path routing with correct status codes and
 keep-alive, then RFC 6455 WebSocket support on the same connection machinery —
 without breaking the existing `http_serve_once` / `http_serve_n` contracts and
@@ -21,10 +21,10 @@ without adding Rust dependencies.
 | `http_serve_n` | `(i64, i64, str) -> res[i64, str]` | same, loops `max_reqs` times, counts a request even when the write fails |
 
 Both are `Net.Listen`-gated (`src/checker.rs:920,928`) and implemented inline
-in `runtime/yant_rt.h:873–988`. The listener backlog is `4`/`16`, the request
+in `runtime/isurus_rt.h:873–988`. The listener backlog is `4`/`16`, the request
 buffer is not incremental, there is no method handling, no status selection, no
 header parsing, and no keep-alive. The TCP write path is `strlen`-based
-(`yant_raw_tcp_write_all_timeout`, `:3003`), so binary payloads cannot be sent
+(`isurus_raw_tcp_write_all_timeout`, `:3003`), so binary payloads cannot be sent
 through it.
 
 The runtime has no SHA-1 and no base64 helper (verified by search), which the
@@ -38,7 +38,7 @@ single-connection behavior remains only in `http_serve_*`.
 
 ### A1 — API
 
-```yant
+```isurus
 http_server_new(port: i64) -> res[i64, str]
 http_server_free(server: i64) -> unit
 http_route(server: i64, method: str, path: str, status: i64, body: str) -> res[unit, str]
@@ -91,10 +91,10 @@ http_serve(server: i64, max_requests: i64, timeout_ms: i64) -> res[i64, str]
 ### A3 — Dynamic handlers (stage 2)
 
 Static route tables are enough for health checks, redirects, and fixed
-payloads. Per-request logic needs a callable. Yant already ships function
+payloads. Per-request logic needs a callable. Isurus already ships function
 pointers and closures, so stage 2 adds:
 
-```yant
+```isurus
 http_route_fn(server: i64, method: str, path: str, handler: fn(str) -> str) -> res[unit, str]
 ```
 
@@ -149,7 +149,7 @@ WebSocket is a protocol layer over the async completion API. It does not use
 
 ### B2 — Session API
 
-```yant
+```isurus
 ws_accept(loop: i64, stream: i64, origin_allowlist: str) -> res[i64, str]
 ws_poll(session: i64, timeout_ms: i64) -> res[opt[i64], str]
 ws_msg_kind(msg: i64) -> i64          # 1 text, 2 binary, 8 close, 9 ping, 10 pong
@@ -226,7 +226,7 @@ Linux/macOS/Windows.
 
 ## Files touched (implementation)
 
-- `runtime/yant_rt.h` — HTTP parser/route table, WebSocket framing, minimal
+- `runtime/isurus_rt.h` — HTTP parser/route table, WebSocket framing, minimal
   SHA-1 + base64 (handshake-only), session state.
 - `src/checker.rs` — new signatures, `Net.Listen` gates, `untrusted` returns.
 - `src/codegen_c.rs` — builtin dispatch.
