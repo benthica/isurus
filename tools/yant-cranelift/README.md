@@ -1,0 +1,40 @@
+# `yant-cranelift` (Standalone Dev Companion)
+
+Optional out-of-process fast dev backend for Yant that consumes **YDIR v1** JSON emitted by core `src/codegen_ydir.rs`.
+
+## Zero-Dependency Boundary
+
+- This crate is **standalone** (`tools/yant-cranelift/Cargo.toml`).
+- Do **not** add `[workspace]` or `cranelift-*` dependencies to the root `Cargo.toml`.
+- Core `yant` discovers this binary via `YANT_CRANELIFT`, as a sibling of `current_exe()`, or on `PATH`.
+
+## Schema Alignment (`ydir_version`)
+
+Matches `src/codegen_ydir.rs`:
+- Top-level field is `ydir_version` (integer `1`), **not** `version`.
+- Top-level object: `{ "ydir_version": 1, "module": "<name>", "functions": [...] }`.
+- Supported scalar types: `i64`, `u8`, `u32`, `u64`, `f32`, `f64`, `bool`, `str`, `unit`.
+- Float literals are encoded as JSON strings (e.g. `"3.14"`).
+- Supported statement `op` values: `let`, `assign`, `if`, `while`, `continue`, `break`, `return`, `expr`.
+- Supported expression `kind` values: `int`, `uint`, `float`, `bool`, `str`, `ident`, `unary`, `binary`, `call`.
+
+## Fallback Protocol
+
+Pass a YDIR JSON file path as the first argument, or pipe JSON on stdin (`-` or no arg):
+
+```sh
+cargo run --manifest-path tools/yant-cranelift/Cargo.toml -- path/to/module.ydir.json
+```
+
+Exit codes:
+- `0`: YDIR v1 validated (JIT lowering is a follow-up step once `cranelift-*` deps are enabled).
+- `75`: Unsupported construct, `ydir_version != 1`, invalid JSON, `uses [FFI]`, or non-scalar type (signals core `yant` to fall back to the C99 backend).
+- `1`: I/O error reading input.
+
+## Build & Test
+
+```sh
+cargo test --manifest-path tools/yant-cranelift/Cargo.toml
+```
+
+Cranelift JIT crates (`cranelift-codegen`, `cranelift-frontend`, `cranelift-jit`, `cranelift-module`) are intentionally commented out in `Cargo.toml` until live JIT lowering is wired so offline schema/contract checks stay fast.
