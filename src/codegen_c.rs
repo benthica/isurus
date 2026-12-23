@@ -957,7 +957,7 @@ impl<'a> CGen<'a> {
                 let name = self.c_type(ty);
                 let inner_c = self.c_type(inner);
                 let opt_c = self.c_type(&Type::Opt(inner.clone()));
-                let (e_inc, e_dec) = if inner.is_rc() || **inner == Type::Str {
+                let (e_inc, e_dec) = if self.is_managed_ty(inner) {
                     (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
                 } else {
                     ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
@@ -1156,12 +1156,12 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     Type::Str => "isurus_eq_str",
                     _ => "isurus_eq_i64",
                 };
-                let (k_inc, k_dec) = if k.is_rc() || **k == Type::Str {
+                let (k_inc, k_dec) = if self.is_managed_ty(k) {
                     (format!("{}_inc", kc), format!("{}_dec", kc))
                 } else {
                     ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
                 };
-                let (v_inc, v_dec) = if v.is_rc() || **v == Type::Str {
+                let (v_inc, v_dec) = if self.is_managed_ty(v) {
                     (format!("{}_inc", vc), format!("{}_dec", vc))
                 } else {
                     ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
@@ -1242,7 +1242,15 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
             self.out
-                .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
+                .push_str(&format!("}} isurus_struct_{};\n", s.name));
+            if self.struct_has_rc_fields(&s.name) {
+                let ct = format!("isurus_struct_{}", s.name);
+                self.out.push_str(&format!(
+                    "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
+                    ct, ct, ct, ct, ct
+                ));
+            }
+            self.out.push('\n');
         }
         // Collect user structs (deferring structs with Fn fields referencing user types until 3c)
         // and user tagged enums, then emit them in deterministic topological order so both
@@ -1444,7 +1452,15 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                             .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
                     }
                     self.out
-                        .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
+                        .push_str(&format!("}} isurus_struct_{};\n", s.name));
+                    if self.struct_has_rc_fields(&s.name) {
+                        let ct = format!("isurus_struct_{}", s.name);
+                        self.out.push_str(&format!(
+                            "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
+                            ct, ct, ct, ct, ct
+                        ));
+                    }
+                    self.out.push('\n');
                 }
                 TypeDeclItem::Enum(e_idx) => {
                     let e = &self.module.enums[e_idx];
@@ -1508,7 +1524,15 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
             self.out
-                .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
+                .push_str(&format!("}} isurus_struct_{};\n", s.name));
+            if self.struct_has_rc_fields(&s.name) {
+                let ct = format!("isurus_struct_{}", s.name);
+                self.out.push_str(&format!(
+                    "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
+                    ct, ct, ct, ct, ct
+                ));
+            }
+            self.out.push('\n');
         }
 
         // 4. Deferred compound opt/res/vec/map templates (referencing deferred structs or compound Fn)
@@ -2682,14 +2706,14 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                             let v_ty = self.type_info.expr_types.get(&args[1].span).cloned();
                             let k_dec = k_ty
                                 .filter(|t| {
-                                    (t.is_rc() || *t == Type::Str)
+                                    self.is_managed_ty(t)
                                         && !Self::is_borrowed_alias(&args[0].kind)
                                         && !self.is_immortal_str_expr(&args[0].kind)
                                 })
                                 .map(|t| (self.fresh_tmp("mkey"), self.c_type(&t)));
                             let v_dec = v_ty
                                 .filter(|t| {
-                                    (t.is_rc() || *t == Type::Str)
+                                    self.is_managed_ty(t)
                                         && !Self::is_borrowed_alias(&args[1].kind)
                                         && !self.is_immortal_str_expr(&args[1].kind)
                                 })
@@ -2746,7 +2770,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                             let arg_c = self.emit_expr(&args[0], f, indent, &mut prelude);
                             let a_dec = self.type_info.expr_types.get(&args[0].span).cloned()
                                 .filter(|t| {
-                                    (t.is_rc() || *t == Type::Str)
+                                    self.is_managed_ty(t)
                                         && !Self::is_borrowed_alias(&args[0].kind)
                                         && !self.is_immortal_str_expr(&args[0].kind)
                                 })

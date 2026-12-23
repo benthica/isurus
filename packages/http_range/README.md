@@ -26,10 +26,10 @@ Zero-capability (`allow = []`) pure RFC 9110 `Range` byte-range parser and `Cont
 - **Guards**:
   - `has_crlf(s: str) -> bool`
 - **Parsing**:
-  - `parse_range(header: str, max_ranges: i64) -> ParseResult`
+  - `parse_range(header: str, max_ranges: i64) -> RangeParseResult`
   - `parse_all_ranges(header: str, max_ranges: i64) -> vec[ByteRangeSpec]`
-  - `parse_range_default(header: str) -> ParseResult`
-  - `parse_single_range(header: str) -> ParseResult`
+  - `parse_range_default(header: str) -> RangeParseResult`
+  - `parse_single_range(header: str) -> RangeParseResult`
 - **Resolution**:
   - `resolve_range_spec(spec: ByteRangeSpec, total_len: i64) -> ResolvedRange`
   - `parse_and_resolve_first(header: str, total_len: i64, max_ranges: i64) -> ResolvedRange`
