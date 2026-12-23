@@ -2,7 +2,7 @@
   <img src="assets/banner.jpg" alt="Isurus — AI-Native Systems Language" width="100%">
 </p>
 
-# Isurus (`v3.1.1`)
+# Isurus (`v3.2.0`)
 
 **Isurus** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
@@ -11,7 +11,7 @@
 Change `7` to `12` and press **Run** to see the square change from `49` to `144`. Try **Missing IO permission** to see the compiler catch a capability error. The playground checks code locally and interprets a single-file subset in WebAssembly. No installation required.
 
 > **Docs (EN):** https://benthica.github.io/isurus/ · **คู่มือภาษาไทย (TH):** https://benthica.github.io/isurus/th/ · **中文文档 (ZH):** https://benthica.github.io/isurus/zh/
-> [Download v3.1.1](https://github.com/benthica/isurus/releases/latest) · [Quick Start](https://benthica.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
+> [Download v3.2.0](https://github.com/benthica/isurus/releases/latest) · [Quick Start](https://benthica.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Stability](STABILITY.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
 
 ---
 
@@ -120,8 +120,9 @@ scoop install isurus/isurus
 cargo install --locked isurus
 ```
 
+- **In-repo POSIX Installer:** [`install.sh`](install.sh) installs Linux/macOS release binaries with SHA-256 verification against `SHA256SUMS` (supports `--version`, `--prefix`, `--dry-run`, and `--insecure`).
 - **GitHub Actions CI:** Use [`benthica/setup-isurus@v1`](https://github.com/benthica/setup-isurus) to install Isurus with SHA-256 verification and run `isurus check`, `isurus audit --sarif`, or `isurus audit --diff --autonomy-gate`.
-- **WinGet (Windows):** Manifest `2.7.0` is available under `packaging/winget/2.7.0/` and verified via CI.
+- **WinGet (Windows):** Manifest `3.2.0` is available under `packaging/winget/3.2.0/` and verified via CI.
 - **C Compiler:** Native builds (`isurus build`, `isurus run`, `isurus test`, `isurus fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`isurus check`, `isurus audit`, `isurus fmt`, `isurus context`, `isurus lsp`) require no C compiler.
 - **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/benthica/isurus/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
 
@@ -204,6 +205,7 @@ cargo test --release
 ## Documentation & Roadmap
 
 - **Language Specification:** [SPEC.md](SPEC.md)
+- **Stability & Compatibility Policy:** [STABILITY.md](STABILITY.md)
 - **Roadmap (post-v2.0.0):** [ROADMAP.md](ROADMAP.md) (Hybrid Post-Quantum `ML-KEM`/`ML-DSA`, full `str` Perceus RC, closures/traits, Git/registry package manager, Cranelift backend)
 - **AI Agent Guide:** [AGENTS.md](AGENTS.md)
 - **Website Docs:** [docs/](docs/) (English) · [docs/th/](docs/th/) (ภาษาไทย)

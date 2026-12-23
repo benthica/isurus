@@ -1,0 +1,261 @@
+name: Setup Isurus
+description: Install the Isurus compiler from official benthica/isurus GitHub Releases with SHA-256 verification.
+author: benthica
+branding:
+  icon: terminal
+  color: blue
+
+inputs:
+  version:
+    description: Release version to install (e.g. 3.2.0, v3.2.0, or latest).
+    required: false
+    default: 'latest'
+  prefix:
+    description: Installation prefix; binary is installed to <prefix>/bin/isurus (defaults to $HOME/.local).
+    required: false
+    default: ''
+  allow-insecure:
+    description: Allow installation if SHA-256 verification cannot be performed (NOT recommended).
+    required: false
+    default: 'false'
+
+outputs:
+  version:
+    description: Normalized version requested (latest or vX.Y.Z).
+    value: ${{ steps.install.outputs.version }}
+  binary-path:
+    description: Full path to the installed isurus binary.
+    value: ${{ steps.install.outputs.binary-path }}
+  sha256-verified:
+    description: Whether SHA256SUMS verification succeeded (true or false).
+    value: ${{ steps.install.outputs.sha256-verified }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Isurus compiler
+      id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PREFIX: ${{ inputs.prefix }}
+        INPUT_ALLOW_INSECURE: ${{ inputs.allow-insecure }}
+      run: |
+        set -euo pipefail
+
+        REPO="benthica/isurus"
+
+        log() {
+          printf 'setup-isurus: %s\n' "$*" >&2
+        }
+
+        die() {
+          printf 'setup-isurus: error: %s\n' "$*" >&2
+          exit 1
+        }
+
+        raw_version="${INPUT_VERSION:-latest}"
+        raw_prefix="${INPUT_PREFIX:-}"
+        raw_insecure="${INPUT_ALLOW_INSECURE:-false}"
+
+        # Reject newlines to prevent GITHUB_OUTPUT / GITHUB_PATH injection.
+        case "$raw_version$raw_prefix$raw_insecure" in
+          *$'\n'*|*$'\r'*)
+            die "inputs must not contain newline characters"
+            ;;
+        esac
+
+        case "$raw_insecure" in
+          true|false)
+            ;;
+          *)
+            die "allow-insecure must be 'true' or 'false' (got: $raw_insecure)"
+            ;;
+        esac
+
+        # Validate version strictly to prevent URL/path traversal.
+        if [ "$raw_version" = "latest" ]; then
+          version="latest"
+        elif printf '%s' "$raw_version" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.+-]+)?$'; then
+          case "$raw_version" in
+            v*) version="$raw_version" ;;
+            *) version="v$raw_version" ;;
+          esac
+        else
+          die "invalid version format: $raw_version (expected 'latest' or semver like v3.2.0)"
+        fi
+
+        if [ -n "$raw_prefix" ]; then
+          prefix="$raw_prefix"
+        else
+          prefix="${HOME:-/usr/local}/.local"
+        fi
+
+        os="$(uname -s 2>/dev/null || printf 'unknown')"
+        arch="$(uname -m 2>/dev/null || printf 'unknown')"
+
+        case "$os" in
+          Linux)
+            os_name="linux"
+            ;;
+          Darwin)
+            os_name="macos"
+            ;;
+          MINGW*|MSYS*|CYGWIN*)
+            die "Windows shell detected ($os). Download isurus-windows-x86_64.zip from https://github.com/$REPO/releases."
+            ;;
+          *)
+            die "unsupported operating system: $os"
+            ;;
+        esac
+
+        case "$arch" in
+          x86_64|amd64)
+            arch_name="x86_64"
+            ;;
+          arm64|aarch64)
+            arch_name="arm64"
+            ;;
+          *)
+            die "unsupported CPU architecture: $arch (on $os)"
+            ;;
+        esac
+
+        asset="isurus-${os_name}-${arch_name}.tar.gz"
+        if [ "$version" = "latest" ]; then
+          base_url="https://github.com/$REPO/releases/latest/download"
+        else
+          base_url="https://github.com/$REPO/releases/download/$version"
+        fi
+
+        archive_url="$base_url/$asset"
+        checksums_url="$base_url/SHA256SUMS"
+        bin_dir="$prefix/bin"
+        install_path="$bin_dir/isurus"
+
+        find_downloader() {
+          if command -v curl >/dev/null 2>&1; then
+            printf 'curl'
+          elif command -v wget >/dev/null 2>&1; then
+            printf 'wget'
+          else
+            die "neither curl nor wget is available"
+          fi
+        }
+
+        download_file() {
+          local downloader="$1" url="$2" dest="$3"
+          case "$downloader" in
+            curl)
+              curl -fsSL --proto '=https' --tlsv1.2 -o "$dest" "$url"
+              ;;
+            wget)
+              wget -q --https-only --secure-protocol=TLSv1_2 -O "$dest" "$url"
+              ;;
+            *)
+              die "unknown downloader: $downloader"
+              ;;
+          esac
+        }
+
+        find_sha256_tool() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf 'sha256sum'
+          elif command -v shasum >/dev/null 2>&1; then
+            printf 'shasum'
+          else
+            printf 'none'
+          fi
+        }
+
+        compute_sha256() {
+          local tool="$1" file="$2"
+          case "$tool" in
+            sha256sum)
+              sha256sum "$file" | awk '{print $1}'
+              ;;
+            shasum)
+              shasum -a 256 "$file" | awk '{print $1}'
+              ;;
+            *)
+              die "no SHA-256 tool available"
+              ;;
+          esac
+        }
+
+        extract_expected_sha256() {
+          local sums_file="$1" target="$2"
+          awk -v target="$target" '
+            {
+              name = $2
+              sub(/^\*/, "", name)
+              if (name == target) {
+                print $1
+                exit 0
+              }
+            }
+          ' "$sums_file"
+        }
+
+        downloader="$(find_downloader)"
+        sha_tool="$(find_sha256_tool)"
+        tmp_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/setup-isurus.XXXXXX")"
+        cleanup() {
+          rm -rf "$tmp_dir"
+        }
+        trap cleanup EXIT INT TERM
+
+        archive_path="$tmp_dir/$asset"
+        sums_path="$tmp_dir/SHA256SUMS"
+        verified="false"
+
+        log "Downloading $archive_url"
+        download_file "$downloader" "$archive_url" "$archive_path"
+
+        if [ "$raw_insecure" = "true" ]; then
+          log "WARNING: allow-insecure=true; skipping SHA-256 verification"
+        else
+          if [ "$sha_tool" = "none" ]; then
+            die "neither sha256sum nor shasum found; refusing unverified install (set allow-insecure: true to override)"
+          fi
+          log "Downloading $checksums_url"
+          if ! download_file "$downloader" "$checksums_url" "$sums_path"; then
+            die "failed to download SHA256SUMS; refusing unverified install (set allow-insecure: true to override)"
+          fi
+          expected_sha="$(extract_expected_sha256 "$sums_path" "$asset")"
+          if [ -z "$expected_sha" ]; then
+            die "checksum entry for $asset not found in SHA256SUMS; refusing unverified install (set allow-insecure: true to override)"
+          fi
+          case "$expected_sha" in
+            *[!0-9a-fA-F]*)
+              die "invalid checksum format in SHA256SUMS for $asset"
+              ;;
+          esac
+          if [ "${#expected_sha}" -ne 64 ]; then
+            die "unexpected checksum length in SHA256SUMS for $asset"
+          fi
+          actual_sha="$(compute_sha256 "$sha_tool" "$archive_path")"
+          expected_lower="$(printf '%s' "$expected_sha" | tr 'A-F' 'a-f')"
+          actual_lower="$(printf '%s' "$actual_sha" | tr 'A-F' 'a-f')"
+          if [ "$expected_lower" != "$actual_lower" ]; then
+            die "SHA-256 mismatch for $asset (expected $expected_lower, got $actual_lower)"
+          fi
+          verified="true"
+          log "SHA-256 verified ($sha_tool): $actual_lower"
+        fi
+
+        tar -xzf "$archive_path" -C "$tmp_dir"
+        [ -f "$tmp_dir/isurus" ] || die "expected binary 'isurus' not found inside $asset"
+
+        mkdir -p "$bin_dir"
+        install -m 0755 "$tmp_dir/isurus" "$install_path"
+
+        printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+        {
+          printf 'version=%s\n' "$version"
+          printf 'binary-path=%s\n' "$install_path"
+          printf 'sha256-verified=%s\n' "$verified"
+        } >> "$GITHUB_OUTPUT"
+
+        "$install_path" --version
+        log "Installed to $install_path (sha256-verified=$verified)"

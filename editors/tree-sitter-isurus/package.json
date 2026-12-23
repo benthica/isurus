@@ -1,0 +1,30 @@
+{
+  "name": "tree-sitter-isurus",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar starter for the Isurus programming language (.isr)",
+  "license": "MIT",
+  "main": "bindings/node",
+  "files": [
+    "grammar.js",
+    "queries",
+    "corpus",
+    "README.md"
+  ],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test",
+    "check:js": "node -c grammar.js"
+  },
+  "keywords": [
+    "tree-sitter",
+    "parser",
+    "isurus",
+    "isr"
+  ],
+  "peerDependencies": {
+    "tree-sitter": "^0.21.0 || ^0.22.0"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.22.6"
+  }
+}

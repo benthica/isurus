@@ -58,6 +58,9 @@ fn print_usage() {
     eprintln!("  isurus doctor [--ai] [--manifest <isurus.toml>] [--no-manifest]");
     eprintln!("  isurus lock [--ai] [--manifest <isurus.toml>] [--no-manifest] [--check]");
     eprintln!("  isurus fetch [--ai] [--manifest <isurus.toml>] [--no-manifest]");
+    eprintln!("  isurus add <name> (--path <path> | --git <url> [--tag <t> | --branch <b> | --rev <r>] | --version <ver> [--registry <url-or-dir>]) [--manifest <isurus.toml>] [--dry-run]");
+    eprintln!("  isurus remove <name> [--manifest <isurus.toml>] [--dry-run]");
+    eprintln!("  isurus update [--manifest <isurus.toml>] [--dry-run] [--fail-on-escalation] [--ai] [<name>...]");
     eprintln!("  isurus fmt [--check | --stdout] <file.isr>");
     eprintln!("  isurus doc <file.isr> [--out <path>]");
     eprintln!("  isurus bindgen <header.h> --cap <cap_name> [--out <file.isr>] [--mod <name>]");
@@ -1528,6 +1531,385 @@ fn cmd_cap_diff(args: &[String]) -> i32 {
     }
 }
 
+fn resolve_pkg_manifest_path(manifest_opt: Option<&str>) -> PathBuf {
+    manifest_opt
+        .map(PathBuf::from)
+        .or_else(|| env::current_dir().ok().and_then(|d| discover_manifest(&d)))
+        .unwrap_or_else(|| PathBuf::from("isurus.toml"))
+}
+
+fn cmd_add(args: &[String]) -> i32 {
+    let mut name: Option<String> = None;
+    let mut path_opt: Option<String> = None;
+    let mut git_opt: Option<String> = None;
+    let mut tag_opt: Option<String> = None;
+    let mut branch_opt: Option<String> = None;
+    let mut rev_opt: Option<String> = None;
+    let mut version_opt: Option<String> = None;
+    let mut registry_opt: Option<String> = None;
+    let mut manifest_opt: Option<String> = None;
+    let mut dry_run = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--path" if i + 1 < args.len() => {
+                path_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--git" if i + 1 < args.len() => {
+                git_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--tag" if i + 1 < args.len() => {
+                tag_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--branch" if i + 1 < args.len() => {
+                branch_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--rev" if i + 1 < args.len() => {
+                rev_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--version" if i + 1 < args.len() => {
+                version_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--registry" if i + 1 < args.len() => {
+                registry_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--dry-run" => dry_run = true,
+            other if is_unknown_flag(other) => {
+                eprintln!("unknown flag '{}' for isurus add", other);
+                return 2;
+            }
+            other if name.is_none() => name = Some(other.to_string()),
+            other => {
+                eprintln!("unexpected argument '{}' for isurus add", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let Some(dep_name) = name else {
+        eprintln!("usage: isurus add <name> (--path <path> | --git <url> [--tag <t> | --branch <b> | --rev <r>] | --version <ver> [--registry <url-or-dir>]) [--manifest <isurus.toml>] [--dry-run]");
+        return 2;
+    };
+
+    let has_path = path_opt.is_some();
+    let has_git = git_opt.is_some();
+    let has_git_ref = tag_opt.is_some() || branch_opt.is_some() || rev_opt.is_some();
+    let has_version = version_opt.is_some();
+    let has_registry = registry_opt.is_some();
+
+    let spec = match (has_path, has_git, has_version) {
+        (true, false, false) => {
+            if has_git_ref || has_registry {
+                eprintln!("cannot combine --path with git ref or --registry flags");
+                return 2;
+            }
+            manifest::DependencySpec::Path {
+                path: path_opt.unwrap(),
+            }
+        }
+        (false, true, false) => {
+            if has_registry {
+                eprintln!("cannot combine --git with --registry");
+                return 2;
+            }
+            let ref_count = [&tag_opt, &branch_opt, &rev_opt]
+                .iter()
+                .filter(|x| x.is_some())
+                .count();
+            if ref_count > 1 {
+                eprintln!("specify at most one of --tag, --branch, or --rev");
+                return 2;
+            }
+            let reference = if let Some(t) = tag_opt {
+                manifest::GitReference::Tag(t)
+            } else if let Some(b) = branch_opt {
+                manifest::GitReference::Branch(b)
+            } else if let Some(r) = rev_opt {
+                manifest::GitReference::Rev(r)
+            } else {
+                manifest::GitReference::Default
+            };
+            manifest::DependencySpec::Git {
+                url: git_opt.unwrap(),
+                reference,
+            }
+        }
+        (false, false, true) => {
+            if has_git_ref {
+                eprintln!("cannot combine --version with --tag, --branch, or --rev");
+                return 2;
+            }
+            let requirement = version_opt.unwrap();
+            if let Err(e) = requirement.parse::<semver::VersionReq>() {
+                eprintln!("invalid SemVer requirement '{}': {}", requirement, e);
+                return 2;
+            }
+            manifest::DependencySpec::Registry {
+                requirement,
+                registry: registry_opt,
+            }
+        }
+        _ => {
+            eprintln!("specify exactly one source: --path <path>, --git <url>, or --version <ver>");
+            return 2;
+        }
+    };
+
+    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let src = match fs::read_to_string(&mp) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("failed to read manifest '{}': {}", mp.display(), e);
+            return 1;
+        }
+    };
+    let updated = manifest::upsert_dependency_in_toml(&src, &dep_name, &spec, None);
+    let rendered = spec.to_toml_value();
+    if dry_run {
+        println!(
+            "dry-run: would add dependency '{}' = {} to {}",
+            dep_name,
+            rendered,
+            mp.display()
+        );
+        return 0;
+    }
+    if let Err(d) = manifest::write_manifest_atomic(&mp, &updated) {
+        eprintln!("{}", d.format_human());
+        return 1;
+    }
+    println!(
+        "added dependency '{}' = {} to {}",
+        dep_name,
+        rendered,
+        mp.display()
+    );
+    0
+}
+
+fn cmd_remove(args: &[String]) -> i32 {
+    let mut name: Option<String> = None;
+    let mut manifest_opt: Option<String> = None;
+    let mut dry_run = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--dry-run" => dry_run = true,
+            other if is_unknown_flag(other) => {
+                eprintln!("unknown flag '{}' for isurus remove", other);
+                return 2;
+            }
+            other if name.is_none() => name = Some(other.to_string()),
+            other => {
+                eprintln!("unexpected argument '{}' for isurus remove", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let Some(dep_name) = name else {
+        eprintln!("usage: isurus remove <name> [--manifest <isurus.toml>] [--dry-run]");
+        return 2;
+    };
+
+    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let src = match fs::read_to_string(&mp) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("failed to read manifest '{}': {}", mp.display(), e);
+            return 1;
+        }
+    };
+    let (updated, was_removed) = manifest::remove_dependency_from_toml(&src, &dep_name);
+    if !was_removed {
+        eprintln!("dependency '{}' not found in {}", dep_name, mp.display());
+        return 1;
+    }
+    if dry_run {
+        println!(
+            "dry-run: would remove dependency '{}' from {}",
+            dep_name,
+            mp.display()
+        );
+        return 0;
+    }
+    if let Err(d) = manifest::write_manifest_atomic(&mp, &updated) {
+        eprintln!("{}", d.format_human());
+        return 1;
+    }
+    println!("removed dependency '{}' from {}", dep_name, mp.display());
+    0
+}
+
+fn short_rev(rev: &str) -> &str {
+    if rev.len() > 7 {
+        &rev[..7]
+    } else {
+        rev
+    }
+}
+
+fn print_dep_cap_changes(changes: &[lockfile::DepCapChange]) -> bool {
+    let mut has_escalation = false;
+    for c in changes {
+        let ver_part = match (&c.old_version, &c.new_version) {
+            (Some(o), Some(n)) if o != n => format!(" {} -> {}", o, n),
+            (None, Some(n)) => format!(" (new) {}", n),
+            (Some(o), None) => format!(" {} -> (none)", o),
+            _ => String::new(),
+        };
+        let rev_part = match (&c.old_rev, &c.new_rev) {
+            (Some(o), Some(n)) if o != n => format!(" [{}..{}]", short_rev(o), short_rev(n)),
+            (None, Some(n)) => format!(" [{}]", short_rev(n)),
+            _ => String::new(),
+        };
+        let escalated = c.diff.has_escalation();
+        if escalated {
+            has_escalation = true;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !c.diff.added.is_empty() {
+            parts.push(format!("+{}", c.diff.added.join(", +")));
+        }
+        if !c.diff.removed.is_empty() {
+            parts.push(format!("-{}", c.diff.removed.join(", -")));
+        }
+        if escalated {
+            parts.push(format!("ESCALATED: {}", c.diff.escalated.join(", ")));
+        }
+        let caps_summary = if parts.is_empty() {
+            "caps unchanged".to_string()
+        } else {
+            parts.join("; ")
+        };
+        println!("  {}{}{}: {}", c.name, ver_part, rev_part, caps_summary);
+    }
+    has_escalation
+}
+
+fn cmd_update(args: &[String]) -> i32 {
+    let mut manifest_opt: Option<String> = None;
+    let mut no_manifest = false;
+    let mut ai_mode = false;
+    let mut dry_run = false;
+    let mut fail_on_escalation = false;
+    let mut targets: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--no-manifest" => no_manifest = true,
+            "--ai" => ai_mode = true,
+            "--dry-run" => dry_run = true,
+            "--fail-on-escalation" => fail_on_escalation = true,
+            other if is_unknown_flag(other) => {
+                eprintln!("unknown flag '{}' for isurus update", other);
+                return 2;
+            }
+            other => {
+                targets.insert(other.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    if no_manifest {
+        print_diags(
+            &[diag::Diagnostic::new(
+                "E213_INVALID_MANIFEST",
+                "isurus.toml",
+                0,
+                0,
+                "isurus update requires a manifest, but --no-manifest was passed",
+            )],
+            ai_mode,
+        );
+        return 1;
+    }
+
+    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let m = match manifest::Manifest::load(&mp) {
+        Ok(m) => m,
+        Err(d) => {
+            print_diags(&[d], ai_mode);
+            return 1;
+        }
+    };
+
+    let opts = lockfile::UpdateOptions {
+        update_all: targets.is_empty(),
+        targets,
+        dry_run,
+    };
+
+    let res: lockfile::LockUpdateResult =
+        match lockfile::generate_lockfile_with_options(&mp, &m, &opts) {
+            Ok(r) => r,
+            Err(diags) => {
+                print_diags(&diags, ai_mode);
+                return 1;
+            }
+        };
+
+    let removed_count = res
+        .old_locked
+        .iter()
+        .filter(|old| !res.new_locked.iter().any(|n| n.name == old.name))
+        .count();
+    let has_escalation = if !res.cap_changes.is_empty() {
+        println!("capability diff ({} changed):", res.cap_changes.len());
+        print_dep_cap_changes(&res.cap_changes)
+    } else {
+        false
+    };
+
+    if dry_run {
+        println!(
+            "dry-run: {} -> {} dependencies ({} removed)",
+            res.old_locked.len(),
+            res.new_locked.len(),
+            removed_count
+        );
+    } else {
+        println!(
+            "updated {} -> {} dependencies in isurus.lock ({} removed)",
+            res.old_locked.len(),
+            res.new_locked.len(),
+            removed_count
+        );
+    }
+
+    if fail_on_escalation && has_escalation {
+        eprintln!("error: capability escalation detected (--fail-on-escalation)");
+        1
+    } else {
+        0
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1788,6 +2170,15 @@ fn main() {
                     exit(1);
                 }
             }
+        }
+        "add" => {
+            exit(cmd_add(&args[2..]));
+        }
+        "remove" => {
+            exit(cmd_remove(&args[2..]));
+        }
+        "update" => {
+            exit(cmd_update(&args[2..]));
         }
         "init" => {
             exit(cmd_init(&args[2..]));
