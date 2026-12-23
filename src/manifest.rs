@@ -550,3 +550,436 @@ fn parse_toml_string_array(
     }
     Ok(out)
 }
+
+impl DependencySpec {
+    /// Formats a dependency spec as a TOML value suitable for `[dependencies]`.
+    /// - Path:     `"../foo/lib.isr"`
+    /// - Git:      `{ git = "https://...", tag = "v1.0.0" }` (omits ref key for `Default`)
+    /// - Registry: `{ version = "^1.2.3" }` or `{ version = "^1.2.3", registry = "..." }`
+    pub fn to_toml_value(&self) -> String {
+        match self {
+            DependencySpec::Path { path } => format_toml_string(path),
+            DependencySpec::Git { url, reference } => match reference {
+                GitReference::Tag(t) => format!(
+                    "{{ git = {}, tag = {} }}",
+                    format_toml_string(url),
+                    format_toml_string(t)
+                ),
+                GitReference::Branch(b) => format!(
+                    "{{ git = {}, branch = {} }}",
+                    format_toml_string(url),
+                    format_toml_string(b)
+                ),
+                GitReference::Rev(r) => format!(
+                    "{{ git = {}, rev = {} }}",
+                    format_toml_string(url),
+                    format_toml_string(r)
+                ),
+                GitReference::Default => format!("{{ git = {} }}", format_toml_string(url)),
+            },
+            DependencySpec::Registry {
+                requirement,
+                registry,
+            } => match registry {
+                Some(reg) => format!(
+                    "{{ version = {}, registry = {} }}",
+                    format_toml_string(requirement),
+                    format_toml_string(reg)
+                ),
+                None => format!("{{ version = {} }}", format_toml_string(requirement)),
+            },
+        }
+    }
+}
+
+/// Inserts or updates `<dep_name> = <spec.to_toml_value()>` in `[dependencies]`
+/// of `src` (creating `[dependencies]` at EOF if absent).
+/// If `caps` is `Some(list)`, also sets `<dep_name> = [...]` in `[dep_caps]`.
+pub fn upsert_dependency_in_toml(
+    src: &str,
+    dep_name: &str,
+    spec: &DependencySpec,
+    caps: Option<&[String]>,
+) -> String {
+    let mut out = upsert_key_in_section(src, "dependencies", dep_name, &spec.to_toml_value());
+    if let Some(cap_list) = caps {
+        out = upsert_key_in_section(
+            &out,
+            "dep_caps",
+            dep_name,
+            &format_toml_string_array(cap_list),
+        );
+    }
+    out
+}
+
+/// Removes `<dep_name>` from `[dependencies]` and (if present) `[dep_caps]`.
+/// Returns `(updated_toml, was_removed)`.
+pub fn remove_dependency_from_toml(src: &str, dep_name: &str) -> (String, bool) {
+    let had_trailing_newline = src.ends_with('\n');
+    let mut section = String::new();
+    let mut out_lines: Vec<&str> = Vec::new();
+    let mut was_removed = false;
+
+    for raw_line in src.lines() {
+        let line = strip_comment(raw_line).trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_string();
+            out_lines.push(raw_line);
+            continue;
+        }
+        if (section == "dependencies" || section == "dep_caps") && !line.is_empty() {
+            if let Some((k, _)) = line.split_once('=') {
+                if k.trim() == dep_name {
+                    if section == "dependencies" {
+                        was_removed = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        out_lines.push(raw_line);
+    }
+
+    let mut out = out_lines.join("\n");
+    if had_trailing_newline && !out.is_empty() {
+        out.push('\n');
+    }
+    (out, was_removed)
+}
+
+/// Atomic-ish write helper (re-validates with `Manifest::parse`, writes to
+/// `<path>.tmp-<pid>`, then `fs::rename`).
+pub fn write_manifest_atomic(path: &Path, content: &str) -> Result<(), Diagnostic> {
+    let path_str = path.to_string_lossy().to_string();
+    Manifest::parse(&path_str, content)?;
+
+    let pid = std::process::id();
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("isurus.toml");
+    let tmp_name = format!("{}.tmp-{}", file_name, pid);
+    let tmp_path = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(&tmp_name),
+        _ => PathBuf::from(&tmp_name),
+    };
+
+    fs::write(&tmp_path, content).map_err(|e| {
+        Diagnostic::new(
+            "E001_IO_ERROR",
+            &path_str,
+            0,
+            0,
+            format!(
+                "failed to write temporary manifest '{}': {}",
+                tmp_path.display(),
+                e
+            ),
+        )
+    })?;
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(Diagnostic::new(
+            "E001_IO_ERROR",
+            &path_str,
+            0,
+            0,
+            format!(
+                "failed to replace manifest '{}' from '{}': {}",
+                path_str,
+                tmp_path.display(),
+                e
+            ),
+        ));
+    }
+
+    Ok(())
+}
+
+fn upsert_key_in_section(src: &str, section_name: &str, key: &str, formatted_value: &str) -> String {
+    let mut lines: Vec<String> = src.lines().map(|l| l.to_string()).collect();
+    let mut section = String::new();
+    let mut section_found = false;
+    let mut insert_after: Option<usize> = None;
+
+    for (idx, raw_line) in lines.iter().enumerate() {
+        let stripped = strip_comment(raw_line);
+        let line = stripped.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_string();
+            if section == section_name {
+                section_found = true;
+                insert_after = Some(idx);
+            }
+            continue;
+        }
+        if section == section_name {
+            insert_after = Some(idx);
+            if let Some((k, _)) = line.split_once('=') {
+                if k.trim() == key {
+                    let comment = &raw_line[stripped.len()..];
+                    let new_line = if comment.is_empty() {
+                        format!("{} = {}", key, formatted_value)
+                    } else {
+                        let ws_trimmed = stripped.trim_end();
+                        let trailing_ws = &stripped[ws_trimmed.len()..];
+                        format!("{} = {}{}{}", key, formatted_value, trailing_ws, comment)
+                    };
+                    lines[idx] = new_line;
+                    let mut out = lines.join("\n");
+                    out.push('\n');
+                    return out;
+                }
+            }
+        }
+    }
+
+    let entry = format!("{} = {}", key, formatted_value);
+    if section_found {
+        let pos = insert_after.unwrap_or(lines.len().saturating_sub(1)) + 1;
+        lines.insert(pos, entry);
+    } else {
+        if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(format!("[{}]", section_name));
+        lines.push(entry);
+    }
+
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+fn format_toml_string(s: &str) -> String {
+    let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{}\"", escaped)
+}
+
+fn format_toml_string_array(items: &[String]) -> String {
+    let formatted: Vec<String> = items.iter().map(|s| format_toml_string(s)).collect();
+    format!("[{}]", formatted.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE_MANIFEST: &str = r#"# Top comment
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.isr"
+
+# Policy comment
+[policy]
+allow = ["IO"]
+"#;
+
+    #[test]
+    fn to_toml_value_formats_all_variants() {
+        assert_eq!(
+            DependencySpec::Path {
+                path: "../foo/lib.isr".to_string()
+            }
+            .to_toml_value(),
+            "\"../foo/lib.isr\""
+        );
+        assert_eq!(
+            DependencySpec::Git {
+                url: "https://example.com/a.git".to_string(),
+                reference: GitReference::Tag("v1.0.0".to_string()),
+            }
+            .to_toml_value(),
+            "{ git = \"https://example.com/a.git\", tag = \"v1.0.0\" }"
+        );
+        assert_eq!(
+            DependencySpec::Git {
+                url: "https://example.com/a.git".to_string(),
+                reference: GitReference::Branch("main".to_string()),
+            }
+            .to_toml_value(),
+            "{ git = \"https://example.com/a.git\", branch = \"main\" }"
+        );
+        assert_eq!(
+            DependencySpec::Git {
+                url: "https://example.com/a.git".to_string(),
+                reference: GitReference::Rev("abc123".to_string()),
+            }
+            .to_toml_value(),
+            "{ git = \"https://example.com/a.git\", rev = \"abc123\" }"
+        );
+        assert_eq!(
+            DependencySpec::Git {
+                url: "https://example.com/a.git".to_string(),
+                reference: GitReference::Default,
+            }
+            .to_toml_value(),
+            "{ git = \"https://example.com/a.git\" }"
+        );
+        assert_eq!(
+            DependencySpec::Registry {
+                requirement: "^1.2.3".to_string(),
+                registry: None,
+            }
+            .to_toml_value(),
+            "{ version = \"^1.2.3\" }"
+        );
+        assert_eq!(
+            DependencySpec::Registry {
+                requirement: "^1.2.3".to_string(),
+                registry: Some("https://reg.example.com".to_string()),
+            }
+            .to_toml_value(),
+            "{ version = \"^1.2.3\", registry = \"https://reg.example.com\" }"
+        );
+    }
+
+    #[test]
+    fn upsert_creates_dependencies_section_and_preserves_comments() {
+        let spec = DependencySpec::Path {
+            path: "../foo/lib.isr".to_string(),
+        };
+        let updated = upsert_dependency_in_toml(BASE_MANIFEST, "foo", &spec, None);
+        assert!(updated.contains("# Top comment"));
+        assert!(updated.contains("# Policy comment"));
+        assert!(updated.contains("[dependencies]\nfoo = \"../foo/lib.isr\"\n"));
+        let parsed = Manifest::parse("isurus.toml", &updated).expect("valid manifest");
+        assert_eq!(parsed.dependencies.get("foo"), Some(&spec));
+    }
+
+    #[test]
+    fn upsert_updates_in_place_and_writes_dep_caps() {
+        let initial = r#"[package]
+name = "demo"
+entry = "src/main.isr"
+
+[dependencies]
+# keep me
+foo = "../old.isr" # inline comment
+bar = { version = "^1.0" }
+
+[dep_caps]
+bar = ["IO"]
+"#;
+        let new_spec = DependencySpec::Git {
+            url: "https://example.com/foo.git".to_string(),
+            reference: GitReference::Tag("v2.0.0".to_string()),
+        };
+        let caps = vec!["IO".to_string(), "FS.Read".to_string()];
+        let updated = upsert_dependency_in_toml(initial, "foo", &new_spec, Some(&caps));
+        assert!(updated.contains("# keep me"));
+        assert!(updated.contains(
+            "foo = { git = \"https://example.com/foo.git\", tag = \"v2.0.0\" } # inline comment"
+        ));
+        assert!(updated.contains("foo = [\"IO\", \"FS.Read\"]"));
+        let parsed = Manifest::parse("isurus.toml", &updated).expect("valid manifest");
+        assert_eq!(parsed.dependencies.get("foo"), Some(&new_spec));
+        assert_eq!(parsed.dep_caps.get("foo"), Some(&caps));
+    }
+
+    #[test]
+    fn upsert_all_git_and_registry_variants_round_trip() {
+        let mut src = BASE_MANIFEST.to_string();
+        let specs = [
+            (
+                "g_tag",
+                DependencySpec::Git {
+                    url: "https://example.com/t.git".to_string(),
+                    reference: GitReference::Tag("v1.0.0".to_string()),
+                },
+            ),
+            (
+                "g_branch",
+                DependencySpec::Git {
+                    url: "https://example.com/b.git".to_string(),
+                    reference: GitReference::Branch("dev".to_string()),
+                },
+            ),
+            (
+                "g_rev",
+                DependencySpec::Git {
+                    url: "https://example.com/r.git".to_string(),
+                    reference: GitReference::Rev("deadbeef".to_string()),
+                },
+            ),
+            (
+                "g_default",
+                DependencySpec::Git {
+                    url: "https://example.com/d.git".to_string(),
+                    reference: GitReference::Default,
+                },
+            ),
+            (
+                "r_plain",
+                DependencySpec::Registry {
+                    requirement: "^1.2.3".to_string(),
+                    registry: None,
+                },
+            ),
+            (
+                "r_custom",
+                DependencySpec::Registry {
+                    requirement: "~2.0.0".to_string(),
+                    registry: Some("file:///tmp/reg".to_string()),
+                },
+            ),
+        ];
+        for (name, spec) in &specs {
+            src = upsert_dependency_in_toml(&src, name, spec, None);
+        }
+        let parsed = Manifest::parse("isurus.toml", &src).expect("valid manifest");
+        for (name, spec) in &specs {
+            assert_eq!(parsed.dependencies.get(*name), Some(spec));
+        }
+    }
+
+    #[test]
+    fn remove_deletes_from_dependencies_and_dep_caps() {
+        let src = r#"# keep header
+[package]
+name = "demo"
+entry = "src/main.isr"
+
+[dependencies]
+foo = "../foo.isr"
+bar = { version = "^1.0" }
+
+[dep_caps]
+foo = ["IO"]
+bar = ["Log"]
+"#;
+        let (updated, removed) = remove_dependency_from_toml(src, "foo");
+        assert!(removed);
+        assert!(updated.contains("# keep header"));
+        assert!(!updated.contains("foo = "));
+        let parsed = Manifest::parse("isurus.toml", &updated).expect("valid manifest");
+        assert!(!parsed.dependencies.contains_key("foo"));
+        assert!(!parsed.dep_caps.contains_key("foo"));
+        assert!(parsed.dependencies.contains_key("bar"));
+        assert!(parsed.dep_caps.contains_key("bar"));
+
+        let (unchanged, removed_again) = remove_dependency_from_toml(&updated, "missing");
+        assert!(!removed_again);
+        assert_eq!(unchanged, updated);
+    }
+
+    #[test]
+    fn write_manifest_atomic_validates_and_writes() {
+        let dir = std::env::temp_dir().join(format!("isurus_manifest_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("isurus.toml");
+
+        assert!(write_manifest_atomic(&path, "[package]\nname = \"bad\"\n").is_err());
+        assert!(!path.exists());
+
+        write_manifest_atomic(&path, BASE_MANIFEST).expect("write valid manifest");
+        assert_eq!(fs::read_to_string(&path).unwrap(), BASE_MANIFEST);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

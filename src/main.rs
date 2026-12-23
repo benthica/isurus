@@ -226,7 +226,7 @@ fn compile_to_bin(
         return 1;
     }
 
-    let opt = if debug { cc::OptLevel::Debug } else if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O2 };
+    let opt = if debug { cc::OptLevel::Debug } else if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O1 };
     let mut hash: u64 = 0xcbf29ce484222325;
     for b in c_code.as_bytes() {
         hash ^= *b as u64;
