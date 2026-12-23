@@ -266,6 +266,9 @@ pub struct LockUpdateResult {
     pub old_locked: Vec<LockedDep>,
     pub new_locked: Vec<LockedDep>,
     pub cap_changes: Vec<DepCapChange>,
+    /// Serialized `isurus.lock` contents, populated when `opts.dry_run` is true
+    /// so callers can inspect escalation before committing to disk.
+    pub serialized: Option<String>,
 }
 
 /// Computes capability diffs between `old_locked` and `new_locked` using `cap_diff::diff_caps`.
@@ -311,6 +314,19 @@ pub fn compute_cap_changes(
         }
     }
     changes
+}
+
+/// Writes serialized `isurus.lock` contents to `lock_path`.
+pub fn write_lockfile(lock_path: &Path, content: &str) -> Result<(), Diagnostic> {
+    fs::write(lock_path, content).map_err(|e| {
+        Diagnostic::new(
+            "E001_IO_ERROR",
+            lock_path.to_string_lossy().as_ref(),
+            0,
+            0,
+            format!("failed to write isurus.lock: {}", e),
+        )
+    })
 }
 
 pub fn generate_lockfile(
@@ -694,23 +710,21 @@ pub fn generate_lockfile_with_options(
             caps_toml.join(", ")
         ));
     }
-    if !opts.dry_run {
-        if let Err(e) = fs::write(&lock_path, out) {
-            return Err(vec![Diagnostic::new(
-                "E001_IO_ERROR",
-                lock_path.to_string_lossy().as_ref(),
-                0,
-                0,
-                format!("failed to write isurus.lock: {}", e),
-            )]);
+    let serialized = if !opts.dry_run {
+        if let Err(d) = write_lockfile(&lock_path, &out) {
+            return Err(vec![d]);
         }
-    }
+        None
+    } else {
+        Some(out)
+    };
 
     let cap_changes = compute_cap_changes(&existing, &locked);
     Ok(LockUpdateResult {
         old_locked: existing,
         new_locked: locked,
         cap_changes,
+        serialized,
     })
 }
 

@@ -2139,6 +2139,24 @@ static inline void isurus_scope_join(isurus_scope* s) {
 }
 #endif
 
+/* Monotonic timer helpers (Phase D #11 Step 1): unaffected by NTP wall-clock jumps. */
+static inline int64_t isurus_mono_ms(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+    }
+    return 0;
+#endif
+}
+
+static inline int isurus_deadline_expired(int64_t deadline_ms) {
+    if (deadline_ms <= 0) return 0;
+    return isurus_mono_ms() >= deadline_ms;
+}
+
 /* Raw stdlib helpers used by capability-gated builtins (fs_read, fs_write, env_get) */
 
 /* Scoped runtime capability guards (compiled from isurus.toml [policy].allow_hosts / allow_paths) */
@@ -3056,6 +3074,49 @@ static inline void isurus_sha256(const uint8_t* data, size_t len, uint8_t out[32
     isurus_sha256_final(&ctx, out);
 }
 
+/* Self-contained RFC 2104 HMAC-SHA256 (strict ISO C99, zero external deps) */
+static inline void isurus_hmac_sha256(const uint8_t* key, size_t key_len,
+                                      const uint8_t* msg, size_t msg_len,
+                                      uint8_t out[32]) {
+    uint8_t k_pad[64];
+    uint8_t i_pad[64];
+    uint8_t o_pad[64];
+    uint8_t inner_hash[32];
+    isurus_sha256_ctx ctx;
+
+    memset(k_pad, 0, sizeof(k_pad));
+    if (key && key_len > 0u) {
+        if (key_len > 64u) {
+            isurus_sha256(key, key_len, k_pad);
+        } else {
+            memcpy(k_pad, key, key_len);
+        }
+    }
+
+    for (size_t i = 0u; i < 64u; i++) {
+        i_pad[i] = (uint8_t)(k_pad[i] ^ 0x36u);
+        o_pad[i] = (uint8_t)(k_pad[i] ^ 0x5cu);
+    }
+
+    isurus_sha256_init(&ctx);
+    isurus_sha256_update(&ctx, i_pad, 64u);
+    if (msg && msg_len > 0u) {
+        isurus_sha256_update(&ctx, msg, msg_len);
+    }
+    isurus_sha256_final(&ctx, inner_hash);
+
+    isurus_sha256_init(&ctx);
+    isurus_sha256_update(&ctx, o_pad, 64u);
+    isurus_sha256_update(&ctx, inner_hash, 32u);
+    isurus_sha256_final(&ctx, out);
+
+    isurus_zeroize(k_pad, sizeof(k_pad));
+    isurus_zeroize(i_pad, sizeof(i_pad));
+    isurus_zeroize(o_pad, sizeof(o_pad));
+    isurus_zeroize(inner_hash, sizeof(inner_hash));
+    isurus_zeroize(&ctx, sizeof(ctx));
+}
+
 #ifndef ISURUS_POW_MAX_CHALLENGE_LEN
 #define ISURUS_POW_MAX_CHALLENGE_LEN 4096u
 #endif
@@ -3382,6 +3443,106 @@ static inline bool isurus_hex_decode(const char* hex, uint8_t** out_buf, size_t*
     *out_buf = buf;
     *out_len = blen;
     return true;
+}
+
+/* Strict unpadded RFC 4648 Section 5 base64url encode/decode (Phase B #7). */
+static inline int isurus_base64url_val(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return (int)(c - 'A');
+    if (c >= 'a' && c <= 'z') return (int)(c - 'a') + 26;
+    if (c >= '0' && c <= '9') return (int)(c - '0') + 52;
+    if (c == '-') return 62;
+    if (c == '_') return 63;
+    return -1;
+}
+
+static inline size_t isurus_base64url_encode(const uint8_t* src, size_t src_len,
+                                            char* out, size_t out_cap) {
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    if (!out || (!src && src_len > 0U)) return (size_t)-1;
+    size_t full_groups = src_len / 3U;
+    size_t rem = src_len % 3U;
+    size_t rem_enc = (rem == 1U) ? 2U : (rem == 2U ? 3U : 0U);
+    if (full_groups > ((size_t)-1 - rem_enc) / 4U) return (size_t)-1;
+    size_t enc_len = full_groups * 4U + rem_enc;
+    if (enc_len > out_cap) return (size_t)-1;
+
+    size_t i = 0U;
+    size_t j = 0U;
+    for (size_t g = 0U; g < full_groups; g++) {
+        uint32_t v = ((uint32_t)src[i] << 16) |
+                     ((uint32_t)src[i + 1U] << 8) |
+                     (uint32_t)src[i + 2U];
+        out[j++] = alphabet[(v >> 18) & 0x3fU];
+        out[j++] = alphabet[(v >> 12) & 0x3fU];
+        out[j++] = alphabet[(v >> 6) & 0x3fU];
+        out[j++] = alphabet[v & 0x3fU];
+        i += 3U;
+    }
+    if (rem == 1U) {
+        uint32_t v = (uint32_t)src[i] << 16;
+        out[j++] = alphabet[(v >> 18) & 0x3fU];
+        out[j++] = alphabet[(v >> 12) & 0x3fU];
+    } else if (rem == 2U) {
+        uint32_t v = ((uint32_t)src[i] << 16) | ((uint32_t)src[i + 1U] << 8);
+        out[j++] = alphabet[(v >> 18) & 0x3fU];
+        out[j++] = alphabet[(v >> 12) & 0x3fU];
+        out[j++] = alphabet[(v >> 6) & 0x3fU];
+    }
+    if (out_cap > enc_len) {
+        out[enc_len] = '\0';
+    }
+    return enc_len;
+}
+
+static inline int isurus_base64url_decode(const char* src, size_t src_len,
+                                          uint8_t* out, size_t out_cap,
+                                          size_t* out_len) {
+    if (!out_len) return -1;
+    *out_len = 0U;
+    if (!src && src_len > 0U) return -1;
+    size_t rem = src_len % 4U;
+    if (rem == 1U) return -1;
+    size_t full_groups = src_len / 4U;
+    size_t rem_dec = (rem == 2U) ? 1U : (rem == 3U ? 2U : 0U);
+    size_t dec_len = full_groups * 3U + rem_dec;
+    if (dec_len > out_cap) return -1;
+    if (dec_len > 0U && !out) return -1;
+
+    size_t i = 0U;
+    size_t j = 0U;
+    for (size_t g = 0U; g < full_groups; g++) {
+        int a = isurus_base64url_val((unsigned char)src[i]);
+        int b = isurus_base64url_val((unsigned char)src[i + 1U]);
+        int c = isurus_base64url_val((unsigned char)src[i + 2U]);
+        int d = isurus_base64url_val((unsigned char)src[i + 3U]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) return -1;
+        uint32_t v = ((uint32_t)a << 18) | ((uint32_t)b << 12) |
+                     ((uint32_t)c << 6) | (uint32_t)d;
+        out[j++] = (uint8_t)((v >> 16) & 0xffU);
+        out[j++] = (uint8_t)((v >> 8) & 0xffU);
+        out[j++] = (uint8_t)(v & 0xffU);
+        i += 4U;
+    }
+    if (rem == 2U) {
+        int a = isurus_base64url_val((unsigned char)src[i]);
+        int b = isurus_base64url_val((unsigned char)src[i + 1U]);
+        if (a < 0 || b < 0) return -1;
+        if ((b & 0x0f) != 0) return -1; /* Reject non-canonical trailing bits. */
+        uint32_t v = ((uint32_t)a << 18) | ((uint32_t)b << 12);
+        out[j++] = (uint8_t)((v >> 16) & 0xffU);
+    } else if (rem == 3U) {
+        int a = isurus_base64url_val((unsigned char)src[i]);
+        int b = isurus_base64url_val((unsigned char)src[i + 1U]);
+        int c = isurus_base64url_val((unsigned char)src[i + 2U]);
+        if (a < 0 || b < 0 || c < 0) return -1;
+        if ((c & 0x03) != 0) return -1; /* Reject non-canonical trailing bits. */
+        uint32_t v = ((uint32_t)a << 18) | ((uint32_t)b << 12) | ((uint32_t)c << 6);
+        out[j++] = (uint8_t)((v >> 16) & 0xffU);
+        out[j++] = (uint8_t)((v >> 8) & 0xffU);
+    }
+    *out_len = dec_len;
+    return 0;
 }
 
 #define ISURUS_CHACHA_QR(x, a, b, c, d) do { \
@@ -5385,6 +5546,22 @@ static inline int64_t isurus_reactor_add(int64_t rx, int64_t fd, int64_t events)
     r->count++;
     return 0;
 }
+static inline int64_t isurus_reactor_mod(int64_t rx, int64_t fd, int64_t events) {
+    if (rx <= 0 || fd < 0) return -1;
+    isurus_reactor_win_t* r = (isurus_reactor_win_t*)(uintptr_t)rx;
+    short ev = 0;
+    if (events & ISURUS_IO_READ) ev |= POLLIN;
+    if (events & ISURUS_IO_WRITE) ev |= POLLOUT;
+    SOCKET s = (SOCKET)(uintptr_t)fd;
+    for (int64_t i = 0; i < r->count; i++) {
+        if (r->fds[i].fd == s) {
+            r->fds[i].events = ev;
+            r->fds[i].revents = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
 static inline int64_t isurus_reactor_del(int64_t rx, int64_t fd) {
     if (rx <= 0 || fd < 0) return -1;
     isurus_reactor_win_t* r = (isurus_reactor_win_t*)(uintptr_t)rx;
@@ -5459,6 +5636,15 @@ static inline int64_t isurus_reactor_add(int64_t rx, int64_t fd, int64_t events)
     ev.data.fd = (int)fd;
     return epoll_ctl((int)rx, EPOLL_CTL_ADD, (int)fd, &ev) == 0 ? 0 : -1;
 }
+static inline int64_t isurus_reactor_mod(int64_t rx, int64_t fd, int64_t events) {
+    if (rx < 0 || fd < 0) return -1;
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    if (events & ISURUS_IO_READ) ev.events |= EPOLLIN;
+    if (events & ISURUS_IO_WRITE) ev.events |= EPOLLOUT;
+    ev.data.fd = (int)fd;
+    return epoll_ctl((int)rx, EPOLL_CTL_MOD, (int)fd, &ev) == 0 ? 0 : -1;
+}
 static inline int64_t isurus_reactor_del(int64_t rx, int64_t fd) {
     if (rx < 0 || fd < 0) return -1;
     return epoll_ctl((int)rx, EPOLL_CTL_DEL, (int)fd, NULL) == 0 ? 0 : -1;
@@ -5508,6 +5694,25 @@ static inline int64_t isurus_reactor_add(int64_t rx, int64_t fd, int64_t events)
     }
     if (n == 0) return -1;
     return kevent((int)rx, ch, n, NULL, 0, NULL) == 0 ? 0 : -1;
+}
+static inline int64_t isurus_reactor_mod(int64_t rx, int64_t fd, int64_t events) {
+    if (rx < 0 || fd < 0) return -1;
+    struct kevent ch;
+    if (events & ISURUS_IO_READ) {
+        EV_SET(&ch, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        if (kevent((int)rx, &ch, 1, NULL, 0, NULL) != 0) return -1;
+    } else {
+        EV_SET(&ch, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        if (kevent((int)rx, &ch, 1, NULL, 0, NULL) != 0 && errno != ENOENT) return -1;
+    }
+    if (events & ISURUS_IO_WRITE) {
+        EV_SET(&ch, (uintptr_t)fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        if (kevent((int)rx, &ch, 1, NULL, 0, NULL) != 0) return -1;
+    } else {
+        EV_SET(&ch, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+        if (kevent((int)rx, &ch, 1, NULL, 0, NULL) != 0 && errno != ENOENT) return -1;
+    }
+    return 0;
 }
 static inline int64_t isurus_reactor_del(int64_t rx, int64_t fd) {
     if (rx < 0 || fd < 0) return -1;
@@ -5561,6 +5766,7 @@ static inline void isurus_reactor_close(int64_t rx) {
 #else
 static inline int64_t isurus_reactor_new(void) { return -1; }
 static inline int64_t isurus_reactor_add(int64_t rx, int64_t fd, int64_t events) { (void)rx; (void)fd; (void)events; return -1; }
+static inline int64_t isurus_reactor_mod(int64_t rx, int64_t fd, int64_t events) { (void)rx; (void)fd; (void)events; return -1; }
 static inline int64_t isurus_reactor_del(int64_t rx, int64_t fd) { (void)rx; (void)fd; return -1; }
 static inline int64_t isurus_reactor_poll(int64_t rx, int64_t timeout_ms) { (void)rx; (void)timeout_ms; return -1; }
 static inline int64_t isurus_reactor_poll_events(int64_t rx, int64_t timeout_ms) { isurus_reactor_last_events_tls = 0; (void)rx; (void)timeout_ms; return -1; }
@@ -6929,6 +7135,7 @@ static inline int64_t isurus_floor_div_i64(int64_t a, int64_t b) {
     return q;
 }
 
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_REGEX_TIME_V24)
 static inline const char* isurus_raw_time_format_utc(int64_t ms, const char* fmt) {
     int64_t days;
     int64_t rem;
@@ -7049,6 +7256,7 @@ static inline bool isurus_raw_time_parse_utc(const char* s, int64_t* out_ms) {
     *out_ms = sec * 1000LL + (int64_t)frac_ms;
     return true;
 }
+#endif /* ISURUS_RT_NEED_REGEX_TIME_V24 */
 
 static inline int64_t isurus_clock_now_s(void) {
     int64_t ms = isurus_clock_now_ms();
@@ -7415,6 +7623,7 @@ static inline isurus_str isurus_str_format_i64(isurus_str prefix, int64_t n, isu
     return isurus_str_own(out);
 }
 
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_REGEX_TIME_V24)
 static inline isurus_str isurus_time_format_tz(int64_t epoch_s, int64_t offset_minutes) {
     if (offset_minutes < -1439 || offset_minutes > 1439) return "";
     int64_t adj = epoch_s + offset_minutes * 60LL;
@@ -7453,6 +7662,7 @@ static inline isurus_str isurus_time_format_tz(int64_t epoch_s, int64_t offset_m
     out[j] = '\0';
     return out;
 }
+#endif /* ISURUS_RT_NEED_REGEX_TIME_V24 */
 
 static inline unsigned char isurus_http_ascii_lower(unsigned char c) {
     return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
@@ -7719,6 +7929,7 @@ static inline isurus_str isurus_ws_encode_text_frame(isurus_str payload) {
     return out;
 }
 
+#if !defined(ISURUS_RT_SLIM) || (defined(ISURUS_RT_NEED_CRYPTO) && defined(ISURUS_RT_NEED_REGEX_TIME_V24))
 static inline isurus_str isurus_raw_ws_decode_frame(isurus_str frame_hex) {
     if (!frame_hex) return NULL;
     uint8_t* raw = NULL;
@@ -7801,6 +8012,7 @@ static inline isurus_str isurus_raw_ws_decode_frame(isurus_str frame_hex) {
     }
     return (isurus_str)isurus_arena_track(out);
 }
+#endif /* ISURUS_RT_NEED_CRYPTO && ISURUS_RT_NEED_REGEX_TIME_V24 */
 
 #endif /* ISURUS_RT_NEED_STDLIB_V26 */
 /* === ISURUS_RT_SEC:STDLIB_V26_END === */
@@ -7891,7 +8103,11 @@ static inline int64_t isurus_reactor_send_nb(int64_t fd, isurus_str data) {
     }
     return (int64_t)n;
 #else
+#if defined(MSG_NOSIGNAL)
+    ssize_t n = send((int)fd, data, len, MSG_NOSIGNAL);
+#else
     ssize_t n = send((int)fd, data, len, 0);
+#endif
     if (n < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
         return -1;
@@ -7975,7 +8191,11 @@ static inline int64_t isurus_reactor_send_nb_off(int64_t fd, isurus_str data, in
     }
     return (int64_t)n;
 #else
+#if defined(MSG_NOSIGNAL)
+    ssize_t n = send((int)fd, data + off, rem, MSG_NOSIGNAL);
+#else
     ssize_t n = send((int)fd, data + off, rem, 0);
+#endif
     if (n < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
         return -1;
@@ -8200,6 +8420,7 @@ static inline isurus_str isurus_raw_ws_upgrade_response(isurus_str raw_req) {
     return (isurus_str)isurus_arena_track(out);
 }
 
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_DECEPTION)
 /* Reactor-integrated non-blocking Deception.Tarpit handle wrapper */
 typedef struct {
     int64_t fd;
@@ -8254,6 +8475,7 @@ static inline void isurus_tarpit_close(int64_t handle) {
     isurus_tarpit_handle* h = (isurus_tarpit_handle*)(uintptr_t)handle;
     free(h);
 }
+#endif /* ISURUS_RT_NEED_DECEPTION */
 
 #endif /* ISURUS_RT_NEED_HTTP_WS_T2 */
 /* === ISURUS_RT_SEC:HTTP_WS_T2_END === */

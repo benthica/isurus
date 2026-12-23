@@ -76,6 +76,7 @@ pub fn emit_with_hook_options(
         emits_mldsa: false,
         emits_hybrid_sig: false,
         pending_stdlib_wrappers: Vec::new(),
+        pending_opt_res_rc_defs: Vec::new(),
         hardened,
         mtd_seed,
         debug,
@@ -108,8 +109,11 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_deception_",
             "isurus_fnv1a_mix",
             "isurus_sha256",
+            "isurus_tarpit_close",
             "isurus_tarpit_init",
+            "isurus_tarpit_new",
             "isurus_tarpit_step",
+            "isurus_tarpit_tick",
             "ISURUS_TARPIT_",
             "ISURUS_DECEPTION_",
         ]),
@@ -285,8 +289,8 @@ fn filter_runtime_header(rt: &str, body: &str, hook: &str) -> String {
     while changed {
         changed = false;
         let deps: &[(&str, &[&str])] = &[
-            ("HTTP_WS_T2", &["DECEPTION", "STDLIB_V26"]),
-            ("STDLIB_V26", &["CRYPTO", "SIGNALS_V21", "REGEX_TIME_V24"]),
+            ("HTTP_WS_T2", &["STDLIB_V26"]),
+            ("STDLIB_V26", &["SIGNALS_V21"]),
             ("ASYNC_REACTOR_V24", &["CRYPTO", "TCP_V22"]),
             ("TCP_V22", &["SIGNALS_V21"]),
             ("PQC_ENV", &["CRYPTO"]),
@@ -298,6 +302,29 @@ fn filter_runtime_header(rt: &str, body: &str, hook: &str) -> String {
                         changed = true;
                     }
                 }
+            }
+        }
+        // Fine-grained cross-section deps for guarded helpers inside STDLIB_V26.
+        let any_used = |needles: &[&str]| {
+            needles
+                .iter()
+                .any(|n| body.contains(n) || hook.contains(n))
+        };
+        if any_used(&["isurus_raw_ws_decode_frame"]) {
+            if needed.insert("CRYPTO") {
+                changed = true;
+            }
+            if needed.insert("REGEX_TIME_V24") {
+                changed = true;
+            }
+        }
+        if any_used(&[
+            "isurus_raw_time_format_utc",
+            "isurus_raw_time_parse_utc",
+            "isurus_time_format_tz",
+        ]) {
+            if needed.insert("REGEX_TIME_V24") {
+                changed = true;
             }
         }
     }
@@ -410,6 +437,7 @@ struct CGen<'a> {
     emits_mldsa: bool,
     emits_hybrid_sig: bool,
     pending_stdlib_wrappers: Vec<(&'static str, &'static str)>,
+    pending_opt_res_rc_defs: Vec<String>,
     hardened: bool,
     mtd_seed: u64,
     debug: bool,
@@ -1214,6 +1242,14 @@ impl<'a> CGen<'a> {
                 let inner_c = self.c_type(inner);
                 self.out
                     .push_str(&format!("ISURUS_DEFINE_OPT({}, {})\n", name, inner_c));
+                if self.is_managed_ty(inner) {
+                    self.out
+                        .push_str(&format!("ISURUS_DEFINE_OPT_RC_DECL({})\n", name));
+                    self.pending_opt_res_rc_defs.push(format!(
+                        "ISURUS_DEFINE_OPT_RC({}, {}_inc, {}_dec)\n",
+                        name, inner_c, inner_c
+                    ));
+                }
             
                 if name == "isurus_opt_str" {
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_env_get", "static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
@@ -1247,6 +1283,26 @@ impl<'a> CGen<'a> {
                 let err_c = self.c_type(err);
                 self.out
                     .push_str(&format!("ISURUS_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
+                let ok_m = self.is_managed_ty(ok);
+                let err_m = self.is_managed_ty(err);
+                if ok_m || err_m {
+                    let (ok_inc, ok_dec) = if ok_m {
+                        (format!("{}_inc", ok_c), format!("{}_dec", ok_c))
+                    } else {
+                        ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
+                    };
+                    let (err_inc, err_dec) = if err_m {
+                        (format!("{}_inc", err_c), format!("{}_dec", err_c))
+                    } else {
+                        ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
+                    };
+                    self.out
+                        .push_str(&format!("ISURUS_DEFINE_RES_RC_DECL({})\n", name));
+                    self.pending_opt_res_rc_defs.push(format!(
+                        "ISURUS_DEFINE_RES_RC({}, {}, {}, {}, {})\n",
+                        name, ok_inc, ok_dec, err_inc, err_dec
+                    ));
+                }
             
                 if name == "isurus_res_str_str" {
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_read", "static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n"));
@@ -1907,6 +1963,14 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out.push_str("}\n");
         }
         if !rc_structs.is_empty() {
+            self.out.push('\n');
+        }
+
+        // 4b-2. Opt-in Perceus RC helper bodies for opt[T]/res[T, E] with managed payloads
+        if !self.pending_opt_res_rc_defs.is_empty() {
+            for def in self.pending_opt_res_rc_defs.drain(..) {
+                self.out.push_str(&def);
+            }
             self.out.push('\n');
         }
 
