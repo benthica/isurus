@@ -12,10 +12,18 @@ pub struct ProveResult {
     pub detail: String,
 }
 
-fn smt_sort(ty: &Type) -> Option<&'static str> {
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProveOptions {
+    pub ieee754: bool,
+    pub assume_finite: bool,
+}
+
+const SMT_FP64_SORT: &str = "(_ FloatingPoint 11 53)";
+
+fn smt_sort(ty: &Type, ieee754: bool) -> Option<&'static str> {
     match ty {
         Type::I64 | Type::U8 | Type::U32 | Type::U64 => Some("Int"),
-        Type::F64 => Some("Real"),
+        Type::F64 => Some(if ieee754 { SMT_FP64_SORT } else { "Real" }),
         Type::Bool => Some("Bool"),
         _ => None,
     }
@@ -95,6 +103,7 @@ fn format_smt_real(raw: &str) -> Result<String, String> {
 
 struct SmtCtx<'a> {
     module: Option<&'a Module>,
+    ieee754: bool,
     real_vars: HashSet<String>,
     has_real: bool,
     has_int: bool,
@@ -105,9 +114,10 @@ struct SmtCtx<'a> {
 }
 
 impl<'a> SmtCtx<'a> {
-    fn new(module: Option<&'a Module>) -> Self {
+    fn new(module: Option<&'a Module>, ieee754: bool) -> Self {
         Self {
             module,
+            ieee754,
             real_vars: HashSet::new(),
             has_real: false,
             has_int: false,
@@ -115,6 +125,14 @@ impl<'a> SmtCtx<'a> {
             decls: Vec::new(),
             declared_fns: HashSet::new(),
             fresh_id: 0,
+        }
+    }
+
+    fn float_sort(&self) -> &'static str {
+        if self.ieee754 {
+            SMT_FP64_SORT
+        } else {
+            "Real"
         }
     }
 
@@ -154,7 +172,7 @@ impl<'a> SmtCtx<'a> {
         let fn_decl = self
             .find_fn(callee)
             .ok_or_else(|| format!("unsupported expression in SMT proof model (unknown call '{}')", callee))?;
-        let ret_sort = smt_sort(&fn_decl.ret_ty).ok_or_else(|| {
+        let ret_sort = smt_sort(&fn_decl.ret_ty, self.ieee754).ok_or_else(|| {
             format!(
                 "call '{}' return type '{}' not supported in SMT mode",
                 callee,
@@ -166,14 +184,14 @@ impl<'a> SmtCtx<'a> {
             return Ok(sym);
         }
         self.has_uf = true;
-        if ret_sort == "Real" {
+        if ret_sort == self.float_sort() {
             self.has_real = true;
         } else if ret_sort == "Int" {
             self.has_int = true;
         }
         let mut arg_sorts = Vec::new();
         for p in &fn_decl.params {
-            let s = smt_sort(&p.ty).ok_or_else(|| {
+            let s = smt_sort(&p.ty, self.ieee754).ok_or_else(|| {
                 format!(
                     "call '{}' param '{}' type '{}' not supported in SMT mode",
                     callee,
@@ -181,7 +199,7 @@ impl<'a> SmtCtx<'a> {
                     p.ty.display()
                 )
             })?;
-            if s == "Real" {
+            if s == self.float_sort() {
                 self.has_real = true;
             } else if s == "Int" {
                 self.has_int = true;
@@ -202,7 +220,7 @@ impl<'a> SmtCtx<'a> {
             let mut c_env = HashMap::new();
             let saved_real = self.real_vars.clone();
             for p in &fn_decl.params {
-                let s = smt_sort(&p.ty).unwrap();
+                let s = smt_sort(&p.ty, self.ieee754).unwrap();
                 let psym = format!("p_{}", p.name);
                 binders.push(format!("({} {})", psym, s));
                 call_args.push(psym.clone());
@@ -277,7 +295,12 @@ impl<'a> SmtCtx<'a> {
             ExprKind::UInt(n) => Ok(format!("{}", n)),
             ExprKind::Float(raw) => {
                 self.has_real = true;
-                format_smt_real(raw)
+                let real_lit = format_smt_real(raw)?;
+                if self.ieee754 {
+                    Ok(format!("((_ to_fp 11 53) RNE {})", real_lit))
+                } else {
+                    Ok(real_lit)
+                }
             }
             ExprKind::Bool(b) => Ok(if *b { "true" } else { "false" }.to_string()),
             ExprKind::Ident(name) => Ok(env
@@ -285,9 +308,16 @@ impl<'a> SmtCtx<'a> {
                 .cloned()
                 .unwrap_or_else(|| format!("v_{}", name))),
             ExprKind::Unary { op, expr } => {
+                let is_fp = self.ieee754 && self.is_real_expr(expr);
                 let inner = self.expr_to_smt(expr, env)?;
                 match op {
-                    UnaryOp::Neg => Ok(format!("(- {})", inner)),
+                    UnaryOp::Neg => {
+                        if is_fp {
+                            Ok(format!("(fp.neg {})", inner))
+                        } else {
+                            Ok(format!("(- {})", inner))
+                        }
+                    }
                     UnaryOp::Not => Ok(format!("(not {})", inner)),
                     UnaryOp::BitNot => {
                         Err("bitwise ~ is not supported in Int SMT mode".to_string())
@@ -298,42 +328,92 @@ impl<'a> SmtCtx<'a> {
                 let is_real = self.is_real_expr(left) || self.is_real_expr(right);
                 let l = self.expr_to_smt(left, env)?;
                 let r = self.expr_to_smt(right, env)?;
-                let s = match op {
-                    BinOp::Add => format!("(+ {} {})", l, r),
-                    BinOp::Sub => format!("(- {} {})", l, r),
-                    BinOp::Mul => format!("(* {} {})", l, r),
-                    BinOp::Div => {
-                        if is_real {
-                            format!("(/ {} {})", l, r)
-                        } else {
-                            format!("(div {} {})", l, r)
-                        }
-                    }
-                    BinOp::Mod => {
-                        if is_real {
-                            return Err("modulo '%' is not supported for f64/Real in SMT mode"
+                let s = if self.ieee754 && is_real {
+                    match op {
+                        BinOp::Add => format!("(fp.add RNE {} {})", l, r),
+                        BinOp::Sub => format!("(fp.sub RNE {} {})", l, r),
+                        BinOp::Mul => format!("(fp.mul RNE {} {})", l, r),
+                        BinOp::Div => format!("(fp.div RNE {} {})", l, r),
+                        BinOp::Mod => {
+                            return Err("modulo '%' is not supported for f64/FP in SMT mode"
                                 .to_string());
                         }
-                        format!("(mod {} {})", l, r)
+                        BinOp::Eq => format!("(fp.eq {} {})", l, r),
+                        BinOp::Ne => format!("(not (fp.eq {} {}))", l, r),
+                        BinOp::Lt => format!("(fp.lt {} {})", l, r),
+                        BinOp::Le => format!("(fp.leq {} {})", l, r),
+                        BinOp::Gt => format!("(fp.gt {} {})", l, r),
+                        BinOp::Ge => format!("(fp.geq {} {})", l, r),
+                        BinOp::And => format!("(and {} {})", l, r),
+                        BinOp::Or => format!("(or {} {})", l, r),
+                        _ => {
+                            return Err(format!(
+                                "operator '{}' is not supported in SMT mode",
+                                op.symbol()
+                            ))
+                        }
                     }
-                    BinOp::Eq => format!("(= {} {})", l, r),
-                    BinOp::Ne => format!("(not (= {} {}))", l, r),
-                    BinOp::Lt => format!("(< {} {})", l, r),
-                    BinOp::Le => format!("(<= {} {})", l, r),
-                    BinOp::Gt => format!("(> {} {})", l, r),
-                    BinOp::Ge => format!("(>= {} {})", l, r),
-                    BinOp::And => format!("(and {} {})", l, r),
-                    BinOp::Or => format!("(or {} {})", l, r),
-                    _ => {
-                        return Err(format!(
-                            "operator '{}' is not supported in SMT mode",
-                            op.symbol()
-                        ))
+                } else {
+                    match op {
+                        BinOp::Add => format!("(+ {} {})", l, r),
+                        BinOp::Sub => format!("(- {} {})", l, r),
+                        BinOp::Mul => format!("(* {} {})", l, r),
+                        BinOp::Div => {
+                            if is_real {
+                                format!("(/ {} {})", l, r)
+                            } else {
+                                format!("(div {} {})", l, r)
+                            }
+                        }
+                        BinOp::Mod => {
+                            if is_real {
+                                return Err("modulo '%' is not supported for f64/Real in SMT mode"
+                                    .to_string());
+                            }
+                            format!("(mod {} {})", l, r)
+                        }
+                        BinOp::Eq => format!("(= {} {})", l, r),
+                        BinOp::Ne => format!("(not (= {} {}))", l, r),
+                        BinOp::Lt => format!("(< {} {})", l, r),
+                        BinOp::Le => format!("(<= {} {})", l, r),
+                        BinOp::Gt => format!("(> {} {})", l, r),
+                        BinOp::Ge => format!("(>= {} {})", l, r),
+                        BinOp::And => format!("(and {} {})", l, r),
+                        BinOp::Or => format!("(or {} {})", l, r),
+                        _ => {
+                            return Err(format!(
+                                "operator '{}' is not supported in SMT mode",
+                                op.symbol()
+                            ))
+                        }
                     }
                 };
                 Ok(s)
             }
             ExprKind::Call { callee, args } => {
+                if self.ieee754 && args.len() == 1 {
+                    match callee.as_str() {
+                        "is_nan" | "f64_is_nan" => {
+                            self.has_real = true;
+                            let x = self.expr_to_smt(&args[0], env)?;
+                            return Ok(format!("(fp.isNaN {})", x));
+                        }
+                        "is_inf" | "f64_is_inf" => {
+                            self.has_real = true;
+                            let x = self.expr_to_smt(&args[0], env)?;
+                            return Ok(format!("(fp.isInfinite {})", x));
+                        }
+                        "is_finite" | "f64_is_finite" => {
+                            self.has_real = true;
+                            let x = self.expr_to_smt(&args[0], env)?;
+                            return Ok(format!(
+                                "(not (or (fp.isNaN {}) (fp.isInfinite {})))",
+                                x, x
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
                 let sym = self.ensure_callee_declared(callee)?;
                 let mut smt_args = Vec::with_capacity(args.len());
                 for a in args {
@@ -391,7 +471,8 @@ impl<'a> SmtCtx<'a> {
                     }
                     if top_level && is_real {
                         let sym = self.next_fresh("let", name);
-                        self.decls.push(format!("(declare-const {} Real)", sym));
+                        self.decls
+                            .push(format!("(declare-const {} {})", sym, self.float_sort()));
                         self.decls.push(format!("(assert (= {} {}))", sym, v));
                         env.insert(name.clone(), sym);
                     } else {
@@ -407,7 +488,8 @@ impl<'a> SmtCtx<'a> {
                     }
                     if top_level && is_real {
                         let sym = self.next_fresh("assign", name);
-                        self.decls.push(format!("(declare-const {} Real)", sym));
+                        self.decls
+                            .push(format!("(declare-const {} {})", sym, self.float_sort()));
                         self.decls.push(format!("(assert (= {} {}))", sym, v));
                         env.insert(name.clone(), sym);
                     } else {
@@ -489,7 +571,7 @@ impl<'a> SmtCtx<'a> {
                     }
                     for name in mutated {
                         let is_real = self.real_vars.contains(&name);
-                        let sort = if is_real { "Real" } else { "Int" };
+                        let sort = if is_real { self.float_sort() } else { "Int" };
                         let sym = self.next_fresh("loop", &name);
                         self.decls.push(format!("(declare-const {} {})", sym, sort));
                         env.insert(name, sym);
@@ -504,21 +586,25 @@ impl<'a> SmtCtx<'a> {
 
 #[allow(dead_code)]
 pub fn emit_fn_smt2(f: &FnDecl) -> Result<String, String> {
-    emit_fn_smt2_ctx(f, None)
+    emit_fn_smt2_ctx(f, None, ProveOptions::default())
 }
 
-fn emit_fn_smt2_ctx(f: &FnDecl, module: Option<&Module>) -> Result<String, String> {
+fn emit_fn_smt2_ctx(
+    f: &FnDecl,
+    module: Option<&Module>,
+    opts: ProveOptions,
+) -> Result<String, String> {
     if !f.uses.is_empty() {
         return Err("only pure functions (uses []) can be formally proved".to_string());
     }
     if f.post.is_empty() {
         return Err("function has no post-contract to prove".to_string());
     }
-    let ret_sort = smt_sort(&f.ret_ty)
+    let ret_sort = smt_sort(&f.ret_ty, opts.ieee754)
         .ok_or_else(|| format!("return type '{}' not supported in SMT mode", f.ret_ty.display()))?;
 
-    let mut ctx = SmtCtx::new(module);
-    if ret_sort == "Real" {
+    let mut ctx = SmtCtx::new(module, opts.ieee754);
+    if ret_sort == ctx.float_sort() {
         ctx.has_real = true;
     } else if ret_sort == "Int" {
         ctx.has_int = true;
@@ -526,14 +612,14 @@ fn emit_fn_smt2_ctx(f: &FnDecl, module: Option<&Module>) -> Result<String, Strin
 
     let mut env = HashMap::new();
     for p in &f.params {
-        let sort = smt_sort(&p.ty).ok_or_else(|| {
+        let sort = smt_sort(&p.ty, opts.ieee754).ok_or_else(|| {
             format!(
                 "param '{}' type '{}' not supported in SMT mode",
                 p.name,
                 p.ty.display()
             )
         })?;
-        if sort == "Real" {
+        if sort == ctx.float_sort() {
             ctx.has_real = true;
             ctx.real_vars.insert(p.name.clone());
         } else if sort == "Int" {
@@ -543,6 +629,12 @@ fn emit_fn_smt2_ctx(f: &FnDecl, module: Option<&Module>) -> Result<String, Strin
         ctx.decls.push(format!("(declare-const {} {})", sym, sort));
         if let Some(ax) = smt_range_axiom(&sym, &p.ty) {
             ctx.decls.push(ax);
+        }
+        if opts.ieee754 && opts.assume_finite && matches!(p.ty, Type::F64) {
+            ctx.decls.push(format!(
+                "(assert (not (or (fp.isNaN {}) (fp.isInfinite {}))))",
+                sym, sym
+            ));
         }
         env.insert(p.name.clone(), sym);
     }
@@ -562,7 +654,7 @@ fn emit_fn_smt2_ctx(f: &FnDecl, module: Option<&Module>) -> Result<String, Strin
     for post in &f.post {
         let mut penv = env.clone();
         penv.insert(post.result_name.clone(), "__isurus_result".to_string());
-        if ret_sort == "Real" {
+        if ret_sort == ctx.float_sort() {
             ctx.real_vars.insert(post.result_name.clone());
         } else {
             ctx.real_vars.remove(&post.result_name);
@@ -572,7 +664,13 @@ fn emit_fn_smt2_ctx(f: &FnDecl, module: Option<&Module>) -> Result<String, Strin
         post_clauses.push(p_smt);
     }
 
-    let logic = if ctx.has_real && (ctx.has_int || ctx.has_uf) {
+    let logic = if ctx.ieee754 && ctx.has_real {
+        if ctx.has_int || ctx.has_uf {
+            "ALL"
+        } else {
+            "QF_FP"
+        }
+    } else if ctx.has_real && (ctx.has_int || ctx.has_uf) {
         "AUFNIRA"
     } else if ctx.has_real {
         "QF_NRA"
@@ -1297,6 +1395,15 @@ fn try_interval_prove(f: &FnDecl) -> Option<(String, String)> {
 }
 
 pub fn prove_module(module: &Module, target_fn: Option<&str>, emit_only: bool) -> Vec<ProveResult> {
+    prove_module_with_options(module, target_fn, emit_only, ProveOptions::default())
+}
+
+pub fn prove_module_with_options(
+    module: &Module,
+    target_fn: Option<&str>,
+    emit_only: bool,
+    opts: ProveOptions,
+) -> Vec<ProveResult> {
     let mut results = Vec::new();
     for f in &module.functions {
         if f.post.is_empty() || !f.uses.is_empty() {
@@ -1307,7 +1414,7 @@ pub fn prove_module(module: &Module, target_fn: Option<&str>, emit_only: bool) -
                 continue;
             }
         }
-        match emit_fn_smt2_ctx(f, Some(module)) {
+        match emit_fn_smt2_ctx(f, Some(module), opts) {
             Ok(smt2) => {
                 if emit_only {
                     results.push(ProveResult {
@@ -1562,5 +1669,141 @@ pub fn tile_count(n: i64, tile: i64) -> i64
         assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
         assert!(smt.contains("(set-logic ALL)"), "{}", smt);
         assert!(smt.contains("(div "), "{}", smt);
+    }
+
+    #[test]
+    fn emit_ieee754_qf_fp_rne_ops_and_to_fp_literals() {
+        let src = r#"
+mod t
+pub fn fp_ops(a: f64, b: f64) -> f64
+    uses []
+    pre a < 10.0 && a <= 10.0 && b > 0.0 && b >= 1.0 && a != b
+    post (out) => out == (-a)
+{
+    let s: f64 = a + b
+    let d: f64 = s - 0.5
+    let p: f64 = d * 2.0
+    let q: f64 = p / b
+    return -q
+}
+"#;
+        let m = parse_src(src);
+        let opts = ProveOptions {
+            ieee754: true,
+            assume_finite: false,
+        };
+        let res = prove_module_with_options(&m, None, true, opts);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic QF_FP)"), "{}", smt);
+        assert!(
+            smt.contains("(declare-const v_a (_ FloatingPoint 11 53))"),
+            "{}",
+            smt
+        );
+        assert!(
+            smt.contains("(declare-const __isurus_result (_ FloatingPoint 11 53))"),
+            "{}",
+            smt
+        );
+        assert!(smt.contains("((_ to_fp 11 53) RNE 10.0)"), "{}", smt);
+        assert!(smt.contains("((_ to_fp 11 53) RNE 0.5)"), "{}", smt);
+        assert!(smt.contains("(fp.add RNE "), "{}", smt);
+        assert!(smt.contains("(fp.sub RNE "), "{}", smt);
+        assert!(smt.contains("(fp.mul RNE "), "{}", smt);
+        assert!(smt.contains("(fp.div RNE "), "{}", smt);
+        assert!(smt.contains("(fp.neg "), "{}", smt);
+        assert!(smt.contains("(fp.lt "), "{}", smt);
+        assert!(smt.contains("(fp.leq "), "{}", smt);
+        assert!(smt.contains("(fp.gt "), "{}", smt);
+        assert!(smt.contains("(fp.geq "), "{}", smt);
+        assert!(smt.contains("(fp.eq "), "{}", smt);
+        assert!(smt.contains("(not (fp.eq v_a v_b))"), "{}", smt);
+        assert!(!smt.contains("Real"), "{}", smt);
+    }
+
+    #[test]
+    fn emit_ieee754_nan_inf_finite_and_finite_guard() {
+        let src = r#"
+mod t
+pub fn safe_ratio(x: f64, y: f64) -> f64
+    uses []
+    pre is_finite(x) && !is_nan(y) && !is_inf(y)
+    post (out) => is_finite(out) || is_nan(out) || is_inf(out)
+{
+    return x / y
+}
+"#;
+        let m = parse_src(src);
+        let opts = ProveOptions {
+            ieee754: true,
+            assume_finite: true,
+        };
+        let res = prove_module_with_options(&m, None, true, opts);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic QF_FP)"), "{}", smt);
+        assert!(
+            smt.contains("(assert (not (or (fp.isNaN v_x) (fp.isInfinite v_x))))"),
+            "{}",
+            smt
+        );
+        assert!(
+            smt.contains("(assert (not (or (fp.isNaN v_y) (fp.isInfinite v_y))))"),
+            "{}",
+            smt
+        );
+        assert!(smt.contains("(fp.isNaN v_y)"), "{}", smt);
+        assert!(smt.contains("(fp.isInfinite v_y)"), "{}", smt);
+        assert!(
+            smt.contains("(not (or (fp.isNaN __isurus_result) (fp.isInfinite __isurus_result)))"),
+            "{}",
+            smt
+        );
+    }
+
+    #[test]
+    fn emit_ieee754_mixed_int_uses_all_logic() {
+        let src = r#"
+mod t
+pub fn det_sqrt_fp(x: f64, iters: i64) -> f64
+    uses []
+    pre x >= 0.0 && iters >= 1
+    post (out) => out >= 0.0
+{
+    if x == 0.0 {
+        return 0.0
+    }
+    let mut g: f64 = x
+    let mut i: i64 = 0
+    while i < iters {
+        g = 0.5 * (g + x / g)
+        i = i + 1
+    }
+    return g
+}
+"#;
+        let m = parse_src(src);
+        let opts = ProveOptions {
+            ieee754: true,
+            assume_finite: false,
+        };
+        let res = prove_module_with_options(&m, None, true, opts);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic ALL)"), "{}", smt);
+        assert!(
+            smt.contains("(declare-const v_x (_ FloatingPoint 11 53))"),
+            "{}",
+            smt
+        );
+        assert!(smt.contains("(declare-const v_iters Int)"), "{}", smt);
+        assert!(smt.contains("(_ FloatingPoint 11 53))"), "{}", smt);
     }
 }

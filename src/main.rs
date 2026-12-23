@@ -1464,6 +1464,8 @@ fn main() {
         }
         "prove" => {
             let mut emit_smt2 = false;
+            let mut ieee754 = false;
+            let mut assume_finite = false;
             let mut ai_mode = false;
             let mut no_manifest = false;
             let mut fn_opt: Option<String> = None;
@@ -1473,6 +1475,8 @@ fn main() {
             while i < args.len() {
                 match args[i].as_str() {
                     "--emit-smt2" => emit_smt2 = true,
+                    "--ieee754" | "--fp" => ieee754 = true,
+                    "--assume-finite" => assume_finite = true,
                     "--ai" => ai_mode = true,
                     "--no-manifest" => no_manifest = true,
                     "--fn" => {
@@ -1540,7 +1544,11 @@ fn main() {
                     exit(1);
                 }
             };
-            let results = prove::prove_module(&m, fn_opt.as_deref(), emit_smt2);
+            let opts = prove::ProveOptions {
+                ieee754,
+                assume_finite,
+            };
+            let results = prove::prove_module_with_options(&m, fn_opt.as_deref(), emit_smt2, opts);
             if emit_smt2 {
                 for r in &results {
                     if !r.smt2.is_empty() {
