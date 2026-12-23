@@ -158,6 +158,12 @@ pub fn home_dir() -> Result<PathBuf, String> {
 }
 
 fn helper_path() -> Result<PathBuf, String> {
+    static COMPILE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let _guard = COMPILE_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let src = helper_source();
     let hash = &sha256_hex(src.as_bytes())[..16];
     let dir = yant_root()?.join("tools");
@@ -168,10 +174,16 @@ fn helper_path() -> Result<PathBuf, String> {
     if exe.is_file() {
         return Ok(exe);
     }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let c_path = dir.join(format!("mldsa65-{}.c", hash));
     fs::write(&c_path, src.as_bytes())
         .map_err(|e| format!("failed to write '{}': {}", c_path.display(), e))?;
-    let tmp = dir.join(format!("mldsa65-{}-tmp-{}", hash, std::process::id()));
+    let tmp = dir.join(format!(
+        "mldsa65-{}-tmp-{}-{}",
+        hash,
+        std::process::id(),
+        seq
+    ));
     let compiled = cc::compile_c(&c_path, &tmp, OptLevel::O2).map_err(|e| {
         format!(
             "failed to compile the ML-DSA-65 helper with the host C toolchain: {}",
