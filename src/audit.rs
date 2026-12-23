@@ -378,7 +378,9 @@ fn count_declassify_expr(expr: &crate::ast::Expr) -> usize {
 fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
     use crate::ast::Stmt;
     match stmt {
-        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => count_declassify_expr(value),
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::FieldAssign { value, .. } => {
+            count_declassify_expr(value)
+        }
         Stmt::Return { value: Some(e), .. } | Stmt::Expr { expr: e, .. } => count_declassify_expr(e),
         Stmt::If { cond, then_body, else_body, .. } => {
             count_declassify_expr(cond)

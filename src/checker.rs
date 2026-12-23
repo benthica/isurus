@@ -1570,6 +1570,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             current_post: cur_post,
             non_send_closures: HashSet::new(),
             scope_depth: 0,
+            loop_depth: 0,
             ai_ratchet_latched: false,
         };
 
@@ -1646,6 +1647,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 current_post: &[],
                 non_send_closures: HashSet::new(),
                 scope_depth: 0,
+                loop_depth: 0,
                 ai_ratchet_latched: false,
             };
             for p in &f.params {
@@ -1785,6 +1787,7 @@ struct FnChecker<'a> {
     current_post: &'a [(String, Expr)],
     non_send_closures: HashSet<String>,
     scope_depth: usize,
+    loop_depth: usize,
     ai_ratchet_latched: bool,
 }
 
@@ -2165,6 +2168,80 @@ impl<'a> FnChecker<'a> {
                 }
                 self.update_existing_interval(name, new_iv);
             }
+            Stmt::FieldAssign {
+                object,
+                field,
+                value,
+                span,
+            } => {
+                let Some(info) = self.lookup_var(object) else {
+                    self.err(
+                        *span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown variable '{}'", object),
+                    );
+                    let _ = self.check_expr(value, None);
+                    return;
+                };
+                if !info.mutable {
+                    self.err_patch(
+                        *span,
+                        "E203_IMMUTABLE_ASSIGN",
+                        format!(
+                            "cannot assign to field '{}' of immutable variable '{}'",
+                            field, object
+                        ),
+                        format!("declare with 'let mut {} = ...'", object),
+                    );
+                }
+                let Type::Named(sname) = &info.ty else {
+                    self.err(
+                        *span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "cannot assign field '{}' on non-struct type {}",
+                            field,
+                            info.ty.display()
+                        ),
+                    );
+                    let _ = self.check_expr(value, None);
+                    return;
+                };
+                let Some(sdecl) = self.structs.get(sname).copied() else {
+                    self.err(
+                        *span,
+                        "E202_TYPE_MISMATCH",
+                        format!("type '{}' is not a struct", sname),
+                    );
+                    let _ = self.check_expr(value, None);
+                    return;
+                };
+                let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *field) else {
+                    self.err(
+                        *span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("struct '{}' has no field '{}'", sname, field),
+                    );
+                    let _ = self.check_expr(value, None);
+                    return;
+                };
+                let expected_ty = fdecl.ty.clone();
+                if let Some(actual) = self.check_expr(value, Some(&expected_ty)) {
+                    if actual != expected_ty {
+                        self.err(
+                            *span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "cannot assign {} to '{}.{}' of type {}",
+                                actual.display(),
+                                object,
+                                field,
+                                expected_ty.display()
+                            ),
+                        );
+                    }
+                }
+            }
             Stmt::If {
                 cond,
                 then_body,
@@ -2251,9 +2328,11 @@ impl<'a> FnChecker<'a> {
                 }
                 self.scopes.push(HashMap::new());
                 self.intervals.push(HashMap::new());
+                self.loop_depth += 1;
                 for s in body {
                     self.check_stmt(s);
                 }
+                self.loop_depth -= 1;
                 self.intervals.pop();
                 self.scopes.pop();
             }
@@ -2279,9 +2358,11 @@ impl<'a> FnChecker<'a> {
                 self.type_info.for_elem_types.insert(*span, elem_ty.clone());
                 self.scopes.push(HashMap::new());
                 self.insert_var(var.clone(), elem_ty, false);
+                self.loop_depth += 1;
                 for s in body {
                     self.check_stmt(s);
                 }
+                self.loop_depth -= 1;
                 self.scopes.pop();
             }
             Stmt::Match {
@@ -2430,6 +2511,26 @@ impl<'a> FnChecker<'a> {
                             );
                         }
                     }
+                }
+            }
+            Stmt::Continue { span } => {
+                if self.loop_depth == 0 {
+                    self.err_patch(
+                        *span,
+                        "E252_CONTINUE_OUTSIDE_LOOP",
+                        "'continue' can only be used inside a 'while' or 'for' loop",
+                        "move 'continue' inside a loop body or remove it",
+                    );
+                }
+            }
+            Stmt::Break { span } => {
+                if self.loop_depth == 0 {
+                    self.err_patch(
+                        *span,
+                        "E253_BREAK_OUTSIDE_LOOP",
+                        "'break' can only be used inside a 'while' or 'for' loop",
+                        "move 'break' inside a loop body or remove it",
+                    );
                 }
             }
             Stmt::Return { value, span } => match value {
@@ -4696,10 +4797,12 @@ impl<'a> FnChecker<'a> {
                 }
                 let saved_caps = self.allowed_caps.clone();
                 let saved_ret = self.ret_ty.clone();
+                let saved_loop_depth = self.loop_depth;
                 if !uses.is_empty() {
                     self.allowed_caps = uses.iter().cloned().collect();
                 }
                 self.ret_ty = ret_ty.clone();
+                self.loop_depth = 0;
                 self.scopes.push(HashMap::new());
                 for pr in params {
                     self.insert_var(pr.name.clone(), pr.ty.clone(), false);
@@ -4710,6 +4813,7 @@ impl<'a> FnChecker<'a> {
                 self.scopes.pop();
                 self.allowed_caps = saved_caps;
                 self.ret_ty = saved_ret;
+                self.loop_depth = saved_loop_depth;
                 let param_tys = params.iter().map(|p| p.ty.clone()).collect();
                 Some(Type::Fn(param_tys, Box::new(ret_ty.clone()), uses.clone()))
             }
@@ -4923,6 +5027,12 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             }
             collect_free_vars_expr(value, bound, out);
         }
+        Stmt::FieldAssign { object, value, .. } => {
+            if !bound.contains(object) && !out.contains(object) {
+                out.push(object.clone());
+            }
+            collect_free_vars_expr(value, bound, out);
+        }
         Stmt::If { cond, then_body, else_body, .. } => {
             collect_free_vars_expr(cond, bound, out);
             let mut b1 = bound.clone();
@@ -4971,6 +5081,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             }
         }
         Stmt::Expr { expr, .. } => collect_free_vars_expr(expr, bound, out),
+        Stmt::Continue { .. } | Stmt::Break { .. } => {}
         _ => {}
     }
 }

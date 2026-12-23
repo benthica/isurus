@@ -112,6 +112,20 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
         Stmt::Assign { name, value, .. } => {
             out.push_str(&format!("{}{} = {}\n", pad, name, expr_to_string(value)));
         }
+        Stmt::FieldAssign {
+            object,
+            field,
+            value,
+            ..
+        } => {
+            out.push_str(&format!(
+                "{}{}.{} = {}\n",
+                pad,
+                object,
+                field,
+                expr_to_string(value)
+            ));
+        }
         Stmt::If {
             cond,
             then_body,
@@ -202,6 +216,8 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
             Some(expr) => out.push_str(&format!("{}return {}\n", pad, expr_to_string(expr))),
             None => out.push_str(&format!("{}return\n", pad)),
         },
+        Stmt::Continue { .. } => out.push_str(&format!("{}continue\n", pad)),
+        Stmt::Break { .. } => out.push_str(&format!("{}break\n", pad)),
         Stmt::Expr { expr, .. } => {
             out.push_str(&format!("{}{}\n", pad, expr_to_string(expr)));
         }

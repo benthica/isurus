@@ -207,7 +207,7 @@ fn compile_to_bin(
         }
     }
 
-    let mut c_code = codegen_c::emit_c_hardened(&module, &type_info, hardened);
+    let mut c_code = codegen_c::emit_c_with_options(&module, &type_info, hardened, debug);
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
     }
@@ -1294,10 +1294,13 @@ fn main() {
                 exit(1);
             }
             let mut hardened = false;
+            let mut debug = false;
             let mut path_opt: Option<&str> = None;
             for a in &args[2..] {
                 if a == "--hardened" {
                     hardened = true;
+                } else if a == "--debug" {
+                    debug = true;
                 } else if path_opt.is_none() {
                     path_opt = Some(a.as_str());
                 }
@@ -1323,7 +1326,7 @@ fn main() {
                 }
             }
             match load_and_check_ctx(path, Some(&load_ctx)) {
-                Ok((m, ti)) => print!("{}", codegen_c::emit_c_hardened(&m, &ti, hardened)),
+                Ok((m, ti)) => print!("{}", codegen_c::emit_c_with_options(&m, &ti, hardened, debug)),
                 Err(diags) => {
                     for d in &diags {
                         eprintln!("{}", d.format_human());

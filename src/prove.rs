@@ -98,6 +98,9 @@ fn eval_block_return(
                 let v = expr_to_smt(value, env)?;
                 env.insert(name.clone(), v);
             }
+            Stmt::FieldAssign { .. } => {
+                return Err("struct field mutation not supported in prover".to_string());
+            }
             Stmt::Return { value: Some(e), .. } => {
                 return Ok(Some(expr_to_smt(e, env)?));
             }
@@ -617,6 +620,9 @@ fn collect_paths(
                     cur.vars.insert(name.clone(), iv);
                     next_active.push(cur);
                 }
+                Stmt::FieldAssign { .. } => {
+                    return Err("struct field mutation not supported in interval prover".to_string());
+                }
                 Stmt::Return { value: Some(e), .. } => {
                     let ret_iv = eval_iv(e, &cur)
                         .ok_or_else(|| "unsupported return expression in interval prover".to_string())?;
@@ -730,6 +736,7 @@ fn eval_block_concrete(stmts: &[Stmt], env: &mut HashMap<String, i128>) -> Optio
                 let v = eval_concrete_int(value, env)?;
                 env.insert(name.clone(), v);
             }
+            Stmt::FieldAssign { .. } => return None,
             Stmt::Return { value: Some(e), .. } => {
                 return Some(Some(eval_concrete_int(e, env)?));
             }

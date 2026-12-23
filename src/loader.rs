@@ -464,7 +464,9 @@ fn rewrite_stmt(stmt: &mut Stmt, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
                 cur.insert(name.clone());
             }
         }
-        Stmt::Assign { value, .. } => rewrite_expr(value, map, scopes),
+        Stmt::Assign { value, .. } | Stmt::FieldAssign { value, .. } => {
+            rewrite_expr(value, map, scopes)
+        }
         Stmt::If {
             cond,
             then_body,
@@ -512,6 +514,7 @@ fn rewrite_stmt(stmt: &mut Stmt, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
         }
         Stmt::Return { value: Some(v), .. } => rewrite_expr(v, map, scopes),
         Stmt::Return { value: None, .. } => {}
+        Stmt::Continue { .. } | Stmt::Break { .. } => {}
         Stmt::Expr { expr, .. } => rewrite_expr(expr, map, scopes),
     }
 }

@@ -39,6 +39,12 @@ impl<'a> Parser<'a> {
             .unwrap_or_else(|| self.tokens.last().unwrap())
     }
 
+    fn peek_at(&self, offset: usize) -> &Token {
+        self.tokens
+            .get(self.pos + offset)
+            .unwrap_or_else(|| self.tokens.last().unwrap())
+    }
+
     fn advance(&mut self) -> &Token {
         let idx = self.pos.min(self.tokens.len().saturating_sub(1));
         if !matches!(self.tokens[idx].kind, TokenKind::Eof) {
@@ -860,12 +866,37 @@ impl<'a> Parser<'a> {
                 };
                 Some(Stmt::Return { value, span: sp })
             }
+            TokenKind::Continue => {
+                self.advance();
+                Some(Stmt::Continue { span: sp })
+            }
+            TokenKind::Break => {
+                self.advance();
+                Some(Stmt::Break { span: sp })
+            }
             TokenKind::Ident(name) if self.peek_next().kind == TokenKind::Eq => {
                 self.advance();
                 self.advance();
                 let value = self.parse_expr()?;
                 Some(Stmt::Assign {
                     name,
+                    value,
+                    span: sp,
+                })
+            }
+            TokenKind::Ident(object)
+                if self.peek_next().kind == TokenKind::Dot
+                    && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+                    && self.peek_at(3).kind == TokenKind::Eq =>
+            {
+                self.advance();
+                self.advance();
+                let (field, _) = self.expect_ident("field name after '.'")?;
+                self.advance();
+                let value = self.parse_expr()?;
+                Some(Stmt::FieldAssign {
+                    object,
+                    field,
                     value,
                     span: sp,
                 })

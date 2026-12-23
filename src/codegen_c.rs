@@ -11,6 +11,15 @@ pub fn emit_c_hardened(module: &Module, type_info: &TypeInfo, hardened: bool) ->
     emit_with_hook_hardened(module, type_info, "", hardened)
 }
 
+pub fn emit_c_with_options(
+    module: &Module,
+    type_info: &TypeInfo,
+    hardened: bool,
+    debug: bool,
+) -> String {
+    emit_with_hook_options(module, type_info, "", hardened, debug)
+}
+
 // Keep the runtime and generated code on the same version, even after cargo install.
 pub fn emit_with_hook(module: &Module, type_info: &TypeInfo, hook: &str) -> String {
     emit_with_hook_hardened(module, type_info, hook, false)
@@ -21,6 +30,16 @@ pub fn emit_with_hook_hardened(
     type_info: &TypeInfo,
     hook: &str,
     hardened: bool,
+) -> String {
+    emit_with_hook_options(module, type_info, hook, hardened, false)
+}
+
+pub fn emit_with_hook_options(
+    module: &Module,
+    type_info: &TypeInfo,
+    hook: &str,
+    hardened: bool,
+    debug: bool,
 ) -> String {
     let pqc_structs = pqc::structs();
     let mtd_seed = if hardened {
@@ -37,6 +56,7 @@ pub fn emit_with_hook_hardened(
         tmp_id: 0,
         rc_scopes: Vec::new(),
         zeroize_scopes: Vec::new(),
+        loop_rc_depths: Vec::new(),
         scope_stack: Vec::new(),
         trampolines: String::new(),
         fn_locals: HashSet::new(),
@@ -46,6 +66,8 @@ pub fn emit_with_hook_hardened(
         emits_mldsa: false,
         hardened,
         mtd_seed,
+        debug,
+        last_emitted_line: 0,
     };
     for s in module.structs.iter().chain(&pqc_structs) {
         gen.structs.insert(s.name.clone(), s);
@@ -119,6 +141,7 @@ struct CGen<'a> {
     tmp_id: usize,
     rc_scopes: Vec<Vec<(String, String)>>,
     zeroize_scopes: Vec<Vec<String>>,
+    loop_rc_depths: Vec<usize>,
     scope_stack: Vec<String>,
     trampolines: String,
     fn_locals: HashSet<String>,
@@ -128,9 +151,41 @@ struct CGen<'a> {
     emits_mldsa: bool,
     hardened: bool,
     mtd_seed: u64,
+    debug: bool,
+    last_emitted_line: usize,
 }
 
 impl<'a> CGen<'a> {
+    fn stmt_span(stmt: &Stmt) -> Span {
+        match stmt {
+            Stmt::Let { span, .. }
+            | Stmt::Assign { span, .. }
+            | Stmt::FieldAssign { span, .. }
+            | Stmt::If { span, .. }
+            | Stmt::While { span, .. }
+            | Stmt::For { span, .. }
+            | Stmt::Match { span, .. }
+            | Stmt::Scope { span, .. }
+            | Stmt::Spawn { span, .. }
+            | Stmt::Return { span, .. }
+            | Stmt::Continue { span }
+            | Stmt::Break { span }
+            | Stmt::Expr { span, .. } => *span,
+        }
+    }
+
+    fn emit_line_directive(&mut self, span: Span) {
+        if !self.debug || span.line == 0 || span.line == self.last_emitted_line {
+            return;
+        }
+        self.last_emitted_line = span.line;
+        self.out.push_str(&format!(
+            "#line {} \"{}.yant\"\n",
+            span.line,
+            c_escape(&self.module.name)
+        ));
+    }
+
     fn pqc_builtin(&mut self, name: &str, f: &FnDecl) -> Option<pqc::Builtin> {
         if !self.module.functions.iter().any(|fun| fun.name == name)
             && !f.params.iter().any(|param| param.name == name)
@@ -475,17 +530,31 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                          \treturn v;\n\
                          }\n\
                          static inline double yant_stdlib_ml_dot(yant_vec_f64 a, yant_vec_f64 b) {\n\
-                         \tint64_t la = yant_vec_f64_len(a);\n\
-                         \tint64_t lb = yant_vec_f64_len(b);\n\
+                         \tconst int64_t la = yant_vec_f64_len(a);\n\
+                         \tconst int64_t lb = yant_vec_f64_len(b);\n\
                          \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
+                         \tconst double* da = la > 0 ? a->data : NULL;\n\
+                         \tconst double* db = la > 0 ? b->data : NULL;\n\
                          \tdouble sum = 0.0;\n\
-                         \tfor (int64_t i = 0; i < la; i++) sum += a->data[i] * b->data[i];\n\
+                         \tfor (int64_t i = 0; i < la; i++) sum += da[i] * db[i];\n\
                          \treturn sum;\n\
                          }\n\
                          static inline double yant_stdlib_ml_cosine_sim(yant_vec_f64 a, yant_vec_f64 b) {\n\
-                         \tdouble d = yant_stdlib_ml_dot(a, b);\n\
-                         \tdouble na = yant_f64_sqrt_portable(yant_stdlib_ml_dot(a, a));\n\
-                         \tdouble nb = yant_f64_sqrt_portable(yant_stdlib_ml_dot(b, b));\n\
+                         \tconst int64_t la = yant_vec_f64_len(a);\n\
+                         \tconst int64_t lb = yant_vec_f64_len(b);\n\
+                         \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
+                         \tconst double* da = la > 0 ? a->data : NULL;\n\
+                         \tconst double* db = la > 0 ? b->data : NULL;\n\
+                         \tdouble d = 0.0, aa = 0.0, bb = 0.0;\n\
+                         \tfor (int64_t i = 0; i < la; i++) {\n\
+                         \t\tconst double ai = da[i];\n\
+                         \t\tconst double bi = db[i];\n\
+                         \t\td += ai * bi;\n\
+                         \t\taa += ai * ai;\n\
+                         \t\tbb += bi * bi;\n\
+                         \t}\n\
+                         \tconst double na = yant_f64_sqrt_portable(aa);\n\
+                         \tconst double nb = yant_f64_sqrt_portable(bb);\n\
                          \tif (na == 0.0 || nb == 0.0) return 0.0;\n\
                          \treturn d / (na * nb);\n\
                          }\n"
@@ -748,6 +817,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 self.rc_scopes.clear();
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.clear();
+                self.loop_rc_depths.clear();
             self.fn_locals.clear();
                 self.zeroize_scopes.push(Vec::new());
                 self.track_secret_parameters(&f.params);
@@ -790,12 +860,19 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             self.rc_scopes.clear();
             self.rc_scopes.push(Vec::new());
             self.zeroize_scopes.clear();
+            self.loop_rc_depths.clear();
             self.fn_locals.clear();
             self.zeroize_scopes.push(Vec::new());
             self.track_secret_parameters(&f.params);
 
+            self.last_emitted_line = 0;
             if f.span.line > 0 {
-                self.out.push_str(&format!("#line {} \"{}.yant\"\n", f.span.line, self.module.name));
+                self.out.push_str(&format!(
+                    "#line {} \"{}.yant\"\n",
+                    f.span.line,
+                    c_escape(&self.module.name)
+                ));
+                self.last_emitted_line = f.span.line;
             }
             if f.name == "main" {
                 self.out.push_str(&format!(
@@ -902,6 +979,8 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             ExprKind::Call { callee, .. } => {
                 matches!(callee.as_str(), "trust" | "declassify" | "settle")
             }
+            ExprKind::MethodCall { method, .. } => matches!(method.as_str(), "get" | "at"),
+            ExprKind::Try(inner) => Self::is_borrowed_alias(&inner.kind),
             _ => false,
         }
     }
@@ -1005,7 +1084,26 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         }
     }
 
+    fn emit_dec_to_depth(&mut self, target_depth: usize, indent: usize) {
+        let pad = "    ".repeat(indent);
+        for zscope in self.zeroize_scopes.iter().skip(target_depth).rev() {
+            for vname in zscope.iter().rev() {
+                self.out.push_str(&format!(
+                    "{}yant_secret_barrier(&{}, sizeof({}));\n{}yant_zeroize(&{}, sizeof({}));\n",
+                    pad, vname, vname, pad, vname, vname
+                ));
+            }
+        }
+        for scope in self.rc_scopes.iter().skip(target_depth).rev() {
+            for (vname, cty) in scope.iter().rev() {
+                self.out
+                    .push_str(&format!("{}{}_dec({});\n", pad, cty, vname));
+            }
+        }
+    }
+
     fn emit_stmt(&mut self, stmt: &Stmt, f: &FnDecl, indent: usize) {
+        self.emit_line_directive(Self::stmt_span(stmt));
         let pad = "    ".repeat(indent);
         match stmt {
             Stmt::Let {
@@ -1080,6 +1178,34 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         .push_str(&format!("{}{} = {};\n", pad, name, val_c));
                 }
             }
+            Stmt::FieldAssign {
+                object,
+                field,
+                value,
+                ..
+            } => {
+                let mut prelude = String::new();
+                let val_c = self.emit_expr(value, f, indent, &mut prelude);
+                self.out.push_str(&prelude);
+                let is_str_rc = matches!(
+                    self.type_info.expr_types.get(&value.span),
+                    Some(Type::Str)
+                );
+                if is_str_rc {
+                    let rhs_c = if Self::is_borrowed_alias(&value.kind) {
+                        format!("yant_str_inc({})", val_c)
+                    } else {
+                        val_c
+                    };
+                    self.out.push_str(&format!(
+                        "{}{{ yant_str _yant_next_s = {}; yant_str_dec({}.{}); {}.{} = _yant_next_s; }}\n",
+                        pad, rhs_c, object, field, object, field
+                    ));
+                } else {
+                    self.out
+                        .push_str(&format!("{}{}.{} = {};\n", pad, object, field, val_c));
+                }
+            }
             Stmt::If {
                 cond,
                 then_body,
@@ -1115,12 +1241,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 self.out.push_str(&prelude);
                 self.out
                     .push_str(&format!("{}while ({}) {{\n", pad, cond_c));
+                self.loop_rc_depths.push(self.rc_scopes.len());
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 1);
                 }
                 self.emit_dec_top_scope(indent + 1);
+                self.loop_rc_depths.pop();
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::For {
@@ -1159,12 +1287,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     "{}        {} {} = {}_at({}, {});\n",
                     pad, elem_c, var, vec_c, vtmp, idx_tmp
                 ));
+                self.loop_rc_depths.push(self.rc_scopes.len());
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 2);
                 }
                 self.emit_dec_top_scope(indent + 2);
+                self.loop_rc_depths.pop();
                 self.out.push_str(&format!("{}    }}\n", pad));
                 self.out.push_str(&format!("{}}}\n", pad));
             }
@@ -1327,6 +1457,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     pad, scope_var, tid, ap
                 ));
             }
+            Stmt::Continue { .. } => {
+                if let Some(&depth) = self.loop_rc_depths.last() {
+                    self.emit_dec_to_depth(depth, indent);
+                }
+                self.out.push_str(&format!("{}continue;\n", pad));
+            }
+            Stmt::Break { .. } => {
+                if let Some(&depth) = self.loop_rc_depths.last() {
+                    self.emit_dec_to_depth(depth, indent);
+                }
+                self.out.push_str(&format!("{}break;\n", pad));
+            }
             Stmt::Return { value, .. } => match value {
                 Some(expr) => {
                     let mut prelude = String::new();
@@ -1352,6 +1494,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         ExprKind::Call { callee, .. }
                             if ret_is_managed
                                 && matches!(callee.as_str(), "trust" | "declassify" | "settle") =>
+                        {
+                            let ct = self.c_type(&f.ret_ty);
+                            format!("{}_inc({})", ct, raw_val_c)
+                        }
+                        ExprKind::MethodCall { method, .. }
+                            if ret_is_managed && matches!(method.as_str(), "get" | "at") =>
+                        {
+                            let ct = self.c_type(&f.ret_ty);
+                            format!("{}_inc({})", ct, raw_val_c)
+                        }
+                        ExprKind::Try(inner)
+                            if ret_is_managed && Self::is_borrowed_alias(&inner.kind) =>
                         {
                             let ct = self.c_type(&f.ret_ty);
                             format!("{}_inc({})", ct, raw_val_c)
@@ -1425,11 +1579,37 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                                 let mut prelude = String::new();
                                 let k_c = self.emit_expr(&args[0], f, indent, &mut prelude);
                                 let v_c = self.emit_expr(&args[1], f, indent, &mut prelude);
+                                let k_ty = self.type_info.expr_types.get(&args[0].span).cloned();
+                                let v_ty = self.type_info.expr_types.get(&args[1].span).cloned();
+                                let k_dec = k_ty
+                                    .filter(|t| (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&args[0].kind))
+                                    .map(|t| (self.fresh_tmp("mkey"), self.c_type(&t)));
+                                let v_dec = v_ty
+                                    .filter(|t| (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&args[1].kind))
+                                    .map(|t| (self.fresh_tmp("mval"), self.c_type(&t)));
+                                let k_arg = if let Some((ref tmp, ref ct)) = k_dec {
+                                    prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, k_c));
+                                    tmp.clone()
+                                } else {
+                                    k_c
+                                };
+                                let v_arg = if let Some((ref tmp, ref ct)) = v_dec {
+                                    prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, v_c));
+                                    tmp.clone()
+                                } else {
+                                    v_c
+                                };
                                 self.out.push_str(&prelude);
                                 self.out.push_str(&format!(
                                     "{}{} = {}_set({}, {}, {});\n",
-                                    pad, mname, mc, mname, k_c, v_c
+                                    pad, mname, mc, mname, k_arg, v_arg
                                 ));
+                                if let Some((tmp, ct)) = k_dec {
+                                    self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                                }
+                                if let Some((tmp, ct)) = v_dec {
+                                    self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                                }
                                 return;
                             }
                         }
@@ -1445,11 +1625,23 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             let vc = self.c_type(&vec_ty);
                             let mut prelude = String::new();
                             let arg_c = self.emit_expr(&args[0], f, indent, &mut prelude);
+                            let a_dec = self.type_info.expr_types.get(&args[0].span).cloned()
+                                .filter(|t| (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&args[0].kind))
+                                .map(|t| (self.fresh_tmp("varg"), self.c_type(&t)));
+                            let elem_arg = if let Some((ref tmp, ref ct)) = a_dec {
+                                prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, arg_c));
+                                tmp.clone()
+                            } else {
+                                arg_c
+                            };
                             self.out.push_str(&prelude);
                             self.out.push_str(&format!(
                                 "{}{} = {}_push({}, {});\n",
-                                pad, vname, vc, vname, arg_c
+                                pad, vname, vc, vname, elem_arg
                             ));
+                            if let Some((tmp, ct)) = a_dec {
+                                self.out.push_str(&format!("{}{}_dec({});\n", pad, ct, tmp));
+                            }
                             return;
                         }
                     }
@@ -2259,13 +2451,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             let n = b_dims[1];
                             let res_ty = Type::Tensor(elem.clone(), vec![m, n]);
                             let restc = self.c_type(&res_ty);
+                            let elem_c = self.c_type(elem);
                             let tc = self.c_type(&recv_ty);
                             let btc = self.c_type(&arg_ty);
                             let atmp = self.fresh_tmp("mm_a");
                             let btmp = self.fresh_tmp("mm_b");
                             let rtmp = self.fresh_tmp("mm_r");
                             prelude.push_str(&format!(
-                                "{pad}{tc} {atmp} = {rc}; {btc} {btmp} = {ac};\n{pad}{restc} {rtmp}; memset(&{rtmp}, 0, sizeof({rtmp}));\n{pad}for (int64_t i = 0; i < {m}; i++) for (int64_t k = 0; k < {k}; k++) for (int64_t j = 0; j < {n}; j++) {rtmp}.data[i * {n} + j] += {atmp}.data[i * {k} + k] * {btmp}.data[k * {n} + j];\n"
+                                "{pad}{tc} {atmp} = {rc}; {btc} {btmp} = {ac};\n{pad}{restc} {rtmp}; memset(&{rtmp}, 0, sizeof({rtmp}));\n{pad}for (int64_t i = 0; i < {m}; i++) {{ {elem_c}* restrict {rtmp}_row = {rtmp}.data + i * {n}; for (int64_t k = 0; k < {k}; k++) {{ const {elem_c} {atmp}_ik = {atmp}.data[i * {k} + k]; const {elem_c}* restrict {btmp}_row = {btmp}.data + k * {n}; for (int64_t j = 0; j < {n}; j++) {rtmp}_row[j] += {atmp}_ik * {btmp}_row[j]; }} }}\n"
                             ));
                             rtmp
                         } else {
@@ -2497,6 +2690,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let saved_out = std::mem::take(&mut self.out);
                 let saved_rc = std::mem::take(&mut self.rc_scopes);
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
+                let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 self.out.push_str(&format!(
@@ -2529,6 +2723,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let fn_def = std::mem::replace(&mut self.out, saved_out);
                 self.rc_scopes = saved_rc;
                 self.zeroize_scopes = saved_z;
+                self.loop_rc_depths = saved_loop_rc;
                 self.trampolines.push_str(&fn_def);
                 cname
             }

@@ -937,16 +937,22 @@ static inline yant_str yant_str_replace(yant_str s, yant_str from, yant_str to) 
         char* copy = (char*)malloc(slen + 1);
         if (!copy) yant_oom();
         memcpy(copy, src, slen + 1);
-        return copy;
+        return yant_str_own(copy);
     }
     size_t rlen = strlen(repl);
+    size_t slen = strlen(src);
     size_t count = 0;
     const char* scan = src;
     while ((scan = strstr(scan, needle)) != NULL) {
         count++;
         scan += nlen;
     }
-    size_t slen = strlen(src);
+    if (count == 0) {
+        char* copy = (char*)malloc(slen + 1);
+        if (!copy) yant_oom();
+        memcpy(copy, src, slen + 1);
+        return yant_str_own(copy);
+    }
     size_t out_len = slen + count * (rlen >= nlen ? (rlen - nlen) : 0);
     if (rlen < nlen) out_len = slen - count * (nlen - rlen);
     char* out = (char*)malloc(out_len + 1);
@@ -962,9 +968,9 @@ static inline yant_str yant_str_replace(yant_str s, yant_str from, yant_str to) 
         dst += rlen;
         scan = hit + nlen;
     }
-    size_t tail = strlen(scan);
+    size_t tail = slen - (size_t)(scan - src);
     memcpy(dst, scan, tail + 1);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline yant_str yant_path_join(yant_str a, yant_str b) {
@@ -1080,7 +1086,7 @@ static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
             if (!out) yant_oom();
             memcpy(out, start, len);
             out[len] = '\0';
-            return out;
+            return yant_str_own(out);
         } else {
             const char* start = p;
             while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') p++;
@@ -1090,7 +1096,7 @@ static inline yant_str yant_raw_json_get(yant_str json, yant_str key) {
             if (!out) yant_oom();
             memcpy(out, start, len);
             out[len] = '\0';
-            return out;
+            return yant_str_own(out);
         }
     }
     free(pat);
@@ -1161,7 +1167,7 @@ static inline char* yant_raw_http_serve_once(int64_t port, yant_str body) {
     }
     free(resp);
     yant_close_sock(cfd);
-    return path_out;
+    return yant_str_own(path_out);
 }
 
 static inline int64_t yant_raw_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) {
@@ -1937,7 +1943,7 @@ static inline char* yant_raw_proc_run(yant_str cmd) {
         return NULL;
     }
 #endif
-    return buf;
+    return yant_str_own(buf);
 }
 
 static inline int64_t yant_raw_proc_status(yant_str cmd) {
@@ -2050,7 +2056,7 @@ static inline char* yant_raw_https_curl(yant_str method, yant_str url, yant_str 
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     if (exit_code != 0) { free(buf); return NULL; }
-    return buf;
+    return yant_str_own(buf);
 #else
     int pfd[2];
     if (pipe(pfd) != 0) return NULL;
@@ -2092,7 +2098,7 @@ static inline char* yant_raw_https_curl(yant_str method, yant_str url, yant_str 
         free(buf);
         return NULL;
     }
-    return buf;
+    return yant_str_own(buf);
 #endif
 }
 
@@ -2199,7 +2205,7 @@ static inline char* yant_raw_http_request(yant_str method, yant_str url, yant_st
     if (!out) { free(resp); yant_oom(); }
     memcpy(out, body_start, out_len + 1);
     free(resp);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline char* yant_raw_http_get(yant_str url) {
@@ -2279,9 +2285,10 @@ static inline bool yant_eq_str(yant_str a, yant_str b) {
         m = NAME##_ensure_unique(m); \
         for (int64_t i = 0; i < m->len; i++) { \
             if (EQ_FN(m->entries[i].key, key)) { \
-                VAL_DEC(m->entries[i].val); \
+                V old = m->entries[i].val; \
                 VAL_INC(val); \
                 m->entries[i].val = val; \
+                VAL_DEC(old); \
                 return m; \
             } \
         } \
@@ -2765,7 +2772,7 @@ static inline char* yant_crypto_aead_decrypt_raw(const uint8_t key[32], const ui
     yant_zeroize(expected_tag, sizeof(expected_tag));
     yant_zeroize(raw, raw_len);
     free(raw);
-    return pt;
+    return yant_str_own(pt);
 }
 
 static inline void yant_crypto_kdf_raw(uint8_t out[32], yant_str password, const uint8_t salt[16], uint32_t rounds) {
@@ -2896,7 +2903,7 @@ static inline yant_str yant_pqc_kem_keygen(void) {
     yant_zeroize(pk, sizeof(pk));
     yant_zeroize(pk_hex, sizeof(pk_hex));
     yant_zeroize(sk_hex, sizeof(sk_hex));
-    return out;
+    return yant_str_own(out);
 }
 
 static inline yant_str yant_pqc_kem_encap(yant_str pk_hex) {
@@ -2918,7 +2925,7 @@ static inline yant_str yant_pqc_kem_encap(yant_str pk_hex) {
     yant_zeroize(ss, sizeof(ss));
     yant_zeroize(eph_hex, sizeof(eph_hex));
     yant_zeroize(ss_hex, sizeof(ss_hex));
-    return out;
+    return yant_str_own(out);
 }
 
 static inline bool yant_pqc_kem_decap_raw(uint8_t ss_out[32], yant_str sk_hex, yant_str ct_hex) {
@@ -3002,7 +3009,7 @@ static inline bool yant_policy_ai_model_allowed(const char* model) {
 static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
     if (!yant_policy_ai_model_allowed(model)) return NULL;
     char* rep = yant_trace_replay_next("AI");
-    if (rep) return rep;
+    if (rep) return yant_str_own(rep);
     const char* mock = getenv("YANT_AI_MOCK");
     if (mock) {
         size_t n = strlen(mock);
@@ -3010,7 +3017,7 @@ static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
         if (!out) yant_oom();
         memcpy(out, mock, n + 1U);
         yant_trace_record_line("AI", out);
-        return out;
+        return yant_str_own(out);
     }
     const char* endpoint = getenv("YANT_AI_ENDPOINT");
     if (endpoint && endpoint[0] != '\0') {
@@ -3039,7 +3046,7 @@ static inline char* yant_raw_ai_infer(yant_str model, yant_str prompt) {
     if (!out) yant_oom();
     snprintf(out, cap, "[%s] %s", m, p);
     yant_trace_record_line("AI", out);
-    return out;
+    return yant_str_own(out);
 }
 
 static inline char* yant_raw_ai_infer_retry(yant_str model, yant_str prompt, yant_str fallback_model, int64_t max_retries) {
@@ -4173,14 +4180,14 @@ static inline yant_str yant_raw_json_obj_get(yant_str json, yant_str key) {
                 if (!out) yant_oom();
                 memcpy(out, vs + 1, len);
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             } else {
                 size_t len = (size_t)(ve - vs);
                 char* out = (char*)malloc(len + 1);
                 if (!out) yant_oom();
                 memcpy(out, vs, len);
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             }
         }
         p = yant_json_skip_ws(ve);
@@ -4218,7 +4225,7 @@ static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
                     }
                 }
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             } else {
                 const char* s = p;
                 while (*p && *p != ',' && *p != '\r' && *p != '\n') p++;
@@ -4227,7 +4234,7 @@ static inline yant_str yant_raw_csv_parse_field(yant_str row, int64_t col_idx) {
                 if (!out) yant_oom();
                 memcpy(out, s, len);
                 out[len] = '\0';
-                return out;
+                return yant_str_own(out);
             }
         }
         if (*p == '"') {
@@ -4304,7 +4311,7 @@ static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_st
                         if (!out) yant_oom();
                         memcpy(out, vs, len);
                         out[len] = '\0';
-                        return out;
+                        return yant_str_own(out);
                     } else {
                         const char* vs = p;
                         while (*p && *p != '\n' && *p != '\r' && *p != '#') p++;
@@ -4315,7 +4322,7 @@ static inline yant_str yant_raw_toml_get(yant_str doc, yant_str section, yant_st
                         if (!out) yant_oom();
                         memcpy(out, vs, len);
                         out[len] = '\0';
-                        return out;
+                        return yant_str_own(out);
                     }
                 }
             }
@@ -4555,7 +4562,7 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     pt[out_blob.cbData] = '\0';
     yant_zeroize(out_blob.pbData, (size_t)out_blob.cbData);
     LocalFree(out_blob.pbData);
-    return pt;
+    return yant_str_own(pt);
 }
 #else
 static inline void yant_hwkey_derive_host_key(uint8_t key[32]) {
@@ -4617,7 +4624,7 @@ static inline char* yant_raw_hwkey_seal(yant_str data) {
     free((void*)ct_hex);
     yant_zeroize(key, sizeof(key));
     yant_zeroize(nonce, sizeof(nonce));
-    return out;
+    return yant_str_own(out);
 }
 
 static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {

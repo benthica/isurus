@@ -5786,3 +5786,205 @@ pub fn main() uses [IO] {
     let out = stdout_norm(&run);
     assert_eq!(out.trim(), "4\na|b|c|\n1\nhello\n0\n0", "out:\n{out}");
 }
+
+#[test]
+fn v30_struct_field_assign_and_rc() {
+    let dir = std::env::temp_dir().join(format!("yant_v30_field_assign_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Mutable struct field assignment (i64 + str literal + borrowed alias + self-assign)
+    let p_ok = dir.join("field_assign_ok.yant");
+    std::fs::write(
+        &p_ok,
+        r#"mod field_assign_ok
+struct Pair {
+    n: i64,
+    label: str,
+}
+fn run_test() uses [IO] {
+    let mut p = Pair { n: 10, label: "init" }
+    p.n = p.n + 5
+    print_i64(p.n)
+    p.label = "replaced"
+    print(p.label)
+    let other = "alias"
+    p.label = other
+    print(p.label)
+    p.label = p.label
+    print(p.label)
+    let dyn_s = str_concat("hi_", "there")
+    p.label = str_concat(dyn_s, "!")
+    print(p.label)
+    p.label = "done"
+    print(p.label)
+}
+pub fn main() uses [IO] {
+    run_test()
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        "15\nreplaced\nalias\nalias\nhi_there!\ndone\n0"
+    );
+
+    // 2. Verify emit-c generates RC-safe swap with yant_str_inc for borrowed alias and yant_str_dec
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let c_src = stdout_norm(&emit);
+    assert!(
+        c_src.contains("yant_str _yant_next_s = yant_str_inc(other); yant_str_dec(p.label); p.label = _yant_next_s;"),
+        "expected RC-safe borrowed swap for p.label = other"
+    );
+    assert!(
+        c_src.contains("yant_str _yant_next_s = yant_str_inc((p).label); yant_str_dec(p.label); p.label = _yant_next_s;"),
+        "expected RC-safe self-swap for p.label = p.label"
+    );
+
+    // 3. Immutable struct field assignment -> E203_IMMUTABLE_ASSIGN
+    let p_imm = dir.join("field_assign_imm.yant");
+    std::fs::write(
+        &p_imm,
+        r#"mod field_assign_imm
+struct S { x: i64 }
+pub fn main() {
+    let s = S { x: 1 }
+    s.x = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_imm.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E203_IMMUTABLE_ASSIGN"), "got:\n{err}");
+
+    // 4. Unknown field -> E201_UNKNOWN_SYMBOL
+    let p_unk = dir.join("field_assign_unk.yant");
+    std::fs::write(
+        &p_unk,
+        r#"mod field_assign_unk
+struct S { x: i64 }
+pub fn main() {
+    let mut s = S { x: 1 }
+    s.nope = 2
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_unk.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E201_UNKNOWN_SYMBOL"), "got:\n{err}");
+
+    // 5. Type mismatch -> E202_TYPE_MISMATCH
+    let p_ty = dir.join("field_assign_ty.yant");
+    std::fs::write(
+        &p_ty,
+        r#"mod field_assign_ty
+struct S { x: i64 }
+pub fn main() {
+    let mut s = S { x: 1 }
+    s.x = "bad"
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_ty.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E202_TYPE_MISMATCH"), "got:\n{err}");
+
+    // 6. Taint preservation: secret[i64] -> i64 field rejected, untrusted[str] -> str field rejected
+    let p_sec = dir.join("field_assign_secret.yant");
+    std::fs::write(
+        &p_sec,
+        r#"mod field_assign_secret
+struct S { x: i64 }
+pub fn f(tok: secret[i64]) {
+    let mut s = S { x: 1 }
+    s.x = tok
+}
+pub fn main() {}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_sec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E202_TYPE_MISMATCH"), "got:\n{err}");
+
+    let p_unt = dir.join("field_assign_untrusted.yant");
+    std::fs::write(
+        &p_unt,
+        r#"mod field_assign_untrusted
+struct S { msg: str }
+pub fn f(raw: untrusted[str]) {
+    let mut s = S { msg: "ok" }
+    s.msg = raw
+}
+pub fn main() {}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin())
+        .args(["check", p_unt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk.status.success());
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&chk.stdout),
+        String::from_utf8_lossy(&chk.stderr)
+    );
+    assert!(err.contains("E202_TYPE_MISMATCH"), "got:\n{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

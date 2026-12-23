@@ -266,6 +266,12 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    FieldAssign {
+        object: String,
+        field: String,
+        value: Expr,
+        span: Span,
+    },
     If {
         cond: Expr,
         then_body: Vec<Stmt>,
@@ -299,6 +305,12 @@ pub enum Stmt {
     },
     Return {
         value: Option<Expr>,
+        span: Span,
+    },
+    Continue {
+        span: Span,
+    },
+    Break {
         span: Span,
     },
     Expr {
