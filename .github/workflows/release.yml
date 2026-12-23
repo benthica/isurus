@@ -34,12 +34,13 @@ jobs:
             asset: yant-linux-arm64
             archive: tar.gz
             timeout: 12
-          # macos-latest maps to ARM64; allow generous queue headroom (30m).
-          - os: macos-latest
+          # Cross-compile ARM64 on macos-15-intel to avoid macos-latest queue timeouts.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             asset: yant-macos-arm64
             archive: tar.gz
-            timeout: 30
+            cross: true
+            timeout: 15
           # macos-15-intel serves Intel x86_64; if unavailable or queued, fallback to
           # cross-compiling x86_64-apple-darwin from an ARM64 macOS runner (macos-latest / macos-14).
           - os: macos-15-intel
@@ -88,9 +89,14 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe=yant.exe; fi
           cp "target/${{ matrix.target }}/release/$exe" LICENSE examples/hello.yant dist/
           cd dist
-          "./$exe" --version
-          "./$exe" check hello.yant
-          test "$("./$exe" run hello.yant | tr -d '\r')" = "hello from Yant v0.1"
+          if [[ "${{ matrix.cross || false }}" == "true" ]]; then
+            file "./$exe"
+            file "./$exe" | grep -qi "arm64"
+          else
+            "./$exe" --version
+            "./$exe" check hello.yant
+            test "$("./$exe" run hello.yant | tr -d '\r')" = "hello from Yant v0.1"
+          fi
       - name: Archive Unix distribution
         if: matrix.archive == 'tar.gz'
         run: tar -czf "${{ matrix.asset }}.tar.gz" -C dist yant LICENSE hello.yant
