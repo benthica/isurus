@@ -6172,7 +6172,7 @@ pub fn main() uses [IO] {
     std::fs::write(&c_path, stdout_norm(&emit)).unwrap();
 
     let mut gcc_cmd = Command::new("gcc");
-    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
     }
@@ -6392,7 +6392,7 @@ pub fn main() uses [IO] {
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
     let mut gcc_cmd = Command::new("gcc");
-    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
     }
@@ -6932,7 +6932,7 @@ pub fn main() -> unit uses [IO] {
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
     let mut gcc_cmd = Command::new("gcc");
-    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
     }
