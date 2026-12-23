@@ -15,13 +15,15 @@ Change `7` to `12` and press **Run** to see the square change from `49` to `144`
 
 ---
 
-## Why Yant?
+## Architecture & 4-Layer Security
 
-Modern software is increasingly written and operated by AI agents — and attacked by them. Yant is built around the **90/10 Rule + Bounded Autonomy**:
+<p align="center">
+  <img src="assets/diagrams/architecture_pipeline.svg" alt="Yant v2.8.0 Compiler & Dual-Backend Architecture" width="100%">
+</p>
 
-- **AI writes & operates 90–99% autonomously** using canonical syntax, zero lifetimes, zero GC pauses, zero macros, machine-readable JSON diagnostics (`yant check --ai`), minimal context packing (`yant context` / `yant mcp`), and automated contract fuzzing (`yant fuzz --ai`).
-- **Humans govern 1–10%** via declarative capability budgets (`yant.toml` / `yant.lock`), semantic diffs (`yant audit --diff`), automatic capability-safe merge gates (`--autonomy-gate`), and `Human.Approve` escalation only when an action exceeds its autonomous bounds.
-- **The compiler stops security footguns before code ever runs**: no C signed-overflow UB, no silent key leaks, no nonce reuse, no prompt-injection-to-shell, and no backdoored dependency capability escalation.
+<p align="center">
+  <img src="assets/diagrams/security_stack.svg" alt="Yant Four-Layer Provable Security Stack" width="100%">
+</p>
 
 ---
 
@@ -178,13 +180,13 @@ yant lsp                                                    # Start Language Ser
 
 ---
 
-## AI Self-Repair Benchmark (`yant mcp` vs `rustc`)
+## Verified Benchmarks (`v2.8.0`)
 
-Executed live via `python3 bench/self_repair_bench.py` (full 10-task table in [`bench/RESULTS.md`](bench/RESULTS.md)):
+<p align="center">
+  <img src="assets/diagrams/benchmarks_v28.svg" alt="Yant v2.8.0 AI Self-Repair & Dual-Backend Latency Benchmarks" width="100%">
+</p>
 
-- **Invariants caught automatically:** Yant `yant mcp` **10/10** vs `rustc` **3/10**
-- **1-round deterministic self-repair rate (Yant):** **10/10 (100%)**
-- **Total wall-clock check/test/fuzz loop time:** Yant **213.7 ms** vs `rustc` **818.4 ms**
+Full tables: [`docs/benchmark.md`](docs/benchmark.md) · [`docs/CRANELIFT_BENCHMARK.md`](docs/CRANELIFT_BENCHMARK.md) · [`bench/RESULTS.md`](bench/RESULTS.md).
 
 ---
 

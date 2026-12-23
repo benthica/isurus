@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 412" width="1120" height="412">
+
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E2E8F0" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
+      <rect width="120" height="120" fill="url(#grid)"/>
+      <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#CBD5E1" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#134E4A"/>
+    </marker>
+    <marker id="arrow-ochre" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <style>
+    .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .title { font-size: 20px; font-weight: 800; fill: #134E4A; letter-spacing: 0.4px; }
+    .subtitle { font-size: 12px; font-weight: 600; fill: #475569; letter-spacing: 0.8px; }
+    .card-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .card-title-light { font-size: 15px; font-weight: 700; fill: #FFFFFF; }
+    .card-sub { font-size: 11.5px; font-weight: 500; fill: #475569; }
+    .card-sub-light { font-size: 11.5px; font-weight: 500; fill: #CCFBF1; }
+    .badge { font-size: 10.5px; font-weight: 700; fill: #B45309; }
+    .code { font-size: 11px; font-weight: 600; fill: #134E4A; }
+    .metric-big { font-size: 22px; font-weight: 800; fill: #134E4A; }
+    .metric-ochre { font-size: 22px; font-weight: 800; fill: #B45309; }
+    .axis-label { font-size: 11px; font-weight: 600; fill: #334155; }
+    .small-note { font-size: 10.5px; font-weight: 500; fill: #64748B; }
+  </style>
+
+  <!-- Blueprint Background -->
+  <rect width="1120" height="412" rx="12" fill="#F7F8FA"/>
+  <rect width="1120" height="412" rx="12" fill="url(#grid-major)"/>
+  <rect x="12" y="12" width="1096" height="388" rx="8" fill="none" stroke="#CBD5E1" stroke-width="1.2"/>
+  <!-- Header -->
+  <rect x="32" y="28" width="6" height="36" rx="3" fill="#B45309"/>
+  <text x="48" y="45" class="font-sans title">FOUR-LAYER PROVABLE SECURITY STACK</text>
+  <text x="48" y="62" class="font-sans subtitle">EVERY VULNERABILITY CLASS BLOCKED STATICALLY OR TRAPPED DETERMINISTICALLY</text>
+  <line x1="32" y1="76" x2="1088" y2="76" stroke="#CBD5E1" stroke-width="1"/>
+
+  <!-- Layer 4 (Top) -->
+  <g filter="url(#shadow)">
+    <rect x="44" y="96" width="1032" height="62" rx="8" fill="#FFFFFF" stroke="#B45309" stroke-width="1.6"/>
+    <rect x="44" y="96" width="170" height="62" rx="8" fill="#B45309"/>
+    <text x="129" y="123" text-anchor="middle" class="font-sans card-title-light" style="font-size:13px;">LAYER 4</text>
+    <text x="129" y="142" text-anchor="middle" class="font-sans" style="font-size:11px; font-weight:600; fill:#FEF3C7;">BOUNDED AUTONOMY</text>
+    <text x="234" y="122" class="font-sans card-title">Prompt-Injection Defense &amp; Human Escalation</text>
+    <text x="234" y="143" class="font-mono code">untrusted[T] → E223_UNTRUSTED_SINK · uncertain[T] · autonomy_budget_check() · Human.Approve</text>
+  </g>
+
+  <!-- Layer 3 -->
+  <g filter="url(#shadow)">
+    <rect x="44" y="172" width="1032" height="62" rx="8" fill="#FFFFFF" stroke="#134E4A" stroke-width="1.6"/>
+    <rect x="44" y="172" width="170" height="62" rx="8" fill="#134E4A"/>
+    <text x="129" y="199" text-anchor="middle" class="font-sans card-title-light" style="font-size:13px;">LAYER 3</text>
+    <text x="129" y="218" text-anchor="middle" class="font-sans" style="font-size:11px; font-weight:600; fill:#CCFBF1;">PQC &amp; DECEPTION</text>
+    <text x="234" y="198" class="font-sans card-title">Audited C99 Post-Quantum Crypto &amp; Secret Hygiene</text>
+    <text x="234" y="219" class="font-mono code">ML-KEM-768 · X-Wing (-11) · ML-DSA-65 · XChaCha20-Poly1305 Honey Decoys · secret[T] yant_zeroize</text>
+  </g>
+
+  <!-- Layer 2 -->
+  <g filter="url(#shadow)">
+    <rect x="44" y="248" width="1032" height="62" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.6"/>
+    <rect x="44" y="248" width="170" height="62" rx="8" fill="#475569"/>
+    <text x="129" y="275" text-anchor="middle" class="font-sans card-title-light" style="font-size:13px;">LAYER 2</text>
+    <text x="129" y="294" text-anchor="middle" class="font-sans" style="font-size:11px; font-weight:600; fill:#E2E8F0;">MEMORY &amp; ARITHMETIC</text>
+    <text x="234" y="274" class="font-sans card-title">Deterministic Perceus RC &amp; Zero Undefined Behavior</text>
+    <text x="234" y="295" class="font-mono code">No GC pauses · No lifetime boilerplate · Signed overflow &amp; div-by-zero deterministic Trap 106</text>
+  </g>
+
+  <!-- Layer 1 (Foundation) -->
+  <g filter="url(#shadow)">
+    <rect x="44" y="324" width="1032" height="62" rx="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.6"/>
+    <rect x="44" y="324" width="170" height="62" rx="8" fill="#0F172A"/>
+    <text x="129" y="351" text-anchor="middle" class="font-sans card-title-light" style="font-size:13px;">LAYER 1</text>
+    <text x="129" y="370" text-anchor="middle" class="font-sans" style="font-size:11px; font-weight:600; fill:#CBD5E1;">CAPABILITY LATTICE</text>
+    <text x="234" y="350" class="font-sans card-title">Compile-Time Effect &amp; Dependency Privilege Isolation</text>
+    <text x="234" y="371" class="font-mono code">uses [FS.Read("..."), Net.Https("api.internal")] · E221 Scope Lock · E247 Ratchet · yant.lock</text>
+  </g>
+
+</svg>

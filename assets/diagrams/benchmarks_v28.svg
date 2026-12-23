@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 416" width="1120" height="416">
+
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E2E8F0" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
+      <rect width="120" height="120" fill="url(#grid)"/>
+      <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#CBD5E1" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#134E4A"/>
+    </marker>
+    <marker id="arrow-ochre" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <style>
+    .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .title { font-size: 20px; font-weight: 800; fill: #134E4A; letter-spacing: 0.4px; }
+    .subtitle { font-size: 12px; font-weight: 600; fill: #475569; letter-spacing: 0.8px; }
+    .card-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .card-title-light { font-size: 15px; font-weight: 700; fill: #FFFFFF; }
+    .card-sub { font-size: 11.5px; font-weight: 500; fill: #475569; }
+    .card-sub-light { font-size: 11.5px; font-weight: 500; fill: #CCFBF1; }
+    .badge { font-size: 10.5px; font-weight: 700; fill: #B45309; }
+    .code { font-size: 11px; font-weight: 600; fill: #134E4A; }
+    .metric-big { font-size: 22px; font-weight: 800; fill: #134E4A; }
+    .metric-ochre { font-size: 22px; font-weight: 800; fill: #B45309; }
+    .axis-label { font-size: 11px; font-weight: 600; fill: #334155; }
+    .small-note { font-size: 10.5px; font-weight: 500; fill: #64748B; }
+  </style>
+
+  <!-- Blueprint Background -->
+  <rect width="1120" height="416" rx="12" fill="#F7F8FA"/>
+  <rect width="1120" height="416" rx="12" fill="url(#grid-major)"/>
+  <rect x="12" y="12" width="1096" height="392" rx="8" fill="none" stroke="#CBD5E1" stroke-width="1.2"/>
+  <!-- Header -->
+  <rect x="32" y="28" width="6" height="36" rx="3" fill="#B45309"/>
+  <text x="48" y="45" class="font-sans title">VERIFIED v2.8.0 PERFORMANCE &amp; AI SELF-REPAIR</text>
+  <text x="48" y="62" class="font-sans subtitle">MEASURED BENCHMARKS FROM docs/benchmark.md AND docs/CRANELIFT_BENCHMARK.md</text>
+  <line x1="32" y1="76" x2="1088" y2="76" stroke="#CBD5E1" stroke-width="1"/>
+
+  <!-- LEFT PANEL: AI Self-Repair -->
+  <g filter="url(#shadow)">
+    <rect x="36" y="96" width="490" height="296" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+    <text x="58" y="126" class="font-sans card-title" style="fill:#134E4A;">AI SELF-REPAIR BENCHMARK</text>
+    <text x="58" y="144" class="font-sans small-note">10-task repair suite · docs/benchmark.md (single-round pass rate &amp; total time)</text>
+
+    <!-- Yant Bar -->
+    <text x="58" y="182" class="font-sans axis-label" style="font-weight:700; fill:#134E4A;">Yant (yant mcp)</text>
+    <rect x="58" y="192" width="340" height="34" rx="6" fill="#E2E8F0"/>
+    <rect x="58" y="192" width="340" height="34" rx="6" fill="#134E4A"/>
+    <text x="72" y="214" class="font-mono" style="font-size:12px; font-weight:700; fill:#FFFFFF;">10 / 10 (100%) · 333.1 ms total</text>
+    <text x="412" y="215" class="font-sans metric-big">100%</text>
+
+    <!-- rustc Bar -->
+    <text x="58" y="256" class="font-sans axis-label" style="fill:#475569;">rustc (baseline)</text>
+    <rect x="58" y="266" width="340" height="34" rx="6" fill="#E2E8F0"/>
+    <rect x="58" y="266" width="102" height="34" rx="6" fill="#64748B"/>
+    <text x="170" y="288" class="font-mono" style="font-size:11.5px; font-weight:700; fill:#334155;">3 / 10 (30%) · 906.1 ms</text>
+    <text x="412" y="289" class="font-sans" style="font-size:20px; font-weight:800; fill:#64748B;">30%</text>
+
+    <!-- Highlight Callout -->
+    <rect x="58" y="324" width="446" height="48" rx="6" fill="#E6F4F1" stroke="#134E4A" stroke-width="1"/>
+    <text x="74" y="345" class="font-sans" style="font-size:12px; font-weight:700; fill:#134E4A;">2.72× faster total loop · 0.3–0.4 ms per JSON check</text>
+    <text x="74" y="362" class="font-sans small-note" style="fill:#115E59;">Structured diagnostics + canonical syntax eliminate multi-round guesswork</text>
+  </g>
+
+  <!-- RIGHT PANEL: Dual-Backend Latency -->
+  <g filter="url(#shadow)">
+    <rect x="548" y="96" width="536" height="296" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+    <text x="570" y="126" class="font-sans card-title" style="fill:#B45309;">DUAL-BACKEND E2E LATENCY (C99 AOT vs CRANELIFT JIT)</text>
+    <text x="570" y="144" class="font-sans small-note">Linux x86_64 · 5 timed runs (--no-cache) · 7/7 exact stdout/exit parity</text>
+
+    <!-- Legend -->
+    <rect x="570" y="158" width="12" height="12" rx="2" fill="#475569"/>
+    <text x="588" y="168" class="font-sans small-note" style="fill:#334155;">C99 AOT (ms)</text>
+    <rect x="688" y="158" width="12" height="12" rx="2" fill="#B45309"/>
+    <text x="706" y="168" class="font-sans small-note" style="fill:#B45309; font-weight:700;">Cranelift JIT (ms)</text>
+
+    <!-- Rows (max 100ms -> 280px width => 2.8px/ms) -->
+    <!-- Row 1: hello_print 80.08 vs 2.36 (33.87x) -->
+    <text x="570" y="198" class="font-mono axis-label">hello_print</text>
+    <rect x="682" y="185" width="224" height="10" rx="2" fill="#475569"/>
+    <text x="912" y="194" class="font-mono small-note">80.1 ms</text>
+    <rect x="682" y="198" width="8" height="10" rx="2" fill="#B45309"/>
+    <text x="696" y="207" class="font-mono" style="font-size:10.5px; font-weight:700; fill:#B45309;">2.36 ms (33.9×)</text>
+
+    <!-- Row 2: arith_prec 95.76 vs 2.52 (38.05x) -->
+    <text x="570" y="234" class="font-mono axis-label">arith_prec</text>
+    <rect x="682" y="221" width="268" height="10" rx="2" fill="#475569"/>
+    <text x="956" y="230" class="font-mono small-note">95.8 ms</text>
+    <rect x="682" y="234" width="8" height="10" rx="2" fill="#B45309"/>
+    <text x="696" y="243" class="font-mono" style="font-size:10.5px; font-weight:700; fill:#B45309;">2.52 ms (38.1×)</text>
+
+    <!-- Row 3: loop_sum_1k 93.53 vs 2.67 (35.05x) -->
+    <text x="570" y="270" class="font-mono axis-label">loop_sum_1k</text>
+    <rect x="682" y="257" width="262" height="10" rx="2" fill="#475569"/>
+    <text x="950" y="266" class="font-mono small-note">93.5 ms</text>
+    <rect x="682" y="270" width="8" height="10" rx="2" fill="#B45309"/>
+    <text x="696" y="279" class="font-mono" style="font-size:10.5px; font-weight:700; fill:#B45309;">2.67 ms (35.1×)</text>
+
+    <!-- Row 4: trap_div0 88.02 vs 2.29 (38.39x) -->
+    <text x="570" y="306" class="font-mono axis-label">trap_div0</text>
+    <rect x="682" y="293" width="246" height="10" rx="2" fill="#475569"/>
+    <text x="934" y="302" class="font-mono small-note">88.0 ms</text>
+    <rect x="682" y="306" width="8" height="10" rx="2" fill="#B45309"/>
+    <text x="696" y="315" class="font-mono" style="font-size:10.5px; font-weight:700; fill:#B45309;">2.29 ms (38.4× · exit 106)</text>
+
+    <!-- Row 5: trap_overflow 85.86 vs 2.29 (37.47x) -->
+    <text x="570" y="342" class="font-mono axis-label">trap_overflow</text>
+    <rect x="682" y="329" width="240" height="10" rx="2" fill="#475569"/>
+    <text x="928" y="338" class="font-mono small-note">85.9 ms</text>
+    <rect x="682" y="342" width="8" height="10" rx="2" fill="#B45309"/>
+    <text x="696" y="351" class="font-mono" style="font-size:10.5px; font-weight:700; fill:#B45309;">2.29 ms (37.5× · exit 106)</text>
+
+    <text x="570" y="378" class="font-sans small-note">Also verified: fib_15 (33.4× speedup) &amp; fib_22 (4.5× speedup) · docs/CRANELIFT_BENCHMARK.md</text>
+  </g>
+
+</svg>
