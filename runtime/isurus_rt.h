@@ -1427,72 +1427,154 @@ static inline isurus_str isurus_f32_to_str(float x) {
 static inline isurus_str isurus_raw_json_get(isurus_str json, isurus_str key) {
     if (!json || !key) return NULL;
     if (!isurus_check_max_bytes(json, (size_t)ISURUS_MAX_PARSE_BYTES, NULL)) return NULL;
-    size_t klen = strlen(key);
-    char* pat = (char*)malloc(klen + 3);
+
+    /* Build JSON-escaped quoted key pattern: "<escaped_key>" */
+    size_t esc_len = 0u;
+    const unsigned char* kp = (const unsigned char*)key;
+    while (*kp) {
+        unsigned char c = *kp++;
+        if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') {
+            esc_len += 2u;
+        } else if (c < 0x20u) {
+            esc_len += 6u;
+        } else {
+            esc_len += 1u;
+        }
+    }
+    size_t pat_len = esc_len + 2u;
+    char* pat = (char*)malloc(pat_len + 1u);
     if (!pat) isurus_oom();
-    pat[0] = '"';
-    memcpy(pat + 1, key, klen);
-    pat[klen + 1] = '"';
-    pat[klen + 2] = '\0';
+    size_t j = 0u;
+    pat[j++] = '"';
+    kp = (const unsigned char*)key;
+    while (*kp) {
+        unsigned char c = *kp++;
+        switch (c) {
+            case '"':  pat[j++] = '\\'; pat[j++] = '"';  break;
+            case '\\': pat[j++] = '\\'; pat[j++] = '\\'; break;
+            case '\b': pat[j++] = '\\'; pat[j++] = 'b';  break;
+            case '\f': pat[j++] = '\\'; pat[j++] = 'f';  break;
+            case '\n': pat[j++] = '\\'; pat[j++] = 'n';  break;
+            case '\r': pat[j++] = '\\'; pat[j++] = 'r';  break;
+            case '\t': pat[j++] = '\\'; pat[j++] = 't';  break;
+            default:
+                if (c < 0x20u) {
+                    static const char hex[] = "0123456789abcdef";
+                    pat[j++] = '\\';
+                    pat[j++] = 'u';
+                    pat[j++] = '0';
+                    pat[j++] = '0';
+                    pat[j++] = hex[(c >> 4) & 0xFu];
+                    pat[j++] = hex[c & 0xFu];
+                } else {
+                    pat[j++] = (char)c;
+                }
+                break;
+        }
+    }
+    pat[j++] = '"';
+    pat[j] = '\0';
+
     const char* p = json;
-    while ((p = strstr(p, pat)) != NULL) {
-        p += klen + 2;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p != '{') {
+        free(pat);
+        return NULL;
+    }
+    p++; /* enter top-level object (depth 1) */
+
+    for (;;) {
         while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-        if (*p != ':') continue;
+        if (*p == '}' || *p == '\0') break;
+        if (*p != '"') break;
+
+        /* Scan top-level key token */
+        const char* kstart = p;
+        p++;
+        while (*p && *p != '"') {
+            if (*p == '\\') {
+                if (!p[1]) { free(pat); return NULL; }
+                p += 2;
+            } else {
+                p++;
+            }
+        }
+        if (*p != '"') { free(pat); return NULL; }
+        p++;
+        size_t ktok_len = (size_t)(p - kstart);
+        int matched = (ktok_len == pat_len && memcmp(kstart, pat, pat_len) == 0);
+
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (*p != ':') { free(pat); return NULL; }
         p++;
         while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-        free(pat);
+
+        /* Scan value (either extract if matched, or skip to next top-level member) */
+        const char* vstart = p;
+        const char* vend = p;
         if (*p == '"') {
             p++;
-            const char* start = p;
+            vstart = p;
             while (*p && *p != '"') {
-                if (*p == '\\' && p[1]) p += 2;
-                else p++;
+                if (*p == '\\') {
+                    if (!p[1]) { free(pat); return NULL; }
+                    p += 2;
+                } else {
+                    p++;
+                }
             }
-            size_t len = (size_t)(p - start);
-            char* out = (char*)malloc(len + 1);
-            if (!out) isurus_oom();
-            memcpy(out, start, len);
-            out[len] = '\0';
-            return isurus_str_own(out);
+            if (*p != '"') { free(pat); return NULL; }
+            vend = p;
+            p++; /* past closing quote */
         } else if (*p == '{' || *p == '[') {
-            const char* start = p;
-            int depth = 0;
+            char stack[256];
+            int sp = 0;
             int in_str = 0;
             while (*p) {
                 if (in_str) {
-                    if (*p == '\\' && p[1]) { p += 2; continue; }
+                    if (*p == '\\') {
+                        if (!p[1]) { free(pat); return NULL; }
+                        p += 2;
+                        continue;
+                    }
                     if (*p == '"') in_str = 0;
                     p++;
                     continue;
                 }
                 if (*p == '"') { in_str = 1; p++; continue; }
-                if (*p == '{' || *p == '[') depth++;
-                else if (*p == '}' || *p == ']') {
-                    depth--;
-                    if (depth == 0) { p++; break; }
+                if (*p == '{' || *p == '[') {
+                    if (sp >= (int)sizeof(stack)) { free(pat); return NULL; }
+                    stack[sp++] = (*p == '{') ? '}' : ']';
+                } else if (*p == '}' || *p == ']') {
+                    if (sp == 0 || stack[--sp] != *p) { free(pat); return NULL; }
+                    if (sp == 0) { p++; break; }
                 }
                 p++;
             }
-            size_t len = (size_t)(p - start);
-            if (len == 0) return NULL;
-            char* out = (char*)malloc(len + 1);
-            if (!out) isurus_oom();
-            memcpy(out, start, len);
-            out[len] = '\0';
-            return isurus_str_own(out);
+            if (in_str || sp != 0) { free(pat); return NULL; }
+            vend = p;
+            if (vend == vstart) { free(pat); return NULL; }
         } else {
-            const char* start = p;
             while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') p++;
-            size_t len = (size_t)(p - start);
-            if (len == 0) return NULL;
-            char* out = (char*)malloc(len + 1);
+            vend = p;
+            if (vend == vstart) { free(pat); return NULL; }
+        }
+
+        if (matched) {
+            free(pat);
+            size_t len = (size_t)(vend - vstart);
+            char* out = (char*)malloc(len + 1u);
             if (!out) isurus_oom();
-            memcpy(out, start, len);
+            if (len > 0u) memcpy(out, vstart, len);
             out[len] = '\0';
             return isurus_str_own(out);
         }
+
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (*p == ',') { p++; continue; }
+        break;
     }
+
     free(pat);
     return NULL;
 }

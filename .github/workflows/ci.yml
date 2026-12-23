@@ -82,13 +82,18 @@ jobs:
             "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
             "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
           done
-          for pkg in cors_policy csp_headers webhook_sig idempotency_store; do
+          for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget; do
             if [ -f "packages/$pkg/isurus.toml" ]; then
               "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
               "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
               "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
             fi
           done
+          if [ -f "examples/security_gateway_kit/isurus.toml" ]; then
+            "$ISURUS_BIN" check --manifest "examples/security_gateway_kit/isurus.toml"
+            "$ISURUS_BIN" audit --manifest "examples/security_gateway_kit/isurus.toml"
+            "$ISURUS_BIN" test "examples/security_gateway_kit/test_security_gateway_kit.isr"
+          fi
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
           (cd packages/ffi_sqlite && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
@@ -142,6 +147,9 @@ jobs:
         run: |
           cc -std=c99 -O2 -Wall -Wextra -Werror -Iruntime tests/test_rt_safety.c -o /tmp/test_rt_safety && /tmp/test_rt_safety
           cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -pthread -Iruntime tests/test_str_len_safety.c -o /tmp/test_str_len_safety && /tmp/test_str_len_safety
+          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_json_get_fuzz.c" ]; then
+            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_json_get_fuzz.c -o /tmp/test_json_get_fuzz && /tmp/test_json_get_fuzz
+          fi
 
   db-integration:
     runs-on: ubuntu-latest
