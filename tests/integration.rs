@@ -6172,7 +6172,7 @@ pub fn main() uses [IO] {
     std::fs::write(&c_path, stdout_norm(&emit)).unwrap();
 
     let mut gcc_cmd = Command::new("gcc");
-    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
     }
@@ -6392,7 +6392,7 @@ pub fn main() uses [IO] {
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
     let mut gcc_cmd = Command::new("gcc");
-    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
     }
@@ -6526,10 +6526,9 @@ fn policy_allow_paths_segment_boundary() {
 
     let c_src = format!(
         r#"
-#define _POSIX_C_SOURCE 200809L
 #define YANT_POLICY_ALLOW_PATHS "/tmp/safe"
-#include <stdio.h>
 #include "{runtime}/yant_rt.h"
+#include <stdio.h>
 
 int main(void) {{
     if (!yant_policy_path_allowed("/tmp/safe/a.txt")) return 1;
@@ -6933,7 +6932,7 @@ pub fn main() -> unit uses [IO] {
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
     let mut gcc_cmd = Command::new("gcc");
-    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
     }

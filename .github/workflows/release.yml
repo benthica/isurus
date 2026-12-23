@@ -34,12 +34,12 @@ jobs:
             asset: yant-linux-arm64
             archive: tar.gz
             timeout: 12
-          # macos-latest maps to ARM64; fallback to macos-14 if queue stalls or image changes.
+          # macos-latest maps to ARM64; allow generous queue headroom (30m).
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: yant-macos-arm64
             archive: tar.gz
-            timeout: 15
+            timeout: 30
           # macos-15-intel serves Intel x86_64; if unavailable or queued, fallback to
           # cross-compiling x86_64-apple-darwin from an ARM64 macOS runner (macos-latest / macos-14).
           - os: macos-15-intel
