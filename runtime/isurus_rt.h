@@ -98,9 +98,7 @@ static inline int isurus_check_max_bytes(const char* s, size_t max_bytes, size_t
 static int64_t isurus_rc_live_allocs = 0;
 static int64_t isurus_rc_in_place_reuses = 0;
 
-static inline int64_t isurus_str_len(isurus_str s) {
-    return s ? (int64_t)strlen(s) : 0;
-}
+/* isurus_str_len is defined after the Perceus RC string table below for O(1) cached length. */
 
 static inline void isurus_print(isurus_str s) {
     printf("%s\n", s ? s : "");
@@ -712,6 +710,31 @@ static inline int64_t isurus_str_rc_live(void) {
     v = isurus_str_rc_live_allocs;
     isurus_str_rc_unlock();
     return v;
+}
+
+static inline int64_t isurus_str_len(isurus_str s) {
+    if (!s) return 0;
+    if (isurus_str_rc_live_fast() > 0) {
+        isurus_str_rc_lock();
+        if (isurus_str_rc_cap > 0U) {
+            size_t mask = isurus_str_rc_cap - 1U;
+            uintptr_t key = (uintptr_t)s;
+            size_t idx = isurus_str_rc_hash(key) & mask;
+            while (isurus_str_rc_tab[idx].state != 0U) {
+                if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
+                    if (isurus_str_rc_tab[idx].cap > 0U) {
+                        int64_t cached = (int64_t)isurus_str_rc_tab[idx].len;
+                        isurus_str_rc_unlock();
+                        return cached;
+                    }
+                    break;
+                }
+                idx = (idx + 1U) & mask;
+            }
+        }
+        isurus_str_rc_unlock();
+    }
+    return (int64_t)strlen(s);
 }
 
 /* === Deterministic Capability-Boundary Record & Replay Engine (v2.5) === */
@@ -2585,6 +2608,8 @@ static inline bool isurus_eq_str(isurus_str a, isurus_str b) {
     }
 
 
+/* === ISURUS_RT_SEC:DECEPTION_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_DECEPTION)
 /* === Deception & Tarpit runtime helpers (v1.8 / ROADMAP #18) === */
 static inline void isurus_deception_alert(const char* tag) {
     fprintf(stderr, "ISURUS DECEPTION ALERT: %s\n", tag ? tag : "canary-triggered");
@@ -2888,6 +2913,10 @@ static inline int isurus_tarpit_step(isurus_tarpit_state* st, uint64_t now_ms, u
     return ISURUS_TARPIT_DRIP;
 }
 
+#endif /* ISURUS_RT_NEED_DECEPTION */
+/* === ISURUS_RT_SEC:DECEPTION_END === */
+/* === ISURUS_RT_SEC:CRYPTO_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_CRYPTO)
 /* === Audited C99 Cryptographic Primitives & Honey Encryption (v1.6 / v1.8) === */
 /* RFC 7693 BLAKE2b-256 + RFC 8439 ChaCha20/Poly1305 + HChaCha20 (XChaCha20-Poly1305) */
 
@@ -3335,6 +3364,10 @@ static inline isurus_str isurus_honey_decrypt_raw(const uint8_t key[32], const u
     return out;
 }
 
+#endif /* ISURUS_RT_NEED_CRYPTO */
+/* === ISURUS_RT_SEC:CRYPTO_END === */
+/* === ISURUS_RT_SEC:PQC_ENV_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_PQC_ENV)
 /* === v2.6 Hybrid Post-Quantum KEM & Signature Envelopes (ML-KEM-768 / ML-DSA) ===
  * Self-contained strict ISO C99 hybrid ML-KEM-768 / ML-DSA envelope built on
  * Isurus's RFC 7693 BLAKE2b-256 + OS CSPRNG + constant-time comparison primitives.
@@ -3503,6 +3536,10 @@ static inline bool isurus_pqc_verify(isurus_str pk_hex, isurus_str msg, isurus_s
     return ok;
 }
 
+#endif /* ISURUS_RT_NEED_PQC_ENV */
+/* === ISURUS_RT_SEC:PQC_ENV_END === */
+/* === ISURUS_RT_SEC:AI_ML_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_AI_ML)
 /* === v2.0 AI-Native, ML Vector Math & Bounded Autonomy Runtime Helpers === */
 
 static inline bool isurus_policy_ai_model_allowed(const char* model) {
@@ -3635,6 +3672,8 @@ static inline bool isurus_autonomy_budget_check(int64_t step, int64_t max_steps)
 }
 
 
+#endif /* ISURUS_RT_NEED_AI_ML */
+/* === ISURUS_RT_SEC:AI_ML_END === */
 /* === Scoped Arena Reclaimer for Long-Running Servers/Daemons (v2.1) === */
 typedef struct isurus_arena_node {
     struct isurus_arena_node* prev;
@@ -3678,6 +3717,8 @@ static inline void isurus_arena_reset(uint64_t mark) {
 }
 
 
+/* === ISURUS_RT_SEC:SIGNALS_V21_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_SIGNALS_V21)
 /* === Cross-OS Signals & Practical Text/JSON Stdlib (v2.1) === */
 #if defined(_WIN32)
 static volatile LONG isurus_sig_interrupted = 0;
@@ -3778,6 +3819,10 @@ static inline const char* isurus_json_escape(const char* s) {
 }
 
 
+#endif /* ISURUS_RT_NEED_SIGNALS_V21 */
+/* === ISURUS_RT_SEC:SIGNALS_V21_END === */
+/* === ISURUS_RT_SEC:TCP_V22_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_TCP_V22)
 /* === Multiplexed Non-Blocking TCP Readiness & Reactor Helpers (v2.2) === */
 #ifndef _WIN32
 #include <sys/select.h>
@@ -4096,6 +4141,10 @@ static inline int64_t isurus_raw_tcp_write_all_timeout(int64_t fd, const char* d
     return (int64_t)sent;
 }
 
+#endif /* ISURUS_RT_NEED_TCP_V22 */
+/* === ISURUS_RT_SEC:TCP_V22_END === */
+/* === ISURUS_RT_SEC:REGEX_TIME_V24_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_REGEX_TIME_V24)
 /* === Strict UTF-8, Linear-Time Thompson NFA Regex & ISO-8601 Time (v2.4) === */
 #define ISURUS_MAX_UTF8_BYTES     (64u * 1024u * 1024u)
 #define ISURUS_REGEX_MAX_PAT_LEN  512u
@@ -4610,8 +4659,12 @@ static inline int isurus_raw_time_parse_iso8601(const char* s, int64_t* out_epoc
     return 1;
 }
 
+#endif /* ISURUS_RT_NEED_REGEX_TIME_V24 */
+/* === ISURUS_RT_SEC:REGEX_TIME_V24_END === */
 #endif /* ISURUS_RT_H */
 
+/* === ISURUS_RT_SEC:DATA_V24_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_DATA_V24)
 /* ============================================================================
  * v2.4 Data Stdlib: Strict JSON / CSV / TOML (Zero-dep iterative ISO C99)
  * ============================================================================ */
@@ -4875,6 +4928,10 @@ static inline isurus_str isurus_raw_toml_get(isurus_str doc, isurus_str section,
     return NULL;
 }
 
+#endif /* ISURUS_RT_NEED_DATA_V24 */
+/* === ISURUS_RT_SEC:DATA_V24_END === */
+/* === ISURUS_RT_SEC:ASYNC_REACTOR_V24_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_ASYNC_REACTOR_V24)
 /* ============================================================================
  * v2.4 Async I/O Reactor (epoll / kqueue / WSAPoll) — Strict ISO C99
  * ============================================================================ */
@@ -5699,6 +5756,10 @@ static inline char* isurus_raw_hwkey_unseal(isurus_str blob_hex) {
 }
 #endif
 
+#endif /* ISURUS_RT_NEED_ASYNC_REACTOR_V24 */
+/* === ISURUS_RT_SEC:ASYNC_REACTOR_V24_END === */
+/* === ISURUS_RT_SEC:STDLIB_V26_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_STDLIB_V26)
 /* ============================================================================
  * v2.6 Practical Standard Library: JSON, CLI flags, UTC time (Strict C99)
  * ============================================================================ */
@@ -7094,6 +7155,10 @@ static inline isurus_str isurus_raw_ws_decode_frame(isurus_str frame_hex) {
     return (isurus_str)isurus_arena_track(out);
 }
 
+#endif /* ISURUS_RT_NEED_STDLIB_V26 */
+/* === ISURUS_RT_SEC:STDLIB_V26_END === */
+/* === ISURUS_RT_SEC:HTTP_WS_T2_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_HTTP_WS_T2)
 /* ============================================================================
  * Track 2: Reactor Non-Blocking Socket, HTTP Router, WS Upgrade & Tarpit (C99)
  * ============================================================================ */
@@ -7390,3 +7455,5 @@ static inline void isurus_tarpit_close(int64_t handle) {
     free(h);
 }
 
+#endif /* ISURUS_RT_NEED_HTTP_WS_T2 */
+/* === ISURUS_RT_SEC:HTTP_WS_T2_END === */

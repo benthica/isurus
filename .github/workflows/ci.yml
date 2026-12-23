@@ -62,8 +62,10 @@ jobs:
           "$ISURUS_BIN" fmt --check examples/v07_proc_http.isr
           "$ISURUS_BIN" check --manifest examples/isurus_project/isurus.toml
           "$ISURUS_BIN" audit examples/v07_proc_http.isr
+          "$ISURUS_BIN" prove --emit-smt2 --ieee754 examples/contracts.isr >/dev/null
           if command -v z3 >/dev/null 2>&1; then
             "$ISURUS_BIN" prove examples/contracts.isr
+            "$ISURUS_BIN" prove --ieee754 examples/contracts.isr
           fi
       - name: Run v3.1 Performance Benchmark (Linux)
         if: matrix.os == 'ubuntu-latest'
