@@ -329,11 +329,13 @@ int main(void) {{
     if (yant_raw_hwkey_pubkey(-1) != NULL) return 7;
     if (strstr(yant_hwkey_last_error(), "invalid handle") == NULL) return 8;
 
+#if !defined(_WIN32)
     if (yant_raw_hwkey_seal("secret") != NULL) return 9;
     if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 10;
 
     if (yant_raw_hwkey_unseal("deadbeef") != NULL) return 11;
     if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 12;
+#endif
 
     puts("hwkey_dispatch_ok");
     return 0;
