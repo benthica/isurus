@@ -286,7 +286,7 @@ fn resolve_backend(parsed: &ParsedArgs) -> Result<Backend, String> {
             return parse_backend(&val);
         }
     }
-    Ok(Backend::Auto)
+    Ok(Backend::C99)
 }
 
 fn find_yant_cranelift() -> Option<PathBuf> {
@@ -2286,20 +2286,21 @@ fn main() {
                                         Some(helper) => {
                                             use std::io::Write;
                                             use std::process::Stdio;
+                                            let capture = backend == Backend::Auto;
                                             match Command::new(&helper)
                                                 .args(["--run", "--entry", "main", "-"])
                                                 .stdin(Stdio::piped())
-                                                .stdout(Stdio::inherit())
-                                                .stderr(Stdio::inherit())
+                                                .stdout(if capture { Stdio::piped() } else { Stdio::inherit() })
+                                                .stderr(if capture { Stdio::piped() } else { Stdio::inherit() })
                                                 .spawn()
                                             {
                                                 Ok(mut child) => {
                                                     if let Some(mut stdin) = child.stdin.take() {
                                                         let _ = stdin.write_all(ydir_json.as_bytes());
                                                     }
-                                                    match child.wait() {
-                                                        Ok(status) => {
-                                                            match status.code() {
+                                                    match child.wait_with_output() {
+                                                        Ok(out) => {
+                                                            match out.status.code() {
                                                                 Some(c)
                                                                     if c == codegen_ydir::UNSUPPORTED_EXIT_CODE =>
                                                                 {
@@ -2308,7 +2309,13 @@ fn main() {
                                                                         codegen_ydir::UNSUPPORTED_EXIT_CODE
                                                                     ))
                                                                 }
-                                                                Some(code) => exit(code),
+                                                                Some(code) => {
+                                                                    if capture {
+                                                                        let _ = std::io::stdout().write_all(&out.stdout);
+                                                                        let _ = std::io::stderr().write_all(&out.stderr);
+                                                                    }
+                                                                    exit(code)
+                                                                }
                                                                 None => exit(1),
                                                             }
                                                         }

@@ -498,15 +498,18 @@ impl<'a, W: Write> Evaluator<'a, W> {
     }
 
     fn call_function(&mut self, name: &str, args: Vec<Value>) -> Result<Value, ExecError> {
-        // Builtins first.
-        if let Some(res) = self.eval_builtin(name, &args) {
-            return res;
-        }
-
-        let func = *self
-            .functions
-            .get(name)
-            .ok_or_else(|| ExecError::Unsupported(format!("unsupported call/builtin '{name}'")))?;
+        // User-defined functions take precedence over builtins (matching C99 semantics).
+        let func = match self.functions.get(name) {
+            Some(f) => *f,
+            None => {
+                if let Some(res) = self.eval_builtin(name, &args) {
+                    return res;
+                }
+                return Err(ExecError::Unsupported(format!(
+                    "unsupported call/builtin '{name}'"
+                )));
+            }
+        };
 
         if args.len() != func.params.len() {
             return Err(ExecError::Runtime(format!(

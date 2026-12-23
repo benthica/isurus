@@ -293,6 +293,12 @@ pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, Y
 }
 
 fn emit_fn(f: &FnDecl, type_info: &TypeInfo) -> Result<String, YdirError> {
+    if !f.pre.is_empty() || !f.post.is_empty() {
+        return Err(YdirError::Unsupported(format!(
+            "pre/post contracts on fn '{}'",
+            f.name
+        )));
+    }
     if !f.type_params.is_empty() {
         return Err(YdirError::Unsupported(format!(
             "unmonomorphized generic fn '{}'",
