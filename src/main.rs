@@ -2,6 +2,7 @@ mod ast;
 mod audit;
 mod bindgen;
 mod cache;
+mod cap_diff;
 mod cc;
 mod pqc;
 mod checker;
@@ -63,6 +64,7 @@ fn print_usage() {
     eprintln!("  isurus check [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
     eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
+    eprintln!("  isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
     eprintln!("  isurus context <file.isr> [<fn_name>]");
     eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [<file.isr>]");
@@ -1430,6 +1432,53 @@ fn cmd_doctor(args: &[String]) -> i32 {
     if ok { 0 } else { 1 }
 }
 
+fn cmd_cap_diff(args: &[String]) -> i32 {
+    let mut old_opt: Option<String> = None;
+    let mut new_opt: Option<String> = None;
+    let mut json_mode = false;
+    let mut fail_on_escalation = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--old" if i + 1 < args.len() => {
+                old_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--new" if i + 1 < args.len() => {
+                new_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--json" => json_mode = true,
+            "--fail-on-escalation" => fail_on_escalation = true,
+            other => {
+                eprintln!("unknown argument '{}' for isurus cap-diff", other);
+                eprintln!("usage: isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
+                return 1;
+            }
+        }
+        i += 1;
+    }
+
+    let (Some(old_csv), Some(new_csv)) = (old_opt, new_opt) else {
+        eprintln!("usage: isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
+        return 1;
+    };
+
+    let diff = cap_diff::diff_caps_csv(&old_csv, &new_csv);
+    if json_mode {
+        print!("{}", diff.render_json());
+    } else {
+        print!("{}", diff.render_human());
+    }
+
+    if fail_on_escalation && diff.has_escalation() {
+        1
+    } else {
+        0
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -1445,6 +1494,9 @@ fn main() {
                 env!("ISURUS_GIT_SHA"),
                 env!("ISURUS_BUILD_DATE")
             );
+        }
+        "cap-diff" => {
+            exit(cmd_cap_diff(&args[2..]));
         }
         "doctor" => {
             exit(cmd_doctor(&args[2..]));
