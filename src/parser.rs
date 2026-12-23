@@ -479,6 +479,7 @@ impl<'a> Parser<'a> {
                 "bool" => Some(Type::Bool),
                 "str" => Some(Type::Str),
                 "unit" => Some(Type::Unit),
+                "ptr" => Some(Type::Ptr),
                 "tensor" => {
                     self.expect(TokenKind::LBracket, "'[' after 'tensor'");
                     let elem = self.parse_type().unwrap_or(Type::F32);

@@ -237,6 +237,7 @@ impl<'a> CGen<'a> {
             Type::Bool => "bool".to_string(),
             Type::Str => "isurus_str".to_string(),
             Type::Unit => "void".to_string(),
+            Type::Ptr => "void*".to_string(),
             Type::Bytes(n) => format!("isurus_bytes_{}", n),
             Type::Tensor(_, _) => format!("isurus_{}", ty.c_mangled()),
             Type::Secret(inner) => format!("isurus_secret_{}", inner.c_mangled()),
@@ -268,7 +269,7 @@ impl<'a> CGen<'a> {
 
     fn uses_user_type(ty: &Type) -> bool {
         match ty {
-            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) | Type::Tensor(_, _) => false,
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr | Type::Bytes(_) | Type::Tensor(_, _) => false,
             Type::Named(_) | Type::GenericInst(_, _) => true,
             Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
@@ -311,7 +312,7 @@ impl<'a> CGen<'a> {
 
         fn visit(ty: &Type, seen: &mut HashSet<Type>, ordered: &mut Vec<Type>) {
             match ty {
-                Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Named(_) | Type::GenericInst(_, _) => {}
+                Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr | Type::Named(_) | Type::GenericInst(_, _) => {}
                 Type::Tensor(elem, _) => {
                     visit(elem, seen, ordered);
                     let vec_ty = Type::Vec(elem.clone());

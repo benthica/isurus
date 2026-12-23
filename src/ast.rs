@@ -17,6 +17,7 @@ pub enum Type {
     Bool,
     Str,
     Unit,
+    Ptr,
     Bytes(usize),
     Tensor(Box<Type>, Vec<usize>),
     Secret(Box<Type>),
@@ -44,6 +45,7 @@ impl Type {
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
+            Type::Ptr => "ptr".to_string(),
             Type::Bytes(n) => format!("bytes[{}]", n),
             Type::Tensor(elem, dims) => {
                 let ds: Vec<String> = dims.iter().map(|d| d.to_string()).collect();
@@ -84,6 +86,7 @@ impl Type {
             Type::Bool => "bool".to_string(),
             Type::Str => "str".to_string(),
             Type::Unit => "unit".to_string(),
+            Type::Ptr => "ptr".to_string(),
             Type::Bytes(n) => format!("bytes_{}", n),
             Type::Tensor(elem, dims) => {
                 let ds: Vec<String> = dims.iter().map(|d| d.to_string()).collect();

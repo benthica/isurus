@@ -92,6 +92,7 @@ fn type_heap_reason_inner(
         | Type::F64
         | Type::Bool
         | Type::Unit
+        | Type::Ptr
         | Type::Bytes(_) => None,
         Type::Str => Some("`str` is heap/RC-allocated".to_string()),
         Type::Vec(_) => Some(format!("`{}` is a heap/RC dynamic list", ty.display())),

@@ -149,6 +149,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Bool
         | Type::Str
         | Type::Unit
+        | Type::Ptr
         | Type::Bytes(_)
         | Type::Named(_) => None,
     }
@@ -377,6 +378,7 @@ fn ydir_type_name(ty: &Type) -> Result<String, YdirError> {
         Type::Bool => Ok("bool".to_string()),
         Type::Str => Ok("str".to_string()),
         Type::Unit => Ok("unit".to_string()),
+        Type::Ptr => Ok("ptr".to_string()),
         Type::Named(name) => Ok(name.clone()),
         Type::Vec(inner) => Ok(format!("vec[{}]", ydir_type_name(inner)?)),
         Type::Map(k, v) => Ok(format!("map[{},{}]", ydir_type_name(k)?, ydir_type_name(v)?)),

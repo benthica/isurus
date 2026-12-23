@@ -55,6 +55,7 @@ impl WgslError {
         self
     }
 
+    #[allow(dead_code)]
     pub fn format_human(&self) -> String {
         let mut s = format!(
             "[{}] fn '{}' (line {}, col {}): {}",
@@ -77,6 +78,14 @@ pub fn lower_scalar_type(ty: &Type, fn_name: &str, line: usize, col: usize) -> R
         Type::Named(name) if name == "i32" => Ok("i32"),
         Type::Named(name) if name == "f32" => Ok("f32"),
         Type::Named(name) if name == "u32" => Ok("u32"),
+        Type::Ptr => Err(WgslError::new(
+            "E403_GPU_UNSUPPORTED_TYPE",
+            fn_name,
+            line,
+            col,
+            "raw pointer type 'ptr' is not supported in WGSL compute kernels",
+        )
+        .with_hint("use storage buffers (vec[T] or tensor[T, ...]) instead of raw pointers on GPU")),
         other => Err(WgslError::new(
             "E403_GPU_UNSUPPORTED_TYPE",
             fn_name,

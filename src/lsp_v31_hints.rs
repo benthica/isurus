@@ -19,6 +19,7 @@ pub struct ParamHint {
     pub line_zero: usize,
     /// Zero-based character offset immediately after the parameter type (where badge attaches).
     pub end_char: usize,
+    #[allow(dead_code)]
     pub is_rc_like: bool,
     pub is_borrowed: bool,
     pub borrow_note: String,
