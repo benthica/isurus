@@ -1248,61 +1248,136 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
         // and user tagged enums, then emit them in deterministic topological order so both
         // struct-with-enum-field and enum-with-struct-payload (and nested struct/enum deps)
         // compile cleanly in C99.
-        enum TypeDeclItem<'a> {
-            Struct(&'a StructDecl),
-            Enum(&'a EnumDecl),
+        #[derive(Clone, Copy)]
+        enum TypeDeclItem {
+            Struct(usize),
+            Enum(usize),
+            Compound(usize),
         }
 
-        fn collect_direct_user_deps(ty: &Type, out: &mut Vec<String>) {
+        fn is_deferred_ty(ty: &Type, deferred_names: &HashSet<&str>) -> bool {
             match ty {
-                Type::Named(n) => out.push(n.clone()),
-                Type::GenericInst(_, _) => out.push(ty.c_mangled()),
+                Type::Named(n) => deferred_names.contains(n.as_str()),
+                Type::GenericInst(_, _) => deferred_names.contains(ty.c_mangled().as_str()),
+                Type::Fn(_, _, _) => CGen::uses_user_type(ty),
+                Type::Opt(i)
+                | Type::Vec(i)
+                | Type::Secret(i)
+                | Type::Untrusted(i)
+                | Type::Canary(i)
+                | Type::Uncertain(i) => is_deferred_ty(i, deferred_names),
+                Type::Res(a, b) | Type::Map(a, b) => {
+                    is_deferred_ty(a, deferred_names) || is_deferred_ty(b, deferred_names)
+                }
+                _ => false,
+            }
+        }
+
+        fn collect_direct_c_deps(cg: &CGen, ty: &Type, out: &mut Vec<String>) {
+            match ty {
+                Type::Named(_) | Type::GenericInst(_, _) => out.push(cg.c_type(ty)),
                 Type::Secret(inner)
                 | Type::Untrusted(inner)
                 | Type::Canary(inner)
-                | Type::Uncertain(inner) => collect_direct_user_deps(inner, out),
+                | Type::Uncertain(inner) => collect_direct_c_deps(cg, inner, out),
+                Type::Vec(_) | Type::Opt(_) | Type::Res(_, _) | Type::Map(_, _)
+                    if CGen::uses_user_type(ty) =>
+                {
+                    out.push(cg.c_type(ty));
+                }
                 _ => {}
             }
         }
 
         let mut deferred_structs = Vec::new();
-        let mut type_items: Vec<TypeDeclItem<'_>> = Vec::new();
+        let mut deferred_names: HashSet<&str> = HashSet::new();
+        let mut type_items: Vec<TypeDeclItem> = Vec::new();
         let mut type_name_to_idx: HashMap<String, usize> = HashMap::new();
-        for s in &self.module.structs {
+        for (s_idx, s) in self.module.structs.iter().enumerate() {
             if s.fields
                 .iter()
                 .any(|f| matches!(f.ty, Type::Fn(_, _, _)) && Self::uses_user_type(&f.ty))
             {
+                deferred_names.insert(s.name.as_str());
                 deferred_structs.push(s);
                 continue;
             }
             let idx = type_items.len();
-            type_name_to_idx.entry(s.name.clone()).or_insert(idx);
-            type_items.push(TypeDeclItem::Struct(s));
+            type_name_to_idx
+                .entry(format!("isurus_struct_{}", s.name))
+                .or_insert(idx);
+            type_items.push(TypeDeclItem::Struct(s_idx));
         }
-        for e in &self.module.enums {
+        for (e_idx, e) in self.module.enums.iter().enumerate() {
             let idx = type_items.len();
-            type_name_to_idx.entry(e.name.clone()).or_insert(idx);
-            type_items.push(TypeDeclItem::Enum(e));
+            type_name_to_idx
+                .entry(format!("isurus_enum_{}", e.name))
+                .or_insert(idx);
+            type_items.push(TypeDeclItem::Enum(e_idx));
+        }
+
+        // Schedule non-Fn compound generics (e.g. vec[T], opt[T], res[O,E], map[K,V])
+        // inside the topological sort unless they reference a compound Fn typedef or a
+        // deferred struct, so structs with `vec[T]` fields always see `isurus_vec_T`
+        // (and its element/opt prerequisites) declared before them.
+        let mut deferred_compound_indices: Vec<usize> = Vec::new();
+        for (c_idx, t) in compound_generics.iter().enumerate() {
+            if matches!(t, Type::Fn(_, _, _)) {
+                continue;
+            }
+            if is_deferred_ty(t, &deferred_names) {
+                deferred_compound_indices.push(c_idx);
+                continue;
+            }
+            let idx = type_items.len();
+            type_name_to_idx.entry(self.c_type(t)).or_insert(idx);
+            type_items.push(TypeDeclItem::Compound(c_idx));
         }
 
         let deps: Vec<Vec<usize>> = type_items
             .iter()
-            .map(|item| {
+            .map(|&item| {
                 let mut raw = Vec::new();
                 match item {
-                    TypeDeclItem::Struct(s) => {
-                        for f in &s.fields {
-                            collect_direct_user_deps(&f.ty, &mut raw);
+                    TypeDeclItem::Struct(s_idx) => {
+                        for f in &self.module.structs[s_idx].fields {
+                            collect_direct_c_deps(self, &f.ty, &mut raw);
                         }
                     }
-                    TypeDeclItem::Enum(e) => {
-                        for v in &e.variants {
+                    TypeDeclItem::Enum(e_idx) => {
+                        for v in &self.module.enums[e_idx].variants {
                             if let Some(pty) = &v.payload {
-                                collect_direct_user_deps(pty, &mut raw);
+                                collect_direct_c_deps(self, pty, &mut raw);
                             }
                         }
                     }
+                    TypeDeclItem::Compound(c_idx) => match &compound_generics[c_idx] {
+                        Type::Vec(inner) => {
+                            collect_direct_c_deps(self, inner, &mut raw);
+                            let opt_ty = Type::Opt(inner.clone());
+                            collect_direct_c_deps(self, &opt_ty, &mut raw);
+                        }
+                        Type::Opt(inner) => {
+                            collect_direct_c_deps(self, inner, &mut raw);
+                        }
+                        Type::Res(ok, err) => {
+                            collect_direct_c_deps(self, ok, &mut raw);
+                            collect_direct_c_deps(self, err, &mut raw);
+                        }
+                        Type::Map(k, v) => {
+                            collect_direct_c_deps(self, k, &mut raw);
+                            collect_direct_c_deps(self, v, &mut raw);
+                            let opt_v = Type::Opt(v.clone());
+                            collect_direct_c_deps(self, &opt_v, &mut raw);
+                        }
+                        Type::Secret(inner)
+                        | Type::Untrusted(inner)
+                        | Type::Canary(inner)
+                        | Type::Uncertain(inner) => {
+                            collect_direct_c_deps(self, inner, &mut raw);
+                        }
+                        _ => {}
+                    },
                 }
                 let mut indices = Vec::new();
                 for name in raw {
@@ -1352,10 +1427,11 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
             );
         }
 
-        // 3. User structs and tagged enums in topological dependency order
+        // 3. User structs, tagged enums, and non-deferred compound templates in topological order
         for idx in emit_order {
             match type_items[idx] {
-                TypeDeclItem::Struct(s) => {
+                TypeDeclItem::Struct(s_idx) => {
+                    let s = &self.module.structs[s_idx];
                     self.out.push_str("typedef struct {\n");
                     let order = if self.hardened {
                         mtd_shuffled_indices(s.fields.len(), self.mtd_seed, &s.name)
@@ -1370,7 +1446,8 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     self.out
                         .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
                 }
-                TypeDeclItem::Enum(e) => {
+                TypeDeclItem::Enum(e_idx) => {
+                    let e = &self.module.enums[e_idx];
                     let mut has_payload = false;
                     let tag_order = if self.hardened {
                         mtd_shuffled_indices(e.variants.len(), self.mtd_seed, &e.name)
@@ -1404,6 +1481,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     }
                     self.out.push_str(&format!("}} isurus_enum_{};\n\n", e.name));
                 }
+                TypeDeclItem::Compound(c_idx) => {
+                    self.emit_generic_def(&compound_generics[c_idx]);
+                }
             }
         }
 
@@ -1431,11 +1511,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
         }
 
-        // 4. Remaining compound opt/res/vec/map templates (referencing user structs/enums)
-        for t in &compound_generics {
-            if !matches!(t, Type::Fn(_, _, _)) {
-                self.emit_generic_def(t);
-            }
+        // 4. Deferred compound opt/res/vec/map templates (referencing deferred structs or compound Fn)
+        for c_idx in &deferred_compound_indices {
+            self.emit_generic_def(&compound_generics[*c_idx]);
         }
         if !compound_generics.is_empty() {
             self.out.push('\n');
