@@ -309,13 +309,10 @@ fn hwkey_unix_dispatch_fail_closed_diagnostics() {
 
     let c_src = format!(
         r#"
-#if !defined(__APPLE__) && !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
 #define YANT_HWKEY_REQUIRE_HARDWARE 1
+#include "{runtime}/yant_rt.h"
 #include <stdio.h>
 #include <string.h>
-#include "{runtime}/yant_rt.h"
 
 int main(void) {{
     int64_t handle = 123;
@@ -376,11 +373,10 @@ fn hwkey_require_hardware_zero_vs_one() {
     let exe0 = cc::exe_path(&dir.join("hwkey_zero"));
     let c0_src = format!(
         r#"
-#define _POSIX_C_SOURCE 200809L
 #define YANT_HWKEY_REQUIRE_HARDWARE 0
+#include "{runtime}/yant_rt.h"
 #include <stdio.h>
 #include <string.h>
-#include "{runtime}/yant_rt.h"
 
 int main(void) {{
     if (YANT_HWKEY_STRICT_HW != 0) return 1;
@@ -415,11 +411,10 @@ int main(void) {{
     let exe1 = cc::exe_path(&dir.join("hwkey_one"));
     let c1_src = format!(
         r#"
-#define _POSIX_C_SOURCE 200809L
 #define YANT_HWKEY_REQUIRE_HARDWARE 1
+#include "{runtime}/yant_rt.h"
 #include <stdio.h>
 #include <string.h>
-#include "{runtime}/yant_rt.h"
 
 int main(void) {{
     if (YANT_HWKEY_STRICT_HW != 1) return 1;
@@ -466,12 +461,11 @@ fn hwkey_linux_probe_and_backend_info() {
     let exe = cc::exe_path(&dir.join("hwkey_linux_probe"));
     let c_src = format!(
         r#"
-#define _POSIX_C_SOURCE 200809L
 #define YANT_HWKEY_REQUIRE_HARDWARE 1
+#include "{runtime}/yant_rt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "{runtime}/yant_rt.h"
 
 int main(void) {{
 #if !defined(_WIN32)
@@ -546,11 +540,10 @@ int main(void) {{
     let exe0 = cc::exe_path(&dir.join("hwkey_backend_info_zero"));
     let c0_src = format!(
         r#"
-#define _POSIX_C_SOURCE 200809L
 #define YANT_HWKEY_REQUIRE_HARDWARE 0
+#include "{runtime}/yant_rt.h"
 #include <stdio.h>
 #include <string.h>
-#include "{runtime}/yant_rt.h"
 
 int main(void) {{
     const char* info = yant_hwkey_backend_info();

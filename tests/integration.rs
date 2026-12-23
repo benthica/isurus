@@ -6526,10 +6526,9 @@ fn policy_allow_paths_segment_boundary() {
 
     let c_src = format!(
         r#"
-#define _POSIX_C_SOURCE 200809L
 #define YANT_POLICY_ALLOW_PATHS "/tmp/safe"
-#include <stdio.h>
 #include "{runtime}/yant_rt.h"
+#include <stdio.h>
 
 int main(void) {{
     if (!yant_policy_path_allowed("/tmp/safe/a.txt")) return 1;
