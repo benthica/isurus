@@ -152,6 +152,7 @@ pub(crate) fn structs() -> [StructDecl; 6] {
         name: name.into(),
         type_params: Vec::new(),
         type_param_bounds: Vec::new(),
+        derives: Vec::new(),
         fields: fields
             .into_iter()
             .map(|(name, ty)| FieldDecl {

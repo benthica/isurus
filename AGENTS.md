@@ -1,6 +1,6 @@
 # AGENTS.md — Working Guide for AI Agents on `isurus`
 
-`isurus` is an AI-native (90/10) systems programming language (`v2.7.0`, `isurus` crate) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
+`isurus` is an AI-native (90/10) systems programming language (`v3.2.0`, `isurus` crate) written in **zero-dependency Pure Rust** that compiles to **strict ISO C99** across **Linux, macOS, and Windows**.
 
 ## Core Architectural Invariants (Never Violate)
 
@@ -28,7 +28,7 @@
 | --- | --- |
 | `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | Lexer, recursive-descent parser, AST definitions (`u8`/`u32`/`u64`, `f32`/`f64`, `tensor[T, ...]`, `bytes[N]`, `secret[T]`, `untrusted[T]`, `canary[T]`, `linear struct`, closures, `extern fn`) |
 | `src/loader.rs`, `src/manifest.rs`, `src/lockfile.rs`, `src/pkg.rs`, `src/registry.rs`, `src/semver.rs`, `src/cache.rs`, `src/sha256.rs` | DAG module loader, `isurus.toml`, `isurus.lock`, SHA-256 package checksums, Git deps, and incremental build cache |
-| `src/checker.rs`, `src/policy.rs`, `src/diag.rs`, `src/prove.rs` | Type, capability, `Send`, taint, linear move, lure isolation, FFI, and interval/contract proof checks; `--ai` JSON diagnostics (`E201`–`E248`); `isurus prove` (`--emit-smt2` / Z3) |
+| `src/checker.rs`, `src/policy.rs`, `src/diag.rs`, `src/prove.rs` | Type, capability, `Send`, taint, linear move, lure isolation, FFI, and interval/contract proof checks; `--ai` JSON diagnostics (`E201`–`E263`); `isurus prove` (`--emit-smt2` / Z3) |
 | `src/mono.rs`, `src/codegen_c.rs`, `src/cc.rs` | Generic monomorphization, ISO C99 codegen (`#line` source maps, `isurus_zeroize`, `isurus_secret_barrier`, `--debug`, `--hardened`), and cross-OS C compiler driver |
 | `src/pqc.rs` | Embedded post-quantum cryptography bindings (`ML-KEM-768`, `X-Wing` hybrid KEM, `ML-DSA-65`) |
 | `src/fmt.rs`, `src/audit.rs`, `src/tester.rs`, `src/fuzz.rs` | Canonical formatter, human/diff/SARIF auditor, `test_*` runner, contract fuzzer |

@@ -633,6 +633,7 @@ mod tests {
             name: "Token".to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             fields: vec![
                 FieldDecl {
                     name: "id".to_string(),
@@ -874,6 +875,7 @@ mod tests {
             name: "Packet".to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             fields: vec![FieldDecl {
                 name: "payload".to_string(),
                 ty: Type::Str,

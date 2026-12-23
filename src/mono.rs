@@ -394,6 +394,7 @@ impl MonoCtx {
             name: mangled.clone(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             fields,
             span: gen_s.span,
         });

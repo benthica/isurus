@@ -1114,6 +1114,7 @@ mod tests {
                 name: "LinearModel".to_string(),
                 type_params: vec![],
                 type_param_bounds: vec![],
+                derives: vec![],
                 fields: vec![
                     crate::ast::FieldDecl {
                         name: "w".to_string(),
