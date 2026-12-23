@@ -18,7 +18,7 @@
     <aside class="rail" aria-label="{% if is_th %}เมนูนำทาง{% else %}Site navigation{% endif %}">
       <div class="brand">
         <a class="brand-name" href="{% if is_th %}{{ '/th/' | relative_url }}{% else %}{{ '/' | relative_url }}{% endif %}">Yant</a>
-        <span class="brand-ver">v2.7.0</span>
+        <span class="brand-ver">v2.8.0</span>
       </div>
       <div class="lang-switch" role="navigation" aria-label="Language">
         {% if page.lang == 'th' %}
@@ -68,9 +68,9 @@
       {{ content }}
       <footer class="foot">
         {% if is_th %}
-          <p>Yant v2.7.0 — คอมไพเลอร์ Pure Rust แบบไร้ dependency ที่คอมไพล์เป็น ISO C99 รองรับ Linux, macOS และ Windows (MIT License)</p>
+          <p>Yant v2.8.0 — คอมไพเลอร์ Pure Rust แบบไร้ dependency ที่คอมไพล์เป็น ISO C99 รองรับ Linux, macOS และ Windows (MIT License)</p>
         {% else %}
-          <p>Yant v2.7.0. Zero-dependency Pure Rust compiler targeting C99 on Linux, macOS and Windows. MIT License.</p>
+          <p>Yant v2.8.0. Zero-dependency Pure Rust compiler targeting C99 on Linux, macOS and Windows. MIT License.</p>
         {% endif %}
       </footer>
     </main>
