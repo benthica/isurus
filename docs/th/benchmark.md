@@ -13,22 +13,22 @@ description: ผลทดสอบการตรวจจับและซ่�
 
 | โจทย์ทดสอบ | Yant ตรวจพบ | แก้ตาม Hint ได้ | รอบการแก้ (Yant) | เวลา Yant (ms) | `rustc` ตรวจพบ | ผลลัพธ์ `rustc` | เวลา `rustc` (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `missing_capability` | พบ | ได้ | 1 | 0.2 | ไม่พบ | หลุด (0 errs) | 90.0 |
-| `non_exhaustive_match` | พบ | ได้ | 1 | 0.3 | พบ | 1 (ผ่าน) | 93.9 |
-| `invalid_try_operator` | พบ | ได้ | 1 | 0.4 | พบ | 1 (ผ่าน) | 99.9 |
-| `spawn_outside_scope` | พบ | ได้ | 1 | 0.4 | ไม่พบ | หลุด (0 errs) | 89.6 |
-| `policy_violation` | พบ | ได้ | 1 | 0.4 | ไม่พบ | หลุด (0 errs) | 83.4 |
-| `contract_postcondition` | พบ | ได้ | 1 | 119.3 | ไม่พบ | หลุด (0 errs) | 60.1 |
-| `missing_net_listen` | พบ | ได้ | 1 | 0.3 | ไม่พบ | หลุด (0 errs) | 75.8 |
-| `unit_test_assertion_fail` | พบ | ได้ | 1 | 91.7 | ไม่พบ | หลุด (0 errs) | 61.7 |
-| `json_opt_unhandled` | พบ | ได้ | 1 | 0.3 | พบ | 1 (ผ่าน) | 88.8 |
-| `policy_deny_net_listen` | พบ | ได้ | 1 | 0.3 | ไม่พบ | หลุด (0 errs) | 75.2 |
+| `missing_capability` | พบ | ได้ | 1 | 0.3 | ไม่พบ | หลุด (0 errs) | 111.3 |
+| `non_exhaustive_match` | พบ | ได้ | 1 | 0.4 | พบ | 1 (ผ่าน) | 100.2 |
+| `invalid_try_operator` | พบ | ได้ | 1 | 0.4 | พบ | 1 (ผ่าน) | 130.6 |
+| `spawn_outside_scope` | พบ | ได้ | 1 | 0.4 | ไม่พบ | หลุด (0 errs) | 94.0 |
+| `policy_violation` | พบ | ได้ | 1 | 0.4 | ไม่พบ | หลุด (0 errs) | 86.3 |
+| `contract_postcondition` | พบ | ได้ | 1 | 175.6 | ไม่พบ | หลุด (0 errs) | 61.3 |
+| `missing_net_listen` | พบ | ได้ | 1 | 0.4 | ไม่พบ | หลุด (0 errs) | 75.8 |
+| `unit_test_assertion_fail` | พบ | ได้ | 1 | 154.5 | ไม่พบ | หลุด (0 errs) | 63.6 |
+| `json_opt_unhandled` | พบ | ได้ | 1 | 0.4 | พบ | 1 (ผ่าน) | 97.1 |
+| `policy_deny_net_listen` | พบ | ได้ | 1 | 0.4 | ไม่พบ | หลุด (0 errs) | 85.6 |
 
 ## สรุปผล
 
 - **จับข้อผิดพลาดอัตโนมัติ**: `yant mcp` จับได้ครบ **10 จาก 10** ส่วน `rustc` จับได้ **3 จาก 10**
 - **การซ่อมแซมแบบ Deterministic**: Yant แก้ไขสำเร็จครบทั้ง 10 โจทย์ภายในรอบเดียว (**100%**)
-- **เวลารวมทั้งหมด**: Yant ใช้เวลารวม 213.7 ms สำหรับทุกขั้นตอน (check, test, fuzz) เทียบกับ `rustc` ที่ใช้ 818.4 ms (โดย `yant_check` ผ่าน stdio MCP ใช้เวลาเพียง 0.2–0.4 ms ต่อครั้ง)
+- **เวลารวมทั้งหมด**: Yant ใช้เวลารวม 333.1 ms สำหรับทุกขั้นตอน (check, test, fuzz) เทียบกับ `rustc` ที่ใช้ 906.1 ms (โดย `yant_check` ผ่าน stdio MCP ใช้เวลาเพียง 0.3–0.4 ms ต่อครั้ง)
 
 ## รันทดสอบด้วยตัวเอง
 
