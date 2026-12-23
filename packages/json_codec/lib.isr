@@ -1,8 +1,7 @@
 mod json_codec
 
 pub fn json_str(value: str) -> str {
-    let esc = json_escape(value)
-    return str_concat(str_concat("\"", esc), "\"")
+    return json_quote(value)
 }
 
 pub fn json_i64(value: i64) -> str {
