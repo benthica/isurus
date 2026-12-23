@@ -1823,6 +1823,79 @@ pub fn prove_module_with_options(
                 continue;
             }
         }
+        // If the function has a top-level `while` loop annotated with `invariant`,
+        // emit and check the 3 sound inductive obligations (base, step, exit).
+        let loop_inv = f.body.iter().find_map(|s| match s {
+            Stmt::While {
+                invariant: Some(inv),
+                ..
+            } => Some(inv.clone()),
+            _ => None,
+        });
+        if let Some(inv) = loop_inv {
+            let spec = LoopInvariantSpec {
+                invariants: vec![inv],
+            };
+            match emit_loop_inductive_smt2(f, Some(module), &spec, opts) {
+                Ok(ob) => {
+                    let combined = format!(
+                        "; === base_case ===\n{}\n; === inductive_step ===\n{}\n; === exit_condition ===\n{}\n",
+                        ob.base_case_smt2.trim_end(),
+                        ob.inductive_step_smt2.trim_end(),
+                        ob.exit_condition_smt2.trim_end(),
+                    );
+                    if emit_only {
+                        results.push(ProveResult {
+                            fn_name: f.name.clone(),
+                            status: "smt2".to_string(),
+                            smt2: combined,
+                            detail: "emitted inductive loop SMT-LIB2 obligations (base, step, exit)".to_string(),
+                        });
+                    } else {
+                        let stages = [
+                            ("base_case", ob.base_case_smt2.as_str()),
+                            ("inductive_step", ob.inductive_step_smt2.as_str()),
+                            ("exit_condition", ob.exit_condition_smt2.as_str()),
+                        ];
+                        let mut final_status = "proved".to_string();
+                        let mut final_detail =
+                            "inductive loop proof succeeded (base, step, exit)".to_string();
+                        for (label, script) in stages {
+                            match run_z3(script) {
+                                Ok((st, det)) if st == "proved" => {
+                                    let _ = det;
+                                }
+                                Ok((st, det)) => {
+                                    final_status = st;
+                                    final_detail = format!("{}: {}", label, det);
+                                    break;
+                                }
+                                Err(msg) => {
+                                    final_status = "skipped".to_string();
+                                    final_detail = msg;
+                                    break;
+                                }
+                            }
+                        }
+                        results.push(ProveResult {
+                            fn_name: f.name.clone(),
+                            status: final_status,
+                            smt2: combined,
+                            detail: final_detail,
+                        });
+                    }
+                }
+                Err(reason) => {
+                    results.push(ProveResult {
+                        fn_name: f.name.clone(),
+                        status: "unsupported".to_string(),
+                        smt2: String::new(),
+                        detail: reason,
+                    });
+                }
+            }
+            continue;
+        }
         match emit_fn_smt2_ctx(f, Some(module), opts) {
             Ok(smt2) => {
                 if emit_only {
@@ -2553,4 +2626,33 @@ pub fn id(n: i64) -> i64
         );
         assert!(err_noloop.is_err());
     }
+    #[test]
+    fn prove_module_wires_while_invariant_clause() {
+        let src = r#"
+mod inv_cli_test
+pub fn sum_to(n: i64) -> i64
+    pre n >= 0
+    post (r) => r >= 0
+{
+    let mut acc: i64 = 0
+    let mut i: i64 = 1
+    while i <= n
+        invariant acc >= 0 && i >= 1
+    {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+"#;
+        let module = parse_src(src);
+        let results = prove_module_with_options(&module, Some("sum_to"), true, ProveOptions::default());
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, "smt2");
+        assert!(results[0].smt2.contains("; === base_case ==="), "{}", results[0].smt2);
+        assert!(results[0].smt2.contains("; === inductive_step ==="), "{}", results[0].smt2);
+        assert!(results[0].smt2.contains("; === exit_condition ==="), "{}", results[0].smt2);
+        assert!(!results[0].smt2.contains("; loop over-approximated"), "{}", results[0].smt2);
+    }
+
 }
