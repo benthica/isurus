@@ -173,7 +173,7 @@ pub fn emit_fn_smt2(f: &FnDecl) -> Result<String, String> {
         .ok_or_else(|| format!("return type '{}' not supported in SMT mode", f.ret_ty.display()))?;
 
     let mut out = String::new();
-    out.push_str(&format!("; Yant SMT-LIB2 proof obligation for fn {}\n", f.name));
+    out.push_str(&format!("; Isurus SMT-LIB2 proof obligation for fn {}\n", f.name));
     out.push_str("(set-logic ALL)\n");
 
     let mut env = HashMap::new();
@@ -196,13 +196,13 @@ pub fn emit_fn_smt2(f: &FnDecl) -> Result<String, String> {
 
     let ret_expr = eval_block_return(&f.body, &mut env)?
         .ok_or_else(|| "could not derive symbolic return expression".to_string())?;
-    out.push_str(&format!("(declare-const __yant_result {})\n", ret_sort));
-    out.push_str(&format!("(assert (= __yant_result {}))\n", ret_expr));
+    out.push_str(&format!("(declare-const __isurus_result {})\n", ret_sort));
+    out.push_str(&format!("(assert (= __isurus_result {}))\n", ret_expr));
 
     let mut post_clauses = Vec::new();
     for post in &f.post {
         let mut penv = env.clone();
-        penv.insert(post.result_name.clone(), "__yant_result".to_string());
+        penv.insert(post.result_name.clone(), "__isurus_result".to_string());
         let p_smt = expr_to_smt(&post.expr, &penv)?;
         out.push_str(&format!("; post ({}) => {}\n", post.result_name, post.raw));
         post_clauses.push(p_smt);

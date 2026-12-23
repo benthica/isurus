@@ -607,13 +607,13 @@ pub fn compile_c_target(
                     cmd.arg("-O3").arg("-DNDEBUG");
                 }
                 OptLevel::Hardened => {
-                    cmd.arg("-O2").arg("-DYANT_HARDENED=1");
+                    cmd.arg("-O2").arg("-DISURUS_HARDENED=1");
                     let hflags = hardening_flags(compiler_info, target_info, opt);
                     for f in hflags.compile {
                         cmd.arg(f);
                     }
                     post_link_flags.extend(hflags.link);
-                    if env_flag_enabled("YANT_ENABLE_CFI") {
+                    if env_flag_enabled("ISURUS_ENABLE_CFI") {
                         let cfi = clang_cfi_flags(compiler_info, target_info)?;
                         for f in cfi.compile {
                             cmd.arg(f);
@@ -629,7 +629,7 @@ pub fn compile_c_target(
                 cmd.arg("-pthread");
             }
 
-            if let Ok(extra) = std::env::var("YANT_CC_FLAGS") {
+            if let Ok(extra) = std::env::var("ISURUS_CC_FLAGS") {
                 for flag in extra.split_whitespace() {
                     cmd.arg(flag);
                 }
@@ -663,7 +663,7 @@ pub fn compile_c_target(
                     cmd.arg("-O2").arg("-DNDEBUG");
                 }
                 OptLevel::Hardened => {
-                    cmd.arg("-O2").arg("-DYANT_HARDENED=1");
+                    cmd.arg("-O2").arg("-DISURUS_HARDENED=1");
                 }
                 OptLevel::Debug => {
                     cmd.arg("-O0").arg("-g");
@@ -672,7 +672,7 @@ pub fn compile_c_target(
             if !target_is_windows && !target_is_wasm {
                 cmd.arg("-pthread");
             }
-            if let Ok(extra) = std::env::var("YANT_CC_FLAGS") {
+            if let Ok(extra) = std::env::var("ISURUS_CC_FLAGS") {
                 for flag in extra.split_whitespace() {
                     cmd.arg(flag);
                 }
@@ -704,7 +704,7 @@ pub fn compile_c_target(
                     cmd.arg("/O2").arg("/DNDEBUG");
                 }
                 OptLevel::Hardened => {
-                    cmd.arg("/O2").arg("/DYANT_HARDENED=1").arg("/GS");
+                    cmd.arg("/O2").arg("/DISURUS_HARDENED=1").arg("/GS");
                 }
                 OptLevel::Debug => {
                     cmd.arg("/Od").arg("/Zi");
@@ -1085,7 +1085,7 @@ mod tests {
 
     #[test]
     fn test_host_hardened_compile_smoke() {
-        let dir = env::temp_dir().join(format!("yant_hardened_smoke_{}", std::process::id()));
+        let dir = env::temp_dir().join(format!("isurus_hardened_smoke_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join("smoke.c");
         let bin = dir.join("smoke_bin");

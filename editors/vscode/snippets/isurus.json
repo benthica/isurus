@@ -1,0 +1,29 @@
+{
+  "Main program": {
+    "prefix": "urmain",
+    "body": [
+      "mod ${1:hello}",
+      "",
+      "pub fn main() uses [IO] {",
+      "\tprint(\"${2:Hello, Isurus!}\")",
+      "}",
+      "$0"
+    ]
+  },
+  "Function": {
+    "prefix": "urfn",
+    "body": [
+      "fn ${1:identity}(${2:x}: ${3:i64}) -> $3 {",
+      "\treturn $2",
+      "}",
+      "$0"
+    ]
+  },
+  "Contract": {
+    "prefix": "urcontract",
+    "body": [
+      "pre ${1:x >= 0}",
+      "post (out) => ${2:out >= 0}"
+    ]
+  }
+}

@@ -1,8 +1,8 @@
 use std::fs;
 use std::process::Command;
 
-fn yant_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_yant")
+fn isurus_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_isurus")
 }
 
 fn stdout_norm(out: &std::process::Output) -> String {
@@ -10,7 +10,7 @@ fn stdout_norm(out: &std::process::Output) -> String {
 }
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("yant_str_rc_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("isurus_str_rc_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
@@ -19,7 +19,7 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 #[test]
 fn dynamic_str_rc_nested_concat_format_and_control_flow() {
     let dir = temp_dir("nested");
-    let src = dir.join("nested.yant");
+    let src = dir.join("nested.isr");
     fs::write(
         &src,
         r#"mod nested_str_rc
@@ -101,16 +101,16 @@ pub fn main() uses [IO] {
 }
 "#,
     )
-    .expect("write nested.yant");
+    .expect("write nested.isr");
 
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["run", src.to_str().unwrap()])
         .output()
-        .expect("run nested.yant");
+        .expect("run nested.isr");
     let _ = fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
-        "nested.yant failed:\nstdout:\n{}\nstderr:\n{}",
+        "nested.isr failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -124,7 +124,7 @@ fn dynamic_str_rc_daemon_loop_struct_vec_map_closure_and_io() {
     fs::write(&data_file, "payload_line").expect("write sample.txt");
     let data_path = data_file.to_str().unwrap().replace('\\', "/");
 
-    let src = dir.join("daemon.yant");
+    let src = dir.join("daemon.isr");
     fs::write(
         &src,
         format!(
@@ -184,7 +184,7 @@ fn run_daemon(path: str) -> i64 uses [FS.Read, Env] {{
             Ok(body) => {{ acc = acc + str_len(body) }}
             Err(_) => {{}}
         }}
-        match env_get(str_concat("YANT_NO_SUCH_VAR_", i64_to_str(i))) {{
+        match env_get(str_concat("ISURUS_NO_SUCH_VAR_", i64_to_str(i))) {{
             Some(v) => {{ acc = acc + str_len(v) }}
             None => {{}}
         }}
@@ -203,16 +203,16 @@ pub fn main() uses [IO, FS.Read, Env] {{
 "#
         ),
     )
-    .expect("write daemon.yant");
+    .expect("write daemon.isr");
 
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["run", src.to_str().unwrap()])
         .output()
-        .expect("run daemon.yant");
+        .expect("run daemon.isr");
     let _ = fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
-        "daemon.yant failed:\nstdout:\n{}\nstderr:\n{}",
+        "daemon.isr failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -222,7 +222,7 @@ pub fn main() uses [IO, FS.Read, Env] {{
 #[test]
 fn static_str_literals_stay_immortal_and_zero_rc() {
     let dir = temp_dir("immortal");
-    let src = dir.join("immortal.yant");
+    let src = dir.join("immortal.isr");
     fs::write(
         &src,
         r#"mod immortal_str_rc
@@ -260,16 +260,16 @@ pub fn main() uses [IO] {
 }
 "#,
     )
-    .expect("write immortal.yant");
+    .expect("write immortal.isr");
 
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["run", src.to_str().unwrap()])
         .output()
-        .expect("run immortal.yant");
+        .expect("run immortal.isr");
     let _ = fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
-        "immortal.yant failed:\nstdout:\n{}\nstderr:\n{}",
+        "immortal.isr failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -279,7 +279,7 @@ pub fn main() uses [IO] {
 #[test]
 fn dynamic_str_rc_while_condition_temp_re_evaluates_each_iter() {
     let dir = temp_dir("while_cond_temp");
-    let src = dir.join("while_cond_temp.yant");
+    let src = dir.join("while_cond_temp.isr");
     fs::write(
         &src,
         r#"mod main
@@ -301,16 +301,16 @@ pub fn main() uses [IO] {
 }
 "#,
     )
-    .expect("write while_cond_temp.yant");
+    .expect("write while_cond_temp.isr");
 
-    let out = Command::new(yant_bin())
+    let out = Command::new(isurus_bin())
         .args(["run", src.to_str().unwrap()])
         .output()
-        .expect("run while_cond_temp.yant");
+        .expect("run while_cond_temp.isr");
     let _ = fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
-        "while_cond_temp.yant failed:\nstdout:\n{}\nstderr:\n{}",
+        "while_cond_temp.isr failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );

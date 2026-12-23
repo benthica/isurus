@@ -6,7 +6,7 @@
    inline `version`/`registry` parsing, reject mixed sources, validate requirement.
 3. **Registry client** (`src/registry.rs`, new): load local directory or Git-backed
    registry index (`packages/<name>/<version>.toml`), parse immutable records,
-   resolve package source into `.yant/packages/<name>/<version>`, verify SHA-256,
+   resolve package source into `.isr/packages/<name>/<version>`, verify SHA-256,
    reject symlinks/unsafe entry paths.
 4. **Resolver** (`src/resolver.rs`, new): pure backtracking solver over registry
    candidates with lock-pin preference and deterministic descending order; report
@@ -20,7 +20,7 @@
    build verified project context from lockfile (bindings per package directory),
    pass to check/build/run/test/fuzz/replay and cache fingerprinting; resolve
    imports by sibling first then package alias, reject ambiguity, scope aliases.
-7. **CLI** (`src/main.rs`): `yant fetch [--manifest]`, registry-aware `lock`,
+7. **CLI** (`src/main.rs`): `isurus fetch [--manifest]`, registry-aware `lock`,
    preflight/fetch behavior for build/run/check.
 8. **Community seeds & registry docs** (delegated): `packages/web_health`,
    `packages/json_snapshot`, `registry/README.md`.

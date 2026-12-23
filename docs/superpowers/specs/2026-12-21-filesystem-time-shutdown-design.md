@@ -17,17 +17,17 @@ contract that works with blocked I/O on all three OSes.
   `fs_write(path, data) -> res[i64, str]` (`FS.Write`),
   `fs_exists(path) -> bool` (`FS.Read`), `fs_remove(path) -> res[i64, str]`
   (`FS.Write`) — `src/checker.rs:601–632`. `allow_paths` checks are lexical
-  (`runtime/yant_rt.h:1366`).
+  (`runtime/isurus_rt.h:1366`).
 - Time: `time_format_utc(ms, fmt) -> str` and `time_parse_utc(s)` exist
   (proleptic Gregorian, no OS TZ APIs), supporting `%% %Y %y %m %d %H %M %S %s`
-  (`runtime/yant_rt.h:4525`). `time_parse_utc` already accepts explicit
+  (`runtime/isurus_rt.h:4525`). `time_parse_utc` already accepts explicit
   `±HH:MM` offsets (`:4585`). `time_format_iso8601` / `time_parse_iso8601` exist.
   `clock_now_s` / `clock_now_ns` are `Clock`-gated.
 - Signals: `signal_trap_int() -> unit` (no capability) registers a flag;
   `signal_interrupted() -> bool` reads it. POSIX traps `SIGINT` and `SIGTERM`
   with `SA_RESTART` cleared; Windows uses `SetConsoleCtrlHandler` for
   `CTRL_C_EVENT`, `CTRL_BREAK_EVENT`, `CTRL_CLOSE_EVENT`
-  (`runtime/yant_rt.h:2732–2767`). The flag is shared and does not say which
+  (`runtime/isurus_rt.h:2732–2767`). The flag is shared and does not say which
   signal fired.
 - Timeout I/O checks the flag only *before* waiting
   (`tcp_read_timeout :2967`, `tcp_write_all_timeout :3009`), so a signal
@@ -38,7 +38,7 @@ contract that works with blocked I/O on all three OSes.
 
 Recommend a shallow, explicit API first; recursion is a separate opt-in.
 
-```yant
+```isurus
 fs_list_dir(path: str) -> res[vec[str], str]
 ```
 
@@ -54,7 +54,7 @@ fs_list_dir(path: str) -> res[vec[str], str]
   string like the existing `fs_*` errors.
 - POSIX: `opendir`/`readdir` with `d_name` validated as UTF-8; Windows:
   `FindFirstFileW`/`FindNextFileW` with `WideCharToMultiByte(CP_UTF8)`.
-  Handles closed on every path, including errors and `yant_oom`.
+  Handles closed on every path, including errors and `isurus_oom`.
 - Symlinks are returned as their own names and not followed. `allow_paths`
   remains lexical in v1; document that a symlinked directory inside an allowed
   root can point outside it, and schedule resolved-boundary enforcement as a
@@ -69,7 +69,7 @@ Two stages, because fixed offsets and named zones are different problems.
 
 ### Stage 1 — Fixed offset (portable, hermetic)
 
-```yant
+```isurus
 time_format_offset(ms: i64, offset_minutes: i64, fmt: str) -> str
 ```
 
@@ -151,7 +151,7 @@ finish in-flight work up to a deadline, and exit with code 0.
 
 ## Files touched (implementation)
 
-- `runtime/yant_rt.h` — `fs_list_dir` backends, `time_format_offset` +
+- `runtime/isurus_rt.h` — `fs_list_dir` backends, `time_format_offset` +
   `%z`, signal reason, sliced waits.
 - `src/checker.rs` — `fs_list_dir` signature (`FS.Read`, privileged sink list),
   `time_format_offset`, `signal_last`.

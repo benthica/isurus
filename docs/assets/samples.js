@@ -7,7 +7,7 @@ fn square(n: i64) -> i64 {
 
 pub fn main() uses [IO] {
     let number = 7
-    print("Hello, Yant!")
+    print("Hello, Isurus!")
     print_i64(square(number))
 }`,
   loop: `mod countdown
@@ -35,7 +35,7 @@ pub fn main() uses [IO] {
   missing: `mod permissions
 
 pub fn main() {
-    print("Hello, Yant!")
+    print("Hello, Isurus!")
 }`,
   types: `mod types
 

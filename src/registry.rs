@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_REGISTRY_URL: &str = "https://github.com/yantna/registry.git";
+pub const DEFAULT_REGISTRY_URL: &str = "https://github.com/__ORG_ISURUSNA__/registry.git";
 
 pub fn is_valid_package_name(name: &str) -> bool {
     !name.is_empty()
@@ -145,7 +145,7 @@ pub fn signing_payload(record_text: &str) -> Option<&str> {
 impl RegistryRecord {
     pub fn cache_dir(&self, project_dir: &Path) -> PathBuf {
         project_dir
-            .join(".yant")
+            .join(".isr")
             .join("packages")
             .join(pkg::sanitize_dep_name(&self.name))
             .join(pkg::sanitize_dep_name(&self.version_str))
@@ -158,7 +158,7 @@ impl RegistryRecord {
 
     pub fn lock_rel_entry(&self) -> String {
         format!(
-            ".yant/packages/{}/{}/{}",
+            ".isr/packages/{}/{}/{}",
             pkg::sanitize_dep_name(&self.name),
             pkg::sanitize_dep_name(&self.version_str),
             self.entry
@@ -788,20 +788,20 @@ fn registry_cache_dir(project_dir: &Path, url: &str) -> PathBuf {
     }
     let digest = sha256_hex(url.as_bytes());
     project_dir
-        .join(".yant")
+        .join(".isr")
         .join("registries")
         .join(format!("{}-{}", tag.trim_matches('_'), &digest[..12]))
 }
 
 /// Resolves the effective registry URL from an explicit dependency override,
-/// `YANT_REGISTRY`, or the built-in central registry default.
+/// `ISURUS_REGISTRY`, or the built-in central registry default.
 pub fn effective_registry_url(explicit: Option<&str>) -> String {
     if let Some(u) = explicit {
         if !u.trim().is_empty() {
             return u.trim().to_string();
         }
     }
-    if let Ok(env_url) = std::env::var("YANT_REGISTRY") {
+    if let Ok(env_url) = std::env::var("ISURUS_REGISTRY") {
         if !env_url.trim().is_empty() {
             return env_url.trim().to_string();
         }
@@ -934,10 +934,10 @@ fn validate_package_manifest(
         .nth(record.entry.matches('/').count() + 1)
         .unwrap_or(entry_path)
         .to_path_buf();
-    let manifest_path = cache_dir.join("yant.toml");
+    let manifest_path = cache_dir.join("isurus.toml");
     let manifest = Manifest::load(&manifest_path).map_err(|d| {
         format!(
-            "registry package '{}' {} has an invalid yant.toml: {}",
+            "registry package '{}' {} has an invalid isurus.toml: {}",
             record.name, record.version_str, d.message
         )
     })?;
@@ -953,7 +953,7 @@ fn validate_package_manifest(
             record.name, manifest.version, record.version_str
         ));
     }
-    // A registry package may expose a library entry (`lib.yant`) that differs
+    // A registry package may expose a library entry (`lib.isr`) that differs
     // from the manifest's executable entry; both live in the same verified
     // checkout and the record entry is already constrained to a safe relative
     // path, so only the identity fields below must match exactly.
@@ -990,7 +990,7 @@ fn validate_package_manifest(
 }
 
 /// Fetches/verifies the package source into the project-local cache and returns
-/// the verified entry `.yant` path.
+/// the verified entry `.isr` path.
 pub fn ensure_package_source(
     project_dir: &Path,
     record: &RegistryRecord,
@@ -1002,7 +1002,7 @@ pub fn ensure_package_source(
         if let Err(e) = pkg::ensure_git_checkout(&cache_dir, &record.git, &record.rev) {
             return Err(Diagnostic::new(
                 "E240_PKG_FETCH_FAILED",
-                "yant.toml",
+                "isurus.toml",
                 1,
                 1,
                 format!(
@@ -1010,7 +1010,7 @@ pub fn ensure_package_source(
                     record.name, record.version_str, record.git, record.rev, e
                 ),
             )
-            .with_patch("check network access and the registry record source URL, then re-run `yant lock`"));
+            .with_patch("check network access and the registry record source URL, then re-run `isurus lock`"));
         }
         let symlink_check = pkg::tree_has_symlink(&cache_dir);
         let actual = pkg::checksum_git_checkout(&cache_dir);
@@ -1090,7 +1090,7 @@ mod tests {
         let pk = "b".repeat(1952 * 2);
         let sig = "c".repeat(3309 * 2);
         format!(
-            "schema = 2\nname = \"demo\"\nversion = \"0.1.0\"\ngit = \"https://example.com/demo.git\"\nrev = \"{}\"\nentry = \"src/main.yant\"\nchecksum = \"{}\"\n\n[dependencies]\n\n[signature]\nalgorithm = \"ML-DSA-65\"\npublic_key = \"{}\"\nsig = \"{}\"\n",
+            "schema = 2\nname = \"demo\"\nversion = \"0.1.0\"\ngit = \"https://example.com/demo.git\"\nrev = \"{}\"\nentry = \"src/main.isr\"\nchecksum = \"{}\"\n\n[dependencies]\n\n[signature]\nalgorithm = \"ML-DSA-65\"\npublic_key = \"{}\"\nsig = \"{}\"\n",
             "0".repeat(40),
             checksum,
             pk,
@@ -1100,7 +1100,7 @@ mod tests {
 
     #[test]
     fn test_signed_record_parses_and_payload_splits() {
-        let dir = std::env::temp_dir().join(format!("yant_registry_parse_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("isurus_registry_parse_{}", std::process::id()));
         let pkg_dir = dir.join("packages").join("demo");
         fs::create_dir_all(&pkg_dir).unwrap();
         let path = pkg_dir.join("0.1.0.toml");
@@ -1117,7 +1117,7 @@ mod tests {
 
     #[test]
     fn test_signature_requires_schema_two() {
-        let dir = std::env::temp_dir().join(format!("yant_registry_parse2_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("isurus_registry_parse2_{}", std::process::id()));
         let pkg_dir = dir.join("packages").join("demo");
         fs::create_dir_all(&pkg_dir).unwrap();
         let path = pkg_dir.join("0.1.0.toml");

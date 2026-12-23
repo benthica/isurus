@@ -1,12 +1,12 @@
-//! Backend parity integration tests: C99 (`--backend c99`) vs `yant-cranelift` (`--backend cranelift`).
+//! Backend parity integration tests: C99 (`--backend c99`) vs `isurus-cranelift` (`--backend cranelift`).
 //!
 //! Compares exact stdout and exit codes (including arithmetic trap `106` and
-//! assertion failure `101`) across representative scalar Yant programs, and
+//! assertion failure `101`) across representative scalar Isurus programs, and
 //! verifies the `--backend auto` fallback path to C99 for unsupported constructs.
 //!
-//! Locate `yant-cranelift` via `YANT_CRANELIFT`, sibling of `current_exe()`,
-//! `tools/yant-cranelift/target/{release,debug}/yant-cranelift`, or `PATH`.
-//! If `yant-cranelift` has not been built, tests print a `SKIP` notice and pass
+//! Locate `isurus-cranelift` via `ISURUS_CRANELIFT`, sibling of `current_exe()`,
+//! `tools/isurus-cranelift/target/{release,debug}/isurus-cranelift`, or `PATH`.
+//! If `isurus-cranelift` has not been built, tests print a `SKIP` notice and pass
 //! so root `cargo test` stays green without requiring the optional companion crate.
 
 use std::env;
@@ -18,12 +18,12 @@ use std::time::{Duration, Instant};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn yant_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_yant")
+fn isurus_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_isurus")
 }
 
-fn find_yant_cranelift() -> Option<PathBuf> {
-    if let Ok(val) = env::var("YANT_CRANELIFT") {
+fn find_isurus_cranelift() -> Option<PathBuf> {
+    if let Ok(val) = env::var("ISURUS_CRANELIFT") {
         let trimmed = val.trim();
         if !trimmed.is_empty() {
             let p = PathBuf::from(trimmed);
@@ -34,9 +34,9 @@ fn find_yant_cranelift() -> Option<PathBuf> {
     }
 
     let bin_name = if cfg!(windows) {
-        "yant-cranelift.exe"
+        "isurus-cranelift.exe"
     } else {
-        "yant-cranelift"
+        "isurus-cranelift"
     };
 
     if let Ok(exe) = env::current_exe() {
@@ -58,7 +58,7 @@ fn find_yant_cranelift() -> Option<PathBuf> {
     for profile in ["release", "debug"] {
         let candidate = manifest_dir
             .join("tools")
-            .join("yant-cranelift")
+            .join("isurus-cranelift")
             .join("target")
             .join(profile)
             .join(bin_name);
@@ -79,34 +79,34 @@ fn find_yant_cranelift() -> Option<PathBuf> {
     None
 }
 
-fn write_temp_yant(name: &str, src: &str) -> PathBuf {
+fn write_temp_isurus(name: &str, src: &str) -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let dir = env::temp_dir().join(format!("yant_backend_parity_{pid}_{id}"));
+    let dir = env::temp_dir().join(format!("isurus_backend_parity_{pid}_{id}"));
     fs::create_dir_all(&dir).expect("create temp dir");
-    let path = dir.join(format!("{name}.yant"));
-    fs::write(&path, src).expect("write temp .yant file");
+    let path = dir.join(format!("{name}.isr"));
+    fs::write(&path, src).expect("write temp .isr file");
     path
 }
 
 fn run_with_backend(path: &Path, backend: &str, cranelift_bin: &Path) -> (Output, Duration) {
     let start = Instant::now();
-    let output = Command::new(yant_bin())
+    let output = Command::new(isurus_bin())
         .args(["run", "--backend", backend])
         .arg(path)
-        .env("YANT_CRANELIFT", cranelift_bin)
+        .env("ISURUS_CRANELIFT", cranelift_bin)
         .output()
-        .expect("spawn yant run");
+        .expect("spawn isurus run");
     (output, start.elapsed())
 }
 
 fn assert_parity(name: &str, src: &str, expected_exit: i32, expected_stdout: &str) {
-    let Some(cranelift_bin) = find_yant_cranelift() else {
-        eprintln!("SKIP {name}: yant-cranelift binary not found");
+    let Some(cranelift_bin) = find_isurus_cranelift() else {
+        eprintln!("SKIP {name}: isurus-cranelift binary not found");
         return;
     };
 
-    let path = write_temp_yant(name, src);
+    let path = write_temp_isurus(name, src);
     let (c99_out, _c99_dur) = run_with_backend(&path, "c99", &cranelift_bin);
     let (cl_out, _cl_dur) = run_with_backend(&path, "cranelift", &cranelift_bin);
     let _ = fs::remove_file(&path);
@@ -276,8 +276,8 @@ pub fn main() -> i64
 
 #[test]
 fn parity_auto_fallback_on_struct() {
-    let Some(cranelift_bin) = find_yant_cranelift() else {
-        eprintln!("SKIP fallback_struct: yant-cranelift binary not found");
+    let Some(cranelift_bin) = find_isurus_cranelift() else {
+        eprintln!("SKIP fallback_struct: isurus-cranelift binary not found");
         return;
     };
 
@@ -296,7 +296,7 @@ pub fn main() -> i64
     return 0
 }
 "#;
-    let path = write_temp_yant("fallback_struct", src);
+    let path = write_temp_isurus("fallback_struct", src);
     let (c99_out, _) = run_with_backend(&path, "c99", &cranelift_bin);
     let (auto_out, _) = run_with_backend(&path, "auto", &cranelift_bin);
     let (cl_out, _) = run_with_backend(&path, "cranelift", &cranelift_bin);
@@ -317,8 +317,8 @@ pub fn main() -> i64
 
 #[test]
 fn parity_auto_fallback_on_secret() {
-    let Some(cranelift_bin) = find_yant_cranelift() else {
-        eprintln!("SKIP fallback_secret: yant-cranelift binary not found");
+    let Some(cranelift_bin) = find_isurus_cranelift() else {
+        eprintln!("SKIP fallback_secret: isurus-cranelift binary not found");
         return;
     };
 
@@ -332,7 +332,7 @@ pub fn main() -> i64
     return 0
 }
 "#;
-    let path = write_temp_yant("fallback_secret", src);
+    let path = write_temp_isurus("fallback_secret", src);
     let (c99_out, _) = run_with_backend(&path, "c99", &cranelift_bin);
     let (auto_out, _) = run_with_backend(&path, "auto", &cranelift_bin);
     let (cl_out, _) = run_with_backend(&path, "cranelift", &cranelift_bin);

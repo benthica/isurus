@@ -1,0 +1,7 @@
+[package]
+name = "daemon_lifecycle"
+version = "0.1.0"
+entry = "src/main.isr"
+
+[policy]
+deny = ["Proc", "Net.Http", "Net.Https", "Net.Listen", "FS.Write", "FFI"]

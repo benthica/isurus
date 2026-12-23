@@ -17,7 +17,7 @@ pub struct PackageBinding {
     pub aliases: BTreeMap<String, PathBuf>,
 }
 
-/// Verified package/import context derived from `yant.lock`.
+/// Verified package/import context derived from `isurus.lock`.
 #[derive(Debug, Clone, Default)]
 pub struct LoadContext {
     pub bindings: Vec<PackageBinding>,
@@ -50,7 +50,7 @@ impl LoadContext {
         for d in locked.iter().filter(|d| d.registry.is_some()) {
             let Some(ver) = &d.version else { continue };
             let pkg_root = base_dir
-                .join(".yant")
+                .join(".isr")
                 .join("packages")
                 .join(crate::pkg::sanitize_dep_name(&d.name))
                 .join(crate::pkg::sanitize_dep_name(ver));
@@ -90,8 +90,8 @@ fn make_binding(root: PathBuf, aliases: BTreeMap<String, PathBuf>) -> PackageBin
     }
 }
 
-/// Loads a root `.yant` file and all transitively imported modules in topological DAG order.
-/// Enforces no circular imports (E211_CIRCULAR_IMPORT) and resolves `<name>.yant` relative
+/// Loads a root `.isr` file and all transitively imported modules in topological DAG order.
+/// Enforces no circular imports (E211_CIRCULAR_IMPORT) and resolves `<name>.isr` relative
 /// to the importing file's directory, then declared package aliases from `LoadContext`.
 #[allow(dead_code)]
 pub fn load_module_dag(root_path: &str) -> Result<Module, Vec<Diagnostic>> {
@@ -234,7 +234,7 @@ fn dfs_load(
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
     for imp in &module.imports {
-        let sibling = base_dir.join(format!("{}.yant", imp.name));
+        let sibling = base_dir.join(format!("{}.isr", imp.name));
         let alias_target = ctx.and_then(|c| c.resolve_alias(path, &imp.name));
         let dep_path = match (sibling.exists(), alias_target) {
             (true, Some(target)) => {
@@ -276,7 +276,7 @@ fn dfs_load(
                         ),
                     )
                     .with_patch(format!(
-                        "create '{}.yant', add a dependency named '{}', or fix import name",
+                        "create '{}.isr', add a dependency named '{}', or fix import name",
                         imp.name, imp.name
                     )),
                 );
@@ -304,7 +304,7 @@ fn dfs_load(
                     format!("circular import detected: {}", cycle.join(" -> ")),
                 )
                 .with_patch(format!(
-                    "Yant requires a DAG module graph; break cycle: {}",
+                    "Isurus requires a DAG module graph; break cycle: {}",
                     cycle.join(" -> ")
                 )),
             );

@@ -1,8 +1,8 @@
-//! Project-local incremental build cache (`.yant/cache/`).
+//! Project-local incremental build cache (`.isr/cache/`).
 //!
 //! The cache key is a SHA-256 fingerprint over: compiler version, all involved
-//! source files (root + imported modules + path dependencies), `yant.toml`
-//! content, `yant.lock` content, effective policy, build flags, target triple,
+//! source files (root + imported modules + path dependencies), `isurus.toml`
+//! content, `isurus.lock` content, effective policy, build flags, target triple,
 //! and output path. Any change invalidates the entry.
 
 use crate::manifest::{DependencySpec, Manifest};
@@ -21,7 +21,7 @@ const STALE_MARKER_SECS: u64 = 3600;
 static TOMBSTONE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn cache_dir(project_root: &Path) -> PathBuf {
-    project_root.join(".yant").join("cache")
+    project_root.join(".isr").join("cache")
 }
 
 pub fn atime_dir(project_root: &Path) -> PathBuf {
@@ -280,7 +280,7 @@ pub fn compute_fingerprint(
         let mcontent = fs::read_to_string(mp).unwrap_or_default();
         feed(&mut h, "manifest", mcontent.as_bytes());
         let base_dir = mp.parent().unwrap_or_else(|| Path::new("."));
-        let lock_path = base_dir.join("yant.lock");
+        let lock_path = base_dir.join("isurus.lock");
         let lcontent = fs::read_to_string(&lock_path).unwrap_or_default();
         feed(&mut h, "lock", lcontent.as_bytes());
         if let Some(m) = manifest {
@@ -295,7 +295,7 @@ pub fn compute_fingerprint(
                     feed_file_tree(&mut h, "dep", &full);
                 }
             }
-            feed_dir_tree(&mut h, "registry-packages", &base_dir.join(".yant").join("packages"));
+            feed_dir_tree(&mut h, "registry-packages", &base_dir.join(".isr").join("packages"));
         }
     }
 
@@ -329,7 +329,7 @@ pub fn try_hit(project_root: &Path, fingerprint: &str, final_out: &Path) -> bool
     true
 }
 
-/// Stores a freshly built artifact under `.yant/cache/<fingerprint>.bin`
+/// Stores a freshly built artifact under `.isr/cache/<fingerprint>.bin`
 /// using a temp-file-then-rename sequence for crash/concurrency safety.
 pub fn store_artifact(project_root: &Path, fingerprint: &str, final_out: &Path) {
     let dir = cache_dir(project_root);
@@ -384,7 +384,7 @@ fn is_hex16(s: &str) -> bool {
 }
 
 fn collect_protected_from_file(path: &Path, out: &mut HashSet<String>) {
-    if path.extension().and_then(|e| e.to_str()) != Some("yant_hash") {
+    if path.extension().and_then(|e| e.to_str()) != Some("isr_hash") {
         return;
     }
     if let Ok(content) = fs::read_to_string(path) {
@@ -453,10 +453,10 @@ struct CacheEntry {
     last_used_secs: u64,
 }
 
-/// Garbage-collects `.yant/cache/` under `project_root`.
+/// Garbage-collects `.isr/cache/` under `project_root`.
 ///
 /// - Acquires `.gc.lock` atomically (reaping locks older than 3600s).
-/// - Protects entries whose 16-hex prefix appears in any `*.yant_hash` sidecar
+/// - Protects entries whose 16-hex prefix appears in any `*.isr_hash` sidecar
 ///   under `project_root` (top-level or `target/`).
 /// - Skips entries with an active (non-stale) `<fp>.use-<pid>` lease marker.
 /// - Reaps stale `*.tmp-*` and `*.use-*` files older than 3600s.
@@ -647,7 +647,7 @@ mod tests {
     fn temp_project(label: &str) -> PathBuf {
         let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "yant_cache_gc_test_{}_{}_{}",
+            "isurus_cache_gc_test_{}_{}_{}",
             label,
             std::process::id(),
             id
@@ -724,9 +724,9 @@ mod tests {
         write_entry(&root, &prot_target, b"tgt", now.saturating_sub(30 * 86_400));
         write_entry(&root, &unprot, b"bye", now.saturating_sub(30 * 86_400));
 
-        fs::write(root.join("app.yant_hash"), &prot_top[..16]).unwrap();
+        fs::write(root.join("app.isr_hash"), &prot_top[..16]).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
-        fs::write(root.join("target").join("bin.yant_hash"), &prot_target[..16]).unwrap();
+        fs::write(root.join("target").join("bin.isr_hash"), &prot_target[..16]).unwrap();
 
         let report = gc(&root, None, Some(1), false).unwrap();
         assert_eq!(report.skipped_protected, 2);

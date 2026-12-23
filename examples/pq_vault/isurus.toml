@@ -1,0 +1,10 @@
+[package]
+name = "pq_vault"
+version = "0.1.0"
+entry = "src/main.isr"
+
+[policy]
+deny = ["Proc", "Net.Http", "Net.Https", "FFI"]
+
+[dependencies]
+kv_wal = "../../packages/kv_wal/lib.isr"

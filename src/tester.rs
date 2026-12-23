@@ -96,23 +96,23 @@ pub fn run_tests(
 static jmp_buf __ur_test_jmp;
 static char __ur_test_err[512];
 
-static void yant_test_assert_fail(const char* msg) {
+static void isurus_test_assert_fail(const char* msg) {
     snprintf(__ur_test_err, sizeof(__ur_test_err), "%s", msg ? msg : "assertion failed");
     longjmp(__ur_test_jmp, 1);
 }
-static void yant_test_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
+static void isurus_test_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
     snprintf(__ur_test_err, sizeof(__ur_test_err), "contract [%s] in %s (line %d): %s", kind, fn_name, line, expr);
     longjmp(__ur_test_jmp, 1);
 }
-#define yant_contract_fail yant_test_contract_fail
+#define isurus_contract_fail isurus_test_contract_fail
 "#;
 
     let mut base_c = codegen_c::emit_with_hook(&stripped, type_info, test_hook);
 
-    let mut runner = String::from("\nint main(void) {\n    yant_assert_fail_hook = yant_test_assert_fail;\n");
+    let mut runner = String::from("\nint main(void) {\n    isurus_assert_fail_hook = isurus_test_assert_fail;\n");
     for t in &tests {
         runner.push_str(&format!(
-            "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        yant_fn_{}();\n        printf(\"YANT_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"YANT_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
+            "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        isurus_fn_{}();\n        printf(\"ISURUS_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
             t.name, t.name, t.name
         ));
     }
@@ -124,8 +124,8 @@ static void yant_test_contract_fail(const char* kind, const char* fn_name, const
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_c = env::temp_dir().join(format!("yant_test_{}_{}.c", pid, ts));
-    let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("yant_test_{}_{}", pid, ts)));
+    let tmp_c = env::temp_dir().join(format!("isurus_test_{}_{}.c", pid, ts));
+    let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("isurus_test_{}_{}", pid, ts)));
 
     fs::write(&tmp_c, &base_c).map_err(|e| format!("failed to write test harness: {}", e))?;
 
@@ -147,14 +147,14 @@ static void yant_test_contract_fail(const char* kind, const char* fn_name, const
     let mut failed = 0;
 
     for line in stdout.lines() {
-        if let Some(name) = line.strip_prefix("YANT_TEST_PASS|") {
+        if let Some(name) = line.strip_prefix("ISURUS_TEST_PASS|") {
             passed += 1;
             cases.push(TestCaseResult {
                 name: name.to_string(),
                 passed: true,
                 error: None,
             });
-        } else if let Some(rest) = line.strip_prefix("YANT_TEST_FAIL|") {
+        } else if let Some(rest) = line.strip_prefix("ISURUS_TEST_FAIL|") {
             failed += 1;
             let mut parts = rest.splitn(2, '|');
             let name = parts.next().unwrap_or("unknown").to_string();

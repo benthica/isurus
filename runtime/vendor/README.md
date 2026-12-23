@@ -6,13 +6,13 @@
 `import_mlkem.py` reads the pinned revision from a local upstream checkout and
 inlines its portable source and headers; it does not rewrite the cryptographic
 algorithms. The private integration uses the backend's caller-supplied entropy
-API and Yant's OS CSPRNG. The Yant language does not expose deterministic
+API and Isurus's OS CSPRNG. The Isurus language does not expose deterministic
 key generation or encapsulation.
 
 See `mlkem_native.LICENSE` for upstream terms. Redistributors of generated
 ML-KEM source or executables should include the applicable upstream notices.
 The upstream implementation's formal-verification scope is described in its
-README; using this backend does not make Yant a FIPS-validated module.
+README; using this backend does not make Isurus a FIPS-validated module.
 
 ## X-Wing backend
 
@@ -28,5 +28,5 @@ upstream `monocypher.h` into `monocypher.c` for standalone generated C. See
 `mldsa_native.h` amalgamates the portable single compilation unit from
 [`mldsa-native` v2.1.0](https://github.com/pq-code-package/mldsa-native/tree/c9999d77599a9f0f0281ad745ad59a83f177b22c)
 (commit `c9999d77599a9f0f0281ad745ad59a83f177b22c`). `import_mldsa.py` inlines its
-portable FIPS-204 ML-DSA-65 source and headers using Yant's OS CSPRNG.
+portable FIPS-204 ML-DSA-65 source and headers using Isurus's OS CSPRNG.
 See `mldsa_native.LICENSE` for upstream terms.

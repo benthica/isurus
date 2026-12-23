@@ -1,0 +1,31 @@
+{
+  "name": "isurus-plugin",
+  "version": "2.7.0",
+  "description": "Official Isurus AI-native (90/10) systems language plugin bundling the 12-tool isurus mcp server and agent skill.",
+  "repository": "https://github.com/__ORG_ISURUSNA__/isurus",
+  "license": "MIT",
+  "skills": [
+    ".agents/skills/isurus/SKILL.md"
+  ],
+  "mcpServers": {
+    "isurus": {
+      "command": "isurus",
+      "args": ["mcp"],
+      "transport": "stdio",
+      "tools": [
+        "isurus_check",
+        "isurus_audit",
+        "isurus_audit_diff",
+        "isurus_fuzz",
+        "isurus_test",
+        "isurus_fmt",
+        "isurus_emit_c",
+        "isurus_run",
+        "isurus_prove",
+        "isurus_context_pack",
+        "isurus_replay",
+        "isurus_trace_diff"
+      ]
+    }
+  }
+}

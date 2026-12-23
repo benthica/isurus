@@ -13,29 +13,29 @@ title: Language and stdlib
 - Composite data: `struct` with field access, tagged `enum` lowered to C99 tagged unions
 - Exhaustive `match`: statement and expression forms (`E207_NON_EXHAUSTIVE_MATCH`)
 - Error propagation: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` (`E208_INVALID_TRY_OP`)
-- Contracts: runtime `pre <cond>` and `post (r) => <cond>` verified at execution and via `yant fuzz`
+- Contracts: runtime `pre <cond>` and `post (r) => <cond>` verified at execution and via `isurus fuzz`
 - Checked `i64` arithmetic: `+`, `-`, `*`, `/`, `%`, unary `-` trap with exit code `106` on overflow or division by zero; use `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` for explicit two's-complement wrapping
 - Unsigned arithmetic is also checked. Integer bitwise operators are `&`, `|`, `^`, `~`, `<<`, `>>`; `rotl` and `rotr` rotate within the width of the value's type. Counts outside that width are rejected for literals and trap with exit `102` at runtime.
 - `bytes[N]` copies by value. For example, `let mut buffer: bytes[4] = bytes_zero()` creates four zero bytes. Read with `buffer[0]` or `buffer.get(0)`, write with `buffer.set(0, 255)`, and get the length with `buffer.len()`.
 
 ## DAG multi-file modules
 
-```yant
+```isurus
 mod app
 import v06_math
 ```
 
-The loader resolves `<mod>.yant` in topological order, exposes only `pub` declarations, and rejects import cycles at compile time (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`).
+The loader resolves `<mod>.isr` in topological order, exposes only `pub` declarations, and rejects import cycles at compile time (`E211_CIRCULAR_IMPORT`, `E212_IMPORT_NOT_FOUND`).
 
 ## Perceus RC collections
 
 - `vec[T]`: `vec[T]()`, `[1, 2, 3]`, `push`, `pop`, `get`, `len`, bounds-checked `v[i]`, `for x in v`
 - `map[K, V]`: `map[K, V]()` with `i64`, `bool`, or `str` keys, plus `set`, `get`, `has`, `remove`, `len`
-- Memory behavior in `runtime/yant_rt.h`: in-place mutation when `rc == 1`, copy-on-write when `rc > 1`, telemetry via `rc_live()` and `rc_reuses()`.
+- Memory behavior in `runtime/isurus_rt.h`: in-place mutation when `rc == 1`, copy-on-write when `rc > 1`, telemetry via `rc_live()` and `rc_reuses()`.
 
 ## Structured concurrency
 
-```yant
+```isurus
 scope {
   spawn worker("a")
   spawn worker("b")
@@ -83,10 +83,10 @@ scope {
 | `E207_NON_EXHAUSTIVE_MATCH` | Missing variant arm in `match` |
 | `E208_INVALID_TRY_OP` | `?` used in a function with incompatible return type |
 | `E209_SPAWN_OUTSIDE_SCOPE` | `spawn` used outside a lexical `scope { ... }` |
-| `E210_POLICY_DENIED_CAPABILITY` | Capability rejected by `--allow`, `--deny`, or `yant.toml` |
+| `E210_POLICY_DENIED_CAPABILITY` | Capability rejected by `--allow`, `--deny`, or `isurus.toml` |
 | `E211_CIRCULAR_IMPORT` | Cycle detected in module `import` graph |
 | `E212_IMPORT_NOT_FOUND` | Referenced module file does not exist |
-| `E213_INVALID_MANIFEST` | Missing or malformed `yant.toml` |
+| `E213_INVALID_MANIFEST` | Missing or malformed `isurus.toml` |
 | `E214_DEPENDENCY_CAP_EXCEEDED` | Dependency declares a capability outside its `[dep_caps]` budget |
 | `E215_NON_SEND_SPAWN_ARG` | Non-`Send` Perceus RC handle (`vec`/`map`) passed to `spawn` |
 | `E216_SECRET_LEAK` | `secret[T]` passed to an I/O, network, filesystem, process, or AI prompt sink |
@@ -99,4 +99,4 @@ scope {
 | `E224_CANARY_SECRET_MIX` | Mixing `canary[T]` honeytoken with real `secret[T]` |
 | `E225_REAL_SECRET_IN_LURE` | Deception lure function accepts real `secret[T]` parameter |
 | `E226_FORBIDDEN_LURE_CAPABILITY` | Deception lure declares privileged capability (`FS.*`/`Proc`/`KeyStore`/`FFI`) |
-| `E227_AI_POLICY_EXCEEDED` | AI model in scoped `AI.Infer`/`AI.Embed` disallowed by `yant.toml` `[ai].allow_models` |
+| `E227_AI_POLICY_EXCEEDED` | AI model in scoped `AI.Infer`/`AI.Embed` disallowed by `isurus.toml` `[ai].allow_models` |

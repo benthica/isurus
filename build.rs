@@ -17,8 +17,8 @@ fn main() {
     let sha = git_output(&["rev-parse", "--short", "HEAD"]);
     let date = git_output(&["log", "-1", "--format=%cs"]);
 
-    println!("cargo:rustc-env=YANT_GIT_SHA={}", sha);
-    println!("cargo:rustc-env=YANT_BUILD_DATE={}", date);
+    println!("cargo:rustc-env=ISURUS_GIT_SHA={}", sha);
+    println!("cargo:rustc-env=ISURUS_BUILD_DATE={}", date);
 
     if Path::new(".git/HEAD").exists() {
         println!("cargo:rerun-if-changed=.git/HEAD");

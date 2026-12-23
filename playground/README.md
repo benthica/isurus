@@ -10,7 +10,7 @@ CARGO_PKG_VERSION=2.7.0 rustc --edition 2021 --crate-type cdylib --target wasm32
 node playground/test.cjs
 ```
 
-Check and Run both use Yant's lexer, parser, monomorphizer and checker.
+Check and Run both use Isurus's lexer, parser, monomorphizer and checker.
 Run interprets a subset of the checked AST in a fresh worker. Only console
 output is available. No host imports are linked. Limits are 16 KiB each for
 source and output, 32 MiB of WebAssembly memory, 50,000 expression evaluations,

@@ -12,7 +12,7 @@ enum Value {
 }
 type Result<T> = std::result::Result<T, String>;
 type Locals<'a> = Vec<(&'a str, Value)>;
-const UNSUPPORTED: &str = "Outside the browser subset. Save the file and use yant run locally.";
+const UNSUPPORTED: &str = "Outside the browser subset. Save the file and use isurus run locally.";
 const LIMIT: usize = 16384;
 
 struct Runner {

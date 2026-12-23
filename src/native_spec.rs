@@ -67,7 +67,7 @@ impl NativeMinCc {
     }
 }
 
-/// Raw string representation of `[native]` fields parsed from `yant.toml` or `yant.lock`.
+/// Raw string representation of `[native]` fields parsed from `isurus.toml` or `isurus.lock`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RawNativeSpec {
     pub native_id: Option<String>,
@@ -355,10 +355,10 @@ mod tests {
     #[test]
     fn validates_native_id() {
         for ok in ["sqlite3", "tls", "http2", "zstd", "blas", "lib_1.0-rc1", "a"] {
-            assert!(validate_native_id("yant.toml", 1, ok).is_ok(), "{}", ok);
+            assert!(validate_native_id("isurus.toml", 1, ok).is_ok(), "{}", ok);
         }
         let max_len = "a".repeat(MAX_NATIVE_ID_LEN);
-        assert!(validate_native_id("yant.toml", 1, &max_len).is_ok());
+        assert!(validate_native_id("isurus.toml", 1, &max_len).is_ok());
 
         let too_long = "a".repeat(MAX_NATIVE_ID_LEN + 1);
         for bad in [
@@ -374,41 +374,41 @@ mod tests {
             "\"sqlite3\"",
             &too_long,
         ] {
-            assert_e254(validate_native_id("yant.toml", 1, bad));
+            assert_e254(validate_native_id("isurus.toml", 1, bad));
         }
     }
 
     #[test]
     fn validates_native_mode() {
         assert_eq!(
-            validate_native_mode("yant.toml", 2, "vendored_c99").unwrap(),
+            validate_native_mode("isurus.toml", 2, "vendored_c99").unwrap(),
             NativeMode::VendoredC99
         );
         assert_eq!(
-            validate_native_mode("yant.toml", 2, "system_lib").unwrap(),
+            validate_native_mode("isurus.toml", 2, "system_lib").unwrap(),
             NativeMode::SystemLib
         );
         for bad in ["", "dynamic", "static", "VENDORED_C99", "vendored_c99 "] {
-            assert_e254(validate_native_mode("yant.toml", 2, bad));
+            assert_e254(validate_native_mode("isurus.toml", 2, bad));
         }
     }
 
     #[test]
     fn validates_native_min_cc() {
         assert_eq!(
-            validate_native_min_cc("yant.toml", 3, "tcc").unwrap(),
+            validate_native_min_cc("isurus.toml", 3, "tcc").unwrap(),
             NativeMinCc::Tcc
         );
         assert_eq!(
-            validate_native_min_cc("yant.toml", 3, "zig").unwrap(),
+            validate_native_min_cc("isurus.toml", 3, "zig").unwrap(),
             NativeMinCc::Zig
         );
         assert_eq!(
-            validate_native_min_cc("yant.toml", 3, "any").unwrap(),
+            validate_native_min_cc("isurus.toml", 3, "any").unwrap(),
             NativeMinCc::Any
         );
         for bad in ["", "gcc", "clang", "msvc", "TCC", "any "] {
-            assert_e254(validate_native_min_cc("yant.toml", 3, bad));
+            assert_e254(validate_native_min_cc("isurus.toml", 3, bad));
         }
     }
 
@@ -422,7 +422,7 @@ mod tests {
             ".",
         ] {
             assert!(
-                validate_native_rel_path("yant.toml", 4, "native_sources", ok).is_ok(),
+                validate_native_rel_path("isurus.toml", 4, "native_sources", ok).is_ok(),
                 "{}",
                 ok
             );
@@ -444,7 +444,7 @@ mod tests {
             "bad\npath.c",
         ] {
             assert_e254(validate_native_rel_path(
-                "yant.toml",
+                "isurus.toml",
                 4,
                 "native_sources",
                 bad,
@@ -462,7 +462,7 @@ mod tests {
             "_POSIX_C_SOURCE=200809L",
             "API_VERSION=1.2.3-rc1",
         ] {
-            assert!(validate_native_define("yant.toml", 5, ok).is_ok(), "{}", ok);
+            assert!(validate_native_define("isurus.toml", 5, ok).is_ok(), "{}", ok);
         }
         for bad in [
             "",
@@ -479,7 +479,7 @@ mod tests {
             "FOO-BAR=1",
             "-Wl,--as-needed",
         ] {
-            assert_e254(validate_native_define("yant.toml", 5, bad));
+            assert_e254(validate_native_define("isurus.toml", 5, bad));
         }
     }
 
@@ -496,7 +496,7 @@ mod tests {
             "ssl-3",
             "foo.1",
         ] {
-            assert!(validate_native_link_lib("yant.toml", 6, ok).is_ok(), "{}", ok);
+            assert!(validate_native_link_lib("isurus.toml", 6, ok).is_ok(), "{}", ok);
         }
         for bad in [
             "",
@@ -512,7 +512,7 @@ mod tests {
             "sqlite3;id",
             "lib$(id)",
         ] {
-            assert_e254(validate_native_link_lib("yant.toml", 6, bad));
+            assert_e254(validate_native_link_lib("isurus.toml", 6, bad));
         }
     }
 
@@ -530,7 +530,7 @@ mod tests {
             native_link_libs: vec!["pthread".to_string(), "m".to_string()],
             native_min_cc: Some("tcc".to_string()),
         };
-        let spec = validate_native_spec("yant.toml", 10, &raw).unwrap();
+        let spec = validate_native_spec("isurus.toml", 10, &raw).unwrap();
         assert_eq!(spec.native_id, "sqlite3");
         assert_eq!(spec.native_mode, NativeMode::VendoredC99);
         assert_eq!(spec.native_min_cc, NativeMinCc::Tcc);
@@ -539,7 +539,7 @@ mod tests {
         let mut default_cc = raw.clone();
         default_cc.native_min_cc = None;
         assert_eq!(
-            validate_native_spec("yant.toml", 10, &default_cc)
+            validate_native_spec("isurus.toml", 10, &default_cc)
                 .unwrap()
                 .native_min_cc,
             NativeMinCc::Any
@@ -548,15 +548,15 @@ mod tests {
         // Missing required fields fail with E254_INVALID_NATIVE_SPEC.
         let mut missing_id = raw.clone();
         missing_id.native_id = None;
-        assert_e254(validate_native_spec("yant.toml", 10, &missing_id));
+        assert_e254(validate_native_spec("isurus.toml", 10, &missing_id));
 
         let mut missing_mode = raw.clone();
         missing_mode.native_mode = None;
-        assert_e254(validate_native_spec("yant.toml", 10, &missing_mode));
+        assert_e254(validate_native_spec("isurus.toml", 10, &missing_mode));
 
         // Disallowed linker flag inside full spec fails with E254_INVALID_NATIVE_SPEC.
         let mut bad_lib = raw;
         bad_lib.native_link_libs.push("-Wl,-rpath,/evil".to_string());
-        assert_e254(validate_native_spec("yant.toml", 10, &bad_lib));
+        assert_e254(validate_native_spec("isurus.toml", 10, &bad_lib));
     }
 }

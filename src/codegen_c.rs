@@ -52,7 +52,7 @@ pub fn emit_with_hook_options(
         type_info,
         structs: HashMap::new(),
         enums: HashMap::new(),
-        out: format!("{}\n{}\n", include_str!("../runtime/yant_rt.h"), hook),
+        out: format!("{}\n{}\n", include_str!("../runtime/isurus_rt.h"), hook),
         tmp_id: 0,
         rc_scopes: Vec::new(),
         zeroize_scopes: Vec::new(),
@@ -83,7 +83,7 @@ pub fn emit_with_hook_options(
 }
 
 fn compute_mtd_seed(module_name: &str) -> u64 {
-    if let Ok(raw) = std::env::var("YANT_MTD_SEED") {
+    if let Ok(raw) = std::env::var("ISURUS_MTD_SEED") {
         let trimmed = raw.trim();
         if let Ok(v) = trimmed.parse::<u64>() {
             return if v == 0 { 0x9e3779b97f4a7c15 } else { v };
@@ -186,7 +186,7 @@ impl<'a> CGen<'a> {
         }
         self.last_emitted_line = span.line;
         self.out.push_str(&format!(
-            "#line {} \"{}.yant\"\n",
+            "#line {} \"{}.isr\"\n",
             span.line,
             c_escape(&self.module.name)
         ));
@@ -210,7 +210,7 @@ impl<'a> CGen<'a> {
 
     fn fresh_tmp(&mut self, prefix: &str) -> String {
         self.tmp_id += 1;
-        format!("__yant_{}_{}", prefix, self.tmp_id)
+        format!("__isurus_{}_{}", prefix, self.tmp_id)
     }
 
     fn c_type(&self, ty: &Type) -> String {
@@ -222,34 +222,34 @@ impl<'a> CGen<'a> {
             Type::F32 => "float".to_string(),
             Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
-            Type::Str => "yant_str".to_string(),
+            Type::Str => "isurus_str".to_string(),
             Type::Unit => "void".to_string(),
-            Type::Bytes(n) => format!("yant_bytes_{}", n),
-            Type::Tensor(_, _) => format!("yant_{}", ty.c_mangled()),
-            Type::Secret(inner) => format!("yant_secret_{}", inner.c_mangled()),
-            Type::Untrusted(inner) => format!("yant_untrusted_{}", inner.c_mangled()),
-            Type::Canary(inner) => format!("yant_canary_{}", inner.c_mangled()),
-            Type::Uncertain(inner) => format!("yant_uncertain_{}", inner.c_mangled()),
+            Type::Bytes(n) => format!("isurus_bytes_{}", n),
+            Type::Tensor(_, _) => format!("isurus_{}", ty.c_mangled()),
+            Type::Secret(inner) => format!("isurus_secret_{}", inner.c_mangled()),
+            Type::Untrusted(inner) => format!("isurus_untrusted_{}", inner.c_mangled()),
+            Type::Canary(inner) => format!("isurus_canary_{}", inner.c_mangled()),
+            Type::Uncertain(inner) => format!("isurus_uncertain_{}", inner.c_mangled()),
             Type::Named(n) => {
                 if self.structs.contains_key(n) {
-                    format!("yant_struct_{}", n)
+                    format!("isurus_struct_{}", n)
                 } else {
-                    format!("yant_enum_{}", n)
+                    format!("isurus_enum_{}", n)
                 }
             }
             Type::GenericInst(_, _) => {
                 let m = ty.c_mangled();
                 if self.structs.contains_key(&m) {
-                    format!("yant_struct_{}", m)
+                    format!("isurus_struct_{}", m)
                 } else {
-                    format!("yant_enum_{}", m)
+                    format!("isurus_enum_{}", m)
                 }
             }
-            Type::Opt(inner) => format!("yant_opt_{}", inner.c_mangled()),
-            Type::Res(ok, err) => format!("yant_res_{}_{}", ok.c_mangled(), err.c_mangled()),
-            Type::Vec(inner) => format!("yant_vec_{}", inner.c_mangled()),
-            Type::Map(k, v) => format!("yant_map_{}_{}", k.c_mangled(), v.c_mangled()),
-            Type::Fn(_, _, _) => format!("yant_{}", ty.c_mangled()),
+            Type::Opt(inner) => format!("isurus_opt_{}", inner.c_mangled()),
+            Type::Res(ok, err) => format!("isurus_res_{}_{}", ok.c_mangled(), err.c_mangled()),
+            Type::Vec(inner) => format!("isurus_vec_{}", inner.c_mangled()),
+            Type::Map(k, v) => format!("isurus_map_{}_{}", k.c_mangled(), v.c_mangled()),
+            Type::Fn(_, _, _) => format!("isurus_{}", ty.c_mangled()),
         }
     }
 
@@ -428,32 +428,32 @@ impl<'a> CGen<'a> {
                 let name = self.c_type(ty);
                 let inner_c = self.c_type(inner);
                 self.out
-                    .push_str(&format!("YANT_DEFINE_OPT({}, {})\n", name, inner_c));
+                    .push_str(&format!("ISURUS_DEFINE_OPT({}, {})\n", name, inner_c));
             
-                if name == "yant_opt_str" {
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_env_get(yant_str key) { yant_str v = yant_raw_env_get(key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_args_get(int64_t idx) { yant_str v = yant_raw_args_get(idx); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_get(yant_str json, yant_str key) { yant_str v = yant_raw_json_get(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_obj_get(yant_str json, yant_str key) { yant_str v = yant_raw_json_obj_get(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_csv_parse_field(yant_str row, int64_t col) { yant_str v = yant_raw_csv_parse_field(row, col); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_csv_encode_field(yant_str s) { yant_str v = yant_raw_csv_encode_field(s); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_toml_get(yant_str doc, yant_str section, yant_str key) { yant_str v = yant_raw_toml_get(doc, section, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_toml_encode_kv(yant_str key, yant_str val) { yant_str v = yant_raw_toml_encode_kv(key, val); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_stdin_read_line(void) { char* v = yant_raw_stdin_read_line(); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_cli_flag(yant_str name) { yant_str v = yant_raw_cli_flag(name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_get_str(yant_str json, yant_str key) { yant_str v = yant_raw_json_get_str(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_json_array_at(yant_str json, int64_t idx) { yant_str v = yant_raw_json_array_at(json, idx); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_ws_decode_frame(yant_str frame_hex) { yant_str v = yant_raw_ws_decode_frame(frame_hex); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_http_route_param(yant_str pattern, yant_str path, yant_str name) { yant_str v = yant_raw_http_route_param(pattern, path, name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_http_parse_header(yant_str raw_req, yant_str name) { yant_str v = yant_raw_http_parse_header(raw_req, name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_ws_upgrade_response(yant_str raw_req) { yant_str v = yant_raw_ws_upgrade_response(raw_req); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                if name == "isurus_opt_str" {
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_args_get(int64_t idx) { isurus_str v = isurus_raw_args_get(idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_obj_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_obj_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_csv_parse_field(isurus_str row, int64_t col) { isurus_str v = isurus_raw_csv_parse_field(row, col); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_csv_encode_field(isurus_str s) { isurus_str v = isurus_raw_csv_encode_field(s); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_toml_get(isurus_str doc, isurus_str section, isurus_str key) { isurus_str v = isurus_raw_toml_get(doc, section, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_toml_encode_kv(isurus_str key, isurus_str val) { isurus_str v = isurus_raw_toml_encode_kv(key, val); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_stdin_read_line(void) { char* v = isurus_raw_stdin_read_line(); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_cli_flag(isurus_str name) { isurus_str v = isurus_raw_cli_flag(name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_get_str(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get_str(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_array_at(isurus_str json, int64_t idx) { isurus_str v = isurus_raw_json_array_at(json, idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_ws_decode_frame(isurus_str frame_hex) { isurus_str v = isurus_raw_ws_decode_frame(frame_hex); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_http_route_param(isurus_str pattern, isurus_str path, isurus_str name) { isurus_str v = isurus_raw_http_route_param(pattern, path, name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_http_parse_header(isurus_str raw_req, isurus_str name) { isurus_str v = isurus_raw_http_parse_header(raw_req, name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_ws_upgrade_response(isurus_str raw_req) { isurus_str v = isurus_raw_ws_upgrade_response(raw_req); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
                 }
-                if name == "yant_opt_i64" {
-                    self.out.push_str("static inline yant_opt_i64 yant_stdlib_json_get_i64(yant_str json, yant_str key) { int64_t v = 0; return yant_raw_json_get_i64(json, key, &v) ? yant_opt_i64_some(v) : yant_opt_i64_none(); }\n");
-                    self.out.push_str("static inline yant_opt_i64 yant_stdlib_json_array_len(yant_str json) { int64_t v = 0; return yant_raw_json_array_len(json, &v) ? yant_opt_i64_some(v) : yant_opt_i64_none(); }\n");
+                if name == "isurus_opt_i64" {
+                    self.out.push_str("static inline isurus_opt_i64 isurus_stdlib_json_get_i64(isurus_str json, isurus_str key) { int64_t v = 0; return isurus_raw_json_get_i64(json, key, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n");
+                    self.out.push_str("static inline isurus_opt_i64 isurus_stdlib_json_array_len(isurus_str json) { int64_t v = 0; return isurus_raw_json_array_len(json, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n");
                 }
-                if name == "yant_opt_bool" {
-                    self.out.push_str("static inline yant_opt_bool yant_stdlib_json_get_bool(yant_str json, yant_str key) { bool v = false; return yant_raw_json_get_bool(json, key, &v) ? yant_opt_bool_some(v) : yant_opt_bool_none(); }\n");
+                if name == "isurus_opt_bool" {
+                    self.out.push_str("static inline isurus_opt_bool isurus_stdlib_json_get_bool(isurus_str json, isurus_str key) { bool v = false; return isurus_raw_json_get_bool(json, key, &v) ? isurus_opt_bool_some(v) : isurus_opt_bool_none(); }\n");
                 }
             }
             Type::Res(ok, err) => {
@@ -461,28 +461,28 @@ impl<'a> CGen<'a> {
                 let ok_c = self.c_type(ok);
                 let err_c = self.c_type(err);
                 self.out
-                    .push_str(&format!("YANT_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
+                    .push_str(&format!("ISURUS_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
             
-                if name == "yant_res_str_str" {
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_fs_read(yant_str path) { char* b = yant_raw_fs_read(path); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"fs_read failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_fs_list_dir(yant_str path) { char* b = yant_raw_fs_list_dir(path); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"fs_list_dir failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_proc_run(yant_str cmd) { char* b = yant_raw_proc_run(cmd); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"proc_run failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_http_get(yant_str url) { char* b = yant_raw_http_get(url); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_get failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_http_post(yant_str url, yant_str body) { char* b = yant_raw_http_post(url, body); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_post failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_http_serve_once(int64_t port, yant_str body) { char* p = yant_raw_http_serve_once(port, body); return p ? yant_res_str_str_ok(p) : yant_res_str_str_err(\"http_serve_once failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_seal(yant_str data) { char* b = yant_raw_hwkey_seal(data); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(yant_hwkey_last_error()); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_unseal(yant_str blob_hex) { char* b = yant_raw_hwkey_unseal(blob_hex); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(yant_hwkey_last_error()); }\n");
-                } else if name == "yant_res_i64_str" {
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_remove(yant_str path) { int64_t r = yant_raw_fs_remove(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_remove failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_mkdir(yant_str path) { int64_t r = yant_raw_fs_mkdir(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_mkdir failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_append(yant_str path, yant_str content) { int64_t n = yant_raw_fs_append(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_append failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_rename(yant_str from, yant_str to) { int64_t r = yant_raw_fs_rename(from, to); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_rename failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_sync(yant_str path) { int64_t r = yant_raw_fs_sync(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_sync failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write_atomic(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write_atomic(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write_atomic failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_proc_status(yant_str cmd) { int64_t st = yant_raw_proc_status(cmd); return st >= 0 ? yant_res_i64_str_ok(st) : yant_res_i64_str_err(\"proc_status failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_http_serve_n(int64_t port, int64_t max_reqs, yant_str body) { int64_t n = yant_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"http_serve_n failed\"); }\n");
-                    self.out.push_str("static inline yant_res_i64_str yant_stdlib_time_parse_utc(yant_str s) { int64_t v = 0; return yant_raw_time_parse_utc(s, &v) ? yant_res_i64_str_ok(v) : yant_res_i64_str_err(\"invalid UTC timestamp\"); }\n");
+                if name == "isurus_res_str_str" {
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_fs_list_dir(isurus_str path) { char* b = isurus_raw_fs_list_dir(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_list_dir failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_proc_run(isurus_str cmd) { char* b = isurus_raw_proc_run(cmd); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"proc_run failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_http_post(isurus_str url, isurus_str body) { char* b = isurus_raw_http_post(url, body); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_http_serve_once(int64_t port, isurus_str body) { char* p = isurus_raw_http_serve_once(port, body); return p ? isurus_res_str_str_ok(p) : isurus_res_str_str_err(\"http_serve_once failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_hwkey_seal(isurus_str data) { char* b = isurus_raw_hwkey_seal(data); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n");
+                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_hwkey_unseal(isurus_str blob_hex) { char* b = isurus_raw_hwkey_unseal(blob_hex); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n");
+                } else if name == "isurus_res_i64_str" {
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_write(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_write(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_remove(isurus_str path) { int64_t r = isurus_raw_fs_remove(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_remove failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_mkdir(isurus_str path) { int64_t r = isurus_raw_fs_mkdir(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_mkdir failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_append(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_append(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_append failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_rename(isurus_str from, isurus_str to) { int64_t r = isurus_raw_fs_rename(from, to); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_rename failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_sync(isurus_str path) { int64_t r = isurus_raw_fs_sync(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_sync failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_write_atomic(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_write_atomic(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write_atomic failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_proc_status(isurus_str cmd) { int64_t st = isurus_raw_proc_status(cmd); return st >= 0 ? isurus_res_i64_str_ok(st) : isurus_res_i64_str_err(\"proc_status failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_http_serve_n(int64_t port, int64_t max_reqs, isurus_str body) { int64_t n = isurus_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"http_serve_n failed\"); }\n");
+                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_time_parse_utc(isurus_str s) { int64_t v = 0; return isurus_raw_time_parse_utc(s, &v) ? isurus_res_i64_str_ok(v) : isurus_res_i64_str_err(\"invalid UTC timestamp\"); }\n");
                 }
             }
             Type::Vec(inner) => {
@@ -492,47 +492,47 @@ impl<'a> CGen<'a> {
                 let (e_inc, e_dec) = if inner.is_rc() || **inner == Type::Str {
                     (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
                 } else {
-                    ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
+                    ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
                 };
                 self.out.push_str(&format!(
-                    "YANT_DEFINE_VEC({}, {}, {}, {}, {})\n",
+                    "ISURUS_DEFINE_VEC({}, {}, {}, {}, {})\n",
                     name, inner_c, opt_c, e_inc, e_dec
                 ));
-                if name == "yant_vec_str" {
-                    self.out.push_str("static inline yant_str yant_stdlib_json_array_build(yant_vec_str items) { return yant_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n");
-                    self.out.push_str("static inline yant_opt_str yant_stdlib_csv_encode_row(yant_vec_str items) { yant_str v = yant_raw_csv_encode_row((const char* const*)(items ? items->data : NULL), items ? items->len : 0); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                if name == "isurus_vec_str" {
+                    self.out.push_str("static inline isurus_str isurus_stdlib_json_array_build(isurus_vec_str items) { return isurus_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n");
+                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_csv_encode_row(isurus_vec_str items) { isurus_str v = isurus_raw_csv_encode_row((const char* const*)(items ? items->data : NULL), items ? items->len : 0); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
                     self.out.push_str(
-r#"static inline yant_vec_str yant_stdlib_str_split(yant_str s, yant_str sep) {
-    yant_vec_str out = yant_vec_str_new();
+r#"static inline isurus_vec_str isurus_stdlib_str_split(isurus_str s, isurus_str sep) {
+    isurus_vec_str out = isurus_vec_str_new();
     const char* p = s ? s : "";
     const char* d = sep ? sep : "";
     size_t dlen = strlen(d);
     if (dlen == 0) {
         size_t plen = strlen(p);
         char* buf = (char*)malloc(plen + 1);
-        if (!buf) yant_oom();
+        if (!buf) isurus_oom();
         memcpy(buf, p, plen + 1);
-        yant_str item = yant_str_own(buf);
-        out = yant_vec_str_push(out, item);
-        yant_str_dec(item);
+        isurus_str item = isurus_str_own(buf);
+        out = isurus_vec_str_push(out, item);
+        isurus_str_dec(item);
         return out;
     }
     for (;;) {
         const char* hit = strstr(p, d);
         size_t slen = hit ? (size_t)(hit - p) : strlen(p);
         char* buf = (char*)malloc(slen + 1);
-        if (!buf) yant_oom();
+        if (!buf) isurus_oom();
         if (slen > 0) memcpy(buf, p, slen);
         buf[slen] = '\0';
-        yant_str item = yant_str_own(buf);
-        out = yant_vec_str_push(out, item);
-        yant_str_dec(item);
+        isurus_str item = isurus_str_own(buf);
+        out = isurus_vec_str_push(out, item);
+        isurus_str_dec(item);
         if (!hit) break;
         p = hit + dlen;
     }
     return out;
 }
-static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
+static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str sep) {
     int64_t n = parts ? parts->len : 0;
     const char* d = sep ? sep : "";
     size_t dlen = strlen(d);
@@ -543,7 +543,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         total += strlen(item);
     }
     char* buf = (char*)malloc(total + 1);
-    if (!buf) yant_oom();
+    if (!buf) isurus_oom();
     size_t pos = 0;
     for (int64_t i = 0; i < n; i++) {
         if (i > 0 && dlen > 0) { memcpy(buf + pos, d, dlen); pos += dlen; }
@@ -552,48 +552,48 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         if (ilen > 0) { memcpy(buf + pos, item, ilen); pos += ilen; }
     }
     buf[pos] = '\0';
-    return yant_str_own(buf);
+    return isurus_str_own(buf);
 }
 "#
                     );
 
-                    self.out.push_str("static inline yant_str yant_stdlib_json_object_build(yant_vec_str keys, yant_vec_str vals) { int64_t n = keys ? keys->len : 0; if (vals && vals->len < n) n = vals->len; if (!keys || !vals) n = 0; return yant_raw_json_object_build((const char* const*)(keys ? keys->data : NULL), (const char* const*)(vals ? vals->data : NULL), n); }\n");
+                    self.out.push_str("static inline isurus_str isurus_stdlib_json_object_build(isurus_vec_str keys, isurus_vec_str vals) { int64_t n = keys ? keys->len : 0; if (vals && vals->len < n) n = vals->len; if (!keys || !vals) n = 0; return isurus_raw_json_object_build((const char* const*)(keys ? keys->data : NULL), (const char* const*)(vals ? vals->data : NULL), n); }\n");
                 }
-                if name == "yant_vec_f64" {
+                if name == "isurus_vec_f64" {
                     self.out.push_str(
-                        "static inline yant_vec_f64 yant_stdlib_ai_embed(yant_str model, yant_str text) {\n\
-                         \tyant_vec_f64 v = yant_vec_f64_new();\n\
-                         \tif (!yant_policy_ai_model_allowed(model)) return v;\n\
+                        "static inline isurus_vec_f64 isurus_stdlib_ai_embed(isurus_str model, isurus_str text) {\n\
+                         \tisurus_vec_f64 v = isurus_vec_f64_new();\n\
+                         \tif (!isurus_policy_ai_model_allowed(model)) return v;\n\
                          \tuint8_t dig[32];\n\
                          \tconst char* t = text ? text : \"\";\n\
                          \tconst char* m = model ? model : \"\";\n\
-                         \tyant_blake2b_256(dig, (const uint8_t*)t, strlen(t), (const uint8_t*)m, strlen(m));\n\
+                         \tisurus_blake2b_256(dig, (const uint8_t*)t, strlen(t), (const uint8_t*)m, strlen(m));\n\
                          \tdouble raw[8];\n\
                          \tdouble norm2 = 0.0;\n\
                          \tfor (int i = 0; i < 8; i++) {\n\
-                         \t\tuint32_t w = yant_load32_le(dig + (size_t)i * 4U);\n\
+                         \t\tuint32_t w = isurus_load32_le(dig + (size_t)i * 4U);\n\
                          \t\traw[i] = ((double)w / 4294967295.0) * 2.0 - 1.0;\n\
                          \t\tnorm2 += raw[i] * raw[i];\n\
                          \t}\n\
-                         \tdouble norm = yant_f64_sqrt_portable(norm2);\n\
+                         \tdouble norm = isurus_f64_sqrt_portable(norm2);\n\
                          \tif (norm == 0.0) norm = 1.0;\n\
-                         \tfor (int i = 0; i < 8; i++) v = yant_vec_f64_push(v, raw[i] / norm);\n\
+                         \tfor (int i = 0; i < 8; i++) v = isurus_vec_f64_push(v, raw[i] / norm);\n\
                          \treturn v;\n\
                          }\n\
-                         static inline double yant_stdlib_ml_dot(yant_vec_f64 a, yant_vec_f64 b) {\n\
-                         \tconst int64_t la = yant_vec_f64_len(a);\n\
-                         \tconst int64_t lb = yant_vec_f64_len(b);\n\
-                         \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
+                         static inline double isurus_stdlib_ml_dot(isurus_vec_f64 a, isurus_vec_f64 b) {\n\
+                         \tconst int64_t la = isurus_vec_f64_len(a);\n\
+                         \tconst int64_t lb = isurus_vec_f64_len(b);\n\
+                         \tif (la != lb) { fprintf(stderr, \"ISURUS BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
                          \tconst double* da = la > 0 ? a->data : NULL;\n\
                          \tconst double* db = la > 0 ? b->data : NULL;\n\
                          \tdouble sum = 0.0;\n\
                          \tfor (int64_t i = 0; i < la; i++) sum += da[i] * db[i];\n\
                          \treturn sum;\n\
                          }\n\
-                         static inline double yant_stdlib_ml_cosine_sim(yant_vec_f64 a, yant_vec_f64 b) {\n\
-                         \tconst int64_t la = yant_vec_f64_len(a);\n\
-                         \tconst int64_t lb = yant_vec_f64_len(b);\n\
-                         \tif (la != lb) { fprintf(stderr, \"YANT BOUNDS FAILURE: ml_cosine_sim vector length mismatch\\n\"); exit(102); }\n\
+                         static inline double isurus_stdlib_ml_cosine_sim(isurus_vec_f64 a, isurus_vec_f64 b) {\n\
+                         \tconst int64_t la = isurus_vec_f64_len(a);\n\
+                         \tconst int64_t lb = isurus_vec_f64_len(b);\n\
+                         \tif (la != lb) { fprintf(stderr, \"ISURUS BOUNDS FAILURE: ml_cosine_sim vector length mismatch\\n\"); exit(102); }\n\
                          \tconst double* da = la > 0 ? a->data : NULL;\n\
                          \tconst double* db = la > 0 ? b->data : NULL;\n\
                          \tdouble d = 0.0, aa = 0.0, bb = 0.0;\n\
@@ -604,8 +604,8 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                          \t\taa += ai * ai;\n\
                          \t\tbb += bi * bi;\n\
                          \t}\n\
-                         \tconst double na = yant_f64_sqrt_portable(aa);\n\
-                         \tconst double nb = yant_f64_sqrt_portable(bb);\n\
+                         \tconst double na = isurus_f64_sqrt_portable(aa);\n\
+                         \tconst double nb = isurus_f64_sqrt_portable(bb);\n\
                          \tif (na == 0.0 || nb == 0.0) return 0.0;\n\
                          \treturn d / (na * nb);\n\
                          }\n"
@@ -640,15 +640,15 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 ps.extend(params.iter().map(|p| self.c_type(p)));
                 let pstr = ps.join(", ");
                 self.out.push_str(&format!(
-                    "typedef struct {{ {rc} (*fn)({pstr}); void* env; }} {name};\n                     static inline {name} {name}_inc({name} c) {{ yant_closure_env_inc(c.env); return c; }}\n                     static inline void {name}_dec({name} c) {{ yant_closure_env_dec(c.env); }}\n"
+                    "typedef struct {{ {rc} (*fn)({pstr}); void* env; }} {name};\n                     static inline {name} {name}_inc({name} c) {{ isurus_closure_env_inc(c.env); return c; }}\n                     static inline void {name}_dec({name} c) {{ isurus_closure_env_dec(c.env); }}\n"
                 ));
             }
             Type::Secret(inner) => {
                 let name = self.c_type(ty);
                 let ic = self.c_type(inner);
                 let eq_body = match inner.as_ref() {
-                    Type::Str => "return yant_ct_eq_str(a.value, b.value);".to_string(),
-                    _ => "return yant_ct_eq_mem(&a.value, &b.value, sizeof(a.value));".to_string(),
+                    Type::Str => "return isurus_ct_eq_str(a.value, b.value);".to_string(),
+                    _ => "return isurus_ct_eq_mem(&a.value, &b.value, sizeof(a.value));".to_string(),
                 };
                 self.out.push_str(&format!(
                     "typedef struct {{ {ic} value; }} {name};\n\
@@ -662,10 +662,10 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 self.out.push_str(&format!(
                     "typedef struct {{ uint8_t data[{n}]; }} {name};\n\
                      static inline uint8_t {name}_at({name} value, int64_t index) {{\n\
-                         return yant_bytes_at(value.data, {n}, index);\n\
+                         return isurus_bytes_at(value.data, {n}, index);\n\
                      }}\n\
                      static inline bool {name}_eq({name} a, {name} b) {{\n\
-                         return yant_bytes_eq(a.data, b.data, {n});\n\
+                         return isurus_bytes_eq(a.data, b.data, {n});\n\
                      }}\n"
                 ));
             }
@@ -683,23 +683,23 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let vc = self.c_type(v);
                 let opt_c = self.c_type(&Type::Opt(v.clone()));
                 let eq_fn = match k.as_ref() {
-                    Type::I64 => "yant_eq_i64",
-                    Type::Bool => "yant_eq_bool",
-                    Type::Str => "yant_eq_str",
-                    _ => "yant_eq_i64",
+                    Type::I64 => "isurus_eq_i64",
+                    Type::Bool => "isurus_eq_bool",
+                    Type::Str => "isurus_eq_str",
+                    _ => "isurus_eq_i64",
                 };
                 let (k_inc, k_dec) = if k.is_rc() || **k == Type::Str {
                     (format!("{}_inc", kc), format!("{}_dec", kc))
                 } else {
-                    ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
+                    ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
                 };
                 let (v_inc, v_dec) = if v.is_rc() || **v == Type::Str {
                     (format!("{}_inc", vc), format!("{}_dec", vc))
                 } else {
-                    ("YANT_NOOP_RC".to_string(), "YANT_NOOP_RC".to_string())
+                    ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
                 };
                 self.out.push_str(&format!(
-                    "YANT_DEFINE_MAP({}, {}, {}, {}, {}, {}, {}, {}, {})\n",
+                    "ISURUS_DEFINE_MAP({}, {}, {}, {}, {}, {}, {}, {}, {})\n",
                     name, kc, vc, opt_c, eq_fn, k_inc, k_dec, v_inc, v_dec
                 ));
             }
@@ -719,7 +719,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         for i in 0..rank {
             idx_params.push_str(&format!(", int64_t i{i}"));
             bounds.push_str(&format!(
-                "if (i{i} < 0 || i{i} >= {d}) yant_tensor_bounds_fail(\"{name}\", i{i}, {d}); ",
+                "if (i{i} < 0 || i{i} >= {d}) isurus_tensor_bounds_fail(\"{name}\", i{i}, {d}); ",
                 d = dims[i]
             ));
             arg_list.push_str(&format!(", i{i}"));
@@ -729,7 +729,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             offset = format!("({offset} * {d} + i{j})", d = dims[j]);
         }
         let shape_chk = if rank == 1 {
-            format!("if (i0 < 0 || i0 >= {total}) yant_tensor_bounds_fail(\"{name}\", i0, {total});")
+            format!("if (i0 < 0 || i0 >= {total}) isurus_tensor_bounds_fail(\"{name}\", i0, {total});")
         } else {
             bounds.clone()
         };
@@ -743,8 +743,8 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
              static inline {name} {name}_scale({name} a, {ec} s) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = a.data[i] * s; return r; }}\n\
              static inline {name} {name}_relu({name} a) {{ {name} r; for (int64_t i = 0; i < {total}; i++) r.data[i] = a.data[i] > 0 ? a.data[i] : 0; return r; }}\n\
              static inline {ec} {name}_sum({name} a) {{ {ec} s = 0; for (int64_t i = 0; i < {total}; i++) s += a.data[i]; return s; }}\n\
-             static inline {name} {name}_from_vec(yant_vec_{el} v) {{ {name} r; if (!v || v->len != {total}) yant_tensor_shape_fail(\"{name}\", {total}, v ? v->len : 0); for (int64_t i = 0; i < {total}; i++) r.data[i] = v->data[i]; return r; }}\n\
-             static inline yant_vec_{el} {name}_to_vec({name} a) {{ yant_vec_{el} out = yant_vec_{el}_new(); for (int64_t i = 0; i < {total}; i++) out = yant_vec_{el}_push(out, a.data[i]); return out; }}\n",
+             static inline {name} {name}_from_vec(isurus_vec_{el} v) {{ {name} r; if (!v || v->len != {total}) isurus_tensor_shape_fail(\"{name}\", {total}, v ? v->len : 0); for (int64_t i = 0; i < {total}; i++) r.data[i] = v->data[i]; return r; }}\n\
+             static inline isurus_vec_{el} {name}_to_vec({name} a) {{ isurus_vec_{el} out = isurus_vec_{el}_new(); for (int64_t i = 0; i < {total}; i++) out = isurus_vec_{el}_push(out, a.data[i]); return out; }}\n",
             el = elem.c_mangled(),
         ));
     }
@@ -774,7 +774,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
             self.out
-                .push_str(&format!("}} yant_struct_{};\n\n", s.name));
+                .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
         }
         let mut deferred_structs = Vec::new();
         for s in &self.module.structs {
@@ -794,7 +794,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
             self.out
-                .push_str(&format!("}} yant_struct_{};\n\n", s.name));
+                .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
         }
 
         // 3. User tagged enums
@@ -808,7 +808,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             for (tag_num, &idx) in tag_order.iter().enumerate() {
                 let v = &e.variants[idx];
                 self.out.push_str(&format!(
-                    "#define YANT_TAG_{}_{} {}\n",
+                    "#define ISURUS_TAG_{}_{} {}\n",
                     e.name, v.name, tag_num
                 ));
                 if v.payload.is_some() {
@@ -830,7 +830,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 self.out.push_str("    } data;\n");
             }
-            self.out.push_str(&format!("}} yant_enum_{};\n\n", e.name));
+            self.out.push_str(&format!("}} isurus_enum_{};\n\n", e.name));
         }
 
         // 3b. Compound Type::Fn typedefs (referencing user structs/enums)
@@ -854,7 +854,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
             }
             self.out
-                .push_str(&format!("}} yant_struct_{};\n\n", s.name));
+                .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
         }
 
         // 4. Remaining compound opt/res/vec/map templates (referencing user structs/enums)
@@ -875,14 +875,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             .filter(|s| self.struct_has_rc_fields(&s.name))
             .collect();
         for s in &rc_structs {
-            let ct = format!("yant_struct_{}", s.name);
+            let ct = format!("isurus_struct_{}", s.name);
             self.out.push_str(&format!(
                 "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
                 ct, ct, ct, ct, ct
             ));
         }
         for s in &rc_structs {
-            let ct = format!("yant_struct_{}", s.name);
+            let ct = format!("isurus_struct_{}", s.name);
             self.out
                 .push_str(&format!("static inline {} {}_inc({} s) {{\n", ct, ct, ct));
             for field in &s.fields {
@@ -916,7 +916,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             for m in &im.methods {
                 let mut fclone = m.clone();
                 fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, m.name);
-                let sig = self.fn_sig_c(&fclone).replace(&format!("yant_fn___trait_{}_{}_{}", im.trait_name, tm, m.name), &format!("yant_trait_{}_{}_{}", im.trait_name, tm, m.name));
+                let sig = self.fn_sig_c(&fclone).replace(&format!("isurus_fn___trait_{}_{}_{}", im.trait_name, tm, m.name), &format!("isurus_trait_{}_{}_{}", im.trait_name, tm, m.name));
                 self.out.push_str(&sig);
                 self.out.push_str(";\n");
             }
@@ -947,13 +947,13 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             self.fn_locals.clear();
                 self.zeroize_scopes.push(Vec::new());
                 self.track_secret_parameters(&f.params);
-                let cname = format!("yant_trait_{}_{}_{}", im.trait_name, tm, f.name);
+                let cname = format!("isurus_trait_{}_{}_{}", im.trait_name, tm, f.name);
                 let mut fclone = f.clone();
                 fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, f.name);
-                let sig = self.fn_sig_c(&fclone).replace(&format!("yant_fn___trait_{}_{}_{}", im.trait_name, tm, f.name), &cname);
+                let sig = self.fn_sig_c(&fclone).replace(&format!("isurus_fn___trait_{}_{}_{}", im.trait_name, tm, f.name), &cname);
                 self.out.push_str(&sig);
                 self.out.push_str(&format!(
-                    " {{\n    yant_frame_push(\"{}\", \"{}.yant\", {});\n",
+                    " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
                     c_escape(&cname),
                     c_escape(&self.module.name),
                     f.span.line
@@ -964,21 +964,21 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let top_z = self.zeroize_scopes.pop().unwrap_or_default();
                 for vname in top_z.into_iter().rev() {
                     self.out.push_str(&format!(
-                        "    yant_secret_barrier(&{}, sizeof({}));\n    yant_zeroize(&{}, sizeof({}));\n",
+                        "    isurus_secret_barrier(&{}, sizeof({}));\n    isurus_zeroize(&{}, sizeof({}));\n",
                         vname, vname, vname, vname
                     ));
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
-                    if cty == Self::YANT_STR_IMMORTAL {
+                    if cty == Self::ISURUS_STR_IMMORTAL {
                         continue;
                     }
                     self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
                 }
                 if matches!(f.ret_ty, Type::Unit) {
-                    self.out.push_str("    yant_frame_pop();\n}\n\n");
+                    self.out.push_str("    isurus_frame_pop();\n}\n\n");
                 } else {
-                    self.out.push_str("    yant_frame_pop();\n    return 0;\n}\n\n");
+                    self.out.push_str("    isurus_frame_pop();\n    return 0;\n}\n\n");
                 }
             }
         }
@@ -997,7 +997,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             self.last_emitted_line = 0;
             if f.span.line > 0 {
                 self.out.push_str(&format!(
-                    "#line {} \"{}.yant\"\n",
+                    "#line {} \"{}.isr\"\n",
                     f.span.line,
                     c_escape(&self.module.name)
                 ));
@@ -1005,7 +1005,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             }
             if f.name == "main" {
                 self.out.push_str(&format!(
-                    "int main(int argc, char** argv) {{\n  yant_init_args(argc, argv);\n  yant_frame_push(\"main\", \"{}.yant\", {});\n",
+                    "int main(int argc, char** argv) {{\n  isurus_init_args(argc, argv);\n  isurus_frame_push(\"main\", \"{}.isr\", {});\n",
                     c_escape(&self.module.name),
                     f.span.line
                 ));
@@ -1013,7 +1013,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let sig = self.fn_sig_c(f);
                 self.out.push_str(&sig);
                 self.out.push_str(&format!(
-                    " {{\n    yant_frame_push(\"{}\", \"{}.yant\", {});\n",
+                    " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
                     c_escape(&f.name),
                     c_escape(&self.module.name),
                     f.span.line
@@ -1026,7 +1026,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let cond_c = self.emit_expr(&pre.expr, f, 1, &mut prelude);
                 self.out.push_str(&prelude);
                 self.out.push_str(&format!(
-                    "    if (!({})) {{ yant_contract_fail(\"pre\", \"{}\", \"{}\", {}); }}\n",
+                    "    if (!({})) {{ isurus_contract_fail(\"pre\", \"{}\", \"{}\", {}); }}\n",
                     cond_c,
                     c_escape(&f.name),
                     c_escape(&pre.raw),
@@ -1042,20 +1042,20 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             let top_z = self.zeroize_scopes.pop().unwrap_or_default();
             for vname in top_z.into_iter().rev() {
                 self.out.push_str(&format!(
-                    "    yant_secret_barrier(&{}, sizeof({}));\n    yant_zeroize(&{}, sizeof({}));\n",
+                    "    isurus_secret_barrier(&{}, sizeof({}));\n    isurus_zeroize(&{}, sizeof({}));\n",
                     vname, vname, vname, vname
                 ));
             }
             // Emit RC dec for function-level vec locals on fallthrough
             let top_rc = self.rc_scopes.pop().unwrap_or_default();
             for (vname, cty) in top_rc.into_iter().rev() {
-                if cty == Self::YANT_STR_IMMORTAL {
+                if cty == Self::ISURUS_STR_IMMORTAL {
                     continue;
                 }
                 self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
             }
 
-            self.out.push_str("    yant_frame_pop();\n");
+            self.out.push_str("    isurus_frame_pop();\n");
             if f.name == "main" && f.ret_ty == Type::Unit {
                 self.out.push_str("    return 0;\n");
             }
@@ -1071,7 +1071,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             pqc_sources.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
         }
         if self.emits_mlkem {
-            pqc_sources.push_str(include_str!("../runtime/yant_mlkem.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_mlkem.h"));
         }
         if self.emits_xwing || self.emits_hybrid_sig {
             pqc_sources.push_str(&include_str!("../runtime/vendor/monocypher.c").replacen(
@@ -1079,18 +1079,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             ));
         }
         if self.emits_xwing {
-            pqc_sources.push_str(include_str!("../runtime/yant_xwing_core.h"));
-            pqc_sources.push_str(include_str!("../runtime/yant_xwing.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_xwing_core.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_xwing.h"));
         }
         if self.emits_mldsa || self.emits_hybrid_sig {
             pqc_sources.push_str(include_str!("../runtime/vendor/mldsa_native.h"));
         }
         if self.emits_mldsa {
-            pqc_sources.push_str(include_str!("../runtime/yant_mldsa.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_mldsa.h"));
         }
         if self.emits_hybrid_sig {
-            pqc_sources.push_str(include_str!("../runtime/yant_hybrid_sig_core.h"));
-            pqc_sources.push_str(include_str!("../runtime/yant_hybrid_sig.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_hybrid_sig_core.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_hybrid_sig.h"));
         }
         self.out.insert_str(pqc_insert_pos, &pqc_sources);
     }
@@ -1109,11 +1109,11 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         if f.is_extern {
             format!("{} {}({})", self.c_type(&f.ret_ty), f.name, pstr)
         } else {
-            format!("{} yant_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
+            format!("{} isurus_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
         }
     }
 
-    const YANT_STR_IMMORTAL: &'static str = "yant_str_immortal";
+    const ISURUS_STR_IMMORTAL: &'static str = "isurus_str_immortal";
 
     fn is_immortal_str_name(&self, name: &str) -> bool {
         self.rc_scopes
@@ -1121,7 +1121,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             .rev()
             .flat_map(|sc| sc.iter().rev())
             .find(|(vn, _)| vn == name)
-            .map(|(_, cty)| cty == Self::YANT_STR_IMMORTAL)
+            .map(|(_, cty)| cty == Self::ISURUS_STR_IMMORTAL)
             .unwrap_or(false)
     }
 
@@ -1147,7 +1147,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         let pad = "    ".repeat(indent);
         if let Some(temps) = self.temp_str_drops.pop() {
             for tmp in temps.into_iter().rev() {
-                out.push_str(&format!("{pad}yant_str_dec({tmp});\n"));
+                out.push_str(&format!("{pad}isurus_str_dec({tmp});\n"));
             }
         }
     }
@@ -1166,7 +1166,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         {
             let pad = "    ".repeat(indent);
             let tmp = self.fresh_tmp("stmp");
-            prelude.push_str(&format!("{pad}yant_str {tmp} = {c_val};\n"));
+            prelude.push_str(&format!("{pad}isurus_str {tmp} = {c_val};\n"));
             if let Some(top) = self.temp_str_drops.last_mut() {
                 top.push(tmp.clone());
             }
@@ -1290,7 +1290,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         let mut to_dec = Vec::new();
         for scope in self.rc_scopes.iter().rev() {
             for (vname, cty) in scope.iter().rev() {
-                if cty == Self::YANT_STR_IMMORTAL || skip_vars.iter().any(|s| s == vname) {
+                if cty == Self::ISURUS_STR_IMMORTAL || skip_vars.iter().any(|s| s == vname) {
                     continue;
                 }
                 to_dec.push((vname.clone(), cty.clone()));
@@ -1307,7 +1307,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         }
         for vname in to_zero {
             self.out.push_str(&format!(
-                "{}yant_secret_barrier(&{}, sizeof({}));\n{}yant_zeroize(&{}, sizeof({}));\n",
+                "{}isurus_secret_barrier(&{}, sizeof({}));\n{}isurus_zeroize(&{}, sizeof({}));\n",
                 pad, vname, vname, pad, vname, vname
             ));
         }
@@ -1331,14 +1331,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         if let Some(zscope) = self.zeroize_scopes.pop() {
             for vname in zscope.into_iter().rev() {
                 self.out.push_str(&format!(
-                    "{}yant_secret_barrier(&{}, sizeof({}));\n{}yant_zeroize(&{}, sizeof({}));\n",
+                    "{}isurus_secret_barrier(&{}, sizeof({}));\n{}isurus_zeroize(&{}, sizeof({}));\n",
                     pad, vname, vname, pad, vname, vname
                 ));
             }
         }
         if let Some(scope) = self.rc_scopes.pop() {
             for (vname, cty) in scope.into_iter().rev() {
-                if cty == Self::YANT_STR_IMMORTAL {
+                if cty == Self::ISURUS_STR_IMMORTAL {
                     continue;
                 }
                 self.out
@@ -1352,14 +1352,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         for zscope in self.zeroize_scopes.iter().skip(target_depth).rev() {
             for vname in zscope.iter().rev() {
                 self.out.push_str(&format!(
-                    "{}yant_secret_barrier(&{}, sizeof({}));\n{}yant_zeroize(&{}, sizeof({}));\n",
+                    "{}isurus_secret_barrier(&{}, sizeof({}));\n{}isurus_zeroize(&{}, sizeof({}));\n",
                     pad, vname, vname, pad, vname, vname
                 ));
             }
         }
         for scope in self.rc_scopes.iter().skip(target_depth).rev() {
             for (vname, cty) in scope.iter().rev() {
-                if cty == Self::YANT_STR_IMMORTAL {
+                if cty == Self::ISURUS_STR_IMMORTAL {
                     continue;
                 }
                 self.out
@@ -1420,7 +1420,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 if is_managed {
                     if let Some(scope) = self.rc_scopes.last_mut() {
                         let tag = if is_immortal_str && !*mutable {
-                            Self::YANT_STR_IMMORTAL.to_string()
+                            Self::ISURUS_STR_IMMORTAL.to_string()
                         } else {
                             ct
                         };
@@ -1441,17 +1441,17 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .find(|(vn, _)| vn == name)
                     .map(|(_, ct)| ct.clone());
                 if let Some(ct) = rc_ct.filter(|c| {
-                    c == "yant_str"
-                        || c.starts_with("yant_struct_")
-                        || c.starts_with("yant_vec_")
-                        || c.starts_with("yant_map_")
+                    c == "isurus_str"
+                        || c.starts_with("isurus_struct_")
+                        || c.starts_with("isurus_vec_")
+                        || c.starts_with("isurus_map_")
                 }) {
-                    if ct != "yant_str" && Self::is_self_rc_update(name, &value.kind) {
+                    if ct != "isurus_str" && Self::is_self_rc_update(name, &value.kind) {
                         self.out
                             .push_str(&format!("{}{} = {};\n", pad, name, val_c));
                     } else {
                         let skip_immortal =
-                            ct == "yant_str" && self.is_immortal_str_expr(&value.kind);
+                            ct == "isurus_str" && self.is_immortal_str_expr(&value.kind);
                         let rhs_c = if Self::is_borrowed_alias(&value.kind) && !skip_immortal {
                             format!("{}_inc({})", ct, val_c)
                         } else {
@@ -1486,14 +1486,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .map(|t| self.c_type(&t));
                 if let Some(ct) = rc_ct {
                     let skip_immortal =
-                        ct == "yant_str" && self.is_immortal_str_expr(&value.kind);
+                        ct == "isurus_str" && self.is_immortal_str_expr(&value.kind);
                     let rhs_c = if Self::is_borrowed_alias(&value.kind) && !skip_immortal {
                         format!("{}_inc({})", ct, val_c)
                     } else {
                         val_c
                     };
-                    let tmp = if ct == "yant_str" && fields.len() == 1 {
-                        "_yant_next_s".to_string()
+                    let tmp = if ct == "isurus_str" && fields.len() == 1 {
+                        "_isurus_next_s".to_string()
                     } else {
                         self.fresh_tmp("next_rc")
                     };
@@ -1695,7 +1695,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             Stmt::Scope { body, .. } => {
                 let sname = self.fresh_tmp("scope");
                 self.out.push_str(&format!("{}{{\n", pad));
-                self.out.push_str(&format!("{}    yant_scope {} = yant_scope_new();\n", pad, sname));
+                self.out.push_str(&format!("{}    isurus_scope {} = isurus_scope_new();\n", pad, sname));
                 self.scope_stack.push(sname.clone());
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
@@ -1704,7 +1704,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 self.emit_dec_top_scope(indent + 1);
                 self.scope_stack.pop();
-                self.out.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sname));
+                self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sname));
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Spawn { callee, args, .. } => {
@@ -1712,7 +1712,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     .scope_stack
                     .last()
                     .cloned()
-                    .unwrap_or_else(|| "__yant_missing_scope".to_string());
+                    .unwrap_or_else(|| "__isurus_missing_scope".to_string());
                 let tid = self.fresh_tmp("tramp");
                 let arg_struct = format!("{}_args", tid);
 
@@ -1737,22 +1737,22 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let call_args: Vec<String> = (0..args.len()).map(|i| format!("__a->a{}", i)).collect();
                 let pqc_builtin = self.pqc_builtin(callee, f);
                 let c_callee = match callee.as_str() {
-                    _ if pqc_builtin.is_some() => format!("yant_{callee}"),
-                    "print" => "yant_print".to_string(),
-                    "print_i64" => "yant_print_i64".to_string(),
-                    "print_bool" => "yant_print_bool".to_string(),
-                    "print_f64" => "yant_print_f64".to_string(),
-                    "print_f32" => "yant_print_f32".to_string(),
-                    "i64_to_f64" => "yant_i64_to_f64".to_string(),
-                    "f64_to_i64" => "yant_f64_to_i64".to_string(),
-                    "f64_to_str" => "yant_f64_to_str".to_string(),
-                    "f64_abs" => "yant_f64_abs".to_string(),
-                    "i64_to_f32" => "yant_i64_to_f32".to_string(),
-                    "f32_to_i64" => "yant_f32_to_i64".to_string(),
-                    "f32_to_f64" => "yant_f32_to_f64".to_string(),
-                    "f64_to_f32" => "yant_f64_to_f32".to_string(),
-                    "f32_to_str" => "yant_f32_to_str".to_string(),
-                    "f32_abs" => "yant_f32_abs".to_string(),
+                    _ if pqc_builtin.is_some() => format!("isurus_{callee}"),
+                    "print" => "isurus_print".to_string(),
+                    "print_i64" => "isurus_print_i64".to_string(),
+                    "print_bool" => "isurus_print_bool".to_string(),
+                    "print_f64" => "isurus_print_f64".to_string(),
+                    "print_f32" => "isurus_print_f32".to_string(),
+                    "i64_to_f64" => "isurus_i64_to_f64".to_string(),
+                    "f64_to_i64" => "isurus_f64_to_i64".to_string(),
+                    "f64_to_str" => "isurus_f64_to_str".to_string(),
+                    "f64_abs" => "isurus_f64_abs".to_string(),
+                    "i64_to_f32" => "isurus_i64_to_f32".to_string(),
+                    "f32_to_i64" => "isurus_f32_to_i64".to_string(),
+                    "f32_to_f64" => "isurus_f32_to_f64".to_string(),
+                    "f64_to_f32" => "isurus_f64_to_f32".to_string(),
+                    "f32_to_str" => "isurus_f32_to_str".to_string(),
+                    "f32_abs" => "isurus_f32_abs".to_string(),
                     other => {
                         if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             other.to_string()
@@ -1765,14 +1765,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 if let Some(builtin) = pqc_builtin {
                     if pqc::contains_secret(&builtin.ret) {
                         tdef.push_str(&format!(
-                            "    {} result = {call};\n    yant_secret_barrier(&result, sizeof(result));\n    yant_zeroize(&result, sizeof(result));\n",
+                            "    {} result = {call};\n    isurus_secret_barrier(&result, sizeof(result));\n    isurus_zeroize(&result, sizeof(result));\n",
                             self.c_type(&builtin.ret)
                         ));
                     } else {
                         tdef.push_str(&format!("    {call};\n"));
                     }
                     if builtin.params.iter().any(pqc::contains_secret) {
-                        tdef.push_str("    yant_secret_barrier(__a, sizeof(*__a));\n    yant_zeroize(__a, sizeof(*__a));\n");
+                        tdef.push_str("    isurus_secret_barrier(__a, sizeof(*__a));\n    isurus_zeroize(__a, sizeof(*__a));\n");
                     }
                 } else {
                     tdef.push_str(&format!("    {call};\n"));
@@ -1780,7 +1780,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
                 self.trampolines.push_str(&tdef);
 
-                // Emit heap-allocated args and yant_scope_spawn call
+                // Emit heap-allocated args and isurus_scope_spawn call
                 let mut prelude = String::new();
                 let mut eval_args = Vec::new();
                 for a in args {
@@ -1792,12 +1792,12 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     "{}{}* {} = ({}*)malloc(sizeof({}));\n",
                     pad, arg_struct, ap, arg_struct, arg_struct
                 ));
-                self.out.push_str(&format!("{}if (!{}) yant_oom();\n", pad, ap));
+                self.out.push_str(&format!("{}if (!{}) isurus_oom();\n", pad, ap));
                 for (i, val) in eval_args.iter().enumerate() {
                     self.out.push_str(&format!("{}{}->a{} = {};\n", pad, ap, i, val));
                 }
                 self.out.push_str(&format!(
-                    "{}yant_scope_spawn(&{}, {}, {});\n",
+                    "{}isurus_scope_spawn(&{}, {}, {});\n",
                     pad, scope_var, tid, ap
                 ));
             }
@@ -1864,17 +1864,17 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     };
                     self.out.push_str(&format!("{}{{\n", pad));
                     self.out
-                        .push_str(&format!("{}    {} __yant_ret = {};\n", pad, rt, val_c));
+                        .push_str(&format!("{}    {} __isurus_ret = {};\n", pad, rt, val_c));
                     for post in &f.post {
                         self.out.push_str(&format!(
-                            "{}    {} {} = __yant_ret;\n",
+                            "{}    {} {} = __isurus_ret;\n",
                             pad, rt, post.result_name
                         ));
                         let mut post_pre = String::new();
                         let pcond = self.emit_expr(&post.expr, f, indent + 1, &mut post_pre);
                         self.out.push_str(&post_pre);
                         self.out.push_str(&format!(
-                            "{}    if (!({})) {{ yant_contract_fail(\"post\", \"{}\", \"{}\", {}); }}\n",
+                            "{}    if (!({})) {{ isurus_contract_fail(\"post\", \"{}\", \"{}\", {}); }}\n",
                             pad,
                             pcond,
                             c_escape(&f.name),
@@ -1884,19 +1884,19 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     }
                     self.end_temp_drops(indent + 1);
                     for sv in self.scope_stack.clone().into_iter().rev() {
-                        self.out.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sv));
+                        self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent + 1, &moved_vars);
-                    self.out.push_str(&format!("{}    yant_frame_pop();\n", pad));
-                    self.out.push_str(&format!("{}    return __yant_ret;\n", pad));
+                    self.out.push_str(&format!("{}    isurus_frame_pop();\n", pad));
+                    self.out.push_str(&format!("{}    return __isurus_ret;\n", pad));
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
                 None => {
                     for sv in self.scope_stack.clone().into_iter().rev() {
-                        self.out.push_str(&format!("{}yant_scope_join(&{});\n", pad, sv));
+                        self.out.push_str(&format!("{}isurus_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent, &[]);
-                    self.out.push_str(&format!("{}yant_frame_pop();\n", pad));
+                    self.out.push_str(&format!("{}isurus_frame_pop();\n", pad));
                     if f.name == "main" {
                         self.out.push_str(&format!("{}return 0;\n", pad));
                     } else {
@@ -2047,7 +2047,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             let tmp = self.fresh_tmp("ptmp");
                             self.out.push_str(&prelude);
                             self.out.push_str(&format!(
-                                "{}{{ yant_str {} = {}; yant_print({}); yant_str_dec({}); }}\n",
+                                "{}{{ isurus_str {} = {}; isurus_print({}); isurus_str_dec({}); }}\n",
                                 pad, tmp, arg_c, tmp, tmp
                             ));
                             self.end_temp_drops(indent);
@@ -2069,7 +2069,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 if is_discarded_owned_str {
                     let tmp = self.fresh_tmp("dtmp");
                     self.out.push_str(&format!(
-                        "{}{{ yant_str {} = {}; yant_str_dec({}); }}\n",
+                        "{}{{ isurus_str {} = {}; isurus_str_dec({}); }}\n",
                         pad, tmp, expr_c, tmp
                     ));
                 } else {
@@ -2147,7 +2147,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 binding,
                 ..
             } => {
-                let cond = format!("{}.tag == YANT_TAG_{}_{}", stmp, enum_name, variant);
+                let cond = format!("{}.tag == ISURUS_TAG_{}_{}", stmp, enum_name, variant);
                 let bind = if let Some(bname) = binding {
                     let pty = self
                         .enums
@@ -2198,7 +2198,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
             ExprKind::Ident(s) => {
                 if let Some(builtin) = self.pqc_builtin(s, f) {
-                    let wname = format!("yant_fnwrap_{s}");
+                    let wname = format!("isurus_fnwrap_{s}");
                     if self.fn_wrappers.insert(s.clone()) {
                         let c_ret = self.c_type(&builtin.ret);
                         let mut ps = vec!["void* __env".to_string()];
@@ -2208,9 +2208,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             call_args.push(format!("__a{}", i));
                         }
                         let body_line = if builtin.ret == Type::Unit {
-                            format!("    yant_{s}({});\n", call_args.join(", "))
+                            format!("    isurus_{s}({});\n", call_args.join(", "))
                         } else {
-                            format!("    return yant_{s}({});\n", call_args.join(", "))
+                            format!("    return isurus_{s}({});\n", call_args.join(", "))
                         };
                         self.trampolines.push_str(&format!(
                             "static {c_ret} {wname}({}) {{\n    (void)__env;\n{body_line}}}\n\n",
@@ -2236,7 +2236,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     && self.module.functions.iter().any(|fun| fun.name == *s)
                 {
                     let target_fn = self.module.functions.iter().find(|fun| fun.name == *s).unwrap().clone();
-                    let wname = format!("yant_fnwrap_{s}");
+                    let wname = format!("isurus_fnwrap_{s}");
                     if self.fn_wrappers.insert(s.clone()) {
                         let c_ret = self.c_type(&target_fn.ret_ty);
                         let mut ps = vec!["void* __env".to_string()];
@@ -2248,7 +2248,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         let real_callee = if target_fn.is_extern {
                             s.clone()
                         } else {
-                            format!("yant_fn_{s}")
+                            format!("isurus_fn_{s}")
                         };
                         let body_line = if target_fn.ret_ty == Type::Unit {
                             format!("    {real_callee}({});\n", call_args.join(", "))
@@ -2283,7 +2283,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
                 {
-                    return format!("yant_i64_neg({})", inner_c);
+                    return format!("isurus_i64_neg({})", inner_c);
                 }
                 if *op == UnaryOp::BitNot {
                     return match self.type_info.expr_types.get(&inner.span) {
@@ -2322,11 +2322,11 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             _ => None,
                         };
                         if let Some(h) = helper {
-                            return format!("yant_{}_{}({}, {})", tag, h, lc, rc);
+                            return format!("isurus_{}_{}({}, {})", tag, h, lc, rc);
                         }
                         if matches!(op, BinOp::Shl | BinOp::Shr) {
                             let shift = if *op == BinOp::Shl { "shl" } else { "shr" };
-                            return format!("yant_{tag}_{shift}({lc}, {})", self.emit_bit_count(right, &rc));
+                            return format!("isurus_{tag}_{shift}({lc}, {})", self.emit_bit_count(right, &rc));
                         }
                     }
                 }
@@ -2363,7 +2363,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     ac.push(arg_c);
                 }
                 if self.pqc_builtin(callee, f).is_some() {
-                    return format!("yant_{callee}({})", ac.join(", "));
+                    return format!("isurus_{callee}({})", ac.join(", "));
                 }
                 let is_intrinsic = matches!(
                     callee.as_str(),
@@ -2405,7 +2405,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let tmp = self.fresh_tmp("b2b");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}yant_bytes_32 {tmp}; yant_blake2b_256({tmp}.data, (const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\"), NULL, 0U);\n"
+                        "{pad}isurus_bytes_32 {tmp}; isurus_blake2b_256({tmp}.data, (const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\"), NULL, 0U);\n"
                     ));
                     return tmp;
                 }
@@ -2415,19 +2415,19 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}yant_bytes_32 {tmp}; yant_blake2b_256({tmp}.data, (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), ({a0}).value.data, 32U);\n"
+                        "{pad}isurus_bytes_32 {tmp}; isurus_blake2b_256({tmp}.data, (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), ({a0}).value.data, 32U);\n"
                     ));
                     return tmp;
                 }
                 if is_intrinsic && callee == "crypto_bytes_to_hex" {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
-                    return format!("yant_str_own((char*)yant_bytes_to_hex(({a0}).data, 32U))");
+                    return format!("isurus_str_own((char*)isurus_bytes_to_hex(({a0}).data, 32U))");
                 }
                 if is_intrinsic && (callee == "crypto_aead_encrypt" || callee == "honey_encrypt") {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
-                    return format!("yant_str_own((char*)yant_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2}))");
+                    return format!("isurus_str_own((char*)isurus_crypto_aead_encrypt_raw(({a0}).value.data, ({a1}).data, {a2}))");
                 }
                 if is_intrinsic && callee == "crypto_aead_decrypt" {
                     let pad = "    ".repeat(indent);
@@ -2436,10 +2436,10 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}char* {raw_tmp} = yant_crypto_aead_decrypt_raw(({a0}).value.data, ({a1}).data, {a2});\n"
+                        "{pad}char* {raw_tmp} = isurus_crypto_aead_decrypt_raw(({a0}).value.data, ({a1}).data, {a2});\n"
                     ));
                     return format!(
-                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(\"authentication failed\"))"
+                        "({raw_tmp} ? isurus_res_str_str_ok({raw_tmp}) : isurus_res_str_str_err(\"authentication failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "crypto_kdf" {
@@ -2449,7 +2449,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("1");
                     prelude.push_str(&format!(
-                        "{pad}yant_secret_bytes_32 {tmp}; yant_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
+                        "{pad}isurus_secret_bytes_32 {tmp}; isurus_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
                     ));
                     return tmp;
                 }
@@ -2460,21 +2460,21 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}yant_secret_bytes_32 {ss_tmp}; memset(&{ss_tmp}, 0, sizeof({ss_tmp}));\n"
+                        "{pad}isurus_secret_bytes_32 {ss_tmp}; memset(&{ss_tmp}, 0, sizeof({ss_tmp}));\n"
                     ));
                     prelude.push_str(&format!(
-                        "{pad}bool {ok_tmp} = yant_pqc_kem_decap_raw({ss_tmp}.value.data, {a0}, {a1});\n"
+                        "{pad}bool {ok_tmp} = isurus_pqc_kem_decap_raw({ss_tmp}.value.data, {a0}, {a1});\n"
                     ));
                     return format!(
-                        "({ok_tmp} ? yant_res_secret_bytes_32_str_ok({ss_tmp}) : yant_res_secret_bytes_32_str_err(\"invalid ciphertext\"))"
+                        "({ok_tmp} ? isurus_res_secret_bytes_32_str_ok({ss_tmp}) : isurus_res_secret_bytes_32_str_err(\"invalid ciphertext\"))"
                     );
                 }
                 if is_intrinsic && callee == "honey_decrypt" {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
-                    let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("\"yant_canary_\"");
-                    return format!("yant_honey_decrypt_raw(({a0}).value.data, ({a1}).data, {a2}, {a3})");
+                    let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("\"isurus_canary_\"");
+                    return format!("isurus_honey_decrypt_raw(({a0}).value.data, ({a1}).data, {a2}, {a3})");
                 }
                 if is_intrinsic && callee == "tcp_read_timeout" {
                     let pad = "    ".repeat(indent);
@@ -2482,9 +2482,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("-1");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("0");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_tcp_read_timeout({a0}, {a1}, {a2});\n"));
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = isurus_raw_tcp_read_timeout({a0}, {a1}, {a2});\n"));
                     return format!(
-                        "({raw_tmp} ? yant_res_untrusted_str_str_ok(((yant_untrusted_str){{ .value = {raw_tmp} }})) : yant_res_untrusted_str_str_err(\"tcp_read_timeout failed\"))"
+                        "({raw_tmp} ? isurus_res_untrusted_str_str_ok(((isurus_untrusted_str){{ .value = {raw_tmp} }})) : isurus_res_untrusted_str_str_err(\"tcp_read_timeout failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "json_parse_i64" {
@@ -2493,9 +2493,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let val_tmp = self.fresh_tmp("ji_val");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!("{pad}int64_t {val_tmp} = 0;\n"));
-                    prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_json_parse_i64({a0}, &{val_tmp});\n"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = isurus_raw_json_parse_i64({a0}, &{val_tmp});\n"));
                     return format!(
-                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"invalid JSON integer\"))"
+                        "({ok_tmp} ? isurus_res_i64_str_ok({val_tmp}) : isurus_res_i64_str_err(\"invalid JSON integer\"))"
                     );
                 }
                 if is_intrinsic && callee == "hwkey_open" {
@@ -2505,10 +2505,10 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!("{pad}int64_t {val_tmp} = -1;
 "));
-                    prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_hwkey_open({a0}, &{val_tmp});
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = isurus_raw_hwkey_open({a0}, &{val_tmp});
 "));
                     return format!(
-                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(yant_hwkey_last_error()))"
+                        "({ok_tmp} ? isurus_res_i64_str_ok({val_tmp}) : isurus_res_i64_str_err(isurus_hwkey_last_error()))"
                     );
                 }
                 if is_intrinsic && callee == "hwkey_sign" {
@@ -2516,20 +2516,20 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let raw_tmp = self.fresh_tmp("hk_sig");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_hwkey_sign({a0}, {a1});
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = isurus_raw_hwkey_sign({a0}, {a1});
 "));
                     return format!(
-                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(yant_hwkey_last_error()))"
+                        "({raw_tmp} ? isurus_res_str_str_ok({raw_tmp}) : isurus_res_str_str_err(isurus_hwkey_last_error()))"
                     );
                 }
                 if is_intrinsic && callee == "hwkey_pubkey" {
                     let pad = "    ".repeat(indent);
                     let raw_tmp = self.fresh_tmp("hk_pub");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_hwkey_pubkey({a0});
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = isurus_raw_hwkey_pubkey({a0});
 "));
                     return format!(
-                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(yant_hwkey_last_error()))"
+                        "({raw_tmp} ? isurus_res_str_str_ok({raw_tmp}) : isurus_res_str_str_err(isurus_hwkey_last_error()))"
                     );
                 }
                 if is_intrinsic && callee == "time_parse_iso8601" {
@@ -2538,9 +2538,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let val_tmp = self.fresh_tmp("tp_val");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!("{pad}int64_t {val_tmp} = 0;\n"));
-                    prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_time_parse_iso8601({a0}, &{val_tmp});\n"));
+                    prelude.push_str(&format!("{pad}int {ok_tmp} = isurus_raw_time_parse_iso8601({a0}, &{val_tmp});\n"));
                     return format!(
-                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"invalid ISO-8601 timestamp\"))"
+                        "({ok_tmp} ? isurus_res_i64_str_ok({val_tmp}) : isurus_res_i64_str_err(\"invalid ISO-8601 timestamp\"))"
                     );
                 }
                 if is_intrinsic && callee == "tcp_write_all_timeout" {
@@ -2549,9 +2549,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("-1");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("0");
-                    prelude.push_str(&format!("{pad}int64_t {raw_tmp} = yant_raw_tcp_write_all_timeout({a0}, {a1}, {a2});\n"));
+                    prelude.push_str(&format!("{pad}int64_t {raw_tmp} = isurus_raw_tcp_write_all_timeout({a0}, {a1}, {a2});\n"));
                     return format!(
-                        "({raw_tmp} >= 0 ? yant_res_i64_str_ok({raw_tmp}) : yant_res_i64_str_err(\"tcp_write_all_timeout failed\"))"
+                        "({raw_tmp} >= 0 ? isurus_res_i64_str_ok({raw_tmp}) : isurus_res_i64_str_err(\"tcp_write_all_timeout failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "ai_infer" {
@@ -2559,9 +2559,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let raw_tmp = self.fresh_tmp("ai_res");
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_ai_infer({a0}, {a1});\n"));
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = isurus_raw_ai_infer({a0}, {a1});\n"));
                     return format!(
-                        "({raw_tmp} ? yant_res_untrusted_str_str_ok(((yant_untrusted_str){{ .value = {raw_tmp} }})) : yant_res_untrusted_str_str_err(\"ai_infer failed or denied by policy\"))"
+                        "({raw_tmp} ? isurus_res_untrusted_str_str_ok(((isurus_untrusted_str){{ .value = {raw_tmp} }})) : isurus_res_untrusted_str_str_err(\"ai_infer failed or denied by policy\"))"
                     );
                 }
                 if is_intrinsic && callee == "ai_infer_retry" {
@@ -2571,9 +2571,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
                     let a3 = ac.get(3).map(|s| s.as_str()).unwrap_or("1");
-                    prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_ai_infer_retry({a0}, {a1}, {a2}, {a3});\n"));
+                    prelude.push_str(&format!("{pad}char* {raw_tmp} = isurus_raw_ai_infer_retry({a0}, {a1}, {a2}, {a3});\n"));
                     return format!(
-                        "({raw_tmp} ? yant_res_untrusted_str_str_ok(((yant_untrusted_str){{ .value = {raw_tmp} }})) : yant_res_untrusted_str_str_err(\"ai_infer_retry failed\"))"
+                        "({raw_tmp} ? isurus_res_untrusted_str_str_ok(((isurus_untrusted_str){{ .value = {raw_tmp} }})) : isurus_res_untrusted_str_str_err(\"ai_infer_retry failed\"))"
                     );
                 }
                 if is_intrinsic && callee == "canary" {
@@ -2662,14 +2662,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let arg0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
                     let arg1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
                     return match aty {
-                        Type::Str => format!("yant_ct_eq_str({arg0}, {arg1})"),
+                        Type::Str => format!("isurus_ct_eq_str({arg0}, {arg1})"),
                         Type::Bytes(_) | Type::Secret(_) => format!("{}_eq({arg0}, {arg1})", self.c_type(&aty)),
                         _ => {
                             let ct = self.c_type(&aty);
                             let t1 = self.fresh_tmp("ct");
                             let t2 = self.fresh_tmp("ct");
                             prelude.push_str(&format!("{pad}{ct} {t1} = {arg0}; {ct} {t2} = {arg1};\n"));
-                            format!("yant_ct_eq_mem(&{t1}, &{t2}, sizeof({t1}))")
+                            format!("isurus_ct_eq_mem(&{t1}, &{t2}, sizeof({t1}))")
                         }
                     };
                 }
@@ -2683,7 +2683,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         .expect("checked csprng_bytes type");
                     let bct = self.c_type(&bty);
                     let tmp = self.fresh_tmp("rng");
-                    prelude.push_str(&format!("{pad}{bct} {tmp}; yant_csprng_fill({tmp}.data, sizeof({tmp}.data));\n"));
+                    prelude.push_str(&format!("{pad}{bct} {tmp}; isurus_csprng_fill({tmp}.data, sizeof({tmp}.data));\n"));
                     return tmp;
                 }
                 if is_intrinsic && callee == "bytes_zero" {
@@ -2731,126 +2731,126 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         _ => "u64",
                     };
                     let count = self.emit_bit_count(&args[1], &ac[1]);
-                    return format!("yant_{tag}_{callee}({}, {count})", ac[0]);
+                    return format!("isurus_{tag}_{callee}({}, {count})", ac[0]);
                 }
                 let c_name = match callee.as_str() {
-                    "print" => "yant_print".to_string(),
-                    "print_i64" => "yant_print_i64".to_string(),
-                    "print_bool" => "yant_print_bool".to_string(),
-                    "print_f64" => "yant_print_f64".to_string(),
-                    "print_f32" => "yant_print_f32".to_string(),
-                    "i64_to_f64" => "yant_i64_to_f64".to_string(),
-                    "f64_to_i64" => "yant_f64_to_i64".to_string(),
-                    "f64_to_str" => "yant_f64_to_str".to_string(),
-                    "f64_abs" => "yant_f64_abs".to_string(),
-                    "i64_to_f32" => "yant_i64_to_f32".to_string(),
-                    "f32_to_i64" => "yant_f32_to_i64".to_string(),
-                    "f32_to_f64" => "yant_f32_to_f64".to_string(),
-                    "f64_to_f32" => "yant_f64_to_f32".to_string(),
-                    "f32_to_str" => "yant_f32_to_str".to_string(),
-                    "f32_abs" => "yant_f32_abs".to_string(),
-                    "rc_live" => "yant_rc_live".to_string(),
-                    "rc_reuses" => "yant_rc_reuses".to_string(),
-                    "str_rc_live" => "yant_str_rc_live".to_string(),
-                    "fs_read" => "yant_stdlib_fs_read".to_string(),
-                    "fs_write" => "yant_stdlib_fs_write".to_string(),
-                    "fs_exists" => "yant_fs_exists".to_string(),
-                    "fs_remove" => "yant_stdlib_fs_remove".to_string(),
-                    "fs_mkdir" => "yant_stdlib_fs_mkdir".to_string(),
-                    "fs_append" => "yant_stdlib_fs_append".to_string(),
-                    "fs_rename" => "yant_stdlib_fs_rename".to_string(),
-                    "fs_sync" => "yant_stdlib_fs_sync".to_string(),
-                    "fs_write_atomic" => "yant_stdlib_fs_write_atomic".to_string(),
-                    "fs_list_dir" => "yant_stdlib_fs_list_dir".to_string(),
-                    "env_get" => "yant_stdlib_env_get".to_string(),
-                    "args_len" => "yant_args_len".to_string(),
-                    "args_get" => "yant_stdlib_args_get".to_string(),
-                    "clock_now_ms" => "yant_clock_now_ms".to_string(),
-                    "sleep_ms" => "yant_sleep_ms".to_string(),
-                    "csprng_u64" => "yant_raw_csprng_u64".to_string(),
-                    "pqc_kem_keygen" => "yant_pqc_kem_keygen".to_string(),
-                    "pqc_kem_encap" => "yant_pqc_kem_encap".to_string(),
-                    "pqc_sign" => "yant_pqc_sign".to_string(),
-                    "pqc_verify" => "yant_pqc_verify".to_string(),
-                    "proc_run" => "yant_stdlib_proc_run".to_string(),
-                    "proc_status" => "yant_stdlib_proc_status".to_string(),
-                    "http_get" => "yant_stdlib_http_get".to_string(),
-                    "http_post" => "yant_stdlib_http_post".to_string(),
-                    "http_serve_once" => "yant_stdlib_http_serve_once".to_string(),
-                    "http_serve_n" => "yant_stdlib_http_serve_n".to_string(),
-                    "tcp_connect_timeout" => "yant_tcp_connect_timeout".to_string(),
-                    "hwkey_seal" => "yant_stdlib_hwkey_seal".to_string(),
-                    "hwkey_unseal" => "yant_stdlib_hwkey_unseal".to_string(),
-                    "assert" => "yant_assert".to_string(),
-                    "assert_eq" => "yant_assert_eq".to_string(),
-                    "assert_str_eq" => "yant_assert_str_eq".to_string(),
-                    "str_len" => "yant_str_len".to_string(),
-                    "str_concat" => "yant_str_concat".to_string(),
-                    "str_split" => "yant_stdlib_str_split".to_string(),
-                    "str_join" => "yant_stdlib_str_join".to_string(),
-                    "str_contains" => "yant_str_contains".to_string(),
-                    "str_trim" => "yant_str_trim".to_string(),
-                    "str_eq" => "yant_str_eq".to_string(),
-                    "str_starts_with" => "yant_str_starts_with".to_string(),
-                    "str_slice" => "yant_str_slice".to_string(),
-                    "str_replace" => "yant_str_replace".to_string(),
-                    "path_join" => "yant_path_join".to_string(),
-                    "stdin_read_line" => "yant_stdlib_stdin_read_line".to_string(),
-                    "i64_to_str" => "yant_i64_to_str".to_string(),
-                    "wrapping_add" => "yant_i64_wrapping_add".to_string(),
-                    "wrapping_sub" => "yant_i64_wrapping_sub".to_string(),
-                    "wrapping_mul" => "yant_i64_wrapping_mul".to_string(),
-                    "wrapping_neg" => "yant_i64_wrapping_neg".to_string(),
-                    "json_get" => "yant_stdlib_json_get".to_string(),
-                    "json_obj_get" => "yant_stdlib_json_obj_get".to_string(),
-                    "json_is_valid" => "yant_raw_json_is_valid".to_string(),
-                    "json_has_key" => "yant_raw_json_has_key".to_string(),
-                    "json_get_str" => "yant_stdlib_json_get_str".to_string(),
-                    "json_get_i64" => "yant_stdlib_json_get_i64".to_string(),
-                    "json_get_bool" => "yant_stdlib_json_get_bool".to_string(),
-                    "json_array_len" => "yant_stdlib_json_array_len".to_string(),
-                    "json_array_at" => "yant_stdlib_json_array_at".to_string(),
-                    "json_quote" => "yant_raw_json_quote".to_string(),
-                    "json_encode_bool" => "yant_raw_json_encode_bool".to_string(),
-                    "json_array_build" => "yant_stdlib_json_array_build".to_string(),
-                    "json_object_build" => "yant_stdlib_json_object_build".to_string(),
-                    "cli_flag" => "yant_stdlib_cli_flag".to_string(),
-                    "cli_has_flag" => "yant_raw_cli_has_flag".to_string(),
-                    "time_format_utc" => "yant_raw_time_format_utc".to_string(),
-                    "time_parse_utc" => "yant_stdlib_time_parse_utc".to_string(),
-                    "clock_now_s" => "yant_clock_now_s".to_string(),
-                    "clock_now_ns" => "yant_clock_now_ns".to_string(),
-                    "csv_parse_field" => "yant_stdlib_csv_parse_field".to_string(),
-                    "csv_escape_field" => "yant_csv_escape_field".to_string(),
-                    "csv_encode_field" => "yant_stdlib_csv_encode_field".to_string(),
-                    "csv_encode_row" => "yant_stdlib_csv_encode_row".to_string(),
-                    "toml_get" => "yant_stdlib_toml_get".to_string(),
-                    "toml_encode_str" => "yant_toml_encode_str".to_string(),
-                    "toml_encode_kv" => "yant_stdlib_toml_encode_kv".to_string(),
-                    "str_format_i64" => "yant_str_format_i64".to_string(),
-                    "time_format_tz" => "yant_time_format_tz".to_string(),
-                    "http_route_match" => "yant_http_route_match".to_string(),
-                    "http_route_param" => "yant_stdlib_http_route_param".to_string(),
-                    "ws_accept_key" => "yant_ws_accept_key".to_string(),
-                    "ws_encode_text_frame" => "yant_ws_encode_text_frame".to_string(),
-                    "ws_decode_frame" => "yant_stdlib_ws_decode_frame".to_string(),
-                    "tcp_listen_port" => "yant_tcp_listen_port".to_string(),
-                    "reactor_set_nonblock" => "yant_reactor_set_nonblock".to_string(),
-                    "reactor_accept_nb" => "yant_reactor_accept_nb".to_string(),
-                    "reactor_recv_nb" => "yant_reactor_recv_nb".to_string(),
-                    "reactor_send_nb" => "yant_reactor_send_nb".to_string(),
-                    "http_parse_method" => "yant_http_parse_method".to_string(),
-                    "http_parse_path" => "yant_http_parse_path".to_string(),
-                    "http_parse_header" => "yant_stdlib_http_parse_header".to_string(),
-                    "http_status_reason" => "yant_http_status_reason".to_string(),
-                    "http_format_response" => "yant_http_format_response".to_string(),
-                    "ws_is_upgrade" => "yant_ws_is_upgrade".to_string(),
-                    "ws_upgrade_response" => "yant_stdlib_ws_upgrade_response".to_string(),
-                    "tarpit_new" => "yant_tarpit_new".to_string(),
-                    "tarpit_tick" => "yant_tarpit_tick".to_string(),
-                    "tarpit_close" => "yant_tarpit_close".to_string(),
-                    "stdout_write" => "yant_stdout_write".to_string(),
-                    "stdout_flush" => "yant_stdout_flush".to_string(),
+                    "print" => "isurus_print".to_string(),
+                    "print_i64" => "isurus_print_i64".to_string(),
+                    "print_bool" => "isurus_print_bool".to_string(),
+                    "print_f64" => "isurus_print_f64".to_string(),
+                    "print_f32" => "isurus_print_f32".to_string(),
+                    "i64_to_f64" => "isurus_i64_to_f64".to_string(),
+                    "f64_to_i64" => "isurus_f64_to_i64".to_string(),
+                    "f64_to_str" => "isurus_f64_to_str".to_string(),
+                    "f64_abs" => "isurus_f64_abs".to_string(),
+                    "i64_to_f32" => "isurus_i64_to_f32".to_string(),
+                    "f32_to_i64" => "isurus_f32_to_i64".to_string(),
+                    "f32_to_f64" => "isurus_f32_to_f64".to_string(),
+                    "f64_to_f32" => "isurus_f64_to_f32".to_string(),
+                    "f32_to_str" => "isurus_f32_to_str".to_string(),
+                    "f32_abs" => "isurus_f32_abs".to_string(),
+                    "rc_live" => "isurus_rc_live".to_string(),
+                    "rc_reuses" => "isurus_rc_reuses".to_string(),
+                    "str_rc_live" => "isurus_str_rc_live".to_string(),
+                    "fs_read" => "isurus_stdlib_fs_read".to_string(),
+                    "fs_write" => "isurus_stdlib_fs_write".to_string(),
+                    "fs_exists" => "isurus_fs_exists".to_string(),
+                    "fs_remove" => "isurus_stdlib_fs_remove".to_string(),
+                    "fs_mkdir" => "isurus_stdlib_fs_mkdir".to_string(),
+                    "fs_append" => "isurus_stdlib_fs_append".to_string(),
+                    "fs_rename" => "isurus_stdlib_fs_rename".to_string(),
+                    "fs_sync" => "isurus_stdlib_fs_sync".to_string(),
+                    "fs_write_atomic" => "isurus_stdlib_fs_write_atomic".to_string(),
+                    "fs_list_dir" => "isurus_stdlib_fs_list_dir".to_string(),
+                    "env_get" => "isurus_stdlib_env_get".to_string(),
+                    "args_len" => "isurus_args_len".to_string(),
+                    "args_get" => "isurus_stdlib_args_get".to_string(),
+                    "clock_now_ms" => "isurus_clock_now_ms".to_string(),
+                    "sleep_ms" => "isurus_sleep_ms".to_string(),
+                    "csprng_u64" => "isurus_raw_csprng_u64".to_string(),
+                    "pqc_kem_keygen" => "isurus_pqc_kem_keygen".to_string(),
+                    "pqc_kem_encap" => "isurus_pqc_kem_encap".to_string(),
+                    "pqc_sign" => "isurus_pqc_sign".to_string(),
+                    "pqc_verify" => "isurus_pqc_verify".to_string(),
+                    "proc_run" => "isurus_stdlib_proc_run".to_string(),
+                    "proc_status" => "isurus_stdlib_proc_status".to_string(),
+                    "http_get" => "isurus_stdlib_http_get".to_string(),
+                    "http_post" => "isurus_stdlib_http_post".to_string(),
+                    "http_serve_once" => "isurus_stdlib_http_serve_once".to_string(),
+                    "http_serve_n" => "isurus_stdlib_http_serve_n".to_string(),
+                    "tcp_connect_timeout" => "isurus_tcp_connect_timeout".to_string(),
+                    "hwkey_seal" => "isurus_stdlib_hwkey_seal".to_string(),
+                    "hwkey_unseal" => "isurus_stdlib_hwkey_unseal".to_string(),
+                    "assert" => "isurus_assert".to_string(),
+                    "assert_eq" => "isurus_assert_eq".to_string(),
+                    "assert_str_eq" => "isurus_assert_str_eq".to_string(),
+                    "str_len" => "isurus_str_len".to_string(),
+                    "str_concat" => "isurus_str_concat".to_string(),
+                    "str_split" => "isurus_stdlib_str_split".to_string(),
+                    "str_join" => "isurus_stdlib_str_join".to_string(),
+                    "str_contains" => "isurus_str_contains".to_string(),
+                    "str_trim" => "isurus_str_trim".to_string(),
+                    "str_eq" => "isurus_str_eq".to_string(),
+                    "str_starts_with" => "isurus_str_starts_with".to_string(),
+                    "str_slice" => "isurus_str_slice".to_string(),
+                    "str_replace" => "isurus_str_replace".to_string(),
+                    "path_join" => "isurus_path_join".to_string(),
+                    "stdin_read_line" => "isurus_stdlib_stdin_read_line".to_string(),
+                    "i64_to_str" => "isurus_i64_to_str".to_string(),
+                    "wrapping_add" => "isurus_i64_wrapping_add".to_string(),
+                    "wrapping_sub" => "isurus_i64_wrapping_sub".to_string(),
+                    "wrapping_mul" => "isurus_i64_wrapping_mul".to_string(),
+                    "wrapping_neg" => "isurus_i64_wrapping_neg".to_string(),
+                    "json_get" => "isurus_stdlib_json_get".to_string(),
+                    "json_obj_get" => "isurus_stdlib_json_obj_get".to_string(),
+                    "json_is_valid" => "isurus_raw_json_is_valid".to_string(),
+                    "json_has_key" => "isurus_raw_json_has_key".to_string(),
+                    "json_get_str" => "isurus_stdlib_json_get_str".to_string(),
+                    "json_get_i64" => "isurus_stdlib_json_get_i64".to_string(),
+                    "json_get_bool" => "isurus_stdlib_json_get_bool".to_string(),
+                    "json_array_len" => "isurus_stdlib_json_array_len".to_string(),
+                    "json_array_at" => "isurus_stdlib_json_array_at".to_string(),
+                    "json_quote" => "isurus_raw_json_quote".to_string(),
+                    "json_encode_bool" => "isurus_raw_json_encode_bool".to_string(),
+                    "json_array_build" => "isurus_stdlib_json_array_build".to_string(),
+                    "json_object_build" => "isurus_stdlib_json_object_build".to_string(),
+                    "cli_flag" => "isurus_stdlib_cli_flag".to_string(),
+                    "cli_has_flag" => "isurus_raw_cli_has_flag".to_string(),
+                    "time_format_utc" => "isurus_raw_time_format_utc".to_string(),
+                    "time_parse_utc" => "isurus_stdlib_time_parse_utc".to_string(),
+                    "clock_now_s" => "isurus_clock_now_s".to_string(),
+                    "clock_now_ns" => "isurus_clock_now_ns".to_string(),
+                    "csv_parse_field" => "isurus_stdlib_csv_parse_field".to_string(),
+                    "csv_escape_field" => "isurus_csv_escape_field".to_string(),
+                    "csv_encode_field" => "isurus_stdlib_csv_encode_field".to_string(),
+                    "csv_encode_row" => "isurus_stdlib_csv_encode_row".to_string(),
+                    "toml_get" => "isurus_stdlib_toml_get".to_string(),
+                    "toml_encode_str" => "isurus_toml_encode_str".to_string(),
+                    "toml_encode_kv" => "isurus_stdlib_toml_encode_kv".to_string(),
+                    "str_format_i64" => "isurus_str_format_i64".to_string(),
+                    "time_format_tz" => "isurus_time_format_tz".to_string(),
+                    "http_route_match" => "isurus_http_route_match".to_string(),
+                    "http_route_param" => "isurus_stdlib_http_route_param".to_string(),
+                    "ws_accept_key" => "isurus_ws_accept_key".to_string(),
+                    "ws_encode_text_frame" => "isurus_ws_encode_text_frame".to_string(),
+                    "ws_decode_frame" => "isurus_stdlib_ws_decode_frame".to_string(),
+                    "tcp_listen_port" => "isurus_tcp_listen_port".to_string(),
+                    "reactor_set_nonblock" => "isurus_reactor_set_nonblock".to_string(),
+                    "reactor_accept_nb" => "isurus_reactor_accept_nb".to_string(),
+                    "reactor_recv_nb" => "isurus_reactor_recv_nb".to_string(),
+                    "reactor_send_nb" => "isurus_reactor_send_nb".to_string(),
+                    "http_parse_method" => "isurus_http_parse_method".to_string(),
+                    "http_parse_path" => "isurus_http_parse_path".to_string(),
+                    "http_parse_header" => "isurus_stdlib_http_parse_header".to_string(),
+                    "http_status_reason" => "isurus_http_status_reason".to_string(),
+                    "http_format_response" => "isurus_http_format_response".to_string(),
+                    "ws_is_upgrade" => "isurus_ws_is_upgrade".to_string(),
+                    "ws_upgrade_response" => "isurus_stdlib_ws_upgrade_response".to_string(),
+                    "tarpit_new" => "isurus_tarpit_new".to_string(),
+                    "tarpit_tick" => "isurus_tarpit_tick".to_string(),
+                    "tarpit_close" => "isurus_tarpit_close".to_string(),
+                    "stdout_write" => "isurus_stdout_write".to_string(),
+                    "stdout_flush" => "isurus_stdout_flush".to_string(),
                     other => {
                         if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
                             let mut fat_args = vec![format!("{other}.env")];
@@ -2882,7 +2882,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     };
                     inits.push(format!(".{} = {}", fname, init_c));
                 }
-                format!("((yant_struct_{}){{ {} }})", name, inits.join(", "))
+                format!("((isurus_struct_{}){{ {} }})", name, inits.join(", "))
             }
             ExprKind::EnumLit {
                 enum_name,
@@ -2893,12 +2893,12 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 Some(p) => {
                     let pc = self.emit_expr(p, f, indent, prelude);
                     format!(
-                        "((yant_enum_{}){{ .tag = YANT_TAG_{}_{}, .data = {{ .{} = {} }} }})",
+                        "((isurus_enum_{}){{ .tag = ISURUS_TAG_{}_{}, .data = {{ .{} = {} }} }})",
                         enum_name, enum_name, variant, variant, pc
                     )
                 }
                 None => format!(
-                    "((yant_enum_{}){{ .tag = YANT_TAG_{}_{} }})",
+                    "((isurus_enum_{}){{ .tag = ISURUS_TAG_{}_{} }})",
                     enum_name, enum_name, variant
                 ),
             },
@@ -2929,7 +2929,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         let axis_c = self.emit_expr(&args[0], f, indent, prelude);
                         let tmp = self.fresh_tmp("axis");
                         prelude.push_str(&format!(
-                            "{pad}int64_t {tmp} = {axis_c}; if ({tmp} < 0 || {tmp} >= {rank}) yant_tensor_axis_fail({tmp}, {rank});\n"
+                            "{pad}int64_t {tmp} = {axis_c}; if ({tmp} < 0 || {tmp} >= {rank}) isurus_tensor_axis_fail({tmp}, {rank});\n"
                         ));
                         let mut expr = "0".to_string();
                         for (i, d) in dims.iter().enumerate().rev() {
@@ -3051,11 +3051,11 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     (Type::Bytes(n), "set") => {
                         let idx_c = self.emit_expr(&args[0], f, indent, prelude);
                         let val_c = self.emit_expr(&args[1], f, indent, prelude);
-                        format!("yant_bytes_set(({}).data, {}, {}, {})", rc, n, idx_c, val_c)
+                        format!("isurus_bytes_set(({}).data, {}, {}, {})", rc, n, idx_c, val_c)
                     }
                     (Type::Str, "len") => {
                         let rc = self.maybe_materialize_str_temp(receiver, rc, indent, prelude);
-                        format!("yant_str_len({})", rc)
+                        format!("isurus_str_len({})", rc)
                     }
                     (Type::Vec(_), "len") => format!("{}_len({})", self.c_type(&recv_ty), rc),
                     (Type::Vec(_), "get") => {
@@ -3353,19 +3353,19 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 // Collect scope joins, zeroize, RC dec, and frame pop for early return
                 let mut dec_lines = String::new();
                 for sv in self.scope_stack.iter().rev() {
-                    dec_lines.push_str(&format!("{}    yant_scope_join(&{});\n", pad, sv));
+                    dec_lines.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                 }
                 for scope in self.zeroize_scopes.iter().rev() {
                     for vname in scope.iter().rev() {
                         dec_lines.push_str(&format!(
-                            "{}    yant_secret_barrier(&{}, sizeof({}));\n{}    yant_zeroize(&{}, sizeof({}));\n",
+                            "{}    isurus_secret_barrier(&{}, sizeof({}));\n{}    isurus_zeroize(&{}, sizeof({}));\n",
                             pad, vname, vname, pad, vname, vname
                         ));
                     }
                 }
                 for scope in self.rc_scopes.iter().rev() {
                     for (vname, cty) in scope.iter().rev() {
-                        if cty == Self::YANT_STR_IMMORTAL {
+                        if cty == Self::ISURUS_STR_IMMORTAL {
                             continue;
                         }
                         dec_lines
@@ -3374,10 +3374,10 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 for temps in self.temp_str_drops.iter().rev() {
                     for tmp in temps.iter().rev() {
-                        dec_lines.push_str(&format!("{}    yant_str_dec({});\n", pad, tmp));
+                        dec_lines.push_str(&format!("{}    isurus_str_dec({});\n", pad, tmp));
                     }
                 }
-                dec_lines.push_str(&format!("{}    yant_frame_pop();\n", pad));
+                dec_lines.push_str(&format!("{}    isurus_frame_pop();\n", pad));
 
                 match inner_ty {
                     Type::Opt(_) => {
@@ -3432,11 +3432,11 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         .map(|pr| format!("{} {}", self.c_type(&pr.ty), pr.name)),
                 );
 
-                let env_struct_name = format!("yant_env_{cname}");
-                let env_drop_name = format!("yant_env_drop_{cname}");
+                let env_struct_name = format!("isurus_env_{cname}");
+                let env_drop_name = format!("isurus_env_drop_{cname}");
                 let mut env_defs = String::new();
                 if !captures.is_empty() {
-                    env_defs.push_str(&format!("typedef struct {{\n    yant_closure_env_hdr hdr;\n"));
+                    env_defs.push_str(&format!("typedef struct {{\n    isurus_closure_env_hdr hdr;\n"));
                     for cap in &captures {
                         env_defs.push_str(&format!("    {} {};\n", self.c_type(&cap.ty), cap.name));
                     }
@@ -3451,7 +3451,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         }
                         if pqc::contains_secret(&cap.ty) || matches!(cap.ty, Type::Bytes(_)) {
                             env_defs.push_str(&format!(
-                                "    yant_secret_barrier(&__e->{0}, sizeof(__e->{0}));\n    yant_zeroize(&__e->{0}, sizeof(__e->{0}));\n",
+                                "    isurus_secret_barrier(&__e->{0}, sizeof(__e->{0}));\n    isurus_zeroize(&__e->{0}, sizeof(__e->{0}));\n",
                                 cap.name
                             ));
                         }
@@ -3510,13 +3510,13 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 let top_z = self.zeroize_scopes.pop().unwrap_or_default();
                 for vname in top_z.into_iter().rev() {
                     self.out.push_str(&format!(
-                        "    yant_secret_barrier(&{0}, sizeof({0}));\n    yant_zeroize(&{0}, sizeof({0}));\n",
+                        "    isurus_secret_barrier(&{0}, sizeof({0}));\n    isurus_zeroize(&{0}, sizeof({0}));\n",
                         vname
                     ));
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
-                    if cty == Self::YANT_STR_IMMORTAL {
+                    if cty == Self::ISURUS_STR_IMMORTAL {
                         continue;
                     }
                     self.out.push_str(&format!("    {cty}_dec({vname});\n"));
@@ -3536,7 +3536,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     let pad = "    ".repeat(indent);
                     let env_tmp = self.fresh_tmp("cenv");
                     prelude.push_str(&format!(
-                        "{pad}{env_struct_name}* {env_tmp} = ({env_struct_name}*)malloc(sizeof({env_struct_name}));\n                         {pad}if (!{env_tmp}) yant_oom();\n                         {pad}{env_tmp}->hdr.rc = 1;\n                         {pad}{env_tmp}->hdr.drop = {env_drop_name};\n                         {pad}yant_rc_live_allocs++;\n"
+                        "{pad}{env_struct_name}* {env_tmp} = ({env_struct_name}*)malloc(sizeof({env_struct_name}));\n                         {pad}if (!{env_tmp}) isurus_oom();\n                         {pad}{env_tmp}->hdr.rc = 1;\n                         {pad}{env_tmp}->hdr.drop = {env_drop_name};\n                         {pad}isurus_rc_live_allocs++;\n"
                     ));
                     for cap in &captures {
                         if self.is_managed_ty(&cap.ty) {
@@ -3604,14 +3604,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     self.emit_temp_drops_into(prelude, indent + 1);
                     if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
                         prelude.push_str(&format!(
-                            "{pad}    yant_secret_barrier(&{name}, sizeof({name}));\n{pad}    yant_zeroize(&{name}, sizeof({name}));\n"
+                            "{pad}    isurus_secret_barrier(&{name}, sizeof({name}));\n{pad}    isurus_zeroize(&{name}, sizeof({name}));\n"
                         ));
                     }
                     prelude.push_str(&format!("{}}}\n", pad));
                 }
                 if pqc::contains_secret(&scrut_ty) {
                     prelude.push_str(&format!(
-                        "{pad}yant_secret_barrier(&{stmp}, sizeof({stmp}));\n{pad}yant_zeroize(&{stmp}, sizeof({stmp}));\n"
+                        "{pad}isurus_secret_barrier(&{stmp}, sizeof({stmp}));\n{pad}isurus_zeroize(&{stmp}, sizeof({stmp}));\n"
                     ));
                 }
                 self.emit_opt_res_drop(&scrut_ty, scrutinee, &stmp, &pad, prelude);
@@ -3622,7 +3622,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
 
     fn emit_bit_count(&self, expr: &Expr, value: &str) -> String {
         if self.type_info.expr_types.get(&expr.span) == Some(&Type::U64) {
-            format!("yant_u64_to_i64({value})")
+            format!("isurus_u64_to_i64({value})")
         } else {
             format!("(int64_t)({value})")
         }
@@ -3635,15 +3635,15 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
-            format!("yant_{name}")
+            format!("isurus_{name}")
         } else if matches!(name, "ai_embed" | "ml_dot" | "ml_cosine_sim")
             && !self.module.functions.iter().any(|fun| fun.name == name)
         {
-            format!("yant_stdlib_{name}")
+            format!("isurus_stdlib_{name}")
         } else if self.module.functions.iter().any(|fun| fun.name == name && fun.is_extern) {
             name.to_string()
         } else {
-            format!("yant_fn_{name}")
+            format!("isurus_fn_{name}")
         }
     }
 }

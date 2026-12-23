@@ -1,6 +1,6 @@
 # `ffi_sqlite` — Curated SQLite 3 FFI Wrapper
 
-Capability-gated Yant wrapper for SQLite 3 using scoped `FFI("sqlite3")`.
+Capability-gated Isurus wrapper for SQLite 3 using scoped `FFI("sqlite3")`.
 
 ## Capabilities
 

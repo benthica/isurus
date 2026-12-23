@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Lightweight C99 vs yant-cranelift parity and latency benchmark harness.
+"""Lightweight C99 vs isurus-cranelift parity and latency benchmark harness.
 
-Runs representative .yant programs through both `--backend c99` and
+Runs representative .isr programs through both `--backend c99` and
 `--backend cranelift`, asserts exact stdout/exit-code parity, measures:
-  - C99 compile-only (`yant build --no-cache`)
+  - C99 compile-only (`isurus build --no-cache`)
   - C99 binary run-only
-  - C99 end-to-end (`yant run --backend c99`)
-  - Cranelift end-to-end (`yant run --backend cranelift`)
+  - C99 end-to-end (`isurus run --backend c99`)
+  - Cranelift end-to-end (`isurus run --backend cranelift`)
 and reports median/min/max timings plus speedup ratios and observed fallback cases.
 """
 
@@ -230,29 +230,29 @@ def run_timed(cmd: list[str], env: dict[str, str]) -> tuple[subprocess.Completed
 
 def main() -> int:
     iters = int(sys.argv[1]) if len(sys.argv) > 1 else 5
-    yant = find_bin(
-        "YANT_BIN",
-        [REPO_ROOT / "target/release/yant", REPO_ROOT / "target/debug/yant"],
-        "yant",
+    isurus = find_bin(
+        "ISURUS_BIN",
+        [REPO_ROOT / "target/release/isurus", REPO_ROOT / "target/debug/isurus"],
+        "isurus",
     )
     cranelift = find_bin(
-        "YANT_CRANELIFT",
+        "ISURUS_CRANELIFT",
         [
-            REPO_ROOT / "tools/yant-cranelift/target/release/yant-cranelift",
-            REPO_ROOT / "tools/yant-cranelift/target/debug/yant-cranelift",
+            REPO_ROOT / "tools/isurus-cranelift/target/release/isurus-cranelift",
+            REPO_ROOT / "tools/isurus-cranelift/target/debug/isurus-cranelift",
         ],
-        "yant-cranelift",
+        "isurus-cranelift",
     )
     env = os.environ.copy()
-    env["YANT_CRANELIFT"] = str(cranelift)
+    env["ISURUS_CRANELIFT"] = str(cranelift)
 
     print(f"Environment: {platform.system()} {platform.release()} ({platform.machine()})")
-    print(f"yant: {yant}")
-    print(f"yant-cranelift: {cranelift}")
+    print(f"isurus: {isurus}")
+    print(f"isurus-cranelift: {cranelift}")
     print(f"Iterations per program: {iters} (after 1 warmup)\n")
 
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="yant_parity_bench_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="isurus_parity_bench_") as tmpdir:
         tmp = Path(tmpdir)
         print("## Parity & Latency Results\n")
         print(
@@ -261,13 +261,13 @@ def main() -> int:
         print("|---|---:|---|---:|---:|---:|---:|---:|")
 
         for name, src, exp_exit, exp_stdout in PROGRAMS:
-            fpath = tmp / f"{name}.yant"
+            fpath = tmp / f"{name}.isr"
             bin_path = tmp / f"{name}.bin"
             fpath.write_text(src, encoding="utf-8")
 
             # Warmup
-            run_timed([str(yant), "run", "--backend", "c99", str(fpath)], env)
-            run_timed([str(yant), "run", "--backend", "cranelift", str(fpath)], env)
+            run_timed([str(isurus), "run", "--backend", "c99", str(fpath)], env)
+            run_timed([str(isurus), "run", "--backend", "cranelift", str(fpath)], env)
 
             c99_compile_ms: list[float] = []
             c99_run_ms: list[float] = []
@@ -280,7 +280,7 @@ def main() -> int:
                 if bin_path.exists():
                     bin_path.unlink()
                 bproc, bms = run_timed(
-                    [str(yant), "build", "--no-cache", str(fpath), "-o", str(bin_path)],
+                    [str(isurus), "build", "--no-cache", str(fpath), "-o", str(bin_path)],
                     env,
                 )
                 c99_compile_ms.append(bms)
@@ -293,9 +293,9 @@ def main() -> int:
                     if rproc.returncode != exp_exit or rproc.stdout != exp_stdout:
                         parity_ok = False
 
-                cproc, cms = run_timed([str(yant), "run", "--backend", "c99", str(fpath)], env)
+                cproc, cms = run_timed([str(isurus), "run", "--backend", "c99", str(fpath)], env)
                 clproc, clms = run_timed(
-                    [str(yant), "run", "--backend", "cranelift", str(fpath)], env
+                    [str(isurus), "run", "--backend", "cranelift", str(fpath)], env
                 )
                 c99_e2e_ms.append(cms)
                 cl_e2e_ms.append(clms)
@@ -332,10 +332,10 @@ def main() -> int:
         print("| Case | `--backend auto` Exit | `--backend cranelift` Exit | Fallback Reason |")
         print("|---|---:|---:|---|")
         for name, src in FALLBACK_CASES:
-            fpath = tmp / f"{name}.yant"
+            fpath = tmp / f"{name}.isr"
             fpath.write_text(src, encoding="utf-8")
-            aproc, _ = run_timed([str(yant), "run", "--backend", "auto", str(fpath)], env)
-            clproc, _ = run_timed([str(yant), "run", "--backend", "cranelift", str(fpath)], env)
+            aproc, _ = run_timed([str(isurus), "run", "--backend", "auto", str(fpath)], env)
+            clproc, _ = run_timed([str(isurus), "run", "--backend", "cranelift", str(fpath)], env)
             reason = (clproc.stderr or aproc.stderr).strip().replace("\n", " ")
             print(
                 f"| `{name}` | `{aproc.returncode}` | `{clproc.returncode}` | `{reason}` |"

@@ -16,27 +16,27 @@ changes, no external Rust dependencies, strict ISO C99.
 
 | Builtin | Signature | Capability | Location |
 | --- | --- | --- | --- |
-| `regex_match` | `(str, str) -> bool` | none | `runtime/yant_rt.h:3044,3110`, `src/checker.rs:381` |
-| `csv_parse_field` | `(str, i64) -> opt[str]` | none | `runtime/yant_rt.h:3680`, `src/checker.rs:469` |
-| `toml_get` | `(str, str, str) -> opt[str]` | none | `runtime/yant_rt.h:3741`, `src/checker.rs:477` |
-| `json_escape` | `(str) -> str` | none | `runtime/yant_rt.h:2821` |
+| `regex_match` | `(str, str) -> bool` | none | `runtime/isurus_rt.h:3044,3110`, `src/checker.rs:381` |
+| `csv_parse_field` | `(str, i64) -> opt[str]` | none | `runtime/isurus_rt.h:3680`, `src/checker.rs:469` |
+| `toml_get` | `(str, str, str) -> opt[str]` | none | `runtime/isurus_rt.h:3741`, `src/checker.rs:477` |
+| `json_escape` | `(str) -> str` | none | `runtime/isurus_rt.h:2821` |
 
 Regex is a Thompson NFA (no backtracking, `O(m*n)`), with caps
-`YANT_REGEX_MAX_PAT_LEN=512`, `YANT_REGEX_MAX_STATES=1024`,
-`YANT_REGEX_MAX_DEPTH=32`. Supported syntax: literals, escapes
+`ISURUS_REGEX_MAX_PAT_LEN=512`, `ISURUS_REGEX_MAX_STATES=1024`,
+`ISURUS_REGEX_MAX_DEPTH=32`. Supported syntax: literals, escapes
 (`\d \w \s \n \r \t`), `.`, `^`, `$`, groups/alternation, `* + ?`, and nesting up
 to 32. `[` and `{` are literal today. There is **no** CSV or TOML encoder.
 
 ### Known correctness defects in `regex_match`
 
 1. **Wrong anchor shortcut.** `anchored_start` is set when `^` appears at token
-   index 0 (`runtime/yant_rt.h:3238`), and the simulation then skips new
+   index 0 (`runtime/isurus_rt.h:3238`), and the simulation then skips new
    start positions for the whole pattern (`:3432`). For `^a|b`, the pattern is
    the alternation of `^a` and `b`, but the shortcut suppresses the `b` branch
    at subsequent positions, so `regex_match("^a|b", "xb")` wrongly returns
    `false`.
 2. **Silent patch-list truncation.** Fragments store at most 64 patch slots
-   (`yant_re_frag_t.patch[64]`, `:3144`); an alternation with more than 64
+   (`isurus_re_frag_t.patch[64]`, `:3144`); an alternation with more than 64
    pending exits is silently truncated instead of failing to compile.
 
 ## Design A — Regex correctness (no grammar expansion)
@@ -45,7 +45,7 @@ to 32. `[` and `{` are literal today. There is **no** CSV or TOML encoder.
 only change results that are currently wrong or ambiguous.
 
 - **A1 — Remove the global `anchored_start` optimization.** The BOL state
-  (`YANT_RE_BOL`) is already evaluated against the current position, so the
+  (`ISURUS_RE_BOL`) is already evaluated against the current position, so the
   simulation must always add the start state at each position. The existing
   linear bound (`O(states * text)`) is preserved; we only lose a constant
   factor. Any future start-anchor optimization must be exact: it may apply only
@@ -72,7 +72,7 @@ mode and are explicitly out of scope.
 
 New builtin:
 
-```yant
+```isurus
 csv_encode_row(fields: vec[str]) -> opt[str]
 ```
 
@@ -94,12 +94,12 @@ csv_encode_row(fields: vec[str]) -> opt[str]
 
 Staged, because the existing `toml_get` is a line-oriented lookup, not a full
 TOML parser: it strips quotes but does **not** decode escapes
-(`runtime/yant_rt.h:3778`). A general TOML serializer would therefore not
+(`runtime/isurus_rt.h:3778`). A general TOML serializer would therefore not
 round-trip through `toml_get` yet.
 
 ### Stage 1 (this spec): single string entry
 
-```yant
+```isurus
 toml_encode_string_entry(key: str, value: str) -> opt[str]
 ```
 
@@ -132,18 +132,18 @@ tests in `tests/integration.rs`:
   with >64 exits returns `false` without crashing; dot vs newline; `$` at end;
   literal `[` and `{`; pattern at 512/513 bytes; depth 32/33.
 - CSV: zero fields → `None`; `[""]` → `""`; comma/quote/CR/LF fields; embedded
-  newline preserved with explicit escapes inside Yant source; per-column
+  newline preserved with explicit escapes inside Isurus source; per-column
   round-trip through `csv_parse_field`.
 - TOML: valid bare keys; empty/invalid keys → `None`; all escapes above;
   control byte escaping; UTF-8 passthrough; simple `toml_get` lookup after
   encoding; round-trip of `""` and backslash-heavy strings.
 - Keep `cargo test --release --locked` green on Linux/macOS/Windows; check
-  schema and `yant fmt --check` on examples touched.
+  schema and `isurus fmt --check` on examples touched.
 
 ## Files touched (implementation)
 
-- `runtime/yant_rt.h` — regex fixes, `yant_raw_csv_encode_row`,
-  `yant_raw_toml_encode_string_entry`, generated wrappers near the existing
+- `runtime/isurus_rt.h` — regex fixes, `isurus_raw_csv_encode_row`,
+  `isurus_raw_toml_encode_string_entry`, generated wrappers near the existing
   JSON/CSV/TOML wrappers (`src/codegen_c.rs:248–305`).
 - `src/checker.rs` — signatures beside `csv_parse_field` / `toml_get`.
 - `src/codegen_c.rs` — call mapping in the builtin dispatch (`:1713`).

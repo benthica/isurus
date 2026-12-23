@@ -7,7 +7,7 @@ Related: `2026-12-21-http-websocket-design.md`, `2026-12-21-filesystem-time-shut
 
 ## Goal
 
-Give Yant a real async I/O foundation for long-lived servers: server-side TCP
+Give Isurus a real async I/O foundation for long-lived servers: server-side TCP
 accept/recv/send/close driven by native `epoll` (Linux), `kqueue`
 (macOS/FreeBSD), and `IOCP` (Windows), with explicit operation completion,
 deadlines, cancellation, and bounded shutdown — without adding a Rust
@@ -18,13 +18,13 @@ TCP, UDP, TLS, files, pipes, and consoles are later milestones.
 
 ## Current state (verified)
 
-`runtime/yant_rt.h:2832–3040` ships `tcp_listen`, `tcp_accept_timeout`,
+`runtime/isurus_rt.h:2832–3040` ships `tcp_listen`, `tcp_accept_timeout`,
 `tcp_read_timeout`, `tcp_write_all_timeout`, `tcp_close`,
 `http_set_sock_timeouts`, `io_poll_sleep_ms`; all wait with `select` on
 blocking sockets and use `strlen` for writes.
 
-`runtime/yant_rt.h:3811–3969` ships a **readiness** reactor
-(`reactor_new/add/del/poll/close`, `YANT_IO_READ=1`, `YANT_IO_WRITE=2`) backed
+`runtime/isurus_rt.h:3811–3969` ships a **readiness** reactor
+(`reactor_new/add/del/poll/close`, `ISURUS_IO_READ=1`, `ISURUS_IO_WRITE=2`) backed
 by:
 
 | Platform | Backend | Notes |
@@ -58,9 +58,9 @@ Defects that block scaling:
 - **One terminal outcome per operation.** Success, failure, cancellation, or
   timeout — exactly once.
 - **Runtime owns buffers until release.** No borrowed pointers cross a wait.
-- **Self-contained strict C99.** Everything ships inside `yant_rt.h`; the
+- **Self-contained strict C99.** Everything ships inside `isurus_rt.h`; the
   embedded-runtime test (`tests/installed.rs`) must keep passing and
-  `yant emit-c` must not require external headers.
+  `isurus emit-c` must not require external headers.
 
 ## API surface
 
@@ -69,7 +69,7 @@ New builtins are capability-gated and return `res` so failures are explicit.
 
 ### Loop
 
-```yant
+```isurus
 async_loop_new() -> res[i64, str]
 async_loop_close(loop: i64) -> unit
 async_stop(loop: i64) -> unit
@@ -90,7 +90,7 @@ async_listener_port(listener: i64) -> res[i64, str]
 
 ### Operations
 
-```yant
+```isurus
 async_tcp_listen(loop: i64, port: i64) -> res[i64, str]
 async_accept(loop: i64, listener: i64) -> res[i64, str]
 async_recv(loop: i64, stream: i64, max_bytes: i64, timeout_ms: i64) -> res[i64, str]
@@ -114,7 +114,7 @@ async_cancel(loop: i64, op: i64) -> res[unit, str]
 
 ### Result accessors
 
-```yant
+```isurus
 async_op_status(op: i64) -> i64        # 0 pending, 1 ok, 2 cancelled, 3 failed
 async_op_count(op: i64) -> i64         # bytes transferred
 async_op_fd(op: i64) -> i64            # accepted stream for accept ops, else -1
@@ -193,7 +193,7 @@ Common layer translates one deadline + one resource into a backend request.
 - `async_tcp_listen`, `async_accept`, `async_recv`, `async_send`,
   `async_close` — `Net.Listen`, matching the existing `tcp_*` family. No new
   capability name is introduced, so existing capability budgets and
-  `yant.lock` files stay valid.
+  `isurus.lock` files stay valid.
 - Network input is `untrusted[str]`. The checker must reject feeding
   `async_op_bytes` output into `Proc`/`FS.*`/`Net.*` sinks without
   validation (`E223`), exactly like `tcp_read_timeout`.
@@ -227,7 +227,7 @@ native backend for the CI matrix OS (`ubuntu-latest`, `macos-latest`,
 
 ## Files touched (implementation)
 
-- `runtime/yant_rt.h` — new async section placed **inside** the include guard
+- `runtime/isurus_rt.h` — new async section placed **inside** the include guard
   (the current guard ends before the reactor block, `:3556`; new code must not
   repeat that layout so `emit-c` embedding stays correct), backend blocks,
   common op table.

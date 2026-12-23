@@ -7,31 +7,31 @@ description: คู่มือติดตั้ง สร้างโปรเ
 
 # เริ่มต้นใช้งาน
 
-[ดาวน์โหลด Yant](./download) แล้วเพิ่มไฟล์ปฏิบัติการลงใน `PATH` หรือหากต้องการคอมไพล์จากซอร์สโค้ด ให้ติดตั้ง Rust และ C compiler แล้วรันคำสั่งต่อไปนี้:
+[ดาวน์โหลด Isurus](./download) แล้วเพิ่มไฟล์ปฏิบัติการลงใน `PATH` หรือหากต้องการคอมไพล์จากซอร์สโค้ด ให้ติดตั้ง Rust และ C compiler แล้วรันคำสั่งต่อไปนี้:
 
 ```bash
-git clone https://github.com/yantna/yant.git
-cd yant
+git clone https://github.com/__ORG_ISURUSNA__/isurus.git
+cd isurus
 cargo test --locked --release
 cargo install --locked --path .
 ```
 
 ## สร้างโปรเจกต์ใหม่
 
-สร้างโฟลเดอร์โปรเจกต์พร้อมไฟล์ `yant.toml` และ `src/main.yant`:
+สร้างโฟลเดอร์โปรเจกต์พร้อมไฟล์ `isurus.toml` และ `src/main.isr`:
 
 ```bash
-yant init my_app
+isurus init my_app
 cd my_app
 ```
 
-ตัวอย่าง `yant.toml` เริ่มต้น:
+ตัวอย่าง `isurus.toml` เริ่มต้น:
 
 ```toml
 [package]
 name = "my_app"
 version = "0.1.0"
-entry = "src/main.yant"
+entry = "src/main.isr"
 
 [policy]
 allow = ["IO"]
@@ -41,44 +41,44 @@ deny = ["Proc", "Net.Http", "FFI"]
 iters = 500
 ```
 
-เมื่อไม่ได้ระบุชื่อไฟล์ `.yant` ตัว `yant` จะโหลด `./yant.toml` อัตโนมัติ (หรือระบุผ่าน `--manifest <path>`):
+เมื่อไม่ได้ระบุชื่อไฟล์ `.isr` ตัว `isurus` จะโหลด `./isurus.toml` อัตโนมัติ (หรือระบุผ่าน `--manifest <path>`):
 
 ```bash
-yant check
-yant run
-yant build --release
-yant audit --sarif
-yant fuzz --ai
+isurus check
+isurus run
+isurus build --release
+isurus audit --sarif
+isurus fuzz --ai
 ```
 
 ## สรุปคำสั่ง CLI
 
 | คำสั่ง | การทำงาน |
 | --- | --- |
-| `yant init [dir]` | สร้างโครงสร้างโปรเจกต์ `yant.toml` และ `src/main.yant` |
-| `yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]` | ตรวจสอบ Type, Capability และ Policy |
-| `yant run [--release] [--manifest <yant.toml>] [<file.yant>] [-- <args...>]` | คอมไพล์เป็น ISO C99 native binary แล้วรันทันที |
-| `yant build [--release] [--manifest <yant.toml>] [<file.yant>] [-o <out>]` | สร้างไฟล์ native binary (`--release` เปิด `-O3 -DNDEBUG`) |
-| `yant audit [--sarif] [--manifest <yant.toml>] [<file.yant>]` | แสดงสรุปส่วนที่มนุษย์ต้องตรวจสอบ 10% (หรือส่งออก SARIF 2.1.0 JSON) |
-| `yant audit --diff [--ai] <old.yant> <new.yant>` | เปรียบเทียบการเปลี่ยนแปลงของ Capability และ Contract ระหว่างสองเวอร์ชัน |
-| `yant test [--ai] [--manifest <yant.toml>] [<file.yant>]` | รันยูนิตเทสต์ `test_*` ในตัว |
-| `yant fuzz [--ai] [--iters N] [<file.yant>]` | รัน Fuzzer อัตโนมัติบนฟังก์ชันที่มี Contract เพื่อหา counterexample |
-| `yant lock [--ai] [--manifest <yant.toml>]` | สร้าง `yant.lock` และตรวจสอบโควต้า `[dep_caps]` |
-| `yant lsp` | เปิด Language Server (LSP) ผ่าน stdio |
-| `yant fmt [--check \| --stdout] <file.yant>` | จัดรูปแบบโค้ดให้เป็นมาตรฐานเดียว |
-| `yant mcp` | เปิด MCP stdio server (8 เครื่องมือ JSON-RPC 2.0) |
+| `isurus init [dir]` | สร้างโครงสร้างโปรเจกต์ `isurus.toml` และ `src/main.isr` |
+| `isurus check [--ai] [--manifest <isurus.toml>] [--allow <caps>] [--deny <caps>] [<file.isr>]` | ตรวจสอบ Type, Capability และ Policy |
+| `isurus run [--release] [--manifest <isurus.toml>] [<file.isr>] [-- <args...>]` | คอมไพล์เป็น ISO C99 native binary แล้วรันทันที |
+| `isurus build [--release] [--manifest <isurus.toml>] [<file.isr>] [-o <out>]` | สร้างไฟล์ native binary (`--release` เปิด `-O3 -DNDEBUG`) |
+| `isurus audit [--sarif] [--manifest <isurus.toml>] [<file.isr>]` | แสดงสรุปส่วนที่มนุษย์ต้องตรวจสอบ 10% (หรือส่งออก SARIF 2.1.0 JSON) |
+| `isurus audit --diff [--ai] <old.isr> <new.isr>` | เปรียบเทียบการเปลี่ยนแปลงของ Capability และ Contract ระหว่างสองเวอร์ชัน |
+| `isurus test [--ai] [--manifest <isurus.toml>] [<file.isr>]` | รันยูนิตเทสต์ `test_*` ในตัว |
+| `isurus fuzz [--ai] [--iters N] [<file.isr>]` | รัน Fuzzer อัตโนมัติบนฟังก์ชันที่มี Contract เพื่อหา counterexample |
+| `isurus lock [--ai] [--manifest <isurus.toml>]` | สร้าง `isurus.lock` และตรวจสอบโควต้า `[dep_caps]` |
+| `isurus lsp` | เปิด Language Server (LSP) ผ่าน stdio |
+| `isurus fmt [--check \| --stdout] <file.isr>` | จัดรูปแบบโค้ดให้เป็นมาตรฐานเดียว |
+| `isurus mcp` | เปิด MCP stdio server (8 เครื่องมือ JSON-RPC 2.0) |
 
 ## เชื่อมต่อ AI Agent ผ่าน MCP
 
 ```json
 {
   "mcpServers": {
-    "yant": {
-      "command": "/path/to/yant",
+    "isurus": {
+      "command": "/path/to/isurus",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-เครื่องมือที่เปิดผ่าน `yant mcp`: `yant_check`, `yant_audit`, `yant_audit_diff`, `yant_fuzz`, `yant_test`, `yant_fmt`, `yant_emit_c` และ `yant_run` (ดูแนวทางสำหรับ AI Agent เพิ่มเติมได้ใน [`AGENTS.md`](https://github.com/yantna/yant/blob/main/AGENTS.md))
+เครื่องมือที่เปิดผ่าน `isurus mcp`: `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c` และ `isurus_run` (ดูแนวทางสำหรับ AI Agent เพิ่มเติมได้ใน [`AGENTS.md`](https://github.com/__ORG_ISURUSNA__/isurus/blob/main/AGENTS.md))

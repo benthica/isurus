@@ -1,6 +1,6 @@
 # `kv_wal` - crash-safe append-only WAL + embedded KV store
 
-Pure Yant. A small embedded key/value store built on an append-only write-ahead
+Pure Isurus. A small embedded key/value store built on an append-only write-ahead
 log with a BLAKE2b-256 Merkle log and atomic snapshot compaction.
 
 ## Files
@@ -14,7 +14,7 @@ A store lives in one directory:
 
 Create/open a store:
 
-```yant
+```isurus
 import kv_wal
 
 let mut st: KvStore = kv_init("data")?   // creates the dir (idempotent) and opens it
