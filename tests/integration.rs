@@ -6171,13 +6171,13 @@ pub fn main() uses [IO] {
     let bin_path = dir.join("nested_fa_ok_asan");
     std::fs::write(&c_path, stdout_norm(&emit)).unwrap();
 
-    let gcc = Command::new("gcc")
+    let mut gcc_cmd = Command::new("gcc");
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    if cfg!(unix) {
+        gcc_cmd.arg("-fsanitize=address,undefined");
+    }
+    let gcc = gcc_cmd
         .args([
-            "-std=c99",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-fsanitize=address,undefined",
             "-pthread",
             c_path.to_str().unwrap(),
             "-o",
@@ -6391,13 +6391,13 @@ pub fn main() uses [IO] {
         String::from_utf8_lossy(&emit.stderr)
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
-    let gcc = Command::new("gcc")
+    let mut gcc_cmd = Command::new("gcc");
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    if cfg!(unix) {
+        gcc_cmd.arg("-fsanitize=address,undefined");
+    }
+    let gcc = gcc_cmd
         .args([
-            "-std=c99",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-fsanitize=address,undefined",
             "-pthread",
             c_path.to_str().unwrap(),
             "-o",
