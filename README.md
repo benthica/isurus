@@ -2,7 +2,7 @@
   <img src="assets/banner.jpg" alt="Isurus — AI-Native Systems Language" width="100%">
 </p>
 
-# Isurus (`v3.1.0`)
+# Isurus (`v3.1.1`)
 
 **Isurus** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
 
@@ -11,7 +11,7 @@
 Change `7` to `12` and press **Run** to see the square change from `49` to `144`. Try **Missing IO permission** to see the compiler catch a capability error. The playground checks code locally and interprets a single-file subset in WebAssembly. No installation required.
 
 > **Docs (EN):** https://benthica.github.io/isurus/ · **คู่มือภาษาไทย (TH):** https://benthica.github.io/isurus/th/ · **中文文档 (ZH):** https://benthica.github.io/isurus/zh/
-> [Download v3.1.0](https://github.com/benthica/isurus/releases/latest) · [Quick Start](https://benthica.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
+> [Download v3.1.1](https://github.com/benthica/isurus/releases/latest) · [Quick Start](https://benthica.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
 
 ---
 
