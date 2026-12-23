@@ -1,4 +1,5 @@
 use crate::perceus_opt::{self, PerceusPlan};
+use crate::range_opt::{self, RangePlan};
 use crate::ast::*;
 use crate::checker::TypeInfo;
 use crate::line_map::{LineEmitter, SourceMap};
@@ -45,6 +46,7 @@ pub fn emit_with_hook_options(
 ) -> String {
     let pqc_structs = pqc::structs();
     let perceus = perceus_opt::analyze_module(module);
+    let range_plan = range_opt::analyze_module(module);
     let mtd_seed = if hardened {
         compute_mtd_seed(&module.name)
     } else {
@@ -54,6 +56,7 @@ pub fn emit_with_hook_options(
         module,
         type_info,
         perceus,
+        range_plan,
         structs: HashMap::new(),
         enums: HashMap::new(),
         out: String::new(),
@@ -365,6 +368,7 @@ struct CGen<'a> {
     module: &'a Module,
     type_info: &'a TypeInfo,
     perceus: PerceusPlan,
+    range_plan: RangePlan,
     structs: HashMap<String, &'a StructDecl>,
     enums: HashMap<String, &'a EnumDecl>,
     out: String,
@@ -2598,6 +2602,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                             _ => None,
                         };
                         if let Some(h) = helper {
+                            if tag == "i64" && self.range_plan.can_elide_overflow(expr.span) {
+                                return format!("({} {} {})", lc, op.symbol(), rc);
+                            }
                             return format!("isurus_{}_{}({}, {})", tag, h, lc, rc);
                         }
                         if matches!(op, BinOp::Shl | BinOp::Shr) {
