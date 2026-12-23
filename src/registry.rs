@@ -73,6 +73,7 @@ fn valid_relative_entry(entry: &str) -> bool {
 
 #[derive(Debug, Clone)]
 pub struct RecordSignature {
+    #[allow(dead_code)]
     pub algorithm: String,
     pub public_key: String,
     pub sig: String,
@@ -80,6 +81,7 @@ pub struct RecordSignature {
 
 #[derive(Debug, Clone)]
 pub struct RegistryRecord {
+    #[allow(dead_code)]
     pub schema: u64,
     pub name: String,
     pub version: Version,

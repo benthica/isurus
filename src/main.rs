@@ -94,19 +94,6 @@ fn load_and_check_with_policy_ctx(
     }
 }
 
-fn load_and_check_with_policy(
-    path: &str,
-    pol: &policy::CapabilityPolicy,
-) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
-    load_and_check_with_policy_ctx(path, pol, None)
-}
-
-fn load_and_check(
-    path: &str,
-) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
-    load_and_check_with_policy(path, &policy::CapabilityPolicy::default())
-}
-
 fn load_and_check_ctx(
     path: &str,
     ctx: Option<&loader::LoadContext>,
