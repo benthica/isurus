@@ -9,7 +9,7 @@ mod json_patch_guard
 // - CRLF rejection across operations, pointers, and `from` fields
 // - RFC 6902 §4.4 move self-descendant prevention
 
-pub struct ValidationResult {
+pub struct PatchValidationResult {
     ok: bool,
     err: str,
 }
@@ -20,16 +20,16 @@ pub struct PatchOp {
     from: str,
 }
 
-fn val_ok() -> ValidationResult
+fn val_ok() -> PatchValidationResult
     uses []
 {
-    return ValidationResult { ok: true, err: "" }
+    return PatchValidationResult { ok: true, err: "" }
 }
 
-fn val_err(code: str) -> ValidationResult
+fn val_err(code: str) -> PatchValidationResult
     uses []
 {
-    return ValidationResult { ok: false, err: code }
+    return PatchValidationResult { ok: false, err: code }
 }
 
 // Default maximum JSON Pointer segment depth.
@@ -243,7 +243,7 @@ pub fn has_forbidden_segment(ptr: str) -> bool
 // - Strict `~0` / `~1` escape sequences (`invalid_pointer_escape`)
 // - Segment depth cap (`pointer_depth_exceeded`)
 // - Forbidden prototype/sensitive segments (`forbidden_segment`)
-pub fn validate_pointer(ptr: str, max_depth: i64) -> ValidationResult
+pub fn validate_pointer(ptr: str, max_depth: i64) -> PatchValidationResult
     uses []
 {
     if has_crlf(ptr) {
@@ -276,7 +276,7 @@ pub fn validate_pointer(ptr: str, max_depth: i64) -> ValidationResult
     return val_ok()
 }
 
-pub fn validate_pointer_default(ptr: str) -> ValidationResult
+pub fn validate_pointer_default(ptr: str) -> PatchValidationResult
     uses []
 {
     return validate_pointer(ptr, default_max_depth())
@@ -331,7 +331,7 @@ pub fn op_requires_from(op: str) -> bool
     return str_eq(op, "move") || str_eq(op, "copy")
 }
 
-pub fn validate_operation(op: str) -> ValidationResult
+pub fn validate_operation(op: str) -> PatchValidationResult
     uses []
 {
     if has_crlf(op) {
@@ -343,7 +343,7 @@ pub fn validate_operation(op: str) -> ValidationResult
     return val_ok()
 }
 
-pub fn validate_operation_with_allowlist(op: str, allowed: vec[str]) -> ValidationResult
+pub fn validate_operation_with_allowlist(op: str, allowed: vec[str]) -> PatchValidationResult
     uses []
 {
     let base = validate_operation(op)
@@ -363,7 +363,7 @@ pub fn validate_operation_with_allowlist(op: str, allowed: vec[str]) -> Validati
 
 // ── RFC 6902 patch operation & batch validation ───────────────────────────────
 
-pub fn validate_patch_op(patch: PatchOp, max_depth: i64) -> ValidationResult
+pub fn validate_patch_op(patch: PatchOp, max_depth: i64) -> PatchValidationResult
     uses []
 {
     let op_res = validate_operation(patch.op)
@@ -398,7 +398,7 @@ pub fn validate_patch_op_with_allowlist(
     patch: PatchOp,
     allowed_ops: vec[str],
     max_depth: i64,
-) -> ValidationResult
+) -> PatchValidationResult
     uses []
 {
     let op_res = validate_operation_with_allowlist(patch.op, allowed_ops)
@@ -408,7 +408,7 @@ pub fn validate_patch_op_with_allowlist(
     return validate_patch_op(patch, max_depth)
 }
 
-pub fn validate_patch_batch(ops: vec[PatchOp], max_depth: i64) -> ValidationResult
+pub fn validate_patch_batch(ops: vec[PatchOp], max_depth: i64) -> PatchValidationResult
     uses []
 {
     let count = ops.len()
@@ -427,7 +427,7 @@ pub fn validate_patch_batch_with_allowlist(
     ops: vec[PatchOp],
     allowed_ops: vec[str],
     max_depth: i64,
-) -> ValidationResult
+) -> PatchValidationResult
     uses []
 {
     let count = ops.len()

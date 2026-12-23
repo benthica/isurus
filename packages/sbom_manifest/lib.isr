@@ -8,7 +8,7 @@ pub enum SbomFormat {
     SpdxLite,
 }
 
-pub struct ValidationResult {
+pub struct SbomValidationResult {
     valid: bool,
     error: str,
 }
@@ -48,16 +48,16 @@ pub struct BuildResult {
 
 // --- Internal validation helpers ---
 
-fn ok_result() -> ValidationResult
+fn ok_result() -> SbomValidationResult
     uses []
 {
-    return ValidationResult { valid: true, error: "" }
+    return SbomValidationResult { valid: true, error: "" }
 }
 
-fn err_result(msg: str) -> ValidationResult
+fn err_result(msg: str) -> SbomValidationResult
     uses []
 {
-    return ValidationResult { valid: false, error: msg }
+    return SbomValidationResult { valid: false, error: msg }
 }
 
 // Returns true if the input contains CR ('\r') or LF ('\n').
@@ -233,7 +233,7 @@ pub fn sbom_default_spec_version(fmt: SbomFormat) -> str
 // - starts with lowercase ASCII letter [a-z]
 // - contains only [a-z0-9_-]
 // - does not end with '-' or '_'
-pub fn validate_package_name(name: str) -> ValidationResult
+pub fn validate_package_name(name: str) -> SbomValidationResult
     uses []
 {
     if has_crlf(name) {
@@ -372,7 +372,7 @@ fn validate_dot_identifiers(s: str, forbid_numeric_leading_zero: bool) -> bool
 }
 
 // Validates a SemVer 2.0.0 string: MAJOR.MINOR.PATCH[-prerelease][+build].
-pub fn validate_semver(version: str) -> ValidationResult
+pub fn validate_semver(version: str) -> SbomValidationResult
     uses []
 {
     if has_crlf(version) {
@@ -506,7 +506,7 @@ pub fn is_allowed_spdx_license(license_id: str) -> bool
         || str_eq(license_id, "MIT OR Apache-2.0")
 }
 
-pub fn validate_spdx_license(license_id: str) -> ValidationResult
+pub fn validate_spdx_license(license_id: str) -> SbomValidationResult
     uses []
 {
     if has_crlf(license_id) {
@@ -594,7 +594,7 @@ pub fn component_new(
     }
 }
 
-pub fn validate_component(comp: SbomComponent) -> ValidationResult
+pub fn validate_component(comp: SbomComponent) -> SbomValidationResult
     uses []
 {
     if has_crlf(comp.name) || has_crlf(comp.version) || has_crlf(comp.sha256)
@@ -659,7 +659,7 @@ pub fn sbom_add_dependency(manifest: SbomManifest, dep: SbomComponent) -> SbomMa
     }
 }
 
-pub fn validate_manifest(manifest: SbomManifest) -> ValidationResult
+pub fn validate_manifest(manifest: SbomManifest) -> SbomValidationResult
     uses []
 {
     if has_crlf(manifest.spec_version) || has_crlf(manifest.serial_number) || has_crlf(manifest.timestamp) {

@@ -1,0 +1,7 @@
+[package]
+name = "webhook_hmac_policy"
+version = "0.1.0"
+entry = "lib.isr"
+
+[policy]
+allow = []

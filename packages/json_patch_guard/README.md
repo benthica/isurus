@@ -4,7 +4,7 @@ Zero-capability (`allow = []`) pure RFC 6902 JSON Patch operation and RFC 6901 J
 
 ## Types
 
-- `ValidationResult { ok: bool, err: str }`
+- `PatchValidationResult { ok: bool, err: str }`
 - `PatchOp { op: str, path: str, from: str }`
 
 ## Rules Enforced
@@ -35,15 +35,15 @@ Zero-capability (`allow = []`) pure RFC 6902 JSON Patch operation and RFC 6901 J
   - `is_allowed_op(op) -> bool`
   - `op_requires_from(op) -> bool`
 - Validation:
-  - `validate_pointer(ptr, max_depth) -> ValidationResult`
-  - `validate_pointer_default(ptr) -> ValidationResult`
+  - `validate_pointer(ptr, max_depth) -> PatchValidationResult`
+  - `validate_pointer_default(ptr) -> PatchValidationResult`
   - `is_valid_pointer(ptr, max_depth) -> bool`
-  - `validate_operation(op) -> ValidationResult`
-  - `validate_operation_with_allowlist(op, allowed) -> ValidationResult`
-  - `validate_patch_op(patch, max_depth) -> ValidationResult`
-  - `validate_patch_op_with_allowlist(patch, allowed_ops, max_depth) -> ValidationResult`
-  - `validate_patch_batch(ops, max_depth) -> ValidationResult`
-  - `validate_patch_batch_with_allowlist(ops, allowed_ops, max_depth) -> ValidationResult`
+  - `validate_operation(op) -> PatchValidationResult`
+  - `validate_operation_with_allowlist(op, allowed) -> PatchValidationResult`
+  - `validate_patch_op(patch, max_depth) -> PatchValidationResult`
+  - `validate_patch_op_with_allowlist(patch, allowed_ops, max_depth) -> PatchValidationResult`
+  - `validate_patch_batch(ops, max_depth) -> PatchValidationResult`
+  - `validate_patch_batch_with_allowlist(ops, allowed_ops, max_depth) -> PatchValidationResult`
 
 ## Verification
 

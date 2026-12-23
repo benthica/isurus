@@ -1,0 +1,22 @@
+[package]
+name = "appsec_pipeline_kit"
+version = "0.1.0"
+entry = "lib.isr"
+
+[dependencies]
+http_basic_auth = "../../packages/http_basic_auth/lib.isr"
+api_key_policy = "../../packages/api_key_policy/lib.isr"
+sql_guard = "../../packages/sql_guard/lib.isr"
+http_redirect_guard = "../../packages/http_redirect_guard/lib.isr"
+feature_flags = "../../packages/feature_flags/lib.isr"
+secrets_env_guard = "../../packages/secrets_env_guard/lib.isr"
+http_problem = "../../packages/http_problem/lib.isr"
+# NOTE: password_policy is NOT imported here because importing both
+# api_key_policy and password_policy triggers E263_SYMBOL_CONFLICT on
+# `pub fn policy_new`:
+#   - api_key_policy/lib.isr:79  -> (expected_prefix: str, env: str, min_body_len: i64, max_body_len: i64, min_total_len: i64, max_total_len: i64) -> ApiKeyPolicy
+#   - password_policy/lib.isr:68 -> (min_len: i64, max_len: i64, reject_username: bool, reject_common: bool, reject_repeated: bool, strong_min_len: i64) -> PasswordPolicy
+# See README.md for full conflict details and inline fallback notes.
+
+[policy]
+allow = []
