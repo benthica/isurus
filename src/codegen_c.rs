@@ -64,6 +64,7 @@ pub fn emit_with_hook_options(
         emits_mlkem: false,
         emits_xwing: false,
         emits_mldsa: false,
+        emits_hybrid_sig: false,
         hardened,
         mtd_seed,
         debug,
@@ -149,6 +150,7 @@ struct CGen<'a> {
     emits_mlkem: bool,
     emits_xwing: bool,
     emits_mldsa: bool,
+    emits_hybrid_sig: bool,
     hardened: bool,
     mtd_seed: u64,
     debug: bool,
@@ -192,9 +194,10 @@ impl<'a> CGen<'a> {
             && !self.fn_locals.contains(name)
         {
             let builtin = pqc::builtin(name)?;
-            self.emits_mlkem |= !builtin.xwing && !builtin.mldsa;
+            self.emits_mlkem |= !builtin.xwing && !builtin.mldsa && !builtin.hybrid_sig;
             self.emits_xwing |= builtin.xwing;
             self.emits_mldsa |= builtin.mldsa;
+            self.emits_hybrid_sig |= builtin.hybrid_sig;
             Some(builtin)
         } else {
             None
@@ -449,8 +452,8 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_get(yant_str url) { char* b = yant_raw_http_get(url); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_get failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_post(yant_str url, yant_str body) { char* b = yant_raw_http_post(url, body); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"http_post failed\"); }\n");
                     self.out.push_str("static inline yant_res_str_str yant_stdlib_http_serve_once(int64_t port, yant_str body) { char* p = yant_raw_http_serve_once(port, body); return p ? yant_res_str_str_ok(p) : yant_res_str_str_err(\"http_serve_once failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_seal(yant_str data) { char* b = yant_raw_hwkey_seal(data); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"hwkey_seal failed\"); }\n");
-                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_unseal(yant_str blob_hex) { char* b = yant_raw_hwkey_unseal(blob_hex); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(\"hwkey_unseal failed\"); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_seal(yant_str data) { char* b = yant_raw_hwkey_seal(data); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(yant_hwkey_last_error()); }\n");
+                    self.out.push_str("static inline yant_res_str_str yant_stdlib_hwkey_unseal(yant_str blob_hex) { char* b = yant_raw_hwkey_unseal(blob_hex); return b ? yant_res_str_str_ok(b) : yant_res_str_str_err(yant_hwkey_last_error()); }\n");
                 } else if name == "yant_res_i64_str" {
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_write(yant_str path, yant_str content) { int64_t n = yant_raw_fs_write(path, content); return n >= 0 ? yant_res_i64_str_ok(n) : yant_res_i64_str_err(\"fs_write failed\"); }\n");
                     self.out.push_str("static inline yant_res_i64_str yant_stdlib_fs_remove(yant_str path) { int64_t r = yant_raw_fs_remove(path); return r == 0 ? yant_res_i64_str_ok(0) : yant_res_i64_str_err(\"fs_remove failed\"); }\n");
@@ -1011,16 +1014,24 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         if self.emits_mlkem {
             pqc_sources.push_str(include_str!("../runtime/yant_mlkem.h"));
         }
-        if self.emits_xwing {
+        if self.emits_xwing || self.emits_hybrid_sig {
             pqc_sources.push_str(&include_str!("../runtime/vendor/monocypher.c").replacen(
                 "#include \"monocypher.h\"", include_str!("../runtime/vendor/monocypher.h"), 1,
             ));
+        }
+        if self.emits_xwing {
             pqc_sources.push_str(include_str!("../runtime/yant_xwing_core.h"));
             pqc_sources.push_str(include_str!("../runtime/yant_xwing.h"));
         }
-        if self.emits_mldsa {
+        if self.emits_mldsa || self.emits_hybrid_sig {
             pqc_sources.push_str(include_str!("../runtime/vendor/mldsa_native.h"));
+        }
+        if self.emits_mldsa {
             pqc_sources.push_str(include_str!("../runtime/yant_mldsa.h"));
+        }
+        if self.emits_hybrid_sig {
+            pqc_sources.push_str(include_str!("../runtime/yant_hybrid_sig_core.h"));
+            pqc_sources.push_str(include_str!("../runtime/yant_hybrid_sig.h"));
         }
         self.out.insert_str(pqc_insert_pos, &pqc_sources);
     }
@@ -2086,7 +2097,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     prelude.push_str(&format!("{pad}int {ok_tmp} = yant_raw_hwkey_open({a0}, &{val_tmp});
 "));
                     return format!(
-                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(\"E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled\"))"
+                        "({ok_tmp} ? yant_res_i64_str_ok({val_tmp}) : yant_res_i64_str_err(yant_hwkey_last_error()))"
                     );
                 }
                 if is_intrinsic && callee == "hwkey_sign" {
@@ -2097,7 +2108,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_hwkey_sign({a0}, {a1});
 "));
                     return format!(
-                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(\"E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled\"))"
+                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(yant_hwkey_last_error()))"
                     );
                 }
                 if is_intrinsic && callee == "hwkey_pubkey" {
@@ -2107,7 +2118,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     prelude.push_str(&format!("{pad}char* {raw_tmp} = yant_raw_hwkey_pubkey({a0});
 "));
                     return format!(
-                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(\"E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled\"))"
+                        "({raw_tmp} ? yant_res_str_str_ok({raw_tmp}) : yant_res_str_str_err(yant_hwkey_last_error()))"
                     );
                 }
                 if is_intrinsic && callee == "time_parse_iso8601" {
