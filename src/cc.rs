@@ -19,6 +19,52 @@ pub enum CompilerKind {
     Tcc,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompilerFlavor {
+    Gcc,
+    Clang,
+    ZigCc,
+    Tcc,
+    Msvc,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompilerInfo {
+    pub flavor: CompilerFlavor,
+    pub major_version: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetOs {
+    Linux,
+    MacOs,
+    Windows,
+    Wasm,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetArch {
+    X86_64,
+    Aarch64,
+    Wasm32,
+    Wasm64,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetInfo {
+    pub os: TargetOs,
+    pub arch: TargetArch,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HardeningFlags {
+    pub compile: Vec<String>,
+    pub link: Vec<String>,
+}
+
 /// Ensure executable path has `.exe` extension on Windows.
 pub fn exe_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
@@ -60,6 +106,61 @@ pub fn target_exe_path(path: &Path, target: Option<&str>) -> PathBuf {
         return path.to_path_buf();
     }
     exe_path(path)
+}
+
+/// Resolve OS and architecture for an optional cross-compile target triple,
+/// falling back to the host target when `None`.
+pub fn resolve_target_info(target: Option<&str>) -> TargetInfo {
+    if let Some(t) = target {
+        let lower = t.to_ascii_lowercase();
+        let os = if lower.starts_with("wasm32") || lower.starts_with("wasm64") || lower.contains("wasi") {
+            TargetOs::Wasm
+        } else if lower.contains("windows") || lower.contains("mingw") || lower.contains("msvc") {
+            TargetOs::Windows
+        } else if lower.contains("darwin") || lower.contains("macos") || lower.contains("apple") {
+            TargetOs::MacOs
+        } else if lower.contains("linux") {
+            TargetOs::Linux
+        } else {
+            TargetOs::Other
+        };
+        let arch = if lower.starts_with("x86_64") || lower.starts_with("amd64") {
+            TargetArch::X86_64
+        } else if lower.starts_with("aarch64") || lower.starts_with("arm64") {
+            TargetArch::Aarch64
+        } else if lower.starts_with("wasm32") {
+            TargetArch::Wasm32
+        } else if lower.starts_with("wasm64") {
+            TargetArch::Wasm64
+        } else {
+            TargetArch::Other
+        };
+        return TargetInfo { os, arch };
+    }
+
+    let os = if cfg!(target_os = "linux") {
+        TargetOs::Linux
+    } else if cfg!(target_os = "macos") {
+        TargetOs::MacOs
+    } else if cfg!(target_os = "windows") {
+        TargetOs::Windows
+    } else if cfg!(target_arch = "wasm32") || cfg!(target_arch = "wasm64") {
+        TargetOs::Wasm
+    } else {
+        TargetOs::Other
+    };
+    let arch = if cfg!(target_arch = "x86_64") {
+        TargetArch::X86_64
+    } else if cfg!(target_arch = "aarch64") {
+        TargetArch::Aarch64
+    } else if cfg!(target_arch = "wasm32") {
+        TargetArch::Wasm32
+    } else if cfg!(target_arch = "wasm64") {
+        TargetArch::Wasm64
+    } else {
+        TargetArch::Other
+    };
+    TargetInfo { os, arch }
 }
 
 /// Validate a target triple string before passing it to a C compiler.
@@ -120,6 +221,12 @@ fn is_tcc_name(prog: &str) -> bool {
     lower == "tcc" || lower == "tcc.exe"
 }
 
+fn is_zig_name(prog: &str) -> bool {
+    Path::new(prog)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("zig"))
+}
+
 /// Classify a compiler binary name or path into its `CompilerKind`.
 pub fn classify_compiler(prog: &str) -> CompilerKind {
     if is_msvc_name(prog) {
@@ -128,6 +235,100 @@ pub fn classify_compiler(prog: &str) -> CompilerKind {
         CompilerKind::Tcc
     } else {
         CompilerKind::GccLike
+    }
+}
+
+fn parse_major_after_marker(text: &str, marker: &str) -> Option<u32> {
+    let lower = text.to_ascii_lowercase();
+    let idx = lower.find(marker)?;
+    let rest = text[idx + marker.len()..].trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u32>().ok()
+    }
+}
+
+fn parse_trailing_semver_major(line: &str) -> Option<u32> {
+    for tok in line.split_whitespace().rev() {
+        let trimmed = tok.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+        if trimmed.contains('.') {
+            if let Some(first) = trimmed.split('.').next() {
+                if let Ok(v) = first.parse::<u32>() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parse compiler flavor and major version from binary name and `--version` output.
+pub fn parse_compiler_version(program: &str, version_output: &str) -> CompilerInfo {
+    if is_msvc_name(program) {
+        return CompilerInfo {
+            flavor: CompilerFlavor::Msvc,
+            major_version: None,
+        };
+    }
+    if is_tcc_name(program) {
+        return CompilerInfo {
+            flavor: CompilerFlavor::Tcc,
+            major_version: None,
+        };
+    }
+    let first_line = version_output.lines().next().unwrap_or(version_output);
+    let lower = first_line.to_ascii_lowercase();
+    let full_lower = version_output.to_ascii_lowercase();
+
+    if is_zig_name(program) {
+        let major_version = parse_major_after_marker(version_output, "clang version ");
+        return CompilerInfo {
+            flavor: CompilerFlavor::ZigCc,
+            major_version,
+        };
+    }
+    if full_lower.contains("clang version") || lower.contains("clang") {
+        let major_version = parse_major_after_marker(version_output, "clang version ")
+            .or_else(|| parse_trailing_semver_major(first_line));
+        return CompilerInfo {
+            flavor: CompilerFlavor::Clang,
+            major_version,
+        };
+    }
+    if lower.contains("gcc")
+        || full_lower.contains("free software foundation")
+        || lower.contains("cc (")
+    {
+        let major_version = parse_trailing_semver_major(first_line)
+            .or_else(|| parse_major_after_marker(version_output, ") "));
+        return CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version,
+        };
+    }
+
+    let base = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    if base.starts_with("clang") {
+        CompilerInfo {
+            flavor: CompilerFlavor::Clang,
+            major_version: None,
+        }
+    } else if base.starts_with("gcc") {
+        CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version: None,
+        }
+    } else {
+        CompilerInfo {
+            flavor: CompilerFlavor::Unknown,
+            major_version: None,
+        }
     }
 }
 
@@ -157,6 +358,166 @@ pub fn check_native_min_cc(
             "{ERR_NATIVE_CC_UNSUPPORTED}: invalid native_min_cc '{other}'; expected \"tcc\", \"zig\", or \"any\""
         )),
     }
+}
+
+fn probe_compiler_info(prog: &str) -> CompilerInfo {
+    if is_msvc_name(prog) {
+        return CompilerInfo {
+            flavor: CompilerFlavor::Msvc,
+            major_version: None,
+        };
+    }
+    if is_tcc_name(prog) {
+        return CompilerInfo {
+            flavor: CompilerFlavor::Tcc,
+            major_version: None,
+        };
+    }
+    let output = if is_zig_name(prog) {
+        Command::new(prog).args(["cc", "--version"]).output()
+    } else {
+        Command::new(prog).arg("--version").output()
+    };
+    match output {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let combined = if !stdout.trim().is_empty() {
+                stdout.into_owned()
+            } else {
+                stderr.into_owned()
+            };
+            parse_compiler_version(prog, &combined)
+        }
+        Err(_) => parse_compiler_version(prog, ""),
+    }
+}
+
+/// Compute target-aware, compiler-aware hardening compile and link flags.
+///
+/// For `OptLevel::Hardened` on GCC/Clang/Zig:
+/// - `-U_FORTIFY_SOURCE` + `-D_FORTIFY_SOURCE=3` (GCC >= 12 / Clang >= 14 / Zig) or `=2` fallback
+/// - `-fstack-protector-strong`
+/// - Linux ELF: `-fPIE` + `-pie`, `-Wl,-z,relro,-z,now`, `-Wl,-z,noexecstack`
+/// - Arch CFI/PAC+BTI: `-fcf-protection=full` (x86_64 non-macOS) / `-mbranch-protection=standard` (aarch64 Linux/Other)
+/// - Register zeroing: `-fzero-call-used-regs=used-gpr` (GCC >= 11 / Clang >= 15 / Zig Clang >= 15)
+///
+/// Skips unsupported flags for `tcc`, `wasm*`, and older compilers.
+pub fn hardening_flags(compiler: CompilerInfo, target: TargetInfo, opt: OptLevel) -> HardeningFlags {
+    let mut flags = HardeningFlags::default();
+    if opt != OptLevel::Hardened {
+        return flags;
+    }
+
+    match compiler.flavor {
+        CompilerFlavor::Tcc | CompilerFlavor::Msvc => return flags,
+        CompilerFlavor::Gcc | CompilerFlavor::Clang | CompilerFlavor::ZigCc | CompilerFlavor::Unknown => {}
+    }
+
+    if target.os == TargetOs::Wasm {
+        return flags;
+    }
+
+    // Fortify source: prefer level 3 on modern GCC (>= 12), Clang (>= 14), and Zig cc;
+    // otherwise fall back safely to level 2.
+    if target.os != TargetOs::Windows {
+        let supports_fortify_3 = match (compiler.flavor, compiler.major_version) {
+            (CompilerFlavor::Gcc, Some(v)) => v >= 12,
+            (CompilerFlavor::Clang, Some(v)) => v >= 14,
+            (CompilerFlavor::ZigCc, Some(v)) => v >= 14,
+            (CompilerFlavor::ZigCc, None) => true,
+            _ => false,
+        };
+        flags.compile.push("-U_FORTIFY_SOURCE".to_string());
+        if supports_fortify_3 {
+            flags.compile.push("-D_FORTIFY_SOURCE=3".to_string());
+        } else {
+            flags.compile.push("-D_FORTIFY_SOURCE=2".to_string());
+        }
+    }
+
+    // Stack canary protection.
+    flags.compile.push("-fstack-protector-strong".to_string());
+
+    // Linux ELF hardening: full PIE, full RELRO + BIND_NOW, non-executable stack.
+    if target.os == TargetOs::Linux {
+        flags.compile.push("-fPIE".to_string());
+        flags.link.push("-pie".to_string());
+        flags.link.push("-Wl,-z,relro,-z,now".to_string());
+        flags.link.push("-Wl,-z,noexecstack".to_string());
+    }
+
+    // Hardware control-flow integrity / branch protection.
+    match target.arch {
+        TargetArch::X86_64 if target.os != TargetOs::MacOs => {
+            let supports_cf = match (compiler.flavor, compiler.major_version) {
+                (CompilerFlavor::Gcc, Some(v)) => v >= 8,
+                (CompilerFlavor::Clang, Some(v)) => v >= 7,
+                (CompilerFlavor::ZigCc, _) => true,
+                _ => false,
+            };
+            if supports_cf {
+                flags.compile.push("-fcf-protection=full".to_string());
+            }
+        }
+        TargetArch::Aarch64 if matches!(target.os, TargetOs::Linux | TargetOs::Other) => {
+            let supports_bti = match (compiler.flavor, compiler.major_version) {
+                (CompilerFlavor::Gcc, Some(v)) => v >= 9,
+                (CompilerFlavor::Clang, Some(v)) => v >= 10,
+                (CompilerFlavor::ZigCc, _) => true,
+                _ => false,
+            };
+            if supports_bti {
+                flags.compile.push("-mbranch-protection=standard".to_string());
+            }
+        }
+        _ => {}
+    }
+
+    // Clear caller-saved GPRs on function return to curb ROP gadgets and transient leaks.
+    let supports_zero_regs = match (compiler.flavor, compiler.major_version) {
+        (CompilerFlavor::Gcc, Some(v)) => v >= 11,
+        (CompilerFlavor::Clang, Some(v)) => v >= 15,
+        (CompilerFlavor::ZigCc, Some(v)) => v >= 15,
+        _ => false,
+    };
+    if supports_zero_regs {
+        flags
+            .compile
+            .push("-fzero-call-used-regs=used-gpr".to_string());
+    }
+
+    flags
+}
+
+/// Opt-in helper for Clang Control Flow Integrity (`-fsanitize=cfi`).
+///
+/// NOTE: Clang's `-fsanitize=cfi` **requires** link-time optimization (`-flto`) and
+/// hidden symbol visibility (`-fvisibility=hidden`). Both are included automatically.
+/// Only supported on Clang / Zig cc targeting non-Wasm platforms.
+pub fn clang_cfi_flags(compiler: CompilerInfo, target: TargetInfo) -> Result<HardeningFlags, String> {
+    if !matches!(compiler.flavor, CompilerFlavor::Clang | CompilerFlavor::ZigCc) {
+        return Err(
+            "Clang CFI (-fsanitize=cfi) requires clang or zig cc with LTO (-flto)".to_string(),
+        );
+    }
+    if target.os == TargetOs::Wasm {
+        return Err("Clang CFI (-fsanitize=cfi) is not supported for wasm targets".to_string());
+    }
+    Ok(HardeningFlags {
+        compile: vec![
+            "-flto".to_string(),
+            "-fvisibility=hidden".to_string(),
+            "-fsanitize=cfi".to_string(),
+        ],
+        link: vec!["-flto".to_string(), "-fsanitize=cfi".to_string()],
+    })
+}
+
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
 }
 
 fn probe_compiler(prog: &str) -> bool {
@@ -200,65 +561,6 @@ pub fn compile_c(src_c: &Path, out_path: &Path, opt: OptLevel) -> Result<PathBuf
     compile_c_target(src_c, out_path, opt, None)
 }
 
-/// Build safe command-line arguments for Tiny C Compiler (`tcc`).
-/// Omits unsupported GCC/Clang flags such as `-fstack-protector-strong`, `-O3`,
-/// `-std=c99`, and `--target=<triple>`.
-pub fn build_tcc_args(
-    compiler: &str,
-    src_c: &Path,
-    final_out: &Path,
-    opt: OptLevel,
-    target: Option<&str>,
-    target_is_windows: bool,
-    target_is_wasm: bool,
-) -> Result<Vec<String>, String> {
-    if let Some(t) = target {
-        return Err(format!(
-            "TCC '{}' cannot cross-compile to target '{}'; set CC=zig or CC=clang",
-            compiler, t
-        ));
-    }
-    let mut args = Vec::new();
-    match opt {
-        OptLevel::O1 => {
-            args.push("-O1".to_string());
-        }
-        OptLevel::O2 => {
-            args.push("-O2".to_string());
-        }
-        OptLevel::Release => {
-            args.push("-O2".to_string());
-            args.push("-DNDEBUG".to_string());
-        }
-        OptLevel::Hardened => {
-            args.push("-O2".to_string());
-            args.push("-DYANT_HARDENED=1".to_string());
-            // Omit `-fstack-protector-strong` (unsupported by tcc).
-        }
-        OptLevel::Debug => {
-            args.push("-O0".to_string());
-            args.push("-g".to_string());
-        }
-    }
-    if !target_is_windows && !target_is_wasm {
-        args.push("-pthread".to_string());
-    }
-    if let Ok(extra) = std::env::var("YANT_CC_FLAGS") {
-        for flag in extra.split_whitespace() {
-            args.push(flag.to_string());
-        }
-    }
-    args.push(src_c.display().to_string());
-    args.push("-o".to_string());
-    args.push(final_out.display().to_string());
-    if target_is_windows {
-        args.push("-lws2_32".to_string());
-        args.push("-lbcrypt".to_string());
-        args.push("-lcrypt32".to_string());
-    }
-    Ok(args)
-}
-
 /// Compile a generated C99 file into a native or cross-compiled executable.
 /// When `target` is `Some(triple)`, passes target flags to Clang/Zig and selects
 /// linker libraries and output extension based on the target OS.
@@ -273,24 +575,17 @@ pub fn compile_c_target(
     }
     let (compiler, kind) = detect_compiler();
     let final_out = target_exe_path(out_path, target);
-    let target_lower = target.map(|t| t.to_ascii_lowercase());
-    let target_is_windows = target_lower
-        .as_deref()
-        .map(|t| t.contains("windows"))
-        .unwrap_or(cfg!(windows));
-    let target_is_wasm = target_lower
-        .as_deref()
-        .map(|t| t.starts_with("wasm32") || t.starts_with("wasm64"))
-        .unwrap_or(false);
+    let target_info = resolve_target_info(target);
+    let target_is_windows = target_info.os == TargetOs::Windows;
+    let target_is_wasm = target_info.os == TargetOs::Wasm;
 
     let mut cmd = Command::new(&compiler);
     let mut tmp_obj: Option<PathBuf> = None;
 
     match kind {
         CompilerKind::GccLike => {
-            let is_zig = Path::new(&compiler)
-                .file_stem()
-                .is_some_and(|s| s.eq_ignore_ascii_case("zig"));
+            let compiler_info = probe_compiler_info(&compiler);
+            let is_zig = is_zig_name(&compiler);
             if is_zig {
                 cmd.arg("cc");
                 if let Some(t) = target {
@@ -300,6 +595,7 @@ pub fn compile_c_target(
                 cmd.arg(format!("--target={}", t));
             }
             cmd.arg("-std=c99");
+            let mut post_link_flags: Vec<String> = Vec::new();
             match opt {
                 OptLevel::O1 => {
                     cmd.arg("-O1");
@@ -311,9 +607,19 @@ pub fn compile_c_target(
                     cmd.arg("-O3").arg("-DNDEBUG");
                 }
                 OptLevel::Hardened => {
-                    cmd.arg("-O2")
-                        .arg("-DYANT_HARDENED=1")
-                        .arg("-fstack-protector-strong");
+                    cmd.arg("-O2").arg("-DYANT_HARDENED=1");
+                    let hflags = hardening_flags(compiler_info, target_info, opt);
+                    for f in hflags.compile {
+                        cmd.arg(f);
+                    }
+                    post_link_flags.extend(hflags.link);
+                    if env_flag_enabled("YANT_ENABLE_CFI") {
+                        let cfi = clang_cfi_flags(compiler_info, target_info)?;
+                        for f in cfi.compile {
+                            cmd.arg(f);
+                        }
+                        post_link_flags.extend(cfi.link);
+                    }
                 }
                 OptLevel::Debug => {
                     cmd.arg("-O0").arg("-g");
@@ -331,6 +637,47 @@ pub fn compile_c_target(
 
             cmd.arg(src_c).arg("-o").arg(&final_out);
 
+            for f in post_link_flags {
+                cmd.arg(f);
+            }
+
+            if target_is_windows {
+                cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
+            }
+        }
+        CompilerKind::Tcc => {
+            if let Some(t) = target {
+                return Err(format!(
+                    "TCC '{}' cannot cross-compile to target '{}'; set CC=zig or CC=clang",
+                    compiler, t
+                ));
+            }
+            match opt {
+                OptLevel::O1 => {
+                    cmd.arg("-O1");
+                }
+                OptLevel::O2 => {
+                    cmd.arg("-O2");
+                }
+                OptLevel::Release => {
+                    cmd.arg("-O2").arg("-DNDEBUG");
+                }
+                OptLevel::Hardened => {
+                    cmd.arg("-O2").arg("-DYANT_HARDENED=1");
+                }
+                OptLevel::Debug => {
+                    cmd.arg("-O0").arg("-g");
+                }
+            }
+            if !target_is_windows && !target_is_wasm {
+                cmd.arg("-pthread");
+            }
+            if let Ok(extra) = std::env::var("YANT_CC_FLAGS") {
+                for flag in extra.split_whitespace() {
+                    cmd.arg(flag);
+                }
+            }
+            cmd.arg(src_c).arg("-o").arg(&final_out);
             if target_is_windows {
                 cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
             }
@@ -371,18 +718,6 @@ pub fn compile_c_target(
                 .arg("bcrypt.lib")
                 .arg("crypt32.lib");
             tmp_obj = Some(obj);
-        }
-        CompilerKind::Tcc => {
-            let args = build_tcc_args(
-                &compiler,
-                src_c,
-                &final_out,
-                opt,
-                target,
-                target_is_windows,
-                target_is_wasm,
-            )?;
-            cmd.args(args);
         }
     }
 
@@ -449,61 +784,322 @@ mod tests {
 
     #[test]
     fn test_classify_compiler() {
-        assert_eq!(classify_compiler("tcc"), CompilerKind::Tcc);
-        assert_eq!(classify_compiler("tcc.exe"), CompilerKind::Tcc);
-        assert_eq!(classify_compiler("/usr/local/bin/tcc"), CompilerKind::Tcc);
-        assert_eq!(classify_compiler("cl"), CompilerKind::Msvc);
-        assert_eq!(classify_compiler("cl.exe"), CompilerKind::Msvc);
         assert_eq!(classify_compiler("gcc"), CompilerKind::GccLike);
-        assert_eq!(classify_compiler("clang"), CompilerKind::GccLike);
+        assert_eq!(classify_compiler("/usr/bin/clang-16"), CompilerKind::GccLike);
         assert_eq!(classify_compiler("zig"), CompilerKind::GccLike);
+        assert_eq!(classify_compiler("tcc"), CompilerKind::Tcc);
+        assert_eq!(classify_compiler("/usr/bin/tcc"), CompilerKind::Tcc);
+        assert_eq!(classify_compiler("tcc.exe"), CompilerKind::Tcc);
+        assert_eq!(classify_compiler("cl"), CompilerKind::Msvc);
+        assert_eq!(classify_compiler("CL.EXE"), CompilerKind::Msvc);
     }
 
     #[test]
-    fn test_build_tcc_args_omits_unsupported_flags() {
-        let src = Path::new("main.c");
-        let out = Path::new("app");
-
-        let hardened = build_tcc_args("tcc", src, out, OptLevel::Hardened, None, false, false)
-            .expect("tcc hardened args");
-        assert!(hardened.contains(&"-O2".to_string()));
-        assert!(hardened.contains(&"-DYANT_HARDENED=1".to_string()));
-        assert!(hardened.contains(&"-pthread".to_string()));
-        assert!(!hardened.contains(&"-fstack-protector-strong".to_string()));
-        assert!(!hardened.contains(&"-std=c99".to_string()));
-        assert!(!hardened.contains(&"-O3".to_string()));
-
-        let release = build_tcc_args("tcc", src, out, OptLevel::Release, None, false, false)
-            .expect("tcc release args");
-        assert!(release.contains(&"-O2".to_string()));
-        assert!(release.contains(&"-DNDEBUG".to_string()));
-        assert!(!release.contains(&"-O3".to_string()));
-        assert!(!release.contains(&"-fstack-protector-strong".to_string()));
-
-        let debug = build_tcc_args("tcc", src, out, OptLevel::Debug, None, false, false)
-            .expect("tcc debug args");
-        assert!(debug.contains(&"-O0".to_string()));
-        assert!(debug.contains(&"-g".to_string()));
-
-        let win = build_tcc_args("tcc.exe", src, out, OptLevel::O1, None, true, false)
-            .expect("tcc windows args");
-        assert!(win.contains(&"-O1".to_string()));
-        assert!(!win.contains(&"-pthread".to_string()));
-        assert!(win.contains(&"-lws2_32".to_string()));
-        assert!(win.contains(&"-lbcrypt".to_string()));
-        assert!(win.contains(&"-lcrypt32".to_string()));
-
-        let cross = build_tcc_args(
-            "tcc",
-            src,
-            out,
-            OptLevel::O2,
-            Some("aarch64-unknown-linux-gnu"),
-            false,
-            false,
+    fn test_parse_compiler_version() {
+        assert_eq!(
+            parse_compiler_version("gcc", "gcc (Debian 12.2.0-14+deb12u1) 12.2.0\nCopyright"),
+            CompilerInfo {
+                flavor: CompilerFlavor::Gcc,
+                major_version: Some(12),
+            }
         );
-        assert!(cross.is_err());
-        assert!(cross.unwrap_err().contains("CC=zig"));
+        assert_eq!(
+            parse_compiler_version("cc", "cc (GCC) 10.2.1 20210130\nCopyright"),
+            CompilerInfo {
+                flavor: CompilerFlavor::Gcc,
+                major_version: Some(10),
+            }
+        );
+        assert_eq!(
+            parse_compiler_version("clang", "Ubuntu clang version 15.0.7\nTarget: x86_64-pc-linux-gnu"),
+            CompilerInfo {
+                flavor: CompilerFlavor::Clang,
+                major_version: Some(15),
+            }
+        );
+        assert_eq!(
+            parse_compiler_version("clang", "Apple clang version 15.0.0 (clang-1500.1.0.2.5)"),
+            CompilerInfo {
+                flavor: CompilerFlavor::Clang,
+                major_version: Some(15),
+            }
+        );
+        assert_eq!(
+            parse_compiler_version("zig", "clang version 17.0.6 (https://github.com/ziglang/zig)"),
+            CompilerInfo {
+                flavor: CompilerFlavor::ZigCc,
+                major_version: Some(17),
+            }
+        );
+        assert_eq!(
+            parse_compiler_version("tcc", "tcc version 0.9.27 (x86_64 Linux)"),
+            CompilerInfo {
+                flavor: CompilerFlavor::Tcc,
+                major_version: None,
+            }
+        );
+        assert_eq!(
+            parse_compiler_version("cl.exe", ""),
+            CompilerInfo {
+                flavor: CompilerFlavor::Msvc,
+                major_version: None,
+            }
+        );
+    }
+
+    #[test]
+    fn test_resolve_target_info() {
+        assert_eq!(
+            resolve_target_info(Some("x86_64-unknown-linux-gnu")),
+            TargetInfo {
+                os: TargetOs::Linux,
+                arch: TargetArch::X86_64,
+            }
+        );
+        assert_eq!(
+            resolve_target_info(Some("aarch64-unknown-linux-musl")),
+            TargetInfo {
+                os: TargetOs::Linux,
+                arch: TargetArch::Aarch64,
+            }
+        );
+        assert_eq!(
+            resolve_target_info(Some("aarch64-apple-darwin")),
+            TargetInfo {
+                os: TargetOs::MacOs,
+                arch: TargetArch::Aarch64,
+            }
+        );
+        assert_eq!(
+            resolve_target_info(Some("x86_64-pc-windows-gnu")),
+            TargetInfo {
+                os: TargetOs::Windows,
+                arch: TargetArch::X86_64,
+            }
+        );
+        assert_eq!(
+            resolve_target_info(Some("wasm32-wasi")),
+            TargetInfo {
+                os: TargetOs::Wasm,
+                arch: TargetArch::Wasm32,
+            }
+        );
+    }
+
+    #[test]
+    fn test_hardening_flags_gcc12_linux_x86_64() {
+        let info = CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version: Some(12),
+        };
+        let target = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::X86_64,
+        };
+        let flags = hardening_flags(info, target, OptLevel::Hardened);
+        assert!(flags.compile.contains(&"-U_FORTIFY_SOURCE".to_string()));
+        assert!(flags.compile.contains(&"-D_FORTIFY_SOURCE=3".to_string()));
+        assert!(flags.compile.contains(&"-fstack-protector-strong".to_string()));
+        assert!(flags.compile.contains(&"-fPIE".to_string()));
+        assert!(flags.compile.contains(&"-fcf-protection=full".to_string()));
+        assert!(flags.compile.contains(&"-fzero-call-used-regs=used-gpr".to_string()));
+        assert!(!flags.compile.contains(&"-mbranch-protection=standard".to_string()));
+        assert!(flags.link.contains(&"-pie".to_string()));
+        assert!(flags.link.contains(&"-Wl,-z,relro,-z,now".to_string()));
+        assert!(flags.link.contains(&"-Wl,-z,noexecstack".to_string()));
+    }
+
+    #[test]
+    fn test_hardening_flags_gcc10_linux_x86_64_fallback() {
+        let info = CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version: Some(10),
+        };
+        let target = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::X86_64,
+        };
+        let flags = hardening_flags(info, target, OptLevel::Hardened);
+        assert!(flags.compile.contains(&"-D_FORTIFY_SOURCE=2".to_string()));
+        assert!(!flags.compile.contains(&"-D_FORTIFY_SOURCE=3".to_string()));
+        assert!(flags.compile.contains(&"-fcf-protection=full".to_string()));
+        assert!(!flags.compile.contains(&"-fzero-call-used-regs=used-gpr".to_string()));
+    }
+
+    #[test]
+    fn test_hardening_flags_gcc11_linux_aarch64() {
+        let info = CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version: Some(11),
+        };
+        let target = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::Aarch64,
+        };
+        let flags = hardening_flags(info, target, OptLevel::Hardened);
+        assert!(flags.compile.contains(&"-D_FORTIFY_SOURCE=2".to_string()));
+        assert!(flags.compile.contains(&"-mbranch-protection=standard".to_string()));
+        assert!(!flags.compile.contains(&"-fcf-protection=full".to_string()));
+        assert!(flags.compile.contains(&"-fzero-call-used-regs=used-gpr".to_string()));
+        assert!(flags.link.contains(&"-pie".to_string()));
+    }
+
+    #[test]
+    fn test_hardening_flags_clang_versions() {
+        let clang15 = CompilerInfo {
+            flavor: CompilerFlavor::Clang,
+            major_version: Some(15),
+        };
+        let linux_x64 = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::X86_64,
+        };
+        let f15 = hardening_flags(clang15, linux_x64, OptLevel::Hardened);
+        assert!(f15.compile.contains(&"-D_FORTIFY_SOURCE=3".to_string()));
+        assert!(f15.compile.contains(&"-fcf-protection=full".to_string()));
+        assert!(f15.compile.contains(&"-fzero-call-used-regs=used-gpr".to_string()));
+        assert!(f15.link.contains(&"-Wl,-z,relro,-z,now".to_string()));
+        assert!(f15.link.contains(&"-Wl,-z,noexecstack".to_string()));
+
+        let clang13 = CompilerInfo {
+            flavor: CompilerFlavor::Clang,
+            major_version: Some(13),
+        };
+        let linux_arm64 = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::Aarch64,
+        };
+        let f13 = hardening_flags(clang13, linux_arm64, OptLevel::Hardened);
+        assert!(f13.compile.contains(&"-D_FORTIFY_SOURCE=2".to_string()));
+        assert!(f13.compile.contains(&"-mbranch-protection=standard".to_string()));
+        assert!(!f13.compile.contains(&"-fzero-call-used-regs=used-gpr".to_string()));
+    }
+
+    #[test]
+    fn test_hardening_flags_zig_cc_os_matrix() {
+        let zig = CompilerInfo {
+            flavor: CompilerFlavor::ZigCc,
+            major_version: Some(17),
+        };
+
+        let mac_arm = hardening_flags(
+            zig,
+            TargetInfo {
+                os: TargetOs::MacOs,
+                arch: TargetArch::Aarch64,
+            },
+            OptLevel::Hardened,
+        );
+        assert!(mac_arm.compile.contains(&"-D_FORTIFY_SOURCE=3".to_string()));
+        assert!(mac_arm.compile.contains(&"-fstack-protector-strong".to_string()));
+        assert!(!mac_arm.compile.contains(&"-fPIE".to_string()));
+        assert!(mac_arm.link.is_empty());
+
+        let win_x64 = hardening_flags(
+            zig,
+            TargetInfo {
+                os: TargetOs::Windows,
+                arch: TargetArch::X86_64,
+            },
+            OptLevel::Hardened,
+        );
+        assert!(!win_x64.compile.contains(&"-D_FORTIFY_SOURCE=3".to_string()));
+        assert!(win_x64.compile.contains(&"-fstack-protector-strong".to_string()));
+        assert!(win_x64.compile.contains(&"-fcf-protection=full".to_string()));
+        assert!(win_x64.link.is_empty());
+
+        let wasm = hardening_flags(
+            zig,
+            TargetInfo {
+                os: TargetOs::Wasm,
+                arch: TargetArch::Wasm32,
+            },
+            OptLevel::Hardened,
+        );
+        assert!(wasm.compile.is_empty());
+        assert!(wasm.link.is_empty());
+    }
+
+    #[test]
+    fn test_hardening_flags_tcc_msvc_and_non_hardened() {
+        let linux_x64 = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::X86_64,
+        };
+        let tcc = CompilerInfo {
+            flavor: CompilerFlavor::Tcc,
+            major_version: None,
+        };
+        assert_eq!(
+            hardening_flags(tcc, linux_x64, OptLevel::Hardened),
+            HardeningFlags::default()
+        );
+
+        let msvc = CompilerInfo {
+            flavor: CompilerFlavor::Msvc,
+            major_version: None,
+        };
+        assert_eq!(
+            hardening_flags(msvc, linux_x64, OptLevel::Hardened),
+            HardeningFlags::default()
+        );
+
+        let gcc12 = CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version: Some(12),
+        };
+        for opt in [OptLevel::O1, OptLevel::O2, OptLevel::Release, OptLevel::Debug] {
+            assert_eq!(hardening_flags(gcc12, linux_x64, opt), HardeningFlags::default());
+        }
+    }
+
+    #[test]
+    fn test_clang_cfi_flags_requires_clang_and_lto() {
+        let linux_x64 = TargetInfo {
+            os: TargetOs::Linux,
+            arch: TargetArch::X86_64,
+        };
+        let clang = CompilerInfo {
+            flavor: CompilerFlavor::Clang,
+            major_version: Some(16),
+        };
+        let cfi = clang_cfi_flags(clang, linux_x64).expect("clang should support CFI flags");
+        assert!(cfi.compile.contains(&"-flto".to_string()));
+        assert!(cfi.compile.contains(&"-fvisibility=hidden".to_string()));
+        assert!(cfi.compile.contains(&"-fsanitize=cfi".to_string()));
+        assert!(cfi.link.contains(&"-flto".to_string()));
+        assert!(cfi.link.contains(&"-fsanitize=cfi".to_string()));
+
+        let gcc = CompilerInfo {
+            flavor: CompilerFlavor::Gcc,
+            major_version: Some(12),
+        };
+        assert!(clang_cfi_flags(gcc, linux_x64).is_err());
+
+        let wasm = TargetInfo {
+            os: TargetOs::Wasm,
+            arch: TargetArch::Wasm32,
+        };
+        assert!(clang_cfi_flags(clang, wasm).is_err());
+    }
+
+    #[test]
+    fn test_host_hardened_compile_smoke() {
+        let dir = env::temp_dir().join(format!("yant_hardened_smoke_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("smoke.c");
+        let bin = dir.join("smoke_bin");
+        fs::write(
+            &src,
+            "#include <stdio.h>\n#include <string.h>\nint main(void) { char buf[16]; strcpy(buf, \"ok\"); return strcmp(buf, \"ok\") == 0 ? 0 : 1; }\n",
+        )
+        .unwrap();
+
+        let compiled = compile_c(&src, &bin, OptLevel::Hardened)
+            .expect("host compiler should accept all generated hardening flags");
+        let status = Command::new(&compiled).status().expect("run hardened smoke binary");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(status.success(), "hardened smoke binary exited non-zero");
     }
 
     #[test]
