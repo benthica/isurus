@@ -1,0 +1,24 @@
+# Replace api.example.com with your domain for automatic HTTPS via Let's Encrypt.
+# For local testing without DNS, change the site address to `localhost`.
+api.example.com {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:8080 {
+        health_uri /health
+        health_interval 15s
+        health_timeout 3s
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

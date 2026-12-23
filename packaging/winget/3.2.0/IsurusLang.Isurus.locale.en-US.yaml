@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+
+PackageIdentifier: IsurusLang.Isurus
+PackageVersion: 3.2.0
+PackageLocale: en-US
+Publisher: IsurusLang
+PublisherUrl: https://github.com/benthica/isurus
+PublisherSupportUrl: https://github.com/benthica/isurus/issues
+PackageName: Isurus
+PackageUrl: https://benthica.github.io/isurus/
+License: MIT
+LicenseUrl: https://github.com/benthica/isurus/blob/v3.2.0/LICENSE
+ShortDescription: Isurus programming language compiler with capability checks, contracts and C99 code generation.
+Description: Isurus includes a compiler, formatter, test runner and language server. Native builds and runs require a C compiler such as Clang or Zig.
+Moniker: isurus
+Tags:
+- cli
+- compiler
+- programming-language
+ReleaseNotesUrl: https://github.com/benthica/isurus/releases/tag/v3.2.0
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0
