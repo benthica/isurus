@@ -1713,7 +1713,27 @@ static inline bool yant_path_prefix_eq(const char* path, const char* prefix, siz
         char b = prefix[i] == '\\' ? '/' : prefix[i];
         if (a == '\0' || a != b) return false;
     }
+    if (len > 0) {
+        char last_p = prefix[len - 1] == '\\' ? '/' : prefix[len - 1];
+        if (last_p != '/') {
+            char next = path[len];
+            if (next != '\0' && next != '/' && next != '\\') return false;
+        }
+    }
     return true;
+}
+
+static inline bool yant_path_has_parent_segment(const char* path) {
+    const char* s = path;
+    while (*s) {
+        bool at_seg_start = (s == path || s[-1] == '/' || s[-1] == '\\');
+        if (at_seg_start && s[0] == '.' && s[1] == '.' &&
+            (s[2] == '\0' || s[2] == '/' || s[2] == '\\')) {
+            return true;
+        }
+        s++;
+    }
+    return false;
 }
 
 static inline bool yant_policy_path_allowed(const char* path) {
@@ -1721,7 +1741,7 @@ static inline bool yant_policy_path_allowed(const char* path) {
     const char* list = YANT_POLICY_ALLOW_PATHS;
     if (!list || list[0] == '\0') return true;
     if (!path) return false;
-    if (strstr(path, "..") != NULL) return false;
+    if (yant_path_has_parent_segment(path)) return false;
     const char* p = list;
     while (*p) {
         const char* comma = strchr(p, ',');
@@ -5049,7 +5069,12 @@ static inline void yant_hwkey_close(int64_t handle) {
  * On Windows, uses real DPAPI (CryptProtectData / CryptUnprotectData).
  * On Unix (Linux/macOS), dispatches to compiled provider hooks when enabled,
  * or falls back to portable host-keyed XChaCha20-Poly1305 AEAD unless
- * YANT_HWKEY_REQUIRE_HARDWARE is defined (in which case it fails closed). */
+ * YANT_HWKEY_REQUIRE_HARDWARE is defined to a non-zero value (in which case it fails closed). */
+#if defined(YANT_HWKEY_REQUIRE_HARDWARE) && (YANT_HWKEY_REQUIRE_HARDWARE + 0 != 0)
+#define YANT_HWKEY_STRICT_HW 1
+#else
+#define YANT_HWKEY_STRICT_HW 0
+#endif
 #ifdef _WIN32
 static inline char* yant_raw_hwkey_seal(yant_str data) {
     const char* src = data ? data : "";
@@ -5147,7 +5172,7 @@ static inline char* yant_raw_hwkey_seal(yant_str data) {
     return yant_hwkey_tpm2_seal(data);
 #elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL)
     return yant_hwkey_secret_tool_seal(data);
-#elif defined(YANT_HWKEY_REQUIRE_HARDWARE)
+#elif YANT_HWKEY_STRICT_HW
     (void)data;
     yant_hwkey_set_unavailable_error("hwkey_seal");
     return NULL;
@@ -5186,7 +5211,7 @@ static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
     return yant_hwkey_tpm2_unseal(blob_hex);
 #elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL)
     return yant_hwkey_secret_tool_unseal(blob_hex);
-#elif defined(YANT_HWKEY_REQUIRE_HARDWARE)
+#elif YANT_HWKEY_STRICT_HW
     (void)blob_hex;
     yant_hwkey_set_unavailable_error("hwkey_unseal");
     return NULL;
@@ -6072,6 +6097,178 @@ static inline yant_str yant_toml_encode_str(yant_str val) {
     return out;
 }
 
+static inline bool yant_csv_field_needs_quote(const char* s, size_t max_bytes, size_t* out_len, size_t* out_extra, bool* out_quote) {
+    size_t len = 0U, extra = 0U;
+    bool needs_quote = false;
+    for (const char* p = s; *p; p++) {
+        if (len >= max_bytes) return false;
+        len++;
+        if (*p == ',' || *p == '\n' || *p == '\r') needs_quote = true;
+        if (*p == '"') { needs_quote = true; extra++; }
+    }
+    if (needs_quote) {
+        if (max_bytes < 2U) return false;
+        if (extra > max_bytes - len) return false;
+        if (len + extra > max_bytes - 2U) return false;
+    }
+    *out_len = len;
+    *out_extra = extra;
+    *out_quote = needs_quote;
+    return true;
+}
+
+static inline size_t yant_csv_write_field_buf(char* dst, const char* s, size_t len, bool needs_quote) {
+    if (!needs_quote) {
+        if (len > 0U) memcpy(dst, s, len);
+        return len;
+    }
+    size_t j = 0U;
+    dst[j++] = '"';
+    for (const char* p = s; *p; p++) {
+        if (*p == '"') dst[j++] = '"';
+        dst[j++] = *p;
+    }
+    dst[j++] = '"';
+    return j;
+}
+
+static inline yant_str yant_raw_csv_encode_field(yant_str s) {
+    const char* p = s ? s : "";
+    const size_t max_b = (size_t)YANT_MAX_PARSE_BYTES;
+    size_t len = 0U, extra = 0U;
+    bool needs_quote = false;
+    if (!yant_csv_field_needs_quote(p, max_b, &len, &extra, &needs_quote)) return NULL;
+    size_t out_len = needs_quote ? (len + extra + 2U) : len;
+    char* out = (char*)malloc(out_len + 1U);
+    if (!out) yant_oom();
+    size_t j = yant_csv_write_field_buf(out, p, len, needs_quote);
+    out[j] = '\0';
+    return yant_str_own(out);
+}
+
+static inline yant_str yant_raw_csv_encode_row(const char* const* fields, int64_t count) {
+    if (count < 0 || count > (int64_t)YANT_MAX_CSV_COLS) return NULL;
+    if (count > 0 && !fields) return NULL;
+    if (count == 0) {
+        char* out = (char*)malloc(1U);
+        if (!out) yant_oom();
+        out[0] = '\0';
+        return yant_str_own(out);
+    }
+    const size_t max_b = (size_t)YANT_MAX_PARSE_BYTES;
+    size_t total = 0U;
+    for (int64_t i = 0; i < count; i++) {
+        if (i > 0) {
+            if (total >= max_b) return NULL;
+            total += 1U;
+        }
+        const char* f = fields[i] ? fields[i] : "";
+        size_t len = 0U, extra = 0U;
+        bool needs_quote = false;
+        if (!yant_csv_field_needs_quote(f, max_b - total, &len, &extra, &needs_quote)) return NULL;
+        total += needs_quote ? (len + extra + 2U) : len;
+    }
+    char* out = (char*)malloc(total + 1U);
+    if (!out) yant_oom();
+    size_t pos = 0U;
+    for (int64_t i = 0; i < count; i++) {
+        if (i > 0) out[pos++] = ',';
+        const char* f = fields[i] ? fields[i] : "";
+        size_t len = 0U;
+        bool needs_quote = false;
+        for (const char* p = f; *p; p++) {
+            len++;
+            if (*p == ',' || *p == '\n' || *p == '\r' || *p == '"') needs_quote = true;
+        }
+        pos += yant_csv_write_field_buf(out + pos, f, len, needs_quote);
+    }
+    out[pos] = '\0';
+    return yant_str_own(out);
+}
+
+static inline bool yant_toml_is_bare_key(yant_str key, size_t len) {
+    if (!key || len == 0U) return false;
+    for (size_t i = 0U; i < len; i++) {
+        unsigned char c = (unsigned char)key[i];
+        bool ok = (c >= 'A' && c <= 'Z') ||
+                  (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') ||
+                  c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static inline yant_str yant_raw_toml_encode_kv(yant_str key, yant_str val) {
+    static const char hex[] = "0123456789abcdef";
+    const size_t max_b = (size_t)YANT_MAX_PARSE_BYTES;
+    if (!key) return NULL;
+    size_t klen = 0U;
+    if (!yant_check_max_bytes(key, max_b, &klen)) return NULL;
+    if (!yant_toml_is_bare_key(key, klen)) return NULL;
+    if (klen > max_b - 5U) return NULL; /* " = \"" ... "\"" */
+    size_t total = klen + 5U;
+    const unsigned char* s = (const unsigned char*)(val ? val : "");
+    for (const unsigned char* p = s; *p; p++) {
+        size_t add = 1U;
+        if (*p == '\\' || *p == '"' || *p == '\n' || *p == '\r' || *p == '\t' || *p == '\b' || *p == '\f') add = 2U;
+        else if (*p < 0x20U || *p == 0x7FU) add = 6U;
+        if (add > max_b - total) return NULL;
+        total += add;
+    }
+    char* out = (char*)malloc(total + 1U);
+    if (!out) yant_oom();
+    size_t j = 0U;
+    memcpy(out + j, key, klen);
+    j += klen;
+    out[j++] = ' ';
+    out[j++] = '=';
+    out[j++] = ' ';
+    out[j++] = '"';
+    for (const unsigned char* p = s; *p; p++) {
+        switch (*p) {
+            case '\\': out[j++] = '\\'; out[j++] = '\\'; break;
+            case '"':  out[j++] = '\\'; out[j++] = '"';  break;
+            case '\n': out[j++] = '\\'; out[j++] = 'n';  break;
+            case '\r': out[j++] = '\\'; out[j++] = 'r';  break;
+            case '\t': out[j++] = '\\'; out[j++] = 't';  break;
+            case '\b': out[j++] = '\\'; out[j++] = 'b';  break;
+            case '\f': out[j++] = '\\'; out[j++] = 'f';  break;
+            default:
+                if (*p < 0x20U || *p == 0x7FU) {
+                    out[j++] = '\\'; out[j++] = 'u';
+                    out[j++] = '0'; out[j++] = '0';
+                    out[j++] = hex[(*p >> 4U) & 0x0FU];
+                    out[j++] = hex[*p & 0x0FU];
+                } else {
+                    out[j++] = (char)*p;
+                }
+                break;
+        }
+    }
+    out[j++] = '"';
+    out[j] = '\0';
+    return yant_str_own(out);
+}
+
+static inline yant_str yant_str_format_i64(yant_str prefix, int64_t n, yant_str suffix) {
+    const char* pre = prefix ? prefix : "";
+    const char* suf = suffix ? suffix : "";
+    char numbuf[32];
+    int n_written = snprintf(numbuf, sizeof(numbuf), "%lld", (long long)n);
+    size_t nlen = (n_written > 0 && (size_t)n_written < sizeof(numbuf)) ? (size_t)n_written : 0U;
+    size_t plen = strlen(pre);
+    size_t slen = strlen(suf);
+    if (plen > SIZE_MAX - 1U - nlen || slen > SIZE_MAX - 1U - nlen - plen) yant_oom();
+    char* out = (char*)malloc(plen + nlen + slen + 1U);
+    if (!out) yant_oom();
+    if (plen > 0U) memcpy(out, pre, plen);
+    if (nlen > 0U) memcpy(out + plen, numbuf, nlen);
+    if (slen > 0U) memcpy(out + plen + nlen, suf, slen);
+    out[plen + nlen + slen] = '\0';
+    return yant_str_own(out);
+}
+
 static inline yant_str yant_time_format_tz(int64_t epoch_s, int64_t offset_minutes) {
     if (offset_minutes < -1439 || offset_minutes > 1439) return "";
     int64_t adj = epoch_s + offset_minutes * 60LL;
@@ -6111,8 +6308,49 @@ static inline yant_str yant_time_format_tz(int64_t epoch_s, int64_t offset_minut
     return out;
 }
 
-static inline bool yant_http_route_match(yant_str pattern, yant_str path) {
+static inline unsigned char yant_http_ascii_lower(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+static inline bool yant_http_path_has_traversal(const char* path) {
+    if (!path) return true;
+    const char* s = path;
+    while (*s && *s != '?' && *s != '#') {
+        if (*s == '/') {
+            s++;
+            continue;
+        }
+        const char* seg_start = s;
+        while (*s && *s != '/' && *s != '?' && *s != '#') {
+            unsigned char c = (unsigned char)*s;
+            if (c == '\\') return true;
+            if (c == '%' && s[1] != '\0' && s[2] != '\0') {
+                unsigned char h1 = yant_http_ascii_lower((unsigned char)s[1]);
+                unsigned char h2 = yant_http_ascii_lower((unsigned char)s[2]);
+                if ((h1 == '2' && (h2 == 'e' || h2 == 'f')) ||
+                    (h1 == '5' && h2 == 'c') ||
+                    (h1 == '0' && h2 == '0')) {
+                    return true;
+                }
+            }
+            s++;
+        }
+        size_t seg_len = (size_t)(s - seg_start);
+        if ((seg_len == 1U && seg_start[0] == '.') ||
+            (seg_len == 2U && seg_start[0] == '.' && seg_start[1] == '.')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static inline bool yant_http_route_match_impl(yant_str pattern, yant_str path, yant_str param_name, yant_str* out_param) {
+    if (out_param) *out_param = NULL;
     if (!pattern || !path) return false;
+    if (yant_http_path_has_traversal(path)) return false;
+    size_t want_len = param_name ? strlen(param_name) : 0U;
+    const char* found_start = NULL;
+    size_t found_len = 0U;
     const char* p = pattern;
     const char* s = path;
     while (*p == '/') p++;
@@ -6122,27 +6360,66 @@ static inline bool yant_http_route_match(yant_str pattern, yant_str path) {
         while (*p_end && *p_end != '/') p_end++;
         size_t plen = (size_t)(p_end - p);
         const char* s_end = s;
-        while (*s_end && *s_end != '/' && *s_end != '?') s_end++;
+        while (*s_end && *s_end != '/' && *s_end != '?' && *s_end != '#') s_end++;
         size_t slen = (size_t)(s_end - s);
         if (plen == 1U && p[0] == '*') {
+            if (out_param && found_start) {
+                char* out = (char*)yant_arena_track(malloc(found_len + 1U));
+                if (!out) yant_oom();
+                if (found_len > 0U) memcpy(out, found_start, found_len);
+                out[found_len] = '\0';
+                *out_param = out;
+            }
             return true;
         }
         if (plen == 0U && slen == 0U) {
+            if (out_param && found_start) {
+                char* out = (char*)yant_arena_track(malloc(found_len + 1U));
+                if (!out) yant_oom();
+                if (found_len > 0U) memcpy(out, found_start, found_len);
+                out[found_len] = '\0';
+                *out_param = out;
+            }
             return true;
         }
         if (plen == 0U || slen == 0U) {
             return false;
         }
-        if (p[0] != ':') {
+        if (p[0] == ':') {
+            if (out_param && param_name && plen > 1U && (plen - 1U) == want_len && memcmp(p + 1, param_name, want_len) == 0) {
+                found_start = s;
+                found_len = slen;
+            }
+        } else {
             if (plen != slen || memcmp(p, s, plen) != 0) return false;
         }
         p = (*p_end == '/') ? p_end + 1 : p_end;
         s = (*s_end == '/') ? s_end + 1 : s_end;
-        if (*s == '?') {
+        if (*s == '?' || *s == '#') {
             while (*s) s++;
         }
-        if (*p == '\0' && *s == '\0') return true;
+        if (*p == '\0' && *s == '\0') {
+            if (out_param && found_start) {
+                char* out = (char*)yant_arena_track(malloc(found_len + 1U));
+                if (!out) yant_oom();
+                if (found_len > 0U) memcpy(out, found_start, found_len);
+                out[found_len] = '\0';
+                *out_param = out;
+            }
+            return true;
+        }
     }
+}
+
+static inline bool yant_http_route_match(yant_str pattern, yant_str path) {
+    return yant_http_route_match_impl(pattern, path, NULL, NULL);
+}
+
+static inline yant_str yant_raw_http_route_param(yant_str pattern, yant_str path, yant_str name) {
+    if (!pattern || !path || !name || name[0] == '\0') return NULL;
+    yant_str val = NULL;
+    if (!yant_http_route_match_impl(pattern, path, name, &val)) return NULL;
+    return val;
 }
 
 static inline uint32_t yant_sha1_rotl(uint32_t x, unsigned n) {
@@ -6195,8 +6472,29 @@ static inline void yant_sha1(const uint8_t* msg, size_t len, uint8_t out[20]) {
 static inline yant_str yant_ws_accept_key(yant_str client_key) {
     static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const char* key = client_key ? client_key : "";
-    size_t klen = strlen(key);
+    if (!client_key || client_key[0] == '\0') {
+        char* empty = (char*)yant_arena_track(malloc(1U));
+        if (!empty) yant_oom();
+        empty[0] = '\0';
+        return empty;
+    }
+    size_t klen = strlen(client_key);
+    if (klen > 256U) {
+        char* empty = (char*)yant_arena_track(malloc(1U));
+        if (!empty) yant_oom();
+        empty[0] = '\0';
+        return empty;
+    }
+    for (size_t i = 0U; i < klen; i++) {
+        unsigned char c = (unsigned char)client_key[i];
+        if (c < 0x20U || c == 0x7FU) {
+            char* empty = (char*)yant_arena_track(malloc(1U));
+            if (!empty) yant_oom();
+            empty[0] = '\0';
+            return empty;
+        }
+    }
+    const char* key = client_key;
     size_t glen = sizeof(guid) - 1U;
     uint8_t* combined = (uint8_t*)malloc(klen + glen);
     if (!combined) yant_oom();
@@ -6283,6 +6581,10 @@ static inline yant_str yant_raw_ws_decode_frame(yant_str frame_hex) {
     }
     bool masked = (raw[1] & 0x80U) != 0U;
     size_t plen = (size_t)(raw[1] & 0x7FU);
+    if (opcode >= 8U && plen > 125U) {
+        free(raw);
+        return NULL;
+    }
     size_t off = 2U;
     if (plen == 126U) {
         if (raw_len < 4U) {
@@ -6311,7 +6613,7 @@ static inline yant_str yant_raw_ws_decode_frame(yant_str frame_hex) {
         free(raw);
         return NULL;
     }
-    char* out = (char*)yant_arena_track(malloc(plen + 1U));
+    char* out = (char*)malloc(plen + 1U);
     if (!out) {
         free(raw);
         yant_oom();
@@ -6323,5 +6625,21 @@ static inline yant_str yant_raw_ws_decode_frame(yant_str frame_hex) {
     }
     out[plen] = '\0';
     free(raw);
-    return out;
+    if (opcode == 1U) {
+        size_t pos = 0U;
+        while (pos < plen) {
+            if ((unsigned char)out[pos] == 0x00U) {
+                free(out);
+                return NULL;
+            }
+            uint32_t cp = 0U;
+            size_t adv = 0U;
+            if (!yant_utf8_decode_strict((const unsigned char*)out + pos, plen - pos, &cp, &adv) || adv == 0U) {
+                free(out);
+                return NULL;
+            }
+            pos += adv;
+        }
+    }
+    return (yant_str)yant_arena_track(out);
 }

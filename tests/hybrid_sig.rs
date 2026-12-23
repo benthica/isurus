@@ -357,3 +357,95 @@ int main(void) {{
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn hwkey_require_hardware_zero_vs_one() {
+    let dir = std::env::temp_dir().join(format!("yant_hwkey_zero_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("runtime")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+
+    // YANT_HWKEY_REQUIRE_HARDWARE=0 must NOT activate strict hardware mode
+    let c0_path = dir.join("hwkey_zero.c");
+    let exe0 = cc::exe_path(&dir.join("hwkey_zero"));
+    let c0_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_HWKEY_REQUIRE_HARDWARE 0
+#include <stdio.h>
+#include <string.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+    if (YANT_HWKEY_STRICT_HW != 0) return 1;
+#if !defined(_WIN32)
+    char* sealed = yant_raw_hwkey_seal("roundtrip-secret");
+    if (!sealed) return 2;
+    char* unsealed = yant_raw_hwkey_unseal(sealed);
+    if (!unsealed) return 3;
+    if (strcmp(unsealed, "roundtrip-secret") != 0) return 4;
+#endif
+    puts("hwkey_zero_ok");
+    return 0;
+}}
+"#
+    );
+    fs::write(&c0_path, c0_src).unwrap();
+    cc::compile_c(&c0_path, &exe0, cc::OptLevel::Release).unwrap();
+    let out0 = Command::new(&exe0).output().unwrap();
+    assert!(
+        out0.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out0.status.code(),
+        String::from_utf8_lossy(&out0.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out0.stdout).replace("\r\n", "\n"),
+        "hwkey_zero_ok\n"
+    );
+
+    // YANT_HWKEY_REQUIRE_HARDWARE=1 MUST activate strict hardware mode
+    let c1_path = dir.join("hwkey_one.c");
+    let exe1 = cc::exe_path(&dir.join("hwkey_one"));
+    let c1_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_HWKEY_REQUIRE_HARDWARE 1
+#include <stdio.h>
+#include <string.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+    if (YANT_HWKEY_STRICT_HW != 1) return 1;
+#if !defined(_WIN32)
+    if (yant_raw_hwkey_seal("secret") != NULL) return 2;
+    if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 3;
+    if (yant_raw_hwkey_unseal("deadbeef") != NULL) return 4;
+    if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 5;
+#endif
+    puts("hwkey_one_ok");
+    return 0;
+}}
+"#
+    );
+    fs::write(&c1_path, c1_src).unwrap();
+    cc::compile_c(&c1_path, &exe1, cc::OptLevel::Release).unwrap();
+    let out1 = Command::new(&exe1).output().unwrap();
+    assert!(
+        out1.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out1.status.code(),
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out1.stdout).replace("\r\n", "\n"),
+        "hwkey_one_ok\n"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

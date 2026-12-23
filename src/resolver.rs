@@ -13,6 +13,8 @@ pub struct Candidate {
     pub version: Version,
     /// Alias (== package name in v1) -> raw SemVer requirement.
     pub dependencies: BTreeMap<String, String>,
+    /// True when a verified sibling `.yank` revocation record exists.
+    pub yanked: bool,
 }
 
 pub trait PackageProvider {
@@ -22,6 +24,9 @@ pub trait PackageProvider {
 #[derive(Debug, Clone)]
 pub struct Resolution {
     pub selected: BTreeMap<String, Candidate>,
+    /// Pinned lockfile versions that were selected despite being yanked.
+    #[allow(dead_code)]
+    pub yanked_pins: Vec<(String, Version)>,
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +215,9 @@ impl<'a> Search<'a> {
             if pin.as_ref() == Some(&c.version) {
                 continue;
             }
+            if c.yanked {
+                continue;
+            }
             ordered.push(c.clone());
         }
         if ordered.is_empty() {
@@ -328,8 +336,15 @@ pub fn resolve(
         candidates: BTreeMap::new(),
     };
     let solved = search.solve(state)?;
+    let yanked_pins: Vec<(String, Version)> = solved
+        .selected
+        .iter()
+        .filter(|(_, c)| c.yanked)
+        .map(|(name, c)| (name.clone(), c.version.clone()))
+        .collect();
     Ok(Resolution {
         selected: solved.selected,
+        yanked_pins,
     })
 }
 
@@ -361,6 +376,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            yanked: false,
         }
     }
 
@@ -464,5 +480,29 @@ mod tests {
         assert!(matches!(cycle, SolveError::Cycle(_)), "{:?}", cycle);
         let conflict = resolve(&reqs(&[("c", "^2.0")]), &BTreeMap::new(), &provider).unwrap_err();
         assert!(matches!(conflict, SolveError::Conflict(_)), "{:?}", conflict);
+    }
+
+    #[test]
+    fn skips_yanked_unless_pinned() {
+        let mut yanked_12 = cand("a", "1.2.0", &[]);
+        yanked_12.yanked = true;
+        let provider = MemProvider {
+            packages: BTreeMap::from([(
+                "a".to_string(),
+                vec![cand("a", "1.0.0", &[]), yanked_12],
+            )]),
+            calls: RefCell::new(Vec::new()),
+        };
+        let sol = resolve(&reqs(&[("a", "^1.0")]), &BTreeMap::new(), &provider).unwrap();
+        assert_eq!(sol.selected["a"].version.to_string(), "1.0.0");
+        assert!(sol.yanked_pins.is_empty());
+
+        let pins = BTreeMap::from([("a".to_string(), "1.2.0".parse().unwrap())]);
+        let sol_pinned = resolve(&reqs(&[("a", "^1.0")]), &pins, &provider).unwrap();
+        assert_eq!(sol_pinned.selected["a"].version.to_string(), "1.2.0");
+        assert_eq!(
+            sol_pinned.yanked_pins,
+            vec![("a".to_string(), "1.2.0".parse().unwrap())]
+        );
     }
 }

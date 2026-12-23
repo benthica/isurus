@@ -324,12 +324,69 @@ pub fn render_diff_json(diff: &AuditDiff) -> String {
 }
 
 
+pub fn yanked_lock_warnings(manifest_path: &std::path::Path) -> Vec<crate::diag::Diagnostic> {
+    let base_dir = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let lock_path = base_dir.join("yant.lock");
+    let Ok(content) = std::fs::read_to_string(&lock_path) else {
+        return Vec::new();
+    };
+    let Ok(deps) = crate::lockfile::parse_lockfile(&lock_path, &content) else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for dep in &deps {
+        let (Some(reg_url), Some(version)) = (dep.registry.as_deref(), dep.version.as_deref()) else {
+            continue;
+        };
+        let Some(index) = crate::registry::RegistryIndex::open_cached(base_dir, base_dir, reg_url) else {
+            continue;
+        };
+        let rec_path = index
+            .root
+            .join("packages")
+            .join(&dep.name)
+            .join(format!("{}.toml", version));
+        let Ok(record) = crate::registry::load_record(&rec_path, &dep.name) else {
+            continue;
+        };
+        if record.yanked {
+            let reason_suffix = match record.yank_reason.as_deref() {
+                Some(r) if !r.trim().is_empty() => format!(" (reason: {})", r.trim()),
+                _ => String::new(),
+            };
+            warnings.push(
+                crate::diag::Diagnostic::new(
+                    "W252_PKG_YANKED",
+                    "yant.lock",
+                    1,
+                    1,
+                    format!(
+                        "locked dependency '{}' {} has been yanked{}",
+                        dep.name, version, reason_suffix
+                    ),
+                )
+                .with_patch("upgrade to a non-yanked version and re-run `yant lock`"),
+            );
+        }
+    }
+    warnings
+}
+
 pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnostic]) -> String {
     let mut results = Vec::new();
     for d in diags {
+        let level = if d.code.starts_with('W') {
+            "warning"
+        } else {
+            "error"
+        };
         results.push(format!(
-            "{{\"ruleId\":\"{}\",\"level\":\"error\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
+            "{{\"ruleId\":\"{}\",\"level\":\"{}\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"{}\"}},\"region\":{{\"startLine\":{},\"startColumn\":{}}}}}}}]}}",
             json_escape(d.code),
+            level,
             json_escape(&d.message),
             json_escape(&d.file),
             d.line.max(1),
@@ -480,4 +537,34 @@ pub fn render_context_pack(module: &Module, target_fn: Option<&str>) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diag::Diagnostic;
+
+    #[test]
+    fn test_sarif_formats_w252_as_warning() {
+        let m = Module {
+            name: "app".to_string(),
+            imports: Vec::new(),
+            structs: Vec::new(),
+            enums: Vec::new(),
+            traits: Vec::new(),
+            impls: Vec::new(),
+            functions: Vec::new(),
+        };
+        let warn = Diagnostic::new(
+            "W252_PKG_YANKED",
+            "yant.lock",
+            1,
+            1,
+            "locked dependency 'demo' 0.1.0 has been yanked (reason: security fix)",
+        );
+        let sarif = render_sarif("src/main.yant", &m, &[warn]);
+        assert!(sarif.contains("\"ruleId\":\"W252_PKG_YANKED\""), "{}", sarif);
+        assert!(sarif.contains("\"level\":\"warning\""), "{}", sarif);
+        assert!(!sarif.contains("\"level\":\"error\""), "{}", sarif);
+    }
 }

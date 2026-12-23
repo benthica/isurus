@@ -94,6 +94,39 @@ pub struct RegistryRecord {
     pub dependencies: BTreeMap<String, String>,
     /// Optional ML-DSA-65 signature over the record body (schema 2).
     pub signature: Option<RecordSignature>,
+    /// True when a valid, verified sibling `<version>.yank` revocation record exists.
+    pub yanked: bool,
+    /// Optional revocation reason from the verified sibling `.yank` record.
+    pub yank_reason: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct YankRecord {
+    #[allow(dead_code)]
+    pub schema: u64,
+    #[allow(dead_code)]
+    pub kind: String,
+    #[allow(dead_code)]
+    pub name: String,
+    #[allow(dead_code)]
+    pub version: Version,
+    #[allow(dead_code)]
+    pub version_str: String,
+    pub record_sha256: String,
+    pub reason: Option<String>,
+    #[allow(dead_code)]
+    pub yanked_at: Option<String>,
+    pub signature: RecordSignature,
+}
+
+/// Computes `sha256:<hex>` over the LF-normalized contents of a record file.
+pub fn record_file_sha256(text: &str) -> String {
+    if text.contains("\r\n") {
+        let normalized = text.replace("\r\n", "\n");
+        format!("sha256:{}", sha256_hex(normalized.as_bytes()))
+    } else {
+        format!("sha256:{}", sha256_hex(text.as_bytes()))
+    }
 }
 
 /// The exact bytes signed by a registry record: everything before the line
@@ -133,7 +166,7 @@ impl RegistryRecord {
     }
 }
 
-fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, String> {
+fn parse_record_core(path: &Path, expected_name: &str) -> Result<RegistryRecord, String> {
     let path_str = path.to_string_lossy().to_string();
     let content = fs::read_to_string(path)
         .map_err(|e| format!("failed to read registry record '{}': {}", path_str, e))?;
@@ -404,13 +437,335 @@ fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, Stri
         checksum,
         dependencies,
         signature,
+        yanked: false,
+        yank_reason: None,
     })
+}
+
+fn parse_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, String> {
+    let mut record = parse_record_core(path, expected_name)?;
+    let yank_path = path.with_extension("yank");
+    if yank_path.is_file() {
+        if let Ok(yank) = verify_yank_against_record(&yank_path, path, expected_name) {
+            record.yanked = true;
+            record.yank_reason = yank.reason;
+        }
+    }
+    Ok(record)
+}
+
+/// Parses and structurally validates a `packages/<name>/<version>.yank` file.
+pub fn parse_yank_record(
+    path: &Path,
+    expected_name: &str,
+    expected_version: &str,
+) -> Result<YankRecord, String> {
+    let path_str = path.to_string_lossy().to_string();
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read yank record '{}': {}", path_str, e))?;
+    let mut schema: Option<u64> = None;
+    let mut kind: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut version_str: Option<String> = None;
+    let mut record_sha256: Option<String> = None;
+    let mut reason: Option<String> = None;
+    let mut yanked_at: Option<String> = None;
+    let mut sig_algorithm: Option<String> = None;
+    let mut sig_public_key: Option<String> = None;
+    let mut sig_value: Option<String> = None;
+    let mut section = String::new();
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_toml_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let sec = line[1..line.len() - 1].trim();
+            if sec != "signature" {
+                return Err(format!(
+                    "{}:{}: unknown section '[{}]' in yank record",
+                    path_str, line_no, sec
+                ));
+            }
+            section = sec.to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(format!(
+                "{}:{}: expected key = value in yank record",
+                path_str, line_no
+            ));
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if section == "signature" {
+            let value = parse_quoted(val).ok_or_else(|| {
+                format!(
+                    "{}:{}: signature field '{}' must be a quoted string",
+                    path_str, line_no, key
+                )
+            })?;
+            let slot = match key {
+                "algorithm" => &mut sig_algorithm,
+                "public_key" => &mut sig_public_key,
+                "sig" => &mut sig_value,
+                other => {
+                    return Err(format!(
+                        "{}:{}: unknown field '{}' in [signature]",
+                        path_str, line_no, other
+                    ));
+                }
+            };
+            if slot.replace(value).is_some() {
+                return Err(format!(
+                    "{}:{}: duplicate signature field '{}'",
+                    path_str, line_no, key
+                ));
+            }
+            continue;
+        }
+        match key {
+            "schema" => {
+                schema = Some(val.parse::<u64>().map_err(|_| {
+                    format!("{}:{}: invalid schema number '{}'", path_str, line_no, val)
+                })?);
+            }
+            "kind" => {
+                kind = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: kind must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "name" => {
+                name = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: name must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "version" => {
+                version_str = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: version must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "record_sha256" => {
+                record_sha256 = Some(parse_quoted(val).ok_or_else(|| {
+                    format!(
+                        "{}:{}: record_sha256 must be a quoted string",
+                        path_str, line_no
+                    )
+                })?);
+            }
+            "reason" => {
+                reason = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: reason must be a quoted string", path_str, line_no)
+                })?);
+            }
+            "yanked_at" => {
+                yanked_at = Some(parse_quoted(val).ok_or_else(|| {
+                    format!("{}:{}: yanked_at must be a quoted string", path_str, line_no)
+                })?);
+            }
+            other => {
+                return Err(format!(
+                    "{}:{}: unknown field '{}' in yank record",
+                    path_str, line_no, other
+                ));
+            }
+        }
+    }
+
+    let schema = match schema {
+        Some(1) => 1,
+        Some(other) => {
+            return Err(format!(
+                "{}: unsupported yank record schema {} (expected 1)",
+                path_str, other
+            ));
+        }
+        None => {
+            return Err(format!(
+                "{}: yank record must declare schema = 1",
+                path_str
+            ));
+        }
+    };
+    let kind = kind.ok_or_else(|| format!("{}: missing kind", path_str))?;
+    if kind != "yank" {
+        return Err(format!(
+            "{}: yank record kind '{}' must be \"yank\"",
+            path_str, kind
+        ));
+    }
+    let name = name.ok_or_else(|| format!("{}: missing name", path_str))?;
+    if name != expected_name {
+        return Err(format!(
+            "{}: yank record name '{}' does not match package directory '{}'",
+            path_str, name, expected_name
+        ));
+    }
+    if !is_valid_package_name(&name) {
+        return Err(format!("{}: invalid package name '{}'", path_str, name));
+    }
+    let version_str = version_str.ok_or_else(|| format!("{}: missing version", path_str))?;
+    let version = version_str
+        .parse::<Version>()
+        .map_err(|e| format!("{}: invalid version '{}': {}", path_str, version_str, e))?;
+    if version_str != expected_version {
+        return Err(format!(
+            "{}: yank record version '{}' does not match expected version '{}'",
+            path_str, version_str, expected_version
+        ));
+    }
+    let actual_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if actual_stem != version_str {
+        return Err(format!(
+            "{}: yank record version '{}' does not match filename '{}'",
+            path_str, version_str, actual_stem
+        ));
+    }
+    let record_sha256 =
+        record_sha256.ok_or_else(|| format!("{}: missing record_sha256", path_str))?;
+    if !pkg::is_valid_sha256_checksum(&record_sha256) {
+        return Err(format!(
+            "{}: record_sha256 '{}' must be sha256:<64 hex>",
+            path_str, record_sha256
+        ));
+    }
+
+    const MLDSA65_PK_HEX_LEN: usize = 1952 * 2;
+    const MLDSA65_SIG_HEX_LEN: usize = 3309 * 2;
+    let algorithm = sig_algorithm
+        .ok_or_else(|| format!("{}: yank record is missing [signature].algorithm", path_str))?;
+    if algorithm != "ML-DSA-65" {
+        return Err(format!(
+            "{}: unsupported signature algorithm '{}' (expected ML-DSA-65)",
+            path_str, algorithm
+        ));
+    }
+    let public_key = sig_public_key
+        .ok_or_else(|| format!("{}: yank record is missing [signature].public_key", path_str))?;
+    if public_key.len() != MLDSA65_PK_HEX_LEN
+        || !public_key.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err(format!(
+            "{}: [signature].public_key must be {} lowercase hex characters",
+            path_str, MLDSA65_PK_HEX_LEN
+        ));
+    }
+    let sig = sig_value
+        .ok_or_else(|| format!("{}: yank record is missing [signature].sig", path_str))?;
+    if sig.len() != MLDSA65_SIG_HEX_LEN || !sig.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "{}: [signature].sig must be {} lowercase hex characters",
+            path_str, MLDSA65_SIG_HEX_LEN
+        ));
+    }
+
+    Ok(YankRecord {
+        schema,
+        kind,
+        name,
+        version,
+        version_str,
+        record_sha256: record_sha256.to_ascii_lowercase(),
+        reason,
+        yanked_at,
+        signature: RecordSignature {
+            algorithm,
+            public_key: public_key.to_ascii_lowercase(),
+            sig: sig.to_ascii_lowercase(),
+        },
+    })
+}
+
+/// Verifies a `.yank` revocation record against its sibling `<version>.toml`:
+/// matching schema/name/version, matching LF-normalized `record_sha256`,
+/// matching publisher ML-DSA-65 public key (original record must be schema >= 2),
+/// and a valid ML-DSA-65 signature over the yank body.
+pub fn verify_yank_against_record(
+    yank_path: &Path,
+    record_path: &Path,
+    expected_name: &str,
+) -> Result<YankRecord, String> {
+    let expected_version = record_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let record_text = fs::read_to_string(record_path).map_err(|e| {
+        format!(
+            "{}: missing or unreadable target record '{}': {}",
+            yank_path.display(),
+            record_path.display(),
+            e
+        )
+    })?;
+    let orig = parse_record_core(record_path, expected_name)?;
+    let orig_sig = orig.signature.as_ref().ok_or_else(|| {
+        format!(
+            "{}: target record '{}' is unsigned (schema 1); signed yank requires schema >= 2",
+            yank_path.display(),
+            record_path.display()
+        )
+    })?;
+    let yank = parse_yank_record(yank_path, expected_name, expected_version)?;
+    let actual_sha = record_file_sha256(&record_text);
+    if yank.record_sha256 != actual_sha {
+        return Err(format!(
+            "{}: record_sha256 mismatch: yank pins {} but '{}' hashes to {}",
+            yank_path.display(),
+            yank.record_sha256,
+            record_path.display(),
+            actual_sha
+        ));
+    }
+    if yank.signature.public_key != orig_sig.public_key {
+        return Err(format!(
+            "{}: yank signer public_key does not match original publisher public_key in '{}'",
+            yank_path.display(),
+            record_path.display()
+        ));
+    }
+    let yank_text = fs::read_to_string(yank_path)
+        .map_err(|e| format!("failed to read yank record '{}': {}", yank_path.display(), e))?;
+    let Some(payload) = signing_payload(&yank_text) else {
+        return Err(format!(
+            "{}: missing [signature] section boundary",
+            yank_path.display()
+        ));
+    };
+    let normalized;
+    let payload = if payload.contains("\r\n") {
+        normalized = payload.replace("\r\n", "\n");
+        normalized.as_str()
+    } else {
+        payload
+    };
+    let pk = crate::publish::hex_decode(&yank.signature.public_key)
+        .map_err(|e| format!("{}: invalid public_key: {}", yank_path.display(), e))?;
+    let sig_bytes = crate::publish::hex_decode(&yank.signature.sig)
+        .map_err(|e| format!("{}: invalid sig: {}", yank_path.display(), e))?;
+    match crate::mldsa_host::verify(&pk, payload.as_bytes(), &sig_bytes) {
+        Ok(true) => Ok(yank),
+        Ok(false) => Err(format!(
+            "{}: ML-DSA-65 signature does not match the yank record body",
+            yank_path.display()
+        )),
+        Err(e) => Err(format!("{}: {}", yank_path.display(), e)),
+    }
 }
 
 /// Loads and validates one registry record file. `expected_name` is the
 /// package directory name.
 pub fn load_record(path: &Path, expected_name: &str) -> Result<RegistryRecord, String> {
     parse_record(path, expected_name)
+}
+
+/// Loads one registry record without verifying a sibling `.yank` file.
+pub fn load_record_unsigned_yank(
+    path: &Path,
+    expected_name: &str,
+) -> Result<RegistryRecord, String> {
+    parse_record_core(path, expected_name)
 }
 
 #[derive(Debug, Clone)]
@@ -513,6 +868,24 @@ impl RegistryIndex {
             url: url.to_string(),
             root,
         })
+    }
+
+    /// Opens a local or already-cached registry index without network I/O.
+    pub fn open_cached(project_dir: &Path, base_dir: &Path, url: &str) -> Option<Self> {
+        if let Some(local) = local_registry_path(base_dir, url) {
+            return Some(Self {
+                url: url.to_string(),
+                root: local,
+            });
+        }
+        let root = registry_cache_dir(project_dir, url);
+        if root.is_dir() {
+            return Some(Self {
+                url: url.to_string(),
+                root,
+            });
+        }
+        None
     }
 
     pub fn list_versions(&self, name: &str) -> Result<Vec<RegistryRecord>, String> {

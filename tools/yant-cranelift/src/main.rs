@@ -459,4 +459,57 @@ mod tests {
         assert_eq!(run_args.entry, "compute");
         assert_eq!(run_args.input_path.as_deref(), Some("-"));
     }
+
+    #[test]
+    fn exec_arith_trap_exits_106() {
+        let cases = [
+            // i64 add overflow
+            format!(
+                r#"{{"ydir_version":1,"module":"t","functions":[{{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{{"op":"return","value":{{"kind":"binary","op":"+","left":{{"kind":"int","value":{}}},"right":{{"kind":"int","value":1}}}}}}]}}]}}"#,
+                i64::MAX
+            ),
+            // i64 sub overflow
+            format!(
+                r#"{{"ydir_version":1,"module":"t","functions":[{{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{{"op":"return","value":{{"kind":"binary","op":"-","left":{{"kind":"int","value":{}}},"right":{{"kind":"int","value":1}}}}}}]}}]}}"#,
+                i64::MIN
+            ),
+            // i64 mul overflow
+            format!(
+                r#"{{"ydir_version":1,"module":"t","functions":[{{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{{"op":"return","value":{{"kind":"binary","op":"*","left":{{"kind":"int","value":{}}},"right":{{"kind":"int","value":2}}}}}}]}}]}}"#,
+                i64::MAX
+            ),
+            // i64 unary neg overflow
+            format!(
+                r#"{{"ydir_version":1,"module":"t","functions":[{{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{{"op":"return","value":{{"kind":"unary","op":"-","expr":{{"kind":"int","value":{}}}}}}}]}}]}}"#,
+                i64::MIN
+            ),
+            // div by zero
+            r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{"op":"return","value":{"kind":"binary","op":"/","left":{"kind":"int","value":1},"right":{"kind":"int","value":0}}}]}]}"#.to_string(),
+            // mod by zero
+            r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{"op":"return","value":{"kind":"binary","op":"%","left":{"kind":"int","value":1},"right":{"kind":"int","value":0}}}]}]}"#.to_string(),
+            // i64::MIN / -1
+            format!(
+                r#"{{"ydir_version":1,"module":"t","functions":[{{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{{"op":"return","value":{{"kind":"binary","op":"/","left":{{"kind":"int","value":{}}},"right":{{"kind":"int","value":-1}}}}}}]}}]}}"#,
+                i64::MIN
+            ),
+            // i64::MIN % -1
+            format!(
+                r#"{{"ydir_version":1,"module":"t","functions":[{{"name":"main","is_pub":true,"params":[],"ret_ty":"i64","uses":[],"body":[{{"op":"return","value":{{"kind":"binary","op":"%","left":{{"kind":"int","value":{}}},"right":{{"kind":"int","value":-1}}}}}}]}}]}}"#,
+                i64::MIN
+            ),
+        ];
+
+        for json in &cases {
+            let module = process_ydir_json(json).expect("valid schema");
+            let mut out = Vec::new();
+            let err = exec::run_module_with_writer(&module, "main", &mut out)
+                .expect_err("expected arith trap");
+            assert_eq!(
+                err.exit_code(),
+                rt::ARITH_TRAP_EXIT_CODE as u8,
+                "expected exit 106 for {json}, got {err}"
+            );
+            assert!(matches!(err, exec::ExecError::ArithTrap(_)));
+        }
+    }
 }

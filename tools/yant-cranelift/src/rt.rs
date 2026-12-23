@@ -12,6 +12,9 @@ use std::os::raw::{c_char, c_void};
 /// Contract failure exit code defined by Yant runtime semantics.
 pub const CONTRACT_TRAP_EXIT_CODE: i32 = 101;
 
+/// Checked arithmetic / division-by-zero trap exit code matching C99 runtime semantics.
+pub const ARITH_TRAP_EXIT_CODE: i32 = 106;
+
 /// Allocate a reference-counted buffer of `size` bytes (stub layout for dev shim).
 #[no_mangle]
 pub extern "C" fn yant_rt_rc_alloc(size: usize) -> *mut c_void {
@@ -62,4 +65,17 @@ pub extern "C" fn yant_rt_contract_trap(msg: *const c_char) -> ! {
         eprintln!("contract violation");
     }
     std::process::exit(CONTRACT_TRAP_EXIT_CODE);
+}
+
+/// Abort execution on a checked arithmetic overflow or division/modulo by zero with exit status `106`.
+#[no_mangle]
+pub extern "C" fn yant_rt_arith_fail(op: *const c_char) -> ! {
+    if !op.is_null() {
+        if let Ok(text) = unsafe { CStr::from_ptr(op).to_str() } {
+            eprintln!("arithmetic trap: {text}");
+        }
+    } else {
+        eprintln!("arithmetic trap");
+    }
+    std::process::exit(ARITH_TRAP_EXIT_CODE);
 }
