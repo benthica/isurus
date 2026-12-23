@@ -6,6 +6,7 @@ use std::collections::HashSet;
 pub struct CapabilityPolicy {
     pub allow: Option<HashSet<String>>,
     pub deny: HashSet<String>,
+    pub allow_ffi: Vec<String>,
     pub allow_hosts: Vec<String>,
     pub allow_paths: Vec<String>,
     pub allow_cmds: Vec<String>,
@@ -33,6 +34,7 @@ impl CapabilityPolicy {
         Self {
             allow,
             deny,
+            allow_ffi: Vec::new(),
             allow_hosts: Vec::new(),
             allow_paths: Vec::new(),
             allow_cmds: Vec::new(),
@@ -43,7 +45,10 @@ impl CapabilityPolicy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.allow.is_none() && self.deny.is_empty() && self.ai_allow_models.is_empty()
+        self.allow.is_none()
+            && self.deny.is_empty()
+            && self.allow_ffi.is_empty()
+            && self.ai_allow_models.is_empty()
     }
 }
 
@@ -106,6 +111,34 @@ pub fn check_policy(file: &str, module: &Module, policy: &CapabilityPolicy) -> V
                             .with_patch("use an allowed model or update [ai].allow_models in yant.toml"),
                         );
                     }
+                }
+            }
+            if !policy.allow_ffi.is_empty() && base == "FFI" {
+                let allowed = match crate::checker::split_cap(cap).1 {
+                    Some(scope) => policy
+                        .allow_ffi
+                        .iter()
+                        .any(|pat| crate::checker::scope_matches(pat, scope)),
+                    None => policy.allow_ffi.iter().any(|pat| pat == "*"),
+                };
+                if !allowed {
+                    diags.push(
+                        Diagnostic::new(
+                            "E210_POLICY_DENIED_CAPABILITY",
+                            file,
+                            f.span.line,
+                            f.span.col,
+                            format!(
+                                "FFI capability '{}' in function '{}' is not permitted by [policy].allow_ffi ({})",
+                                cap,
+                                f.name,
+                                policy.allow_ffi.join(", ")
+                            ),
+                        )
+                        .with_patch(format!(
+                            "use an allowed FFI scope or update [policy].allow_ffi in yant.toml"
+                        )),
+                    );
                 }
             }
         }
@@ -194,6 +227,44 @@ fn main() -> unit uses [FFI("sqlite3")] {}"#);
         let bad_mod = parse(r#"mod bad
 fn main() -> unit uses [FFI("tls")] {}"#);
         let diags = check_policy("test.yant", &bad_mod, &policy);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].code, "E210_POLICY_DENIED_CAPABILITY");
+    }
+
+    #[test]
+    fn allow_ffi_restricts_scoped_and_unscoped_ffi() {
+        let mut policy = CapabilityPolicy::default();
+        policy.allow_ffi = vec!["sqlite3".to_string(), "zstd".to_string()];
+
+        let ok_mod = parse(
+            r#"
+mod ok
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+extern fn zstd_version() -> i64 uses [FFI("zstd")]
+fn main() -> unit uses [FFI("sqlite3"), FFI("zstd")] {
+    let _ = sqlite3_open()
+    let _ = zstd_version()
+}
+"#,
+        );
+        assert!(check_policy("test.yant", &ok_mod, &policy).is_empty());
+
+        let bad_tls = parse(
+            r#"
+mod bad_tls
+extern fn tls_connect() -> i64 uses [FFI("tls")]
+fn main() -> unit uses [FFI("tls")] {
+    let _ = tls_connect()
+}
+"#,
+        );
+        let diags = check_policy("test.yant", &bad_tls, &policy);
+        assert!(!diags.is_empty());
+        assert!(diags.iter().all(|d| d.code == "E210_POLICY_DENIED_CAPABILITY"));
+
+        let bad_unscoped = parse(r#"mod bad_unscoped
+fn main() -> unit uses [FFI] {}"#);
+        let diags = check_policy("test.yant", &bad_unscoped, &policy);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, "E210_POLICY_DENIED_CAPABILITY");
     }

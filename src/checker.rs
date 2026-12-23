@@ -652,6 +652,126 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "tcp_listen_port".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_set_nonblock".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_accept_nb".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_recv_nb".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Str,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_send_nb".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "http_parse_method".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_parse_path".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_parse_header".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_status_reason".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_format_response".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ws_is_upgrade".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ws_upgrade_response".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "tarpit_new".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Deception.Tarpit".to_string()],
+        },
+    );
+    fns.insert(
+        "tarpit_tick".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec!["Deception.Tarpit".to_string()],
+        },
+    );
+    fns.insert(
+        "tarpit_close".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec!["Deception.Tarpit".to_string()],
+        },
+    );
+    fns.insert(
         "stdout_write".to_string(),
         FnSig {
             params: vec![Type::Str],
@@ -1777,6 +1897,21 @@ fn validate_type(
 ) {
     match ty {
         Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::GenericInst(name, args) => {
+            for a in args {
+                validate_type(file, a, span, structs, enums, diags);
+            }
+            let mangled = format!("{}__{}", name, args.iter().map(|a| a.c_mangled()).collect::<Vec<_>>().join("__"));
+            if !structs.contains_key(&mangled) && !enums.contains_key(&mangled) {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    span.line,
+                    span.col,
+                    format!("unknown generic type instantiation {}[{}]", name, args.iter().map(|a| a.display()).collect::<Vec<_>>().join(", ")),
+                ));
+            }
+        }
         Type::Tensor(elem, dims) => {
             if !matches!(elem.as_ref(), Type::F32 | Type::F64 | Type::I64) {
                 diags.push(Diagnostic::new(
@@ -2840,6 +2975,7 @@ impl<'a> FnChecker<'a> {
                 enum_name,
                 variant,
                 binding,
+                ..
             } => {
                 let Type::Named(expected_enum) = scrut_ty else {
                     self.err(
@@ -2986,6 +3122,7 @@ impl<'a> FnChecker<'a> {
                     false
                 }
             }
+            Type::GenericInst(_, args) => args.iter().all(|a| self.is_send_type(a)),
         }
     }
 
@@ -3998,7 +4135,7 @@ impl<'a> FnChecker<'a> {
 
                 Some(sig.ret)
             }
-            ExprKind::StructLit { name, fields } => {
+            ExprKind::StructLit { name, fields, .. } => {
                 let Some(sdecl) = self.structs.get(name).copied() else {
                     self.err(
                         expr.span,
@@ -4049,6 +4186,7 @@ impl<'a> FnChecker<'a> {
                 enum_name,
                 variant,
                 payload,
+                ..
             } => {
                 let Some(edecl) = self.enums.get(enum_name).copied() else {
                     self.err(

@@ -13,10 +13,40 @@ pub const YDIR_VERSION: u32 = 1;
 pub const UNSUPPORTED_EXIT_CODE: i32 = 75;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct YdirStructField {
+    pub name: String,
+    pub ty: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct YdirStructDef {
+    pub name: String,
+    pub fields: Vec<YdirStructField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct YdirEnumVariant {
+    pub name: String,
+    pub tag: i64,
+    #[serde(default)]
+    pub payload_ty: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct YdirEnumDef {
+    pub name: String,
+    pub variants: Vec<YdirEnumVariant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct YdirModule {
     pub ydir_version: u32,
     pub module: String,
     pub functions: Vec<YdirFunction>,
+    #[serde(default)]
+    pub structs: Vec<YdirStructDef>,
+    #[serde(default)]
+    pub enums: Vec<YdirEnumDef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

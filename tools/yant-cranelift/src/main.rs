@@ -1,5 +1,6 @@
 mod exec;
 mod ir_types;
+mod jit;
 mod rt;
 
 use std::env;
@@ -9,22 +10,26 @@ use std::process::ExitCode;
 
 use exec::run_module;
 use ir_types::{validate_module, YdirModule, UNSUPPORTED_EXIT_CODE};
+use jit::{jit_run_module, JitError};
 
 struct CliArgs {
     input_path: Option<String>,
     run: bool,
+    force_eval: bool,
     entry: String,
 }
 
 fn parse_args(raw: Vec<String>) -> Result<CliArgs, String> {
     let mut input_path: Option<String> = None;
     let mut run = false;
+    let mut force_eval = false;
     let mut entry = "main".to_string();
 
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--run" => run = true,
+            "--eval" => force_eval = true,
             "--entry" => {
                 let name = iter
                     .next()
@@ -52,6 +57,7 @@ fn parse_args(raw: Vec<String>) -> Result<CliArgs, String> {
     Ok(CliArgs {
         input_path,
         run,
+        force_eval,
         entry,
     })
 }
@@ -104,6 +110,18 @@ fn main() -> ExitCode {
     };
 
     if cli.run {
+        if !cli.force_eval {
+            match jit_run_module(&module, &cli.entry) {
+                Ok(_val) => return ExitCode::SUCCESS,
+                Err(JitError::Unsupported(reason)) => {
+                    eprintln!("yant-cranelift: jit fallback to eval ({reason})");
+                }
+                Err(JitError::Compile(reason)) => {
+                    eprintln!("yant-cranelift: {reason}");
+                    return ExitCode::from(UNSUPPORTED_EXIT_CODE as u8);
+                }
+            }
+        }
         match run_module(&module, &cli.entry) {
             Ok(_val) => ExitCode::SUCCESS,
             Err(err) => {
@@ -754,5 +772,171 @@ mod tests {
         let mut out = Vec::new();
         let err = exec::run_module_with_writer(&module, "main", &mut out).expect_err("expected bounds trap");
         assert_eq!(err.exit_code(), 102);
+    }
+
+    #[test]
+    fn jit_exec_fib_22_native() {
+        let json = r#"{
+            "ydir_version": 1,
+            "module": "jit_fib22",
+            "functions": [
+                {
+                    "name": "fib",
+                    "is_pub": false,
+                    "params": [{"name": "n", "ty": "i64"}],
+                    "ret_ty": "i64",
+                    "uses": [],
+                    "body": [
+                        {
+                            "op": "if",
+                            "cond": {"kind": "binary", "op": "<=", "left": {"kind": "ident", "name": "n"}, "right": {"kind": "int", "value": 1}},
+                            "then": [{"op": "return", "value": {"kind": "ident", "name": "n"}}],
+                            "else": []
+                        },
+                        {
+                            "op": "return",
+                            "value": {
+                                "kind": "binary",
+                                "op": "+",
+                                "left": {"kind": "call", "callee": "fib", "args": [{"kind": "binary", "op": "-", "left": {"kind": "ident", "name": "n"}, "right": {"kind": "int", "value": 1}}]},
+                                "right": {"kind": "call", "callee": "fib", "args": [{"kind": "binary", "op": "-", "left": {"kind": "ident", "name": "n"}, "right": {"kind": "int", "value": 2}}]}
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "main",
+                    "is_pub": true,
+                    "params": [],
+                    "ret_ty": "i64",
+                    "uses": [],
+                    "body": [
+                        {"op": "let", "name": "r", "mutable": false, "ty": "i64", "value": {"kind": "call", "callee": "fib", "args": [{"kind": "int", "value": 22}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_i64", "args": [{"kind": "ident", "name": "r"}]}},
+                        {"op": "return", "value": {"kind": "ident", "name": "r"}}
+                    ]
+                }
+            ]
+        }"#;
+        let module: YdirModule = serde_json::from_str(json).expect("parse jit fib22");
+        validate_module(&module).expect("validate jit fib22");
+        let (val, out) = jit::jit_run_module_captured(&module, "main").expect("jit run fib22");
+        assert_eq!(val, 17711);
+        assert_eq!(out, "17711\n");
+    }
+
+    #[test]
+    fn jit_exec_struct_enum_match_vec_map_opt_res_try() {
+        let json = r#"{
+            "ydir_version": 1,
+            "module": "jit_agg_v2",
+            "structs": [
+                {"name": "Point", "fields": [{"name": "x", "ty": "i64"}, {"name": "y", "ty": "i64"}]}
+            ],
+            "enums": [
+                {"name": "Shape", "variants": [
+                    {"name": "Dot", "tag": 0, "payload_ty": null},
+                    {"name": "Circle", "tag": 1, "payload_ty": "i64"}
+                ]}
+            ],
+            "functions": [
+                {
+                    "name": "safe_div",
+                    "is_pub": false,
+                    "params": [{"name": "a", "ty": "i64"}, {"name": "b", "ty": "i64"}],
+                    "ret_ty": "res[i64,str]",
+                    "uses": [],
+                    "body": [
+                        {
+                            "op": "if",
+                            "cond": {"kind": "binary", "op": "==", "left": {"kind": "ident", "name": "b"}, "right": {"kind": "int", "value": 0}},
+                            "then": [{"op": "return", "value": {"kind": "res_err", "value": {"kind": "str", "value": "div0"}}}],
+                            "else": [{"op": "return", "value": {"kind": "res_ok", "value": {"kind": "binary", "op": "/", "left": {"kind": "ident", "name": "a"}, "right": {"kind": "ident", "name": "b"}}}}]
+                        }
+                    ]
+                },
+                {
+                    "name": "ratio",
+                    "is_pub": false,
+                    "params": [{"name": "a", "ty": "i64"}, {"name": "b", "ty": "i64"}],
+                    "ret_ty": "res[i64,str]",
+                    "uses": [],
+                    "body": [
+                        {"op": "let", "name": "q", "mutable": false, "ty": "i64", "value": {"kind": "try", "expr": {"kind": "call", "callee": "safe_div", "args": [{"kind": "ident", "name": "a"}, {"kind": "ident", "name": "b"}]}}},
+                        {"op": "return", "value": {"kind": "res_ok", "value": {"kind": "binary", "op": "*", "left": {"kind": "ident", "name": "q"}, "right": {"kind": "int", "value": 10}}}}
+                    ]
+                },
+                {
+                    "name": "main",
+                    "is_pub": true,
+                    "params": [],
+                    "ret_ty": "i64",
+                    "uses": [],
+                    "body": [
+                        {"op": "let", "name": "p", "mutable": true, "ty": "Point", "value": {"kind": "struct_lit", "name": "Point", "fields": [{"name": "x", "value": {"kind": "int", "value": 3}}, {"name": "y", "value": {"kind": "int", "value": 4}}]}},
+                        {"op": "field_assign", "object": "p", "fields": ["x"], "value": {"kind": "int", "value": 10}},
+                        {"op": "let", "name": "sh", "mutable": false, "ty": "Shape", "value": {"kind": "enum_lit", "enum_name": "Shape", "variant": "Circle", "payload": {"kind": "int", "value": 9}}},
+                        {"op": "let", "name": "sv", "mutable": false, "ty": "i64", "value": {"kind": "match_expr", "scrutinee": {"kind": "ident", "name": "sh"}, "arms": [
+                            {"pattern": {"pat": "enum_variant", "enum_name": "Shape", "variant": "Circle", "binding": "r"}, "expr": {"kind": "ident", "name": "r"}},
+                            {"pattern": {"pat": "wildcard"}, "expr": {"kind": "int", "value": 0}}
+                        ]}},
+                        {"op": "let", "name": "v", "mutable": true, "ty": "vec[i64]", "value": {"kind": "vec_lit", "elems": [{"kind": "int", "value": 1}, {"kind": "int", "value": 2}]}},
+                        {"op": "expr", "value": {"kind": "method_call", "receiver": {"kind": "ident", "name": "v"}, "method": "push", "args": [{"kind": "int", "value": 3}]}},
+                        {"op": "let", "name": "sum", "mutable": true, "ty": "i64", "value": {"kind": "int", "value": 0}},
+                        {"op": "for", "var": "item", "iter": {"kind": "ident", "name": "v"}, "body": [
+                            {"op": "assign", "name": "sum", "value": {"kind": "binary", "op": "+", "left": {"kind": "ident", "name": "sum"}, "right": {"kind": "ident", "name": "item"}}}
+                        ]},
+                        {"op": "let", "name": "m", "mutable": true, "ty": "map[str,i64]", "value": {"kind": "map_lit"}},
+                        {"op": "expr", "value": {"kind": "method_call", "receiver": {"kind": "ident", "name": "m"}, "method": "set", "args": [{"kind": "str", "value": "k"}, {"kind": "int", "value": 5}]}},
+                        {"op": "let", "name": "mv", "mutable": false, "ty": "i64", "value": {"kind": "match_expr", "scrutinee": {"kind": "method_call", "receiver": {"kind": "ident", "name": "m"}, "method": "get", "args": [{"kind": "str", "value": "k"}]}, "arms": [
+                            {"pattern": {"pat": "opt_some", "binding": "x"}, "expr": {"kind": "ident", "name": "x"}},
+                            {"pattern": {"pat": "opt_none"}, "expr": {"kind": "int", "value": 0}}
+                        ]}},
+                        {"op": "let", "name": "rv", "mutable": false, "ty": "i64", "value": {"kind": "match_expr", "scrutinee": {"kind": "call", "callee": "ratio", "args": [{"kind": "int", "value": 42}, {"kind": "int", "value": 6}]}, "arms": [
+                            {"pattern": {"pat": "res_ok", "binding": "r"}, "expr": {"kind": "ident", "name": "r"}},
+                            {"pattern": {"pat": "res_err", "binding": null}, "expr": {"kind": "int", "value": 0}}
+                        ]}},
+                        {"op": "let", "name": "ev", "mutable": false, "ty": "i64", "value": {"kind": "match_expr", "scrutinee": {"kind": "call", "callee": "ratio", "args": [{"kind": "int", "value": 10}, {"kind": "int", "value": 0}]}, "arms": [
+                            {"pattern": {"pat": "res_ok", "binding": "r"}, "expr": {"kind": "ident", "name": "r"}},
+                            {"pattern": {"pat": "res_err", "binding": null}, "expr": {"kind": "int", "value": 99}}
+                        ]}},
+                        {"op": "return", "value": {"kind": "binary", "op": "+", "left": {"kind": "binary", "op": "+", "left": {"kind": "field", "object": {"kind": "ident", "name": "p"}, "field": "x"}, "right": {"kind": "ident", "name": "sv"}}, "right": {"kind": "binary", "op": "+", "left": {"kind": "binary", "op": "+", "left": {"kind": "ident", "name": "sum"}, "right": {"kind": "ident", "name": "mv"}}, "right": {"kind": "binary", "op": "+", "left": {"kind": "ident", "name": "rv"}, "right": {"kind": "ident", "name": "ev"}}}}}
+                    ]
+                }
+            ]
+        }"#;
+        let module: YdirModule = serde_json::from_str(json).expect("parse jit agg v2");
+        validate_module(&module).expect("validate jit agg v2");
+        let (val, _) = jit::jit_run_module_captured(&module, "main").expect("jit run agg v2");
+        assert_eq!(val, 10 + 9 + 6 + 5 + 70 + 99);
+    }
+
+    #[test]
+    fn jit_exec_strings_and_control_flow() {
+        let json = r#"{
+            "ydir_version": 1,
+            "module": "jit_str_cf",
+            "functions": [{
+                "name": "main",
+                "is_pub": true,
+                "params": [],
+                "ret_ty": "i64",
+                "uses": [],
+                "body": [
+                    {"op": "let", "name": "a", "mutable": false, "ty": "str", "value": {"kind": "str", "value": "yan"}},
+                    {"op": "let", "name": "b", "mutable": false, "ty": "str", "value": {"kind": "str", "value": "t"}},
+                    {"op": "let", "name": "c", "mutable": false, "ty": "str", "value": {"kind": "binary", "op": "+", "left": {"kind": "ident", "name": "a"}, "right": {"kind": "ident", "name": "b"}}},
+                    {"op": "expr", "value": {"kind": "call", "callee": "println", "args": [{"kind": "ident", "name": "c"}]}},
+                    {"op": "let", "name": "eq", "mutable": false, "ty": "bool", "value": {"kind": "binary", "op": "==", "left": {"kind": "ident", "name": "c"}, "right": {"kind": "str", "value": "yant"}}},
+                    {"op": "expr", "value": {"kind": "call", "callee": "assert", "args": [{"kind": "ident", "name": "eq"}]}},
+                    {"op": "return", "value": {"kind": "method_call", "receiver": {"kind": "ident", "name": "c"}, "method": "len", "args": []}}
+                ]
+            }]
+        }"#;
+        let module: YdirModule = serde_json::from_str(json).expect("parse jit str");
+        validate_module(&module).expect("validate jit str");
+        let (val, out) = jit::jit_run_module_captured(&module, "main").expect("jit run str");
+        assert_eq!(val, 4);
+        assert_eq!(out, "yant\n");
     }
 }

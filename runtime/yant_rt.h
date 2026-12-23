@@ -6967,3 +6967,300 @@ static inline yant_str yant_raw_ws_decode_frame(yant_str frame_hex) {
     }
     return (yant_str)yant_arena_track(out);
 }
+
+/* ============================================================================
+ * Track 2: Reactor Non-Blocking Socket, HTTP Router, WS Upgrade & Tarpit (C99)
+ * ============================================================================ */
+
+static inline int64_t yant_tcp_listen_port(int64_t fd) {
+    if (fd < 0) return -1;
+    struct sockaddr_in sin;
+    socklen_t len = (socklen_t)sizeof(sin);
+    memset(&sin, 0, sizeof(sin));
+#ifdef _WIN32
+    if (getsockname((SOCKET)(uintptr_t)fd, (struct sockaddr*)&sin, &len) != 0) return -1;
+#else
+    if (getsockname((int)fd, (struct sockaddr*)&sin, &len) != 0) return -1;
+#endif
+    return (int64_t)ntohs(sin.sin_port);
+}
+
+static inline int64_t yant_reactor_set_nonblock(int64_t fd) {
+    if (fd < 0) return -1;
+#ifdef _WIN32
+    u_long mode = 1UL;
+    return ioctlsocket((SOCKET)(uintptr_t)fd, FIONBIO, &mode) == 0 ? 0 : -1;
+#else
+    int flags = fcntl((int)fd, F_GETFL, 0);
+    if (flags < 0) return -1;
+    return fcntl((int)fd, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
+#endif
+}
+
+static inline int64_t yant_reactor_accept_nb(int64_t listen_fd) {
+    if (listen_fd < 0) return -1;
+#ifdef _WIN32
+    SOCKET cli = accept((SOCKET)(uintptr_t)listen_fd, NULL, NULL);
+    if (cli == INVALID_SOCKET) {
+        int e = WSAGetLastError();
+        if (e == WSAEWOULDBLOCK) return 0;
+        return -1;
+    }
+    yant_reactor_set_nonblock((int64_t)(uintptr_t)cli);
+    return (int64_t)(uintptr_t)cli;
+#else
+    int cli = accept((int)listen_fd, NULL, NULL);
+    if (cli < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    yant_reactor_set_nonblock((int64_t)cli);
+    return (int64_t)cli;
+#endif
+}
+
+static inline yant_str yant_reactor_recv_nb(int64_t fd, int64_t max_bytes) {
+    if (max_bytes <= 0) max_bytes = 4096;
+    if (max_bytes > 1048576) max_bytes = 1048576;
+    char* buf = (char*)malloc((size_t)max_bytes + 1U);
+    if (!buf) yant_oom();
+    if (fd < 0) {
+        buf[0] = '\0';
+        return (yant_str)yant_arena_track(buf);
+    }
+#ifdef _WIN32
+    int n = recv((SOCKET)(uintptr_t)fd, buf, (int)max_bytes, 0);
+#else
+    ssize_t n = recv((int)fd, buf, (size_t)max_bytes, 0);
+#endif
+    if (n <= 0) {
+        buf[0] = '\0';
+        return (yant_str)yant_arena_track(buf);
+    }
+    buf[(size_t)n] = '\0';
+    return (yant_str)yant_arena_track(buf);
+}
+
+static inline int64_t yant_reactor_send_nb(int64_t fd, yant_str data) {
+    if (fd < 0 || !data) return -1;
+    size_t len = strlen(data);
+    if (len == 0U) return 0;
+#ifdef _WIN32
+    int n = send((SOCKET)(uintptr_t)fd, data, (int)len, 0);
+    if (n == SOCKET_ERROR) {
+        if (WSAGetLastError() == WSAEWOULDBLOCK) return 0;
+        return -1;
+    }
+    return (int64_t)n;
+#else
+    ssize_t n = send((int)fd, data, len, 0);
+    if (n < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    return (int64_t)n;
+#endif
+}
+
+static inline char* yant_dup_slice(const char* s, size_t n) {
+    char* out = (char*)malloc(n + 1U);
+    if (!out) yant_oom();
+    if (n > 0U) memcpy(out, s, n);
+    out[n] = '\0';
+    return out;
+}
+
+static inline yant_str yant_http_parse_method(yant_str raw_req) {
+    if (!raw_req) return (yant_str)yant_arena_track(yant_dup_slice("", 0U));
+    const char* sp = strchr(raw_req, ' ');
+    if (!sp || sp == raw_req) return (yant_str)yant_arena_track(yant_dup_slice("", 0U));
+    return (yant_str)yant_arena_track(yant_dup_slice(raw_req, (size_t)(sp - raw_req)));
+}
+
+static inline yant_str yant_http_parse_path(yant_str raw_req) {
+    if (!raw_req) return (yant_str)yant_arena_track(yant_dup_slice("", 0U));
+    const char* sp1 = strchr(raw_req, ' ');
+    if (!sp1) return (yant_str)yant_arena_track(yant_dup_slice("", 0U));
+    const char* start = sp1 + 1;
+    const char* p = start;
+    while (*p && *p != ' ' && *p != '?' && *p != '\r' && *p != '\n') p++;
+    return (yant_str)yant_arena_track(yant_dup_slice(start, (size_t)(p - start)));
+}
+
+static inline int yant_ascii_tolower(int c) {
+    return (c >= 'A' && c <= 'Z') ? (c + 32) : c;
+}
+
+static inline yant_str yant_raw_http_parse_header(yant_str raw_req, yant_str header_name) {
+    if (!raw_req || !header_name || header_name[0] == '\0') return NULL;
+    size_t hlen = strlen(header_name);
+    const char* line = strstr(raw_req, "\r\n");
+    if (!line) return NULL;
+    line += 2;
+    while (*line && !(line[0] == '\r' && line[1] == '\n')) {
+        const char* eol = strstr(line, "\r\n");
+        size_t llen = eol ? (size_t)(eol - line) : strlen(line);
+        if (llen > hlen && line[hlen] == ':') {
+            bool match = true;
+            for (size_t i = 0U; i < hlen; i++) {
+                if (yant_ascii_tolower((unsigned char)line[i]) != yant_ascii_tolower((unsigned char)header_name[i])) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                const char* val = line + hlen + 1;
+                const char* end = line + llen;
+                while (val < end && (*val == ' ' || *val == '\t')) val++;
+                while (end > val && (end[-1] == ' ' || end[-1] == '\t')) end--;
+                return (yant_str)yant_arena_track(yant_dup_slice(val, (size_t)(end - val)));
+            }
+        }
+        if (!eol) break;
+        line = eol + 2;
+    }
+    return NULL;
+}
+
+static inline yant_str yant_http_status_reason(int64_t status) {
+    switch (status) {
+        case 101: return "Switching Protocols";
+        case 200: return "OK";
+        case 201: return "Created";
+        case 204: return "No Content";
+        case 301: return "Moved Permanently";
+        case 302: return "Found";
+        case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 426: return "Upgrade Required";
+        case 429: return "Too Many Requests";
+        case 500: return "Internal Server Error";
+        case 501: return "Not Implemented";
+        default:  return "OK";
+    }
+}
+
+static inline yant_str yant_http_format_response(int64_t status, yant_str content_type, yant_str body) {
+    const char* reason = yant_http_status_reason(status);
+    const char* ct = (content_type && content_type[0] != '\0') ? content_type : "text/plain; charset=utf-8";
+    const char* b = body ? body : "";
+    size_t blen = strlen(b);
+    size_t cap = strlen(reason) + strlen(ct) + blen + 128U;
+    char* out = (char*)malloc(cap);
+    if (!out) yant_oom();
+    int n = snprintf(
+        out,
+        cap,
+        "HTTP/1.1 %lld %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+        (long long)status,
+        reason,
+        ct,
+        blen,
+        b
+    );
+    if (n < 0) out[0] = '\0';
+    return (yant_str)yant_arena_track(out);
+}
+
+static inline bool yant_str_contains_ci(const char* hay, const char* needle) {
+    if (!hay || !needle) return false;
+    size_t nlen = strlen(needle);
+    if (nlen == 0U) return true;
+    for (const char* p = hay; *p; p++) {
+        size_t i = 0U;
+        while (p[i] && i < nlen && yant_ascii_tolower((unsigned char)p[i]) == yant_ascii_tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static inline bool yant_ws_is_upgrade(yant_str raw_req) {
+    yant_str upg = yant_raw_http_parse_header(raw_req, "Upgrade");
+    yant_str conn = yant_raw_http_parse_header(raw_req, "Connection");
+    yant_str key = yant_raw_http_parse_header(raw_req, "Sec-WebSocket-Key");
+    return upg && conn && key
+        && yant_str_contains_ci(upg, "websocket")
+        && yant_str_contains_ci(conn, "upgrade")
+        && key[0] != '\0';
+}
+
+static inline yant_str yant_raw_ws_upgrade_response(yant_str raw_req) {
+    if (!yant_ws_is_upgrade(raw_req)) return NULL;
+    yant_str ver = yant_raw_http_parse_header(raw_req, "Sec-WebSocket-Version");
+    if (ver && strcmp(ver, "13") != 0) return NULL;
+    yant_str key = yant_raw_http_parse_header(raw_req, "Sec-WebSocket-Key");
+    if (!key) return NULL;
+    yant_str accept = yant_ws_accept_key(key);
+    if (!accept || accept[0] == '\0') return NULL;
+    size_t cap = strlen(accept) + 160U;
+    char* out = (char*)malloc(cap);
+    if (!out) yant_oom();
+    snprintf(
+        out,
+        cap,
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+        accept
+    );
+    return (yant_str)yant_arena_track(out);
+}
+
+/* Reactor-integrated non-blocking Deception.Tarpit handle wrapper */
+typedef struct {
+    int64_t fd;
+    yant_tarpit_state state;
+} yant_tarpit_handle;
+
+static inline int64_t yant_tarpit_new(int64_t fd, int64_t max_duration_ms, int64_t drip_interval_ms, int64_t max_bytes) {
+    if (fd < 0 || max_duration_ms <= 0 || drip_interval_ms < 0 || max_bytes <= 0) return -1;
+    yant_tarpit_handle* h = (yant_tarpit_handle*)calloc(1U, sizeof(yant_tarpit_handle));
+    if (!h) yant_oom();
+    h->fd = fd;
+    (void)yant_reactor_set_nonblock(fd);
+    int64_t now = yant_clock_now_ms();
+    if (now < 0) now = 0;
+    yant_tarpit_init(
+        &h->state,
+        (uint64_t)now,
+        (uint64_t)max_duration_ms,
+        (uint32_t)drip_interval_ms,
+        (uint32_t)max_bytes
+    );
+    return (int64_t)(uintptr_t)h;
+}
+
+static inline int64_t yant_tarpit_tick(int64_t handle) {
+    if (handle <= 0) return YANT_TARPIT_DONE;
+    yant_tarpit_handle* h = (yant_tarpit_handle*)(uintptr_t)handle;
+    int64_t now = yant_clock_now_ms();
+    if (now < 0) now = 0;
+    uint8_t byte = 0U;
+    int step = yant_tarpit_step(&h->state, (uint64_t)now, &byte);
+    if (step == YANT_TARPIT_DRIP) {
+#ifdef _WIN32
+        int n = send((SOCKET)(uintptr_t)h->fd, (const char*)&byte, 1, 0);
+        if (n == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK) {
+            h->state.finished = true;
+            return YANT_TARPIT_DONE;
+        }
+#else
+        ssize_t n = send((int)h->fd, &byte, 1U, 0);
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            h->state.finished = true;
+            return YANT_TARPIT_DONE;
+        }
+#endif
+    }
+    return (int64_t)step;
+}
+
+static inline void yant_tarpit_close(int64_t handle) {
+    if (handle <= 0) return;
+    yant_tarpit_handle* h = (yant_tarpit_handle*)(uintptr_t)handle;
+    free(h);
+}
+

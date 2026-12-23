@@ -39,6 +39,7 @@ pub struct Manifest {
     pub entry: String,
     pub allow: Option<Vec<String>>,
     pub deny: Vec<String>,
+    pub allow_ffi: Vec<String>,
     pub allow_hosts: Vec<String>,
     pub allow_paths: Vec<String>,
     pub allow_cmds: Vec<String>,
@@ -76,6 +77,7 @@ impl Manifest {
         let mut entry: Option<String> = None;
         let mut allow: Option<Vec<String>> = None;
         let mut deny: Vec<String> = Vec::new();
+        let mut allow_ffi: Vec<String> = Vec::new();
         let mut allow_hosts: Vec<String> = Vec::new();
         let mut allow_paths: Vec<String> = Vec::new();
         let mut allow_cmds: Vec<String> = Vec::new();
@@ -128,6 +130,9 @@ impl Manifest {
                 }
                 ("policy", "deny") => {
                     deny = parse_toml_string_array(path_str, line_no, val)?;
+                }
+                ("policy", "allow_ffi") => {
+                    allow_ffi = parse_toml_string_array(path_str, line_no, val)?;
                 }
                 ("policy", "allow_hosts") => {
                     allow_hosts = parse_toml_string_array(path_str, line_no, val)?;
@@ -230,6 +235,7 @@ impl Manifest {
             entry,
             allow,
             deny,
+            allow_ffi,
             allow_hosts,
             allow_paths,
             allow_cmds,
@@ -279,6 +285,7 @@ impl Manifest {
         CapabilityPolicy {
             allow,
             deny,
+            allow_ffi: self.allow_ffi.clone(),
             allow_hosts: self.allow_hosts.clone(),
             allow_paths: self.allow_paths.clone(),
             allow_cmds: self.allow_cmds.clone(),
