@@ -65,6 +65,19 @@ typedef size_t isurus_io_len_t;
 static inline void isurus_net_init(void) {}
 #endif
 
+/* The runtime is a header of static inline helpers and most translation units
+ * use only a fraction of them. Suppress unused-function warnings for this
+ * header only (pushed here, popped at the end of the file) so strict
+ * -Wall -Wextra -Werror builds stay clean without hiding warnings in the
+ * generated program code that follows the header. */
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+
 typedef const char* isurus_str;
 
 /* Overridable parser resource limits (ROADMAP #10) */
@@ -9145,4 +9158,10 @@ static inline void isurus_strbuf_free(isurus_strbuf* sb) {
 
 #endif /* ISURUS_RT_NEED_STRBUF */
 /* === ISURUS_RT_SEC:STRBUF_END === */
+
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
