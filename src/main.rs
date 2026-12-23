@@ -1862,7 +1862,7 @@ fn cmd_update(args: &[String]) -> i32 {
     let opts = lockfile::UpdateOptions {
         update_all: targets.is_empty(),
         targets,
-        dry_run,
+        dry_run: dry_run || fail_on_escalation,
     };
 
     let res: lockfile::LockUpdateResult =
@@ -1886,6 +1886,36 @@ fn cmd_update(args: &[String]) -> i32 {
         false
     };
 
+    if fail_on_escalation && has_escalation {
+        if dry_run {
+            println!(
+                "dry-run: {} -> {} dependencies ({} removed)",
+                res.old_locked.len(),
+                res.new_locked.len(),
+                removed_count
+            );
+        }
+        eprintln!("error: capability escalation detected (--fail-on-escalation)");
+        return 1;
+    }
+
+    let res = if fail_on_escalation && !dry_run {
+        let write_opts = lockfile::UpdateOptions {
+            update_all: opts.update_all,
+            targets: opts.targets,
+            dry_run: false,
+        };
+        match lockfile::generate_lockfile_with_options(&mp, &m, &write_opts) {
+            Ok(r) => r,
+            Err(diags) => {
+                print_diags(&diags, ai_mode);
+                return 1;
+            }
+        }
+    } else {
+        res
+    };
+
     if dry_run {
         println!(
             "dry-run: {} -> {} dependencies ({} removed)",
@@ -1902,12 +1932,7 @@ fn cmd_update(args: &[String]) -> i32 {
         );
     }
 
-    if fail_on_escalation && has_escalation {
-        eprintln!("error: capability escalation detected (--fail-on-escalation)");
-        1
-    } else {
-        0
-    }
+    0
 }
 
 fn main() {

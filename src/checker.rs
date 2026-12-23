@@ -1692,6 +1692,8 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         );
     }
 
+    check_and_register_derives(file, module, &structs, &mut fns, &mut diags);
+
     // Type + capability check each function body and contracts
     // Collect and validate static traits & impls (E229, E230, E231)
     let mut traits_map: HashMap<String, &TraitDecl> = HashMap::new();
@@ -2002,6 +2004,157 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     }
 
     CheckResult { diags, type_info }
+}
+
+fn is_json_mvp_field_type(ty: &Type, structs: &HashMap<String, &StructDecl>) -> bool {
+    match ty {
+        Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
+        Type::Named(n) => structs
+            .get(n)
+            .is_some_and(|st| st.derives.iter().any(|d| d == "Json")),
+        _ => false,
+    }
+}
+
+fn check_and_register_derives(
+    file: &str,
+    module: &Module,
+    structs: &HashMap<String, &StructDecl>,
+    fns: &mut HashMap<String, FnSig>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for s in &module.structs {
+        if s.derives.is_empty() {
+            continue;
+        }
+        let mut has_json = false;
+        for d in &s.derives {
+            if d == "Json" {
+                has_json = true;
+            } else {
+                diags.push(
+                    Diagnostic::new(
+                        "E201_UNKNOWN_SYMBOL",
+                        file,
+                        s.span.line,
+                        s.span.col,
+                        format!("unknown derive '{}' on struct '{}'", d, s.name),
+                    )
+                    .with_patch("supported derives: Json"),
+                );
+            }
+        }
+        if !has_json {
+            continue;
+        }
+
+        let mut valid = true;
+        if s.is_linear {
+            valid = false;
+            diags.push(Diagnostic::new(
+                "E202_TYPE_MISMATCH",
+                file,
+                s.span.line,
+                s.span.col,
+                format!(
+                    "#[derive(Json)] is not supported on linear struct '{}'",
+                    s.name
+                ),
+            ));
+        }
+        if !s.type_params.is_empty() {
+            valid = false;
+            diags.push(Diagnostic::new(
+                "E202_TYPE_MISMATCH",
+                file,
+                s.span.line,
+                s.span.col,
+                format!(
+                    "#[derive(Json)] is not supported on generic struct '{}'",
+                    s.name
+                ),
+            ));
+        }
+        for f in &s.fields {
+            if !is_json_mvp_field_type(&f.ty, structs) {
+                valid = false;
+                let msg = if matches!(f.ty, Type::Secret(_)) {
+                    format!(
+                        "#[derive(Json)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-serialized)",
+                        s.name,
+                        f.name,
+                        f.ty.display()
+                    )
+                } else {
+                    format!(
+                        "#[derive(Json)] field '{}.{}' has unsupported type '{}' (MVP supports i64, f64, bool, str, and nested #[derive(Json)] structs)",
+                        s.name,
+                        f.name,
+                        f.ty.display()
+                    )
+                };
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    f.span.line,
+                    f.span.col,
+                    msg,
+                ));
+            }
+        }
+        if !valid {
+            continue;
+        }
+
+        let to_json_name = format!("{}_to_json", s.name);
+        if fns.contains_key(&to_json_name) {
+            diags.push(Diagnostic::new(
+                "E263_SYMBOL_CONFLICT",
+                file,
+                s.span.line,
+                s.span.col,
+                format!(
+                    "derived function '{}' conflicts with an existing function",
+                    to_json_name
+                ),
+            ));
+        } else {
+            fns.insert(
+                to_json_name,
+                FnSig {
+                    params: vec![Type::Named(s.name.clone())],
+                    ret: Type::Str,
+                    uses: vec![],
+                },
+            );
+        }
+
+        let from_json_name = format!("{}_from_json", s.name);
+        if fns.contains_key(&from_json_name) {
+            diags.push(Diagnostic::new(
+                "E263_SYMBOL_CONFLICT",
+                file,
+                s.span.line,
+                s.span.col,
+                format!(
+                    "derived function '{}' conflicts with an existing function",
+                    from_json_name
+                ),
+            ));
+        } else {
+            fns.insert(
+                from_json_name,
+                FnSig {
+                    params: vec![Type::Str],
+                    ret: Type::Res(
+                        Box::new(Type::Named(s.name.clone())),
+                        Box::new(Type::Str),
+                    ),
+                    uses: vec![],
+                },
+            );
+        }
+    }
 }
 
 fn validate_type(
@@ -5757,5 +5910,96 @@ fn f(xs: vec[i64]) -> i64 {
             "expected for invariant type error, got: {:?}",
             for_bad
         );
+    }
+
+    #[test]
+    fn test_derive_json_valid_and_registers_fns() {
+        let diags = check_src(
+            r#"
+mod derive_ok
+#[derive(Json)]
+struct Outer {
+    id: i64,
+    score: f64,
+    active: bool,
+    name: str,
+    inner: Inner,
+}
+
+@derive(Json)
+struct Inner {
+    tag: str,
+}
+
+fn roundtrip(v: Outer) -> res[Outer, str] {
+    let raw: str = Outer_to_json(v)
+    Outer_from_json(raw)
+}
+"#,
+        );
+        assert!(diags.is_empty(), "unexpected diags: {:?}", diags);
+    }
+
+    #[test]
+    fn test_derive_json_rejects_invalid_targets_and_fields() {
+        let unknown = check_src(
+            r#"
+mod derive_unknown
+#[derive(Bogus)]
+struct A { x: i64 }
+"#,
+        );
+        assert!(
+            unknown.iter().any(|d| d.code == "E201_UNKNOWN_SYMBOL" && d.message.contains("unknown derive 'Bogus'")),
+            "expected unknown derive error, got: {:?}",
+            unknown
+        );
+
+        let linear = check_src(
+            r#"
+mod derive_linear
+#[derive(Json)]
+linear struct L { x: i64 }
+"#,
+        );
+        assert!(
+            linear.iter().any(|d| d.code == "E202_TYPE_MISMATCH" && d.message.contains("linear struct 'L'")),
+            "expected linear struct derive error, got: {:?}",
+            linear
+        );
+
+        let generic = check_src(
+            r#"
+mod derive_generic
+#[derive(Json)]
+struct Box[T] { val: T }
+"#,
+        );
+        assert!(
+            generic.iter().any(|d| d.code == "E202_TYPE_MISMATCH" && d.message.contains("generic struct 'Box'")),
+            "expected generic struct derive error, got: {:?}",
+            generic
+        );
+
+        let bad_fields = check_src(
+            r#"
+mod derive_bad_fields
+struct Plain { x: i64 }
+#[derive(Json)]
+struct Bad {
+    s: secret[i64],
+    v: vec[i64],
+    o: opt[i64],
+    p: Plain,
+}
+"#,
+        );
+        assert_eq!(
+            bad_fields.iter().filter(|d| d.code == "E202_TYPE_MISMATCH").count(),
+            4,
+            "expected 4 unsupported field errors, got: {:?}",
+            bad_fields
+        );
+        assert!(bad_fields.iter().any(|d| d.message.contains("secret[T]")));
     }
 }
