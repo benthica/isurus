@@ -1888,6 +1888,7 @@ mod tests {
                     },
                     span: sp(3, 1),
                 },
+                invariant: None,
                 body: vec![Stmt::Expr {
                     expr: Expr {
                         kind: ExprKind::Call {

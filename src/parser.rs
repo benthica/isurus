@@ -978,9 +978,17 @@ impl<'a> Parser<'a> {
             TokenKind::While => {
                 self.advance();
                 let cond = self.parse_expr_no_struct()?;
+                let invariant =
+                    if matches!(self.peek().kind, TokenKind::Ident(ref s) if s == "invariant") {
+                        self.advance();
+                        Some(self.parse_expr_no_struct()?)
+                    } else {
+                        None
+                    };
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::While {
                     cond,
+                    invariant,
                     body,
                     span: sp,
                 })
@@ -990,10 +998,18 @@ impl<'a> Parser<'a> {
                 let (var, _) = self.expect_ident("loop variable")?;
                 self.expect(TokenKind::In, "'in'");
                 let iter = self.parse_expr_no_struct()?;
+                let invariant =
+                    if matches!(self.peek().kind, TokenKind::Ident(ref s) if s == "invariant") {
+                        self.advance();
+                        Some(self.parse_expr_no_struct()?)
+                    } else {
+                        None
+                    };
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::For {
                     var,
                     iter,
+                    invariant,
                     body,
                     span: sp,
                 })
@@ -1921,3 +1937,75 @@ pub fn escape_str(s: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::tokenize;
+
+    fn parse_src(src: &str) -> Result<Module, Vec<Diagnostic>> {
+        let tokens = tokenize("test.isr", src).expect("lex failed");
+        parse_module("test.isr", &tokens)
+    }
+
+    #[test]
+    fn test_while_and_for_with_invariant() {
+        let m = parse_src(
+            r#"
+mod inv_parse
+fn f(xs: vec[i64]) -> i64 {
+    let mut i = 0
+    while i < 10 invariant i >= 0 {
+        i = i + 1
+    }
+    for x in xs invariant x >= 0 {
+        i = i + x
+    }
+    i
+}
+"#,
+        )
+        .expect("parse failed");
+
+        let body = &m.functions[0].body;
+        match &body[1] {
+            Stmt::While { invariant, .. } => assert!(invariant.is_some()),
+            other => panic!("expected While, got {:?}", other),
+        }
+        match &body[2] {
+            Stmt::For { invariant, .. } => assert!(invariant.is_some()),
+            other => panic!("expected For, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_while_and_for_without_invariant_backcompat() {
+        let m = parse_src(
+            r#"
+mod inv_none
+fn f(xs: vec[i64], invariant: bool) -> i64 {
+    let mut i = 0
+    while invariant {
+        i = i + 1
+    }
+    for x in xs {
+        i = i + x
+    }
+    i
+}
+"#,
+        )
+        .expect("parse failed");
+
+        let body = &m.functions[0].body;
+        match &body[1] {
+            Stmt::While { invariant, .. } => assert!(invariant.is_none()),
+            other => panic!("expected While, got {:?}", other),
+        }
+        match &body[2] {
+            Stmt::For { invariant, .. } => assert!(invariant.is_none()),
+            other => panic!("expected For, got {:?}", other),
+        }
+    }
+}
+

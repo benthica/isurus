@@ -2572,7 +2572,12 @@ impl<'a> FnChecker<'a> {
                 }
                 self.intervals = joined;
             }
-            Stmt::While { cond, body, .. } => {
+            Stmt::While {
+                cond,
+                invariant,
+                body,
+                ..
+            } => {
                 if let Some(t) = self.check_expr(cond, Some(&Type::Bool)) {
                     if matches!(t, Type::Secret(_)) {
                         self.err_patch(
@@ -2587,6 +2592,24 @@ impl<'a> FnChecker<'a> {
                             "E202_TYPE_MISMATCH",
                             format!("while condition must be bool, got {}", t.display()),
                         );
+                    }
+                }
+                if let Some(inv) = invariant {
+                    if let Some(t) = self.check_expr(inv, Some(&Type::Bool)) {
+                        if matches!(t, Type::Secret(_)) {
+                            self.err_patch(
+                                inv.span,
+                                "E217_SECRET_IN_CONTROL_FLOW",
+                                format!("secret value of type {} cannot be used in a while loop invariant", t.display()),
+                                "avoid referencing secret values in loop invariants or call declassify(...) explicitly at a safe boundary",
+                            );
+                        } else if t != Type::Bool {
+                            self.err(
+                                inv.span,
+                                "E202_TYPE_MISMATCH",
+                                format!("while loop invariant must be bool, got {}", t.display()),
+                            );
+                        }
                     }
                 }
                 for scope in self.intervals.iter_mut() {
@@ -2605,6 +2628,7 @@ impl<'a> FnChecker<'a> {
             Stmt::For {
                 var,
                 iter,
+                invariant,
                 body,
                 span,
             } => {
@@ -2624,6 +2648,24 @@ impl<'a> FnChecker<'a> {
                 self.type_info.for_elem_types.insert(*span, elem_ty.clone());
                 self.scopes.push(HashMap::new());
                 self.insert_var(var.clone(), elem_ty, false);
+                if let Some(inv) = invariant {
+                    if let Some(t) = self.check_expr(inv, Some(&Type::Bool)) {
+                        if matches!(t, Type::Secret(_)) {
+                            self.err_patch(
+                                inv.span,
+                                "E217_SECRET_IN_CONTROL_FLOW",
+                                format!("secret value of type {} cannot be used in a for loop invariant", t.display()),
+                                "avoid referencing secret values in loop invariants or call declassify(...) explicitly at a safe boundary",
+                            );
+                        } else if t != Type::Bool {
+                            self.err(
+                                inv.span,
+                                "E202_TYPE_MISMATCH",
+                                format!("for loop invariant must be bool, got {}", t.display()),
+                            );
+                        }
+                    }
+                }
                 self.loop_depth += 1;
                 for s in body {
                     self.check_stmt(s);
@@ -5392,17 +5434,34 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
                 collect_free_vars_stmt(s, &mut b2, out);
             }
         }
-        Stmt::While { cond, body, .. } => {
+        Stmt::While {
+            cond,
+            invariant,
+            body,
+            ..
+        } => {
             collect_free_vars_expr(cond, bound, out);
+            if let Some(inv) = invariant {
+                collect_free_vars_expr(inv, bound, out);
+            }
             let mut b = bound.clone();
             for s in body {
                 collect_free_vars_stmt(s, &mut b, out);
             }
         }
-        Stmt::For { var, iter, body, .. } => {
+        Stmt::For {
+            var,
+            iter,
+            invariant,
+            body,
+            ..
+        } => {
             collect_free_vars_expr(iter, bound, out);
             let mut b = bound.clone();
             b.insert(var.clone());
+            if let Some(inv) = invariant {
+                collect_free_vars_expr(inv, &b, out);
+            }
             for s in body {
                 collect_free_vars_stmt(s, &mut b, out);
             }
@@ -5506,6 +5565,65 @@ fn decoy() -> unit uses [Deception.Alert, FFI("sqlite3")] {}
             lure_scoped.iter().any(|d| d.code == "E226_FORBIDDEN_LURE_CAPABILITY"),
             "expected E226_FORBIDDEN_LURE_CAPABILITY, got: {:?}",
             lure_scoped
+        );
+    }
+
+    #[test]
+    fn test_loop_invariant_valid_bool() {
+        let diags = check_src(
+            r#"
+mod inv_ok
+fn f(xs: vec[i64]) -> i64 {
+    let mut i = 0
+    while i < 10 invariant i >= 0 {
+        i = i + 1
+    }
+    for x in xs invariant x >= 0 {
+        i = i + x
+    }
+    i
+}
+"#,
+        );
+        assert!(diags.is_empty(), "unexpected diags: {:?}", diags);
+    }
+
+    #[test]
+    fn test_loop_invariant_rejects_non_bool() {
+        let while_bad = check_src(
+            r#"
+mod inv_while_bad
+fn f() -> i64 {
+    let mut i = 0
+    while i < 10 invariant i + 1 {
+        i = i + 1
+    }
+    i
+}
+"#,
+        );
+        assert!(
+            while_bad.iter().any(|d| d.code == "E202_TYPE_MISMATCH" && d.message.contains("while loop invariant must be bool")),
+            "expected while invariant type error, got: {:?}",
+            while_bad
+        );
+
+        let for_bad = check_src(
+            r#"
+mod inv_for_bad
+fn f(xs: vec[i64]) -> i64 {
+    let mut i = 0
+    for x in xs invariant x {
+        i = i + x
+    }
+    i
+}
+"#,
+        );
+        assert!(
+            for_bad.iter().any(|d| d.code == "E202_TYPE_MISMATCH" && d.message.contains("for loop invariant must be bool")),
+            "expected for invariant type error, got: {:?}",
+            for_bad
         );
     }
 }

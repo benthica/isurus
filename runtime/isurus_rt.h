@@ -7457,3 +7457,84 @@ static inline void isurus_tarpit_close(int64_t handle) {
 
 #endif /* ISURUS_RT_NEED_HTTP_WS_T2 */
 /* === ISURUS_RT_SEC:HTTP_WS_T2_END === */
+
+/* === ISURUS_RT_SEC:STRBUF_BEGIN === */
+#if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_STRBUF)
+
+#define ISURUS_STRBUF_MAGIC 0x53545242u /* "STRB" */
+#define ISURUS_STRBUF_INIT_CAP 64u
+
+typedef struct isurus_strbuf {
+    char* data;
+    size_t len;
+    size_t cap;
+    uint32_t magic;
+} isurus_strbuf;
+
+static inline isurus_strbuf isurus_strbuf_new(void) {
+    isurus_strbuf sb;
+    sb.data = NULL;
+    sb.len = 0u;
+    sb.cap = 0u;
+    sb.magic = ISURUS_STRBUF_MAGIC;
+    return sb;
+}
+
+static inline int isurus_strbuf_push(isurus_strbuf* sb, const char* src, size_t n) {
+    if (!sb || sb->magic != ISURUS_STRBUF_MAGIC) return -1;
+    if (n == 0u) return 0;
+    if (!src) return -1;
+    if (n > SIZE_MAX - sb->len) return -1;
+    size_t need = sb->len + n;
+    if (need == SIZE_MAX) return -1;
+    size_t req = need + 1u;
+    if (req > sb->cap) {
+        size_t new_cap = (sb->cap == 0u) ? ISURUS_STRBUF_INIT_CAP : sb->cap;
+        while (new_cap < req) {
+            if (new_cap > SIZE_MAX / 2u) {
+                new_cap = req;
+                break;
+            }
+            new_cap *= 2u;
+        }
+        if (new_cap < req) return -1;
+        char* next = (char*)realloc(sb->data, new_cap);
+        if (!next) return -1;
+        sb->data = next;
+        sb->cap = new_cap;
+    }
+    memcpy(sb->data + sb->len, src, n);
+    sb->len = need;
+    sb->data[sb->len] = '\0';
+    return 0;
+}
+
+static inline size_t isurus_strbuf_len(const isurus_strbuf* sb) {
+    if (!sb || sb->magic != ISURUS_STRBUF_MAGIC) return 0u;
+    return sb->len;
+}
+
+static inline char* isurus_strbuf_to_str(const isurus_strbuf* sb) {
+    if (!sb || sb->magic != ISURUS_STRBUF_MAGIC) return NULL;
+    if (sb->len == SIZE_MAX) return NULL;
+    char* out = (char*)malloc(sb->len + 1u);
+    if (!out) return NULL;
+    if (sb->len > 0u && sb->data) {
+        memcpy(out, sb->data, sb->len);
+    }
+    out[sb->len] = '\0';
+    return out;
+}
+
+static inline void isurus_strbuf_free(isurus_strbuf* sb) {
+    if (!sb || sb->magic != ISURUS_STRBUF_MAGIC) return;
+    free(sb->data);
+    sb->data = NULL;
+    sb->len = 0u;
+    sb->cap = 0u;
+    sb->magic = 0u;
+}
+
+#endif /* ISURUS_RT_NEED_STRBUF */
+/* === ISURUS_RT_SEC:STRBUF_END === */
+
