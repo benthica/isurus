@@ -56,7 +56,7 @@ pub fn emit_with_hook_options(
         perceus,
         structs: HashMap::new(),
         enums: HashMap::new(),
-        out: format!("{}\n{}\n", include_str!("../runtime/isurus_rt.h"), hook),
+        out: String::new(),
         tmp_id: 0,
         rc_scopes: Vec::new(),
         zeroize_scopes: Vec::new(),
@@ -88,7 +88,224 @@ pub fn emit_with_hook_options(
         gen.enums.insert(e.name.clone(), e);
     }
     gen.generate();
-    gen.out
+    let rt = filter_runtime_header(include_str!("../runtime/isurus_rt.h"), &gen.out, hook);
+    format!("{}\n{}\n{}", rt, hook, gen.out)
+}
+
+fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
+    let any = |needles: &[&str]| {
+        needles
+            .iter()
+            .any(|n| body.contains(n) || hook.contains(n))
+    };
+    match name {
+        "DECEPTION" => any(&[
+            "isurus_deception_",
+            "isurus_fnv1a_mix",
+            "isurus_sha256",
+            "isurus_tarpit_init",
+            "isurus_tarpit_step",
+            "ISURUS_TARPIT_",
+            "ISURUS_DECEPTION_",
+        ]),
+        "CRYPTO" => any(&[
+            "isurus_blake2b_",
+            "isurus_bytes_to_hex",
+            "isurus_chacha20_",
+            "isurus_crypto_",
+            "isurus_hchacha20",
+            "isurus_hex_",
+            "isurus_honey_",
+            "isurus_load32_le",
+            "isurus_load64_le",
+            "isurus_poly1305_",
+            "isurus_rotl32_raw",
+            "isurus_rotr64_raw",
+            "isurus_store32_le",
+            "isurus_store64_le",
+            "isurus_xchacha_",
+        ]),
+        "PQC_ENV" => any(&["isurus_pqc_"]),
+        "AI_ML" => any(&[
+            "isurus_autonomy_budget_check",
+            "isurus_f64_sqrt_portable",
+            "isurus_human_approve",
+            "isurus_policy_ai_model_allowed",
+            "isurus_raw_ai_infer",
+        ]),
+        "SIGNALS_V21" => any(&[
+            "isurus_console_ctrl_handler",
+            "isurus_json_escape",
+            "isurus_jx_escape_",
+            "isurus_posix_sig_handler",
+            "isurus_signal_",
+            "isurus_str_ends_with",
+        ]),
+        "TCP_V22" => any(&[
+            "isurus_http_set_sock_timeouts",
+            "isurus_io_poll_sleep_ms",
+            "isurus_raw_tcp_",
+            "isurus_tcp_accept_timeout",
+            "isurus_tcp_close",
+            "isurus_tcp_connect_timeout",
+            "isurus_tcp_listen",
+        ]),
+        "REGEX_TIME_V24" => any(&[
+            "isurus_civil_from_days",
+            "isurus_days_from_civil",
+            "isurus_parse_nd",
+            "isurus_raw_time_parse_iso8601",
+            "isurus_re_",
+            "isurus_regex_match",
+            "isurus_time_format_iso8601",
+            "isurus_utf8_",
+            "isurus_write_2d",
+            "isurus_write_4d",
+        ]),
+        "DATA_V24" => any(&[
+            "isurus_json_skip_",
+            "isurus_raw_csv_parse_field",
+            "isurus_raw_json_obj_get",
+            "isurus_raw_json_parse_i64",
+            "isurus_raw_toml_get",
+        ]),
+        "ASYNC_REACTOR_V24" => any(&[
+            "isurus_hwkey_",
+            "isurus_raw_hwkey_",
+            "isurus_reactor_add",
+            "isurus_reactor_close",
+            "isurus_reactor_del",
+            "isurus_reactor_new",
+            "isurus_reactor_poll",
+            "ISURUS_REACTOR_",
+        ]),
+        "STDLIB_V26" => any(&[
+            "isurus_cli_",
+            "isurus_clock_now_ns",
+            "isurus_clock_now_s",
+            "isurus_cstr_ptr_cmp",
+            "isurus_csv_",
+            "isurus_floor_div_i64",
+            "isurus_http_ascii_lower",
+            "isurus_http_path_has_traversal",
+            "isurus_http_route_match",
+            "isurus_jx_",
+            "isurus_raw_cli_",
+            "isurus_raw_csv_",
+            "isurus_raw_fs_list_dir",
+            "isurus_raw_http_route_param",
+            "isurus_raw_json_array_",
+            "isurus_raw_json_encode_",
+            "isurus_raw_json_get_",
+            "isurus_raw_json_has_key",
+            "isurus_raw_json_is_valid",
+            "isurus_raw_json_object_build",
+            "isurus_raw_json_quote",
+            "isurus_raw_time_format_utc",
+            "isurus_raw_time_parse_utc",
+            "isurus_raw_toml_encode_kv",
+            "isurus_raw_ws_decode_frame",
+            "isurus_sha1",
+            "isurus_str_format_i64",
+            "isurus_time_format_tz",
+            "isurus_toml_",
+            "isurus_ws_accept_key",
+            "isurus_ws_encode_text_frame",
+        ]),
+        "HTTP_WS_T2" => any(&[
+            "isurus_ascii_tolower",
+            "isurus_dup_slice",
+            "isurus_http_format_response",
+            "isurus_http_parse_",
+            "isurus_http_status_reason",
+            "isurus_raw_http_parse_header",
+            "isurus_raw_ws_upgrade_response",
+            "isurus_reactor_accept_nb",
+            "isurus_reactor_recv_nb",
+            "isurus_reactor_send_nb",
+            "isurus_reactor_set_nonblock",
+            "isurus_str_contains_ci",
+            "isurus_tarpit_close",
+            "isurus_tarpit_new",
+            "isurus_tarpit_tick",
+            "isurus_tcp_listen_port",
+            "isurus_ws_is_upgrade",
+        ]),
+        _ => true,
+    }
+}
+
+fn filter_runtime_header(rt: &str, body: &str, hook: &str) -> String {
+    const ALL_SECS: &[&str] = &[
+        "DECEPTION",
+        "CRYPTO",
+        "PQC_ENV",
+        "AI_ML",
+        "SIGNALS_V21",
+        "TCP_V22",
+        "REGEX_TIME_V24",
+        "DATA_V24",
+        "ASYNC_REACTOR_V24",
+        "STDLIB_V26",
+        "HTTP_WS_T2",
+    ];
+    let mut needed: HashSet<&str> = HashSet::new();
+    for &sec in ALL_SECS {
+        if rt_section_used(sec, body, hook) {
+            needed.insert(sec);
+        }
+    }
+    // Transitive dependency closure between optional sections.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let deps: &[(&str, &[&str])] = &[
+            ("HTTP_WS_T2", &["DECEPTION", "STDLIB_V26"]),
+            ("STDLIB_V26", &["CRYPTO", "SIGNALS_V21", "REGEX_TIME_V24"]),
+            ("ASYNC_REACTOR_V24", &["CRYPTO", "TCP_V22"]),
+            ("TCP_V22", &["SIGNALS_V21"]),
+            ("PQC_ENV", &["CRYPTO"]),
+        ];
+        for &(src, targets) in deps {
+            if needed.contains(src) {
+                for &t in targets {
+                    if needed.insert(t) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(rt.len() / 2);
+    out.push_str("#define ISURUS_RT_SLIM 1\n");
+    for &sec in ALL_SECS {
+        if needed.contains(sec) {
+            out.push_str(&format!("#define ISURUS_RT_NEED_{sec} 1\n"));
+        }
+    }
+
+    let mut skipping: Option<String> = None;
+    for line in rt.lines() {
+        if let Some(ref cur) = skipping {
+            let end_marker = format!("/* === ISURUS_RT_SEC:{cur}_END === */");
+            if line == end_marker {
+                skipping = None;
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("/* === ISURUS_RT_SEC:") {
+            if let Some(name) = rest.strip_suffix("_BEGIN === */") {
+                if !needed.contains(name) {
+                    skipping = Some(name.to_string());
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 fn compute_mtd_seed(module_name: &str) -> u64 {

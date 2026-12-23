@@ -3,7 +3,6 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Command;
-use std::thread;
 use std::time::{Duration, Instant};
 
 fn isurus_bin() -> PathBuf {
@@ -336,25 +335,34 @@ fn main() -> i64 uses [IO, Net.Listen, Deception.Tarpit] {
     let mut tp_drips = 0
     let mut ticks = 0
 
-    while ticks < 200 && (!served_health || tp_drips < 2) {
+    while ticks < 500 && (!served_health || tp_drips < 2) {
         let ready = reactor_poll(rx, 20)
         if ready == listener {
             let cli = reactor_accept_nb(listener)
             if cli > 0 {
-                let req = reactor_recv_nb(cli, 1024)
+                reactor_add(rx, cli, 1)
+            }
+        } else if ready > 0 {
+            let req = reactor_recv_nb(ready, 1024)
+            if !str_eq(req, "") {
                 let path = http_parse_path(req)
                 if str_eq(path, "/tarpit") {
-                    tp_fd = cli
-                    tp = tarpit_new(cli, 5000, 15, 4)
-                } else {
+                    reactor_del(rx, ready)
+                    tp_fd = ready
+                    tp = tarpit_new(ready, 5000, 15, 4)
+                } else if str_eq(path, "/health") {
+                    reactor_del(rx, ready)
                     let resp = http_format_response(200, "text/plain", "healthy")
-                    let send_rc = reactor_send_nb(cli, resp)
+                    let send_rc = reactor_send_nb(ready, resp)
                     if send_rc < 0 {
-                        tcp_close(cli)
+                        tcp_close(ready)
                     } else {
-                        tcp_close(cli)
+                        tcp_close(ready)
                     }
                     served_health = true
+                } else {
+                    reactor_del(rx, ready)
+                    tcp_close(ready)
                 }
             }
         }
@@ -421,7 +429,8 @@ fn main() -> i64 uses [IO, Net.Listen, Deception.Tarpit] {
         .parse()
         .expect("parse ephemeral port");
 
-    // 1. Open slow tarpit client first
+    // 1. Open slow tarpit client first and wait for its first dripped byte
+    //    (deterministically proves the tarpit is active before /health is sent).
     let mut tp_sock = TcpStream::connect(("127.0.0.1", port)).expect("connect tarpit");
     tp_sock
         .set_read_timeout(Some(Duration::from_secs(2)))
@@ -430,8 +439,19 @@ fn main() -> i64 uses [IO, Net.Listen, Deception.Tarpit] {
         .write_all(b"GET /tarpit HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
         .expect("send tarpit req");
 
+    let mut tp_buf = [0u8; 64];
+    let mut total_tp = 0usize;
+    let first_deadline = Instant::now() + Duration::from_secs(2);
+    while total_tp < 1 && Instant::now() < first_deadline {
+        match tp_sock.read(&mut tp_buf[total_tp..]) {
+            Ok(0) => break,
+            Ok(k) => total_tp += k,
+            Err(_) => break,
+        }
+    }
+    assert!(total_tp >= 1, "expected first tarpit drip byte before health check");
+
     // 2. While tarpit is active, verify normal HTTP health request responds fast (< 1s)
-    thread::sleep(Duration::from_millis(25));
     let t0 = Instant::now();
     let mut health_sock = TcpStream::connect(("127.0.0.1", port)).expect("connect health");
     health_sock
@@ -452,9 +472,7 @@ fn main() -> i64 uses [IO, Net.Listen, Deception.Tarpit] {
         "unexpected health response: {health_resp}"
     );
 
-    // 3. Read at least 2 dripped bytes from tarpit socket
-    let mut tp_buf = [0u8; 64];
-    let mut total_tp = 0usize;
+    // 3. Read at least 2 dripped bytes from tarpit socket and confirm tarpit payload
     let deadline = Instant::now() + Duration::from_secs(2);
     while total_tp < 2 && Instant::now() < deadline {
         match tp_sock.read(&mut tp_buf[total_tp..]) {
@@ -464,6 +482,7 @@ fn main() -> i64 uses [IO, Net.Listen, Deception.Tarpit] {
         }
     }
     assert!(total_tp >= 2, "expected at least 2 dripped tarpit bytes, got {total_tp}");
+    assert_eq!(&tp_buf[..2], b"X-", "unexpected tarpit drip prefix: {:?}", &tp_buf[..total_tp]);
     drop(tp_sock);
 
     let mut rest = String::new();
