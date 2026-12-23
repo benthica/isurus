@@ -543,6 +543,8 @@ static inline int64_t isurus_rc_reuses(void) {
 typedef struct {
     uintptr_t ptr;
     uint64_t rc;
+    size_t len;
+    size_t cap;
     uint8_t state; /* 0 = empty, 1 = occupied, 2 = tombstone */
 } isurus_str_rc_entry;
 
@@ -633,6 +635,8 @@ static inline char* isurus_str_own(char* ptr) {
     if (isurus_str_rc_tab[ins].state == 0U) isurus_str_rc_used++;
     isurus_str_rc_tab[ins].ptr = key;
     isurus_str_rc_tab[ins].rc = 1U;
+    isurus_str_rc_tab[ins].len = 0U;
+    isurus_str_rc_tab[ins].cap = 0U;
     isurus_str_rc_tab[ins].state = 1U;
 #if defined(__GNUC__) || defined(__clang__)
     __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs + 1, __ATOMIC_RELEASE);
@@ -678,6 +682,8 @@ static inline void isurus_str_dec(isurus_str s) {
                     to_free = isurus_str_rc_tab[idx].ptr;
                     isurus_str_rc_tab[idx].ptr = 0U;
                     isurus_str_rc_tab[idx].rc = 0U;
+                    isurus_str_rc_tab[idx].len = 0U;
+                    isurus_str_rc_tab[idx].cap = 0U;
                     isurus_str_rc_tab[idx].state = 2U;
 #if defined(__GNUC__) || defined(__clang__)
                     __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs - 1, __ATOMIC_RELEASE);
@@ -888,6 +894,126 @@ static inline isurus_str isurus_str_concat(isurus_str a, isurus_str b) {
     memcpy(out, sa, la);
     memcpy(out + la, sb, lb + 1);
     return isurus_str_own(out);
+}
+
+static inline char* isurus_str_own_cap(char* ptr, size_t len, size_t cap) {
+    if (!ptr) return NULL;
+    isurus_str_rc_lock();
+    if (isurus_str_rc_cap == 0U || (isurus_str_rc_used + 1U) * 10U >= isurus_str_rc_cap * 7U) {
+        isurus_str_rc_grow();
+    }
+    size_t mask = isurus_str_rc_cap - 1U;
+    uintptr_t key = (uintptr_t)ptr;
+    size_t idx = isurus_str_rc_hash(key) & mask;
+    size_t first_tomb = isurus_str_rc_cap;
+    while (isurus_str_rc_tab[idx].state != 0U) {
+        if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
+            isurus_str_rc_tab[idx].rc++;
+            isurus_str_rc_tab[idx].len = len;
+            isurus_str_rc_tab[idx].cap = cap;
+            isurus_str_rc_unlock();
+            return ptr;
+        }
+        if (isurus_str_rc_tab[idx].state == 2U && first_tomb == isurus_str_rc_cap) {
+            first_tomb = idx;
+        }
+        idx = (idx + 1U) & mask;
+    }
+    size_t ins = (first_tomb != isurus_str_rc_cap) ? first_tomb : idx;
+    if (isurus_str_rc_tab[ins].state == 0U) isurus_str_rc_used++;
+    isurus_str_rc_tab[ins].ptr = key;
+    isurus_str_rc_tab[ins].rc = 1U;
+    isurus_str_rc_tab[ins].len = len;
+    isurus_str_rc_tab[ins].cap = cap;
+    isurus_str_rc_tab[ins].state = 1U;
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs + 1, __ATOMIC_RELEASE);
+#elif defined(_MSC_VER)
+    InterlockedIncrement64((volatile LONG64*)&isurus_str_rc_live_allocs);
+#else
+    isurus_str_rc_live_allocs++;
+#endif
+    isurus_str_rc_unlock();
+    return ptr;
+}
+
+static inline size_t isurus_str_next_cap(size_t current, size_t needed) {
+    size_t cap = current < 64U ? 64U : current;
+    while (cap < needed) {
+        if (cap > ((size_t)-1) / 2U) {
+            cap = needed;
+            break;
+        }
+        cap *= 2U;
+    }
+    return cap;
+}
+
+/* Consuming concat: takes ownership of `a` (caller must NOT call isurus_str_dec(a) afterwards).
+ * Reuses/doubles `a`'s buffer in O(1) amortized time when `a` is uniquely owned and `a != b`. */
+static inline isurus_str isurus_str_concat_take(isurus_str a, isurus_str b) {
+    const char* sb = b ? b : "";
+    size_t lb = strlen(sb);
+    if (a && a != b && isurus_str_rc_live_fast() > 0) {
+        size_t la = 0U;
+        size_t cap = 0U;
+        bool unique = false;
+        isurus_str_rc_lock();
+        if (isurus_str_rc_cap > 0U) {
+            size_t mask = isurus_str_rc_cap - 1U;
+            uintptr_t key = (uintptr_t)a;
+            size_t idx = isurus_str_rc_hash(key) & mask;
+            while (isurus_str_rc_tab[idx].state != 0U) {
+                if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
+                    if (isurus_str_rc_tab[idx].rc == 1U) {
+                        unique = true;
+                        la = isurus_str_rc_tab[idx].cap > 0U ? isurus_str_rc_tab[idx].len : strlen(a);
+                        cap = isurus_str_rc_tab[idx].cap;
+                        if (cap > 0U && la + lb + 1U <= cap) {
+                            memcpy((char*)a + la, sb, lb + 1U);
+                            isurus_str_rc_tab[idx].len = la + lb;
+                            isurus_str_rc_unlock();
+                            return a;
+                        }
+                        /* Remove old table entry before realloc so moved pointers re-hash cleanly. */
+                        isurus_str_rc_tab[idx].ptr = 0U;
+                        isurus_str_rc_tab[idx].rc = 0U;
+                        isurus_str_rc_tab[idx].len = 0U;
+                        isurus_str_rc_tab[idx].cap = 0U;
+                        isurus_str_rc_tab[idx].state = 2U;
+#if defined(__GNUC__) || defined(__clang__)
+                        __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs - 1, __ATOMIC_RELEASE);
+#elif defined(_MSC_VER)
+                        InterlockedDecrement64((volatile LONG64*)&isurus_str_rc_live_allocs);
+#else
+                        isurus_str_rc_live_allocs--;
+#endif
+                    }
+                    break;
+                }
+                idx = (idx + 1U) & mask;
+            }
+        }
+        isurus_str_rc_unlock();
+        if (unique) {
+            size_t needed = la + lb + 1U;
+            size_t new_cap = isurus_str_next_cap(cap, needed);
+            char* grown = (char*)realloc((char*)a, new_cap);
+            if (!grown) isurus_oom();
+            memcpy(grown + la, sb, lb + 1U);
+            return isurus_str_own_cap(grown, la + lb, new_cap);
+        }
+    }
+    const char* sa = a ? a : "";
+    size_t la = strlen(sa);
+    size_t needed = la + lb + 1U;
+    size_t new_cap = isurus_str_next_cap(0U, needed);
+    char* out = (char*)malloc(new_cap);
+    if (!out) isurus_oom();
+    memcpy(out, sa, la);
+    memcpy(out + la, sb, lb + 1U);
+    isurus_str_dec(a);
+    return isurus_str_own_cap(out, la + lb, new_cap);
 }
 
 static inline bool isurus_str_contains(isurus_str hay, isurus_str needle) {

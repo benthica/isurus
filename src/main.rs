@@ -243,7 +243,7 @@ fn compile_to_bin(
         Some(fp) => fp[..16].to_string(),
         None => hash_hex,
     };
-    if !cache_enabled && out_path.exists() {
+    if cache_enabled && out_path.exists() {
         if let Ok(prev) = fs::read_to_string(&cache_path) {
             if prev.trim() == sidecar_hex {
                 let _ = fs::remove_file(&tmp_c);

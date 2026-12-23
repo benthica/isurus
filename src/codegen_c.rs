@@ -1250,6 +1250,15 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
         }
     }
 
+    fn is_self_str_concat(name: &str, kind: &ExprKind) -> bool {
+        match kind {
+            ExprKind::Call { callee, args } if args.len() == 2 && callee == "str_concat" => {
+                matches!(&args[0].kind, ExprKind::Ident(arg0) if arg0 == name)
+            }
+            _ => false,
+        }
+    }
+
     fn is_self_rc_update(name: &str, kind: &ExprKind) -> bool {
         match kind {
             ExprKind::MethodCall {
@@ -1472,7 +1481,30 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                         || c.starts_with("isurus_vec_")
                         || c.starts_with("isurus_map_")
                 }) {
-                    if ct != "isurus_str" && Self::is_self_rc_update(name, &value.kind) {
+                    if ct == "isurus_str" {
+                        if Self::is_self_str_concat(name, &value.kind)
+                            && val_c.starts_with("isurus_str_concat(")
+                        {
+                            let take_c = val_c.replacen(
+                                "isurus_str_concat(",
+                                "isurus_str_concat_take(",
+                                1,
+                            );
+                            self.out.push_str(&format!("{}{} = {};\n", pad, name, take_c));
+                        } else {
+                            let skip_immortal = self.is_immortal_str_expr(&value.kind);
+                            let rhs_c = if Self::is_borrowed_alias(&value.kind) && !skip_immortal {
+                                format!("{}_inc({})", ct, val_c)
+                            } else {
+                                val_c
+                            };
+                            let tmp = self.fresh_tmp("next_rc");
+                            self.out.push_str(&format!(
+                                "{}{{ {} {} = {}; {}_dec({}); {} = {}; }}\n",
+                                pad, ct, tmp, rhs_c, ct, name, name, tmp
+                            ));
+                        }
+                    } else if Self::is_self_rc_update(name, &value.kind) {
                         self.out
                             .push_str(&format!("{}{} = {};\n", pad, name, val_c));
                     } else {
