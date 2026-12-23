@@ -3,7 +3,7 @@
   "displayName": "Yant Language",
   "description": "Yant syntax highlighting, snippets, diagnostics, definitions, hover and formatting using yant lsp.",
   "publisher": "Bitx",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.82.0"
