@@ -849,3 +849,152 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
         | ExprKind::OptNone => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "isurus_loader_e263_{}_{}_{}",
+            label,
+            std::process::id(),
+            id
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    fn write_mod(dir: &Path, file: &str, src: &str) -> PathBuf {
+        let path = dir.join(file);
+        fs::write(&path, src).expect("write test module");
+        path
+    }
+
+    fn assert_e263(res: Result<Module, Vec<Diagnostic>>, expected_substr: &str) {
+        let diags = res.expect_err("expected E263_SYMBOL_CONFLICT error");
+        let e263 = diags
+            .iter()
+            .find(|d| d.code == "E263_SYMBOL_CONFLICT")
+            .unwrap_or_else(|| panic!("expected E263_SYMBOL_CONFLICT, got: {:?}", diags));
+        assert!(
+            e263.message.contains(expected_substr),
+            "expected message containing {:?}, got: {:?}",
+            expected_substr,
+            e263.message
+        );
+    }
+
+    #[test]
+    fn e263_conflicting_struct_fields() {
+        let dir = make_temp_dir("struct_conflict");
+        write_mod(
+            &dir,
+            "a.isr",
+            "mod a\npub struct User { id: i64, name: str }\n",
+        );
+        write_mod(
+            &dir,
+            "b.isr",
+            "mod b\npub struct User { id: i64, active: bool }\n",
+        );
+        let root = write_mod(
+            &dir,
+            "main.isr",
+            "mod main\nimport a\nimport b\npub fn main() {}\n",
+        );
+        let res = load_module_dag(&root.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        assert_e263(res, "conflicting struct 'User'");
+    }
+
+    #[test]
+    fn e263_conflicting_enum_variants() {
+        let dir = make_temp_dir("enum_conflict");
+        write_mod(&dir, "a.isr", "mod a\npub enum Status { Ok, Err }\n");
+        write_mod(&dir, "b.isr", "mod b\npub enum Status { Ok, Pending }\n");
+        let root = write_mod(
+            &dir,
+            "main.isr",
+            "mod main\nimport a\nimport b\npub fn main() {}\n",
+        );
+        let res = load_module_dag(&root.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        assert_e263(res, "conflicting enum 'Status'");
+    }
+
+    #[test]
+    fn e263_conflicting_fn_signatures() {
+        let dir = make_temp_dir("fn_conflict");
+        write_mod(
+            &dir,
+            "a.isr",
+            "mod a\npub fn compute(x: i64) -> i64 { return x }\n",
+        );
+        write_mod(
+            &dir,
+            "b.isr",
+            "mod b\npub fn compute(x: i64) -> str { return \"bad\" }\n",
+        );
+        let root = write_mod(
+            &dir,
+            "main.isr",
+            "mod main\nimport a\nimport b\npub fn main() {}\n",
+        );
+        let res = load_module_dag(&root.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        assert_e263(res, "conflicting function 'compute'");
+    }
+
+    #[test]
+    fn e263_diamond_dedup_identical_struct_and_enum_passes() {
+        let dir = make_temp_dir("diamond_dedup");
+        let shared = "pub struct Point { x: i64, y: i64 }\npub enum Mode { Fast, Safe }\n";
+        write_mod(&dir, "a.isr", &format!("mod a\n{}", shared));
+        write_mod(&dir, "b.isr", &format!("mod b\n{}", shared));
+        let root = write_mod(
+            &dir,
+            "main.isr",
+            "mod main\nimport a\nimport b\npub fn main() {}\n",
+        );
+        let res = load_module_dag(&root.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        let merged = res.expect("identical struct/enum definitions should deduplicate");
+        assert_eq!(
+            merged.structs.iter().filter(|s| s.name == "Point").count(),
+            1
+        );
+        assert_eq!(
+            merged.enums.iter().filter(|e| e.name == "Mode").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn e263_conflicting_trait_same_name() {
+        let dir = make_temp_dir("trait_conflict");
+        write_mod(
+            &dir,
+            "a.isr",
+            "mod a\ntrait Render { fn render(x: i64) -> str }\n",
+        );
+        write_mod(
+            &dir,
+            "b.isr",
+            "mod b\ntrait Render { fn render(x: i64) -> i64 }\n",
+        );
+        let root = write_mod(
+            &dir,
+            "main.isr",
+            "mod main\nimport a\nimport b\npub fn main() {}\n",
+        );
+        let res = load_module_dag(&root.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        assert_e263(res, "conflicting trait 'Render'");
+    }
+}

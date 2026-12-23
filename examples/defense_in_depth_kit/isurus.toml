@@ -1,0 +1,22 @@
+[package]
+name = "defense_in_depth_kit"
+version = "0.1.0"
+entry = "lib.isr"
+
+[dependencies]
+ip_cidr = "../../packages/ip_cidr/lib.isr"
+oauth_scope = "../../packages/oauth_scope/lib.isr"
+url_ssrf_guard = "../../packages/url_ssrf_guard/lib.isr"
+json_patch_guard = "../../packages/json_patch_guard/lib.isr"
+graphql_guard = "../../packages/graphql_guard/lib.isr"
+audit_event = "../../packages/audit_event/lib.isr"
+http_problem = "../../packages/http_problem/lib.isr"
+# NOTE: sbom_manifest is NOT imported here because importing both
+# json_patch_guard and sbom_manifest triggers E263_SYMBOL_CONFLICT on
+# `pub struct ValidationResult`:
+#   - json_patch_guard/lib.isr:12  -> { ok: bool, err: str }
+#   - sbom_manifest/lib.isr:11     -> { valid: bool, error: str }
+# See README.md for full conflict details and upstream fix.
+
+[policy]
+allow = []
