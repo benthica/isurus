@@ -7,7 +7,7 @@ Zero-capability (`allow = []`) pure RFC 9111 `Cache-Control` builder, parser, an
 - `Header { name: str, value: str }`
 - `BuildResult { ok: bool, value: str, err: str }`
 - `CacheDirective { name: str, has_value: bool, value: str }`
-- `ParseResult { ok: bool, names: vec[str], has_values: vec[bool], values: vec[str], err: str }`
+- `CacheControlParseResult { ok: bool, names: vec[str], has_values: vec[bool], values: vec[str], err: str }`
 - `CacheControlBuilder`
 
 ## API
@@ -35,7 +35,7 @@ Zero-capability (`allow = []`) pure RFC 9111 `Cache-Control` builder, parser, an
   - `cc_build(b) -> BuildResult`
   - `cc_header(b) -> opt[Header]`
 - Parser, validator & query helpers:
-  - `parse_cache_control(header_value) -> ParseResult`
+  - `parse_cache_control(header_value) -> CacheControlParseResult`
   - `validate_cache_control_header(header_value) -> BuildResult`
   - `directive_count(parsed) -> i64`
   - `has_directive(parsed, name) -> bool`

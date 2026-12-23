@@ -22,7 +22,7 @@ pub struct CacheDirective {
     value: str,
 }
 
-pub struct ParseResult {
+pub struct CacheControlParseResult {
     ok: bool,
     names: vec[str],
     has_values: vec[bool],
@@ -64,10 +64,10 @@ fn build_err(code: str) -> BuildResult
     return BuildResult { ok: false, value: "", err: code }
 }
 
-fn parse_ok(names: vec[str], has_values: vec[bool], values: vec[str]) -> ParseResult
+fn parse_ok(names: vec[str], has_values: vec[bool], values: vec[str]) -> CacheControlParseResult
     uses []
 {
-    return ParseResult {
+    return CacheControlParseResult {
         ok: true,
         names: names,
         has_values: has_values,
@@ -76,13 +76,13 @@ fn parse_ok(names: vec[str], has_values: vec[bool], values: vec[str]) -> ParseRe
     }
 }
 
-fn parse_err(code: str) -> ParseResult
+fn parse_err(code: str) -> CacheControlParseResult
     uses []
 {
     let empty_s: vec[str] = []
     let empty_b: vec[bool] = []
     let empty_v: vec[str] = []
-    return ParseResult {
+    return CacheControlParseResult {
         ok: false,
         names: empty_s,
         has_values: empty_b,
@@ -991,7 +991,7 @@ fn list_has_name(names: vec[str], target: str) -> bool
 // Rejects CR/LF injection, unclosed quotes, invalid directive tokens,
 // negative/overflowing delta-seconds, and conflicting directives
 // (`public`+`private`, `public`+`no-store`).
-pub fn parse_cache_control(header_value: str) -> ParseResult
+pub fn parse_cache_control(header_value: str) -> CacheControlParseResult
     uses []
 {
     if has_crlf(header_value) {
@@ -1078,7 +1078,7 @@ pub fn validate_cache_control_header(header_value: str) -> BuildResult
 // ── Query helpers ─────────────────────────────────────────────────────────────
 
 // Returns the number of parsed directives.
-pub fn directive_count(parsed: ParseResult) -> i64
+pub fn directive_count(parsed: CacheControlParseResult) -> i64
     uses []
 {
     if !parsed.ok {
@@ -1088,7 +1088,7 @@ pub fn directive_count(parsed: ParseResult) -> i64
 }
 
 // Returns true if the parsed header contains `name` (case-insensitive).
-pub fn has_directive(parsed: ParseResult, name: str) -> bool
+pub fn has_directive(parsed: CacheControlParseResult, name: str) -> bool
     uses []
 {
     if !parsed.ok {
@@ -1098,7 +1098,7 @@ pub fn has_directive(parsed: ParseResult, name: str) -> bool
 }
 
 // Returns the value of directive `name` (case-insensitive) if present with a value.
-pub fn get_directive_value(parsed: ParseResult, name: str) -> opt[str]
+pub fn get_directive_value(parsed: CacheControlParseResult, name: str) -> opt[str]
     uses []
 {
     if !parsed.ok {
@@ -1117,7 +1117,7 @@ pub fn get_directive_value(parsed: ParseResult, name: str) -> opt[str]
 }
 
 // Returns the parsed overflow-safe delta-seconds value of `name` (case-insensitive).
-pub fn get_delta_seconds(parsed: ParseResult, name: str) -> opt[i64]
+pub fn get_delta_seconds(parsed: CacheControlParseResult, name: str) -> opt[i64]
     uses []
 {
     match get_directive_value(parsed, name) {
@@ -1128,7 +1128,7 @@ pub fn get_delta_seconds(parsed: ParseResult, name: str) -> opt[i64]
 
 // Returns true if the parsed header explicitly marks the response `public`
 // without `private` or `no-store`.
-pub fn is_cacheable_public(parsed: ParseResult) -> bool
+pub fn is_cacheable_public(parsed: CacheControlParseResult) -> bool
     uses []
 {
     return parsed.ok
@@ -1138,14 +1138,14 @@ pub fn is_cacheable_public(parsed: ParseResult) -> bool
 }
 
 // Returns true if the parsed header contains `no-store`.
-pub fn is_no_store(parsed: ParseResult) -> bool
+pub fn is_no_store(parsed: CacheControlParseResult) -> bool
     uses []
 {
     return parsed.ok && has_directive(parsed, "no-store")
 }
 
 // Returns true if the parsed header contains `immutable`.
-pub fn is_immutable(parsed: ParseResult) -> bool
+pub fn is_immutable(parsed: CacheControlParseResult) -> bool
     uses []
 {
     return parsed.ok && has_directive(parsed, "immutable")

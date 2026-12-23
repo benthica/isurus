@@ -1,0 +1,15 @@
+[package]
+name = "http_conditional_kit"
+version = "0.1.0"
+entry = "lib.isr"
+
+[dependencies]
+http_etag = "../../packages/http_etag/lib.isr"
+content_negotiation = "../../packages/content_negotiation/lib.isr"
+http_cache_control = "../../packages/http_cache_control/lib.isr"
+http_range = "../../packages/http_range/lib.isr"
+health_probe = "../../packages/health_probe/lib.isr"
+http_problem = "../../packages/http_problem/lib.isr"
+
+[policy]
+allow = []

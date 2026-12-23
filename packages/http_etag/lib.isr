@@ -15,7 +15,7 @@ pub struct Header {
     value: str,
 }
 
-pub struct ParseResult {
+pub struct EtagParseResult {
     ok: bool,
     etag: ETag,
     err: str,
@@ -47,16 +47,16 @@ fn empty_etag() -> ETag
     return ETag { weak: false, opaque: "" }
 }
 
-fn parse_ok(tag: ETag) -> ParseResult
+fn parse_ok(tag: ETag) -> EtagParseResult
     uses []
 {
-    return ParseResult { ok: true, etag: tag, err: "" }
+    return EtagParseResult { ok: true, etag: tag, err: "" }
 }
 
-fn parse_err(code: str) -> ParseResult
+fn parse_err(code: str) -> EtagParseResult
     uses []
 {
-    return ParseResult { ok: false, etag: empty_etag(), err: code }
+    return EtagParseResult { ok: false, etag: empty_etag(), err: code }
 }
 
 fn build_ok(value: str) -> BuildResult
@@ -153,7 +153,7 @@ pub fn is_valid_opaque_tag(opaque: str) -> bool
 // Parses a single RFC 9110 entity-tag (`"..."` or case-sensitive `W/"..."`).
 // Rejects surrounding unquoted junk, lowercase `w/`, CRLF, quotes inside the
 // opaque tag, and whitespace/control characters.
-pub fn parse_etag(raw: str) -> ParseResult
+pub fn parse_etag(raw: str) -> EtagParseResult
     uses []
 {
     if has_crlf(raw) {

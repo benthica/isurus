@@ -158,7 +158,7 @@ pub struct ByteRangeSpec {
     suffix_len: i64,
 }
 
-pub struct ParseResult {
+pub struct RangeParseResult {
     ok: bool,
     unit: str,
     kind: str,
@@ -200,10 +200,10 @@ fn empty_spec() -> ByteRangeSpec
     return ByteRangeSpec { kind: "", start: 0, end: 0, suffix_len: 0 }
 }
 
-fn parse_err(code: str) -> ParseResult
+fn parse_err(code: str) -> RangeParseResult
     uses []
 {
-    return ParseResult {
+    return RangeParseResult {
         ok: false,
         unit: "",
         kind: "",
@@ -282,7 +282,7 @@ fn parse_range_spec(raw: str) -> SpecParseResult
 // Parses an RFC 9110 `Range` header value (e.g. "bytes=0-99", "bytes=100-", "bytes=-50").
 // Rejects CRLF injection, non-`bytes` units, reversed ranges, malformed specs, integer
 // overflow, and multi-range sets exceeding `max_ranges`.
-pub fn parse_range(header: str, max_ranges: i64) -> ParseResult
+pub fn parse_range(header: str, max_ranges: i64) -> RangeParseResult
     uses []
 {
     if max_ranges <= 0 {
@@ -331,7 +331,7 @@ pub fn parse_range(header: str, max_ranges: i64) -> ParseResult
         i = i + 1
     }
     let first = out[0]
-    return ParseResult {
+    return RangeParseResult {
         ok: true,
         unit: "bytes",
         kind: first.kind,
@@ -393,13 +393,13 @@ pub fn parse_all_ranges(header: str, max_ranges: i64) -> vec[ByteRangeSpec]
     return out
 }
 
-pub fn parse_range_default(header: str) -> ParseResult
+pub fn parse_range_default(header: str) -> RangeParseResult
     uses []
 {
     return parse_range(header, default_max_ranges())
 }
 
-pub fn parse_single_range(header: str) -> ParseResult
+pub fn parse_single_range(header: str) -> RangeParseResult
     uses []
 {
     return parse_range(header, 1)

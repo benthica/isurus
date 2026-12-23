@@ -6,7 +6,7 @@ Zero-capability (`allow = []`) pure RFC 9110 `ETag`, `If-None-Match`, and `If-Ma
 
 - `ETag { weak: bool, opaque: str }`
 - `Header { name: str, value: str }`
-- `ParseResult { ok: bool, etag: ETag, err: str }`
+- `EtagParseResult { ok: bool, etag: ETag, err: str }`
 - `BuildResult { ok: bool, value: str, err: str }`
 - `ListResult { ok: bool, is_wildcard: bool, count: i64, err: str }`
 - `EvalResult { ok: bool, status: i64, matched: bool, err: str }`
@@ -18,7 +18,7 @@ Zero-capability (`allow = []`) pure RFC 9110 `ETag`, `If-None-Match`, and `If-Ma
   - `is_valid_opaque_tag(opaque) -> bool` (RFC 9110 `etagc`: `%x21 / %x23-7E`; rejects CR/LF, `"`, whitespace, control chars)
   - `is_valid_etag(raw) -> bool`
 - Parsing & formatting:
-  - `parse_etag(raw) -> ParseResult` (accepts `"..."` and case-sensitive `W/"..."`; rejects `w/`, CRLF, malformed tags)
+  - `parse_etag(raw) -> EtagParseResult` (accepts `"..."` and case-sensitive `W/"..."`; rejects `w/`, CRLF, malformed tags)
   - `format_etag(tag) -> BuildResult`
   - `format_strong_etag(opaque) -> BuildResult`
   - `format_weak_etag(opaque) -> BuildResult`
