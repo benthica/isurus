@@ -1,7 +1,7 @@
 # Local Docker Compose for Isurus live DB E2E tests (Phase A Item 3).
 # Postgres 16 image, credentials, database name, and healthcheck match
 # `.github/workflows/ci.yml` (`db-integration` job).
-# Redis 7 is included for local E2E parity (not yet declared in ci.yml).
+# Redis 7 is included for local E2E parity (also declared in the ci.yml `db-integration` job).
 #
 # All ports are bound strictly to 127.0.0.1 (localhost-only).
 

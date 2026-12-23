@@ -284,6 +284,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -323,3 +332,6 @@ jobs:
           "$ISURUS_BIN" audit --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
           "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
           /tmp/test_postgres_e2e
+      - name: Live Redis TCP E2E (redis_client)
+        run: |
+          target/release/isurus test --allow Net.Listen packages/redis_client/test_redis_live_e2e.isr

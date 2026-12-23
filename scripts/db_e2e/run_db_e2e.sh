@@ -234,6 +234,30 @@ else
 fi
 
 echo ""
+echo "==> 6. Redis live TCP E2E (test_redis_live_e2e.isr)"
+REDIS_E2E_TEST="${REDIS_E2E_TEST:-$ISURUS_REPO/packages/redis_client/test_redis_live_e2e.isr}"
+REDIS_READY=0
+if [[ "$REDIS_HOST" == "127.0.0.1" && "$REDIS_PORT" == "6379" ]] && command -v redis-cli >/dev/null 2>&1; then
+  if redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" ping 2>/dev/null | grep -qx "PONG"; then
+    REDIS_READY=1
+  fi
+fi
+if [[ "$HAS_ISURUS" -eq 0 ]]; then
+  record_skip "test_redis_live_e2e.isr (isurus binary unavailable)"
+elif [[ ! -f "$REDIS_E2E_TEST" ]]; then
+  record_skip "test_redis_live_e2e.isr (test file not found: $REDIS_E2E_TEST)"
+elif [[ "$REDIS_READY" -eq 0 ]]; then
+  record_skip "test_redis_live_e2e.isr (redis not reachable at 127.0.0.1:6379 or redis-cli missing)"
+else
+  echo "RUN: $ISURUS_BIN test --allow Net.Listen $REDIS_E2E_TEST"
+  if "$ISURUS_BIN" test --allow Net.Listen "$REDIS_E2E_TEST"; then
+    record_pass "test_redis_live_e2e.isr"
+  else
+    record_fail "test_redis_live_e2e.isr"
+  fi
+fi
+
+echo ""
 echo "==> Summary: passed=${PASSED} skipped=${SKIPPED} failed=${FAILED}"
 
 if [[ "$FAILED" -gt 0 ]]; then
