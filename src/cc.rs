@@ -541,7 +541,7 @@ pub fn detect_compiler() -> (String, CompilerKind) {
     #[cfg(windows)]
     let candidates = ["clang", "gcc", "cc", "cl", "zig", "tcc"];
     #[cfg(not(windows))]
-    let candidates = ["cc", "clang", "gcc", "zig", "tcc"];
+    let candidates = ["clang", "cc", "gcc", "zig", "tcc"];
 
     for cand in candidates {
         if probe_compiler(cand) {

@@ -571,12 +571,13 @@ static inline void isurus_str_rc_unlock(void) {
     InterlockedExchange(&isurus_str_rc_lock_flag, 0);
 }
 #else
+static int isurus_str_rc_mt = 0;
 static pthread_mutex_t isurus_str_rc_mu = PTHREAD_MUTEX_INITIALIZER;
 static inline void isurus_str_rc_lock(void) {
-    pthread_mutex_lock(&isurus_str_rc_mu);
+    if (isurus_str_rc_mt) pthread_mutex_lock(&isurus_str_rc_mu);
 }
 static inline void isurus_str_rc_unlock(void) {
-    pthread_mutex_unlock(&isurus_str_rc_mu);
+    if (isurus_str_rc_mt) pthread_mutex_unlock(&isurus_str_rc_mu);
 }
 #endif
 
@@ -591,23 +592,50 @@ static inline size_t isurus_str_rc_hash(uintptr_t p) {
 }
 
 static inline void isurus_str_rc_grow(void) {
-    size_t new_cap = isurus_str_rc_cap == 0U ? 64U : isurus_str_rc_cap * 2U;
+    size_t live = (isurus_str_rc_live_allocs > 0) ? (size_t)isurus_str_rc_live_allocs : 0U;
+    size_t new_cap = isurus_str_rc_cap == 0U
+        ? 64U
+        : ((live * 2U >= isurus_str_rc_cap) ? (isurus_str_rc_cap * 2U) : isurus_str_rc_cap);
     isurus_str_rc_entry* nt = (isurus_str_rc_entry*)calloc(new_cap, sizeof(isurus_str_rc_entry));
     if (!nt) exit(103);
     size_t mask = new_cap - 1U;
+    size_t used = 0U;
     for (size_t i = 0U; i < isurus_str_rc_cap; i++) {
         if (isurus_str_rc_tab[i].state == 1U) {
             size_t idx = isurus_str_rc_hash(isurus_str_rc_tab[i].ptr) & mask;
             while (nt[idx].state == 1U) idx = (idx + 1U) & mask;
             nt[idx] = isurus_str_rc_tab[i];
+            used++;
         }
     }
     free(isurus_str_rc_tab);
     isurus_str_rc_tab = nt;
     isurus_str_rc_cap = new_cap;
+    isurus_str_rc_used = used;
+}
+
+/* Linear-probing backward-shift deletion (must hold isurus_str_rc_lock). */
+static inline void isurus_str_rc_erase_at(size_t idx, size_t mask) {
+    size_t hole = idx;
+    size_t cur = (idx + 1U) & mask;
+    while (isurus_str_rc_tab[cur].state == 1U) {
+        size_t home = isurus_str_rc_hash(isurus_str_rc_tab[cur].ptr) & mask;
+        if ((hole <= cur) ? (home <= hole || home > cur) : (home <= hole && home > cur)) {
+            isurus_str_rc_tab[hole] = isurus_str_rc_tab[cur];
+            hole = cur;
+        }
+        cur = (cur + 1U) & mask;
+    }
+    isurus_str_rc_tab[hole].ptr = 0U;
+    isurus_str_rc_tab[hole].rc = 0U;
+    isurus_str_rc_tab[hole].len = 0U;
+    isurus_str_rc_tab[hole].cap = 0U;
+    isurus_str_rc_tab[hole].state = 0U;
+    if (isurus_str_rc_used > 0U) isurus_str_rc_used--;
 }
 
 static inline int64_t isurus_str_rc_live_fast(void) {
+    if (!isurus_str_rc_mt) return isurus_str_rc_live_allocs;
 #if defined(__GNUC__) || defined(__clang__)
     return __atomic_load_n(&isurus_str_rc_live_allocs, __ATOMIC_ACQUIRE);
 #elif defined(_MSC_VER)
@@ -618,6 +646,7 @@ static inline int64_t isurus_str_rc_live_fast(void) {
 }
 
 static inline uint64_t isurus_str_rc_len_gen_fast(void) {
+    if (!isurus_str_rc_mt) return isurus_str_rc_len_gen;
 #if defined(__GNUC__) || defined(__clang__)
     return __atomic_load_n(&isurus_str_rc_len_gen, __ATOMIC_ACQUIRE);
 #elif defined(_MSC_VER)
@@ -629,6 +658,7 @@ static inline uint64_t isurus_str_rc_len_gen_fast(void) {
 
 /* Must be called while holding isurus_str_rc_lock(). */
 static inline void isurus_str_rc_bump_len_gen(void) {
+    if (!isurus_str_rc_mt) { isurus_str_rc_len_gen++; return; }
 #if defined(__GNUC__) || defined(__clang__)
     __atomic_store_n(&isurus_str_rc_len_gen, isurus_str_rc_len_gen + 1U, __ATOMIC_RELEASE);
 #elif defined(_MSC_VER)
@@ -666,6 +696,7 @@ static inline char* isurus_str_own(char* ptr) {
     isurus_str_rc_tab[ins].len = 0U;
     isurus_str_rc_tab[ins].cap = 0U;
     isurus_str_rc_tab[ins].state = 1U;
+    if (!isurus_str_rc_mt) { isurus_str_rc_live_allocs++; } else
 #if defined(__GNUC__) || defined(__clang__)
     __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs + 1, __ATOMIC_RELEASE);
 #elif defined(_MSC_VER)
@@ -708,12 +739,9 @@ static inline void isurus_str_dec(isurus_str s) {
             if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
                 if (isurus_str_rc_tab[idx].rc <= 1U) {
                     to_free = isurus_str_rc_tab[idx].ptr;
-                    isurus_str_rc_tab[idx].ptr = 0U;
-                    isurus_str_rc_tab[idx].rc = 0U;
-                    isurus_str_rc_tab[idx].len = 0U;
-                    isurus_str_rc_tab[idx].cap = 0U;
-                    isurus_str_rc_tab[idx].state = 2U;
+                    isurus_str_rc_erase_at(idx, mask);
                     isurus_str_rc_bump_len_gen();
+                    if (!isurus_str_rc_mt) { isurus_str_rc_live_allocs--; } else
 #if defined(__GNUC__) || defined(__clang__)
                     __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs - 1, __ATOMIC_RELEASE);
 #elif defined(_MSC_VER)
@@ -1005,16 +1033,18 @@ static inline void isurus_assert_str_eq(isurus_str a, isurus_str b) {
 static inline void isurus_oom(void);
 
 /* String & JSON stdlib helpers */
+static inline char* isurus_str_own_cap(char* ptr, size_t len, size_t cap);
 static inline isurus_str isurus_str_concat(isurus_str a, isurus_str b) {
     const char* sa = a ? a : "";
     const char* sb = b ? b : "";
     size_t la = strlen(sa);
     size_t lb = strlen(sb);
-    char* out = (char*)malloc(la + lb + 1);
+    size_t total = la + lb;
+    char* out = (char*)malloc(total + 1U);
     if (!out) isurus_oom();
     memcpy(out, sa, la);
-    memcpy(out + la, sb, lb + 1);
-    return isurus_str_own(out);
+    memcpy(out + la, sb, lb + 1U);
+    return isurus_str_own_cap(out, total, total + 1U);
 }
 
 static inline char* isurus_str_own_cap(char* ptr, size_t len, size_t cap) {
@@ -1048,6 +1078,7 @@ static inline char* isurus_str_own_cap(char* ptr, size_t len, size_t cap) {
     isurus_str_rc_tab[ins].len = len;
     isurus_str_rc_tab[ins].cap = cap;
     isurus_str_rc_tab[ins].state = 1U;
+    if (!isurus_str_rc_mt) { isurus_str_rc_live_allocs++; } else
 #if defined(__GNUC__) || defined(__clang__)
     __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs + 1, __ATOMIC_RELEASE);
 #elif defined(_MSC_VER)
@@ -1099,12 +1130,9 @@ static inline isurus_str isurus_str_concat_take(isurus_str a, isurus_str b) {
                             return a;
                         }
                         /* Remove old table entry before realloc so moved pointers re-hash cleanly. */
-                        isurus_str_rc_tab[idx].ptr = 0U;
-                        isurus_str_rc_tab[idx].rc = 0U;
-                        isurus_str_rc_tab[idx].len = 0U;
-                        isurus_str_rc_tab[idx].cap = 0U;
-                        isurus_str_rc_tab[idx].state = 2U;
+                        isurus_str_rc_erase_at(idx, mask);
                         isurus_str_rc_bump_len_gen();
+                        if (!isurus_str_rc_mt) { isurus_str_rc_live_allocs--; } else
 #if defined(__GNUC__) || defined(__clang__)
                         __atomic_store_n(&isurus_str_rc_live_allocs, isurus_str_rc_live_allocs - 1, __ATOMIC_RELEASE);
 #elif defined(_MSC_VER)
@@ -1359,10 +1387,21 @@ static inline isurus_str isurus_raw_args_get(int64_t idx) {
 }
 
 static inline isurus_str isurus_i64_to_str(int64_t n) {
-    char* buf = (char*)malloc(32);
+    char tmp[32];
+    size_t pos = sizeof(tmp);
+    tmp[--pos] = '\0';
+    int neg = (n < 0);
+    uint64_t u = neg ? ((uint64_t)(-(n + 1)) + 1ULL) : (uint64_t)n;
+    do {
+        tmp[--pos] = (char)('0' + (u % 10ULL));
+        u /= 10ULL;
+    } while (u != 0ULL);
+    if (neg) tmp[--pos] = '-';
+    size_t len = (sizeof(tmp) - 1U) - pos;
+    char* buf = (char*)malloc(len + 1U);
     if (!buf) isurus_oom();
-    snprintf(buf, 32, "%lld", (long long)n);
-    return isurus_str_own(buf);
+    memcpy(buf, tmp + pos, len + 1U);
+    return isurus_str_own_cap(buf, len, len + 1U);
 }
 
 static inline isurus_str isurus_f64_to_str(double x) {
@@ -1939,6 +1978,7 @@ static inline void isurus_scope_spawn(isurus_scope* s, void* (*fn)(void*), void*
         s->threads = nt;
         s->cap = ncap;
     }
+    isurus_str_rc_mt = 1;
     if (pthread_create(&s->threads[s->len], NULL, fn, arg) != 0) {
         fprintf(stderr, "ISURUS CONCURRENCY FAILURE: pthread_create failed\n");
         exit(104);
@@ -3809,11 +3849,16 @@ static inline void* isurus_arena_track(void* ptr) {
 }
 
 static inline void isurus_arena_reset(uint64_t mark) {
+    int freed = 0;
     while (isurus_arena_head && isurus_arena_head->id > mark) {
         isurus_arena_node_t* n = isurus_arena_head;
         isurus_arena_head = n->prev;
         free(n->ptr);
         free(n);
+        freed = 1;
+    }
+    if (freed) {
+        __atomic_fetch_add(&isurus_str_rc_len_gen, 1U, __ATOMIC_RELEASE);
     }
 }
 
@@ -3910,13 +3955,31 @@ static inline size_t isurus_jx_escape_into(const char* s, char* out) {
 }
 
 static inline const char* isurus_json_escape(const char* s) {
-    if (!s) return "";
-    size_t cap = isurus_jx_escape_len(s) + 1u;
-    char* out = (char*)isurus_arena_track(malloc(cap));
-    if (!out) return "";
+    if (!s || s[0] == '\0') return "";
+    size_t raw_len = 0u;
+    size_t esc_len = 0u;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        unsigned char c = *p++;
+        raw_len++;
+        if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') {
+            esc_len += 2u;
+        } else if (c < 0x20u) {
+            esc_len += 6u;
+        } else {
+            esc_len += 1u;
+        }
+    }
+    size_t cap = esc_len + 1u;
+    char* out = (char*)malloc(cap);
+    if (!out) isurus_oom();
+    if (esc_len == raw_len) {
+        memcpy(out, s, raw_len + 1u);
+        return isurus_str_own_cap(out, raw_len, cap);
+    }
     size_t j = isurus_jx_escape_into(s, out);
     out[j] = '\0';
-    return out;
+    return isurus_str_own_cap(out, j, cap);
 }
 
 
@@ -7451,6 +7514,54 @@ static inline isurus_str isurus_http_format_response(int64_t status, isurus_str 
         reason,
         ct,
         blen,
+        b
+    );
+    if (n < 0) out[0] = '\0';
+    return (isurus_str)isurus_arena_track(out);
+}
+
+static inline bool isurus_http_has_crlf(const char* s) {
+    if (!s) return false;
+    for (const unsigned char* p = (const unsigned char*)s; *p != '\0'; p++) {
+        if (*p == '\r' || *p == '\n') return true;
+    }
+    return false;
+}
+
+static inline isurus_str isurus_http_format_response_ka(
+    int64_t status,
+    isurus_str status_text,
+    isurus_str content_type,
+    isurus_str body,
+    bool keep_alive
+) {
+    const char* reason = (status_text && status_text[0] != '\0')
+        ? status_text
+        : isurus_http_status_reason(status);
+    const char* ct = (content_type && content_type[0] != '\0')
+        ? content_type
+        : "text/plain; charset=utf-8";
+    const char* b = body ? body : "";
+    if (isurus_http_has_crlf(reason) || isurus_http_has_crlf(ct)) {
+        char* err = (char*)malloc(1U);
+        if (!err) isurus_oom();
+        err[0] = '\0';
+        return (isurus_str)isurus_arena_track(err);
+    }
+    const char* conn = keep_alive ? "keep-alive" : "close";
+    size_t blen = strlen(b);
+    size_t cap = strlen(reason) + strlen(ct) + strlen(conn) + blen + 128U;
+    char* out = (char*)malloc(cap);
+    if (!out) isurus_oom();
+    int n = snprintf(
+        out,
+        cap,
+        "HTTP/1.1 %lld %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: %s\r\n\r\n%s",
+        (long long)status,
+        reason,
+        ct,
+        blen,
+        conn,
         b
     );
     if (n < 0) out[0] = '\0';

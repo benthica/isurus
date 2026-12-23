@@ -38,6 +38,7 @@ const KNOWN_HEAP_BUILTINS: &[&str] = &[
     "http_parse_header",
     "http_status_reason",
     "http_format_response",
+    "http_format_response_ka",
     "ws_accept_key",
     "ws_encode_text_frame",
     "ws_decode_frame",

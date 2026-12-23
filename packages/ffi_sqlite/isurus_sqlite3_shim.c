@@ -18,6 +18,30 @@
 typedef const char* isurus_str;
 
 /*
+ * Compile-time guarantee that opaque SQLite pointers fit in Isurus i64 handles.
+ */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(void*) <= sizeof(int64_t), "pointer must fit in int64_t");
+#elif defined(__GNUC__) || defined(__clang__)
+__extension__ _Static_assert(sizeof(void*) <= sizeof(int64_t), "pointer must fit in int64_t");
+#else
+typedef char isurus_sqlite3_ptr_fits_i64[(sizeof(void*) <= sizeof(int64_t)) ? 1 : -1];
+#endif
+
+/*
+ * Prefer sqlite3_close_v2 when available (SQLite >= 3.7.14) so closing a
+ * connection while statements remain unfinalized defers deallocation rather
+ * than returning SQLITE_BUSY and leaking the handle.
+ */
+static int isurus_sqlite3_close_db(sqlite3* db) {
+#if defined(SQLITE_VERSION_NUMBER) && SQLITE_VERSION_NUMBER >= 3007014
+    return sqlite3_close_v2(db);
+#else
+    return sqlite3_close(db);
+#endif
+}
+
+/*
  * Check that an Isurus i64 handle safely fits into a C pointer and is non-zero.
  */
 static sqlite3* isurus_to_db(int64_t conn) {
@@ -49,7 +73,7 @@ int64_t isurus_sqlite3_open(isurus_str path) {
     rc = sqlite3_open(path, &db);
     if (rc != SQLITE_OK) {
         if (db != NULL) {
-            (void)sqlite3_close(db);
+            (void)isurus_sqlite3_close_db(db);
         }
         return 0;
     }
@@ -61,7 +85,7 @@ int64_t isurus_sqlite3_open(isurus_str path) {
 #ifdef SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION
     rc = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, (int*)NULL);
     if (rc != SQLITE_OK) {
-        (void)sqlite3_close(db);
+        (void)isurus_sqlite3_close_db(db);
         return 0;
     }
 #endif
@@ -85,7 +109,7 @@ int64_t isurus_sqlite3_close(int64_t conn) {
     if (db == NULL) {
         return (int64_t)SQLITE_OK;
     }
-    return (int64_t)sqlite3_close(db);
+    return (int64_t)isurus_sqlite3_close_db(db);
 }
 
 int64_t isurus_sqlite3_prepare(int64_t conn, isurus_str sql) {

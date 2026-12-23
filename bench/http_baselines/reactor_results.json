@@ -1,0 +1,126 @@
+{
+  "isurus_server_reactor": {
+    "url": "http://127.0.0.1:18180/json",
+    "concurrency": 8,
+    "warmup": 50,
+    "keep_alive": false,
+    "total_requests": 500,
+    "ok_requests": 500,
+    "error_count": 0,
+    "status_counts": {
+      "200": 500
+    },
+    "duration_sec": 0.082637,
+    "req_per_sec": 6050.558,
+    "bytes_total": 14500,
+    "bytes_per_sec": 175466.196,
+    "latency_ms": {
+      "min": 0.0848,
+      "mean": 1.29,
+      "p50": 1.2056,
+      "p95": 2.6137,
+      "p99": 3.4215,
+      "max": 6.0516
+    },
+    "rss_kib": {
+      "pid": 22479,
+      "before": 140,
+      "peak": 140,
+      "after": 140
+    },
+    "sample_errors": []
+  },
+  "isurus_server_baseline": {
+    "url": "http://127.0.0.1:18181/json",
+    "concurrency": 8,
+    "warmup": 50,
+    "keep_alive": false,
+    "total_requests": 500,
+    "ok_requests": 500,
+    "error_count": 0,
+    "status_counts": {
+      "200": 500
+    },
+    "duration_sec": 0.103971,
+    "req_per_sec": 4809.048,
+    "bytes_total": 14500,
+    "bytes_per_sec": 139462.404,
+    "latency_ms": {
+      "min": 0.0898,
+      "mean": 1.6258,
+      "p50": 1.5062,
+      "p95": 2.9173,
+      "p99": 3.8213,
+      "max": 5.2154
+    },
+    "rss_kib": {
+      "pid": 22498,
+      "before": 140,
+      "peak": 140,
+      "after": 140
+    },
+    "sample_errors": []
+  },
+  "c99_server": {
+    "url": "http://127.0.0.1:18182/json",
+    "concurrency": 8,
+    "warmup": 50,
+    "keep_alive": false,
+    "total_requests": 500,
+    "ok_requests": 500,
+    "error_count": 0,
+    "status_counts": {
+      "200": 500
+    },
+    "duration_sec": 0.083103,
+    "req_per_sec": 6016.66,
+    "bytes_total": 14500,
+    "bytes_per_sec": 174483.151,
+    "latency_ms": {
+      "min": 0.0943,
+      "mean": 1.2912,
+      "p50": 1.2575,
+      "p95": 2.0633,
+      "p99": 2.8235,
+      "max": 3.5214
+    },
+    "rss_kib": {
+      "pid": 22517,
+      "before": 112,
+      "peak": 112,
+      "after": 112
+    },
+    "sample_errors": []
+  },
+  "rust_server": {
+    "url": "http://127.0.0.1:18183/json",
+    "concurrency": 8,
+    "warmup": 50,
+    "keep_alive": false,
+    "total_requests": 500,
+    "ok_requests": 500,
+    "error_count": 0,
+    "status_counts": {
+      "200": 500
+    },
+    "duration_sec": 0.084435,
+    "req_per_sec": 5921.693,
+    "bytes_total": 14500,
+    "bytes_per_sec": 171729.09,
+    "latency_ms": {
+      "min": 0.2847,
+      "mean": 1.3198,
+      "p50": 1.2572,
+      "p95": 2.1195,
+      "p99": 2.5057,
+      "max": 3.2777
+    },
+    "rss_kib": {
+      "pid": 22536,
+      "before": 440,
+      "peak": 440,
+      "after": 440
+    },
+    "sample_errors": []
+  }
+}
