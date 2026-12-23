@@ -129,6 +129,7 @@ impl<'a> Parser<'a> {
 
         while !matches!(self.peek().kind, TokenKind::Eof) {
             let span = self.peek().span;
+            let is_no_heap = self.parse_no_heap_attrs();
             let is_pub = if self.peek().kind == TokenKind::Pub {
                 self.advance();
                 true
@@ -155,7 +156,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Ident(ref s) if s == "extern" => {
                     self.advance();
-                    if let Some(f) = self.parse_fn(is_pub, true, span) {
+                    if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, span) {
                         functions.push(f);
                     }
                 }
@@ -172,7 +173,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 TokenKind::Fn => {
-                    if let Some(f) = self.parse_fn(is_pub, false, span) {
+                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, span) {
                         functions.push(f);
                     }
                 }
@@ -204,13 +205,42 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_no_heap_attrs(&mut self) -> bool {
+        let mut is_no_heap = false;
+        loop {
+            match self.peek().kind {
+                TokenKind::Hash if self.peek_next().kind == TokenKind::LBracket => {
+                    self.advance(); // '#'
+                    self.advance(); // '['
+                    if let Some((attr, _)) = self.expect_ident("attribute name") {
+                        if crate::no_heap::is_no_heap_attr(&attr) {
+                            is_no_heap = true;
+                        }
+                    }
+                    self.expect(TokenKind::RBracket, "']'");
+                }
+                TokenKind::At => {
+                    self.advance(); // '@'
+                    if let Some((attr, _)) = self.expect_ident("attribute name") {
+                        if crate::no_heap::is_no_heap_attr(&attr) {
+                            is_no_heap = true;
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+        is_no_heap
+    }
+
     fn parse_trait(&mut self, is_pub: bool, span: Span) -> Option<TraitDecl> {
         let (name, _) = self.expect_ident("trait name")?;
         self.expect(TokenKind::LBrace, "'{'");
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let mspan = self.peek().span;
-            if let Some(m) = self.parse_fn(true, true, mspan) {
+            let is_no_heap = self.parse_no_heap_attrs();
+            if let Some(m) = self.parse_fn(true, true, is_no_heap, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -228,7 +258,8 @@ impl<'a> Parser<'a> {
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let mspan = self.peek().span;
-            if let Some(m) = self.parse_fn(true, false, mspan) {
+            let is_no_heap = self.parse_no_heap_attrs();
+            if let Some(m) = self.parse_fn(true, false, is_no_heap, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -615,7 +646,7 @@ impl<'a> Parser<'a> {
         Some(cap)
     }
 
-    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, span: Span) -> Option<FnDecl> {
+    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, is_no_heap: bool, span: Span) -> Option<FnDecl> {
         if !self.expect(TokenKind::Fn, "'fn'") {
             return None;
         }
@@ -754,6 +785,7 @@ impl<'a> Parser<'a> {
         Some(FnDecl {
             is_pub,
             is_extern,
+            is_no_heap,
             name,
             type_params,
             type_param_bounds,

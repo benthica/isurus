@@ -2,6 +2,7 @@ use crate::checker;
 use crate::diag::json_escape;
 use crate::fmt;
 use crate::lexer;
+use crate::lsp_v31_hints;
 use crate::parser;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -161,6 +162,25 @@ fn extract_json_u64(json: &str, key: &str) -> Option<u64> {
     num.parse().ok()
 }
 
+fn extract_range_lines(json: &str, text: &str) -> (usize, usize) {
+    let default_end = text.lines().count();
+    let Some(range_idx) = json.find("\"range\"") else {
+        return (0, default_end);
+    };
+    let range_slice = &json[range_idx..];
+    let start_line = range_slice
+        .find("\"start\"")
+        .and_then(|i| extract_json_u64(&range_slice[i..], "line"))
+        .map(|n| n as usize)
+        .unwrap_or(0);
+    let end_line = range_slice
+        .find("\"end\"")
+        .and_then(|i| extract_json_u64(&range_slice[i..], "line"))
+        .map(|n| n as usize)
+        .unwrap_or(default_end);
+    (start_line, end_line)
+}
+
 fn diagnostics_notification(uri: &str, text: &str) -> String {
     let mut lsp_diags = Vec::new();
     match lexer::tokenize(uri, text).and_then(|t| parser::parse_module(uri, &t)) {
@@ -239,13 +259,25 @@ fn format_fn_hover(f: &crate::ast::FnDecl) -> String {
     }
 }
 
+fn format_fn_hover_with_v31(f: &crate::ast::FnDecl, text: &str) -> String {
+    let base = format_fn_hover(f);
+    if let Some(info) = lsp_v31_hints::analyze_module_hints(text)
+        .into_iter()
+        .find(|h| h.name == f.name)
+    {
+        format!("{}\n\n{}", base, lsp_v31_hints::format_v31_fn_hover(&info))
+    } else {
+        base
+    }
+}
+
 fn hover_info(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Option<String> {
     let tokens = lexer::tokenize(uri, text).ok()?;
     let module = parser::parse_module(uri, &tokens).ok()?;
     if let Some(ident) = word_at(text, line_zero, char_zero) {
         for f in &module.functions {
             if f.name == ident {
-                return Some(format_fn_hover(f));
+                return Some(format_fn_hover_with_v31(f, text));
             }
         }
         for s in &module.structs {
@@ -276,7 +308,7 @@ fn hover_info(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Opti
         if f.span.line == target_line
             || (target_line >= f.span.line && target_line <= f.span.line + 2)
         {
-            return Some(format_fn_hover(f));
+            return Some(format_fn_hover_with_v31(f, text));
         }
     }
     None
@@ -473,8 +505,9 @@ fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<Str
         "initialize" => {
             if let Some(id_str) = id {
                 out.push(format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"isurus-lsp\",\"version\":\"{}\"}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,{},\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"isurus-lsp\",\"version\":\"{}\"}}}}}}",
                     id_str,
+                    lsp_v31_hints::v31_server_capabilities_fragment(),
                     env!("CARGO_PKG_VERSION")
                 ));
             }
@@ -582,6 +615,19 @@ fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<Str
                     format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[]}}", id_str)
                 };
                 out.push(resp);
+            }
+        }
+        "textDocument/inlayHint" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let (start_line, end_line) = extract_range_lines(msg, &text);
+                out.push(lsp_v31_hints::handle_inlay_hint_request(
+                    &id_str,
+                    start_line,
+                    end_line,
+                    &text,
+                ));
             }
         }
         "shutdown" => {
@@ -781,5 +827,41 @@ mod tests {
             &mut docs,
         );
         assert!(notif_resps.is_empty());
+    }
+
+    #[test]
+    fn inlay_hint_and_v31_hover_integration() {
+        let mut docs = HashMap::new();
+        let (init_resps, _) = handle_lsp_message(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            &mut docs,
+        );
+        assert!(init_resps[0].contains("\"inlayHintProvider\":true"), "{}", init_resps[0]);
+
+        let uri = "file:///v31.isr";
+        let src = "mod v\npub fn inspect(xs: vec[i64], n: i64) -> i64 {\n    return n\n}\npub fn leaky() -> unit {\n    fs.read(\"a\")\n}\n";
+        docs.insert(uri.to_string(), src.to_string());
+
+        let (hover_resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":1,"character":9}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(hover_resps[0].contains("fn inspect (pure) — 0 pre, 0 post"), "{}", hover_resps[0]);
+        assert!(hover_resps[0].contains("inferred: pure"), "{}", hover_resps[0]);
+        assert!(hover_resps[0].contains("Perceus borrowed params: `xs`"), "{}", hover_resps[0]);
+
+        let (hint_resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"textDocument/inlayHint","params":{{"textDocument":{{"uri":"{}"}},"range":{{"start":{{"line":0,"character":0}},"end":{{"line":3,"character":0}}}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(hint_resps[0].contains(" &borrowed"), "{}", hint_resps[0]);
+        assert!(hint_resps[0].contains("#[no_heap]"), "{}", hint_resps[0]);
+        assert!(!hint_resps[0].contains("!undeclared:[fs]"), "{}", hint_resps[0]);
     }
 }

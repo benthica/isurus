@@ -74,6 +74,8 @@ pub enum TokenKind {
     Shl,
     Shr,
     Semi,
+    Hash,
+    At,
     Eof,
 }
 
@@ -376,6 +378,8 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
             '^' => Some(TokenKind::Caret),
             '~' => Some(TokenKind::Tilde),
             ';' => Some(TokenKind::Semi),
+            '#' => Some(TokenKind::Hash),
+            '@' => Some(TokenKind::At),
             _ => None,
         };
         if let Some(kind) = single {

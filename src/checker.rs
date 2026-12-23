@@ -1884,6 +1884,25 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             }
         }
     }
+    let mut no_heap_fns: HashSet<String> = HashSet::new();
+    for f in &module.functions {
+        if f.is_no_heap {
+            no_heap_fns.insert(f.name.clone());
+        }
+    }
+    for im in &module.impls {
+        for m in &im.methods {
+            if m.is_no_heap {
+                no_heap_fns.insert(format!("{}::{}", im.target_ty.display(), m.name));
+                no_heap_fns.insert(m.name.clone());
+            }
+        }
+    }
+    if !no_heap_fns.is_empty() {
+        let mut nh_diags = crate::no_heap::check_module_no_heap(file, module, &type_info, &no_heap_fns);
+        diags.append(&mut nh_diags);
+    }
+
     CheckResult { diags, type_info }
 }
 

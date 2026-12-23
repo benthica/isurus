@@ -1,5 +1,7 @@
+use crate::perceus_opt::{self, PerceusPlan};
 use crate::ast::*;
 use crate::checker::TypeInfo;
+use crate::line_map::{LineEmitter, SourceMap};
 use crate::pqc;
 use std::collections::{HashMap, HashSet};
 
@@ -42,6 +44,7 @@ pub fn emit_with_hook_options(
     debug: bool,
 ) -> String {
     let pqc_structs = pqc::structs();
+    let perceus = perceus_opt::analyze_module(module);
     let mtd_seed = if hardened {
         compute_mtd_seed(&module.name)
     } else {
@@ -50,6 +53,7 @@ pub fn emit_with_hook_options(
     let mut gen = CGen {
         module,
         type_info,
+        perceus,
         structs: HashMap::new(),
         enums: HashMap::new(),
         out: format!("{}\n{}\n", include_str!("../runtime/isurus_rt.h"), hook),
@@ -70,7 +74,12 @@ pub fn emit_with_hook_options(
         hardened,
         mtd_seed,
         debug,
-        last_emitted_line: 0,
+        source_map: {
+            let mut sm = SourceMap::new();
+            sm.register_filename_only(0, format!("{}.isr", module.name));
+            sm
+        },
+        line_emitter: LineEmitter::new(debug),
     };
     for s in module.structs.iter().chain(&pqc_structs) {
         gen.structs.insert(s.name.clone(), s);
@@ -138,6 +147,7 @@ fn mtd_shuffled_indices(len: usize, seed: u64, tag: &str) -> Vec<usize> {
 struct CGen<'a> {
     module: &'a Module,
     type_info: &'a TypeInfo,
+    perceus: PerceusPlan,
     structs: HashMap<String, &'a StructDecl>,
     enums: HashMap<String, &'a EnumDecl>,
     out: String,
@@ -158,7 +168,8 @@ struct CGen<'a> {
     hardened: bool,
     mtd_seed: u64,
     debug: bool,
-    last_emitted_line: usize,
+    source_map: SourceMap,
+    line_emitter: LineEmitter,
 }
 
 impl<'a> CGen<'a> {
@@ -181,15 +192,17 @@ impl<'a> CGen<'a> {
     }
 
     fn emit_line_directive(&mut self, span: Span) {
-        if !self.debug || span.line == 0 || span.line == self.last_emitted_line {
+        if !self.debug {
             return;
         }
-        self.last_emitted_line = span.line;
-        self.out.push_str(&format!(
-            "#line {} \"{}.isr\"\n",
+        let fallback = format!("{}.isr", self.module.name);
+        self.line_emitter.push_span(
+            &mut self.out,
+            &self.source_map,
+            span.file_id,
             span.line,
-            c_escape(&self.module.name)
-        ));
+            &fallback,
+        );
     }
 
     fn pqc_builtin(&mut self, name: &str, f: &FnDecl) -> Option<pqc::Builtin> {
@@ -970,7 +983,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
-                    if cty == Self::ISURUS_STR_IMMORTAL {
+                    if Self::is_non_owning_rc_tag(&cty) {
                         continue;
                     }
                     self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
@@ -994,14 +1007,14 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
             self.zeroize_scopes.push(Vec::new());
             self.track_secret_parameters(&f.params);
 
-            self.last_emitted_line = 0;
+            self.line_emitter.reset_function();
             if f.span.line > 0 {
-                self.out.push_str(&format!(
-                    "#line {} \"{}.isr\"\n",
-                    f.span.line,
-                    c_escape(&self.module.name)
-                ));
-                self.last_emitted_line = f.span.line;
+                let fallback = format!("{}.isr", self.module.name);
+                let filename = self.source_map.filename(f.span.file_id).unwrap_or(&fallback);
+                if let Some(dir) = crate::line_map::format_line_directive(f.span.line, filename) {
+                    self.out.push_str(&dir);
+                }
+                self.line_emitter.emit_file_line(f.span.file_id, f.span.line, filename);
             }
             if f.name == "main" {
                 self.out.push_str(&format!(
@@ -1049,7 +1062,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
             // Emit RC dec for function-level vec locals on fallthrough
             let top_rc = self.rc_scopes.pop().unwrap_or_default();
             for (vname, cty) in top_rc.into_iter().rev() {
-                if cty == Self::ISURUS_STR_IMMORTAL {
+                if Self::is_non_owning_rc_tag(&cty) {
                     continue;
                 }
                 self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
@@ -1114,6 +1127,11 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
     }
 
     const ISURUS_STR_IMMORTAL: &'static str = "isurus_str_immortal";
+    const ISURUS_RC_BORROWED: &'static str = "isurus_rc_borrowed";
+
+    fn is_non_owning_rc_tag(cty: &str) -> bool {
+        cty == Self::ISURUS_STR_IMMORTAL || cty == Self::ISURUS_RC_BORROWED
+    }
 
     fn is_immortal_str_name(&self, name: &str) -> bool {
         self.rc_scopes
@@ -1290,7 +1308,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
         let mut to_dec = Vec::new();
         for scope in self.rc_scopes.iter().rev() {
             for (vname, cty) in scope.iter().rev() {
-                if cty == Self::ISURUS_STR_IMMORTAL || skip_vars.iter().any(|s| s == vname) {
+                if Self::is_non_owning_rc_tag(cty) || skip_vars.iter().any(|s| s == vname) {
                     continue;
                 }
                 to_dec.push((vname.clone(), cty.clone()));
@@ -1338,7 +1356,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
         }
         if let Some(scope) = self.rc_scopes.pop() {
             for (vname, cty) in scope.into_iter().rev() {
-                if cty == Self::ISURUS_STR_IMMORTAL {
+                if Self::is_non_owning_rc_tag(&cty) {
                     continue;
                 }
                 self.out
@@ -1359,7 +1377,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
         }
         for scope in self.rc_scopes.iter().skip(target_depth).rev() {
             for (vname, cty) in scope.iter().rev() {
-                if cty == Self::ISURUS_STR_IMMORTAL {
+                if Self::is_non_owning_rc_tag(&cty) {
                     continue;
                 }
                 self.out
@@ -1400,8 +1418,13 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     resolved_ty == Type::Str && self.is_immortal_str_expr(&value.kind);
                 // If aliasing an existing RC vec/map/str/struct variable or borrowing a field/index, increment refcount (Perceus RC)
                 let is_managed = self.is_managed_ty(&resolved_ty);
-                let needs_inc =
-                    is_managed && Self::is_borrowed_alias(&value.kind) && !is_immortal_str;
+                let skip_for_borrow = !*mutable
+                    && matches!(&value.kind, ExprKind::Ident(_))
+                    && self.perceus.can_skip_rc_inc(&f.name, &val_c);
+                let needs_inc = is_managed
+                    && Self::is_borrowed_alias(&value.kind)
+                    && !is_immortal_str
+                    && !skip_for_borrow;
                 if needs_inc {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
@@ -1419,7 +1442,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 }
                 if is_managed {
                     if let Some(scope) = self.rc_scopes.last_mut() {
-                        let tag = if is_immortal_str && !*mutable {
+                        let tag = if skip_for_borrow {
+                            Self::ISURUS_RC_BORROWED.to_string()
+                        } else if is_immortal_str && !*mutable {
                             Self::ISURUS_STR_IMMORTAL.to_string()
                         } else {
                             ct
@@ -2353,8 +2378,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     "uncertain" | "secret" | "untrusted" | "canary" | "trust" | "declassify" | "settle"
                 );
                 let mut ac = Vec::new();
-                for a in args {
+                for (arg_idx, a) in args.iter().enumerate() {
                     let raw = self.emit_expr(a, f, indent, prelude);
+                    let _is_borrowed_arg = self.perceus.is_param_borrowed(callee, arg_idx);
                     let arg_c = if is_passthrough_wrapper {
                         raw
                     } else {
@@ -3365,7 +3391,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 }
                 for scope in self.rc_scopes.iter().rev() {
                     for (vname, cty) in scope.iter().rev() {
-                        if cty == Self::ISURUS_STR_IMMORTAL {
+                        if Self::is_non_owning_rc_tag(&cty) {
                             continue;
                         }
                         dec_lines
@@ -3492,6 +3518,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 let closure_fn = FnDecl {
                     is_pub: false,
                     is_extern: false,
+                    is_no_heap: false,
                     name: cname.clone(),
                     type_params: Vec::new(),
                     type_param_bounds: Vec::new(),
@@ -3516,7 +3543,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
-                    if cty == Self::ISURUS_STR_IMMORTAL {
+                    if Self::is_non_owning_rc_tag(&cty) {
                         continue;
                     }
                     self.out.push_str(&format!("    {cty}_dec({vname});\n"));
