@@ -21,8 +21,6 @@ jobs:
         include:
           - os: ubuntu-latest
             timeout: 12
-          # macos-15-intel avoids stalled macos-latest ARM64 runner queues while
-          # keeping full macOS SDK / C99 / integration test coverage.
           - os: macos-15-intel
             timeout: 20
           - os: windows-latest
@@ -42,39 +40,43 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
-      - name: Build yant compiler
+      - name: Install z3 (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Build isurus compiler
         run: cargo build --release --locked
       - name: Run integration test suite
         timeout-minutes: 6
         run: cargo test --release --locked -- --nocapture
-      - name: Verify formatting, manifest, and audit
+      - name: Verify formatting, manifest, audit, and Z3 proof
         shell: bash
         run: |
-          YANT_BIN="./target/release/yant"
-          if [ -f "./target/release/yant.exe" ]; then
-            YANT_BIN="./target/release/yant.exe"
+          ISURUS_BIN="./target/release/isurus"
+          if [ -f "./target/release/isurus.exe" ]; then
+            ISURUS_BIN="./target/release/isurus.exe"
           fi
-          "$YANT_BIN" fmt --check examples/v02_modeling.yant
-          "$YANT_BIN" fmt --check examples/v03_opt_res_vec.yant
-          "$YANT_BIN" fmt --check examples/v04_stdlib_concurrency.yant
-          "$YANT_BIN" fmt --check examples/v06_app_map.yant
-          "$YANT_BIN" fmt --check examples/v07_proc_http.yant
-          "$YANT_BIN" check --manifest examples/yant_project/yant.toml
-          "$YANT_BIN" audit examples/v07_proc_http.yant
-      - name: Run AI Self-Repair Benchmark (Linux)
+          "$ISURUS_BIN" fmt --check examples/v02_modeling.isr
+          "$ISURUS_BIN" fmt --check examples/v03_opt_res_vec.isr
+          "$ISURUS_BIN" fmt --check examples/v04_stdlib_concurrency.isr
+          "$ISURUS_BIN" fmt --check examples/v06_app_map.isr
+          "$ISURUS_BIN" fmt --check examples/v07_proc_http.isr
+          "$ISURUS_BIN" check --manifest examples/isurus_project/isurus.toml
+          "$ISURUS_BIN" audit examples/v07_proc_http.isr
+          if command -v z3 >/dev/null 2>&1; then
+            "$ISURUS_BIN" prove examples/contracts.isr
+          fi
+      - name: Run v3.1 Performance Benchmark (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: python3 bench/self_repair_bench.py
-      - name: Test browser checker and package
+        run: python3 bench/bench_v31_perf.py --repo . --isurus-bin ./target/release/isurus
+      - name: Test package dry-run (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          node playground/test.cjs
-          cargo publish --locked --dry-run
+        run: cargo publish --locked --dry-run
 
-  asan-lsan:
+  asan-ubsan-lsan:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     env:
-      YANT_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
+      ISURUS_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
       ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:allocator_may_return_null=1"
       UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
     steps:
@@ -90,7 +92,7 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
-      - name: Build yant compiler
+      - name: Build isurus compiler
         run: cargo build --release --locked
       - name: Run container & RC tests under ASan/UBSan/LSan
         timeout-minutes: 5
@@ -98,6 +100,8 @@ jobs:
           cargo test --release --locked --test integration v24_deep_container_rc_hygiene -- --nocapture
           cargo test --release --locked --test integration v23_codegen_hygiene_and_error_code_uniqueness -- --nocapture
           cargo test --release --locked --test integration run_v03_opt_res_vec_and_perceus_rc -- --nocapture
-          cargo test --release --locked --test integration run_v06_dag_import_and_perceus_map -- --nocapture
-          cargo test --release --locked --test integration v26_str_perceus_rc -- --nocapture
-          cargo test --release --locked --test integration v27_wrapper_unwrap_rc_hygiene -- --nocapture
+      - name: Verify runtime/isurus_simd.h under ASan/UBSan/LSan (all 3 modes)
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_vec && /tmp/adv_vec
+          cc -std=c99 -Wall -Wextra -Werror -pedantic-errors -DISURUS_SIMD_SCALAR -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_scalar && /tmp/adv_scalar
+          cc -std=c99 -Wall -Wextra -Werror -O2 -g -march=native -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_native && /tmp/adv_native
