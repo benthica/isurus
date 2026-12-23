@@ -30,7 +30,7 @@
     },
     {
       "name": "keyword.control.isr",
-      "match": "\\b(if|else|while|for|in|match|return|scope|spawn|pre|post|uses)\\b"
+      "match": "\\b(if|else|while|for|in|match|return|scope|spawn|pre|post|invariant|uses)\\b"
     },
     {
       "name": "storage.modifier.isr",
