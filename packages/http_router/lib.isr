@@ -44,6 +44,57 @@ pub fn encode_response(resp: HttpResponse) -> str {
     return http_format_response(resp.status, resp.content_type, resp.body)
 }
 
+pub fn response_json_error(status: i64, code: str, message: str) -> HttpResponse {
+    let e_code = json_escape(code)
+    let e_msg = json_escape(message)
+    let s_code = i64_to_str(status)
+    let p1 = str_concat("{\"error\":\"", e_code)
+    let p2 = str_concat(p1, "\",\"message\":\"")
+    let p3 = str_concat(p2, e_msg)
+    let p4 = str_concat(p3, "\",\"status\":")
+    let p5 = str_concat(p4, s_code)
+    let body = str_concat(p5, "}")
+    return response_json(status, body)
+}
+
+pub fn cors_headers(origin: str, methods: str, headers: str) -> str {
+    let l1 = str_concat(str_concat("Access-Control-Allow-Origin: ", origin), "\r\n")
+    let l2 = str_concat(str_concat("Access-Control-Allow-Methods: ", methods), "\r\n")
+    let l3 = str_concat(str_concat("Access-Control-Allow-Headers: ", headers), "\r\n")
+    return str_concat(str_concat(l1, l2), l3)
+}
+
+pub fn security_headers() -> str {
+    let l1 = "X-Content-Type-Options: nosniff\r\n"
+    let l2 = "X-Frame-Options: DENY\r\n"
+    let l3 = "Referrer-Policy: no-referrer\r\n"
+    return str_concat(str_concat(l1, l2), l3)
+}
+
+pub fn encode_response_with_headers(resp: HttpResponse, extra_headers: str) -> str {
+    let base = encode_response(resp)
+    if str_len(extra_headers) == 0 {
+        return base
+    }
+    let mut normalized = extra_headers
+    if !str_ends_with(normalized, "\r\n") {
+        normalized = str_concat(normalized, "\r\n")
+    }
+    let sep = "\r\n\r\n"
+    let parts = str_split(base, sep)
+    if parts.len() < 2 {
+        return base
+    }
+    let mut body = parts[1]
+    let mut i = 2
+    while i < parts.len() {
+        body = str_concat(str_concat(body, sep), parts[i])
+        i = i + 1
+    }
+    let head_with_extra = str_concat(str_concat(parts[0], "\r\n"), normalized)
+    return str_concat(str_concat(head_with_extra, "\r\n"), body)
+}
+
 pub fn apply_middleware(
     mw: fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse,
     next: fn(HttpRequest) -> HttpResponse,

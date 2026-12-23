@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-language benchmark harness: Isurus 3.1.1 vs C99 (cc -O2) vs Rust (rustc -O).
+"""Cross-language benchmark harness: Isurus vs C99 (cc -O2) vs Rust (rustc -O).
 
 Compiles and runs matched workloads (`hello`, `collatz`, `dot2d`, `str_concat`,
 `str_len`), verifies identical stdout across all three languages, and writes
@@ -158,10 +158,18 @@ def fmt_kb(val: int | None) -> str:
     return f"{val / 1024.0:.1f} KiB"
 
 
+def format_isurus_label(version_line: str) -> str:
+    parts = version_line.strip().split()
+    if len(parts) >= 2 and parts[0].lower() == "isurus":
+        return f"Isurus {parts[1]}"
+    return "Isurus"
+
+
 def render_markdown(data: dict[str, Any]) -> str:
     meta = data["meta"]
+    isurus_label = format_isurus_label(meta["versions"].get("isurus", ""))
     lines: list[str] = [
-        "# Cross-Language Benchmark: Isurus 3.1.1 vs C99 vs Rust",
+        f"# Cross-Language Benchmark: {isurus_label} vs C99 vs Rust",
         "",
         f"- **Date (UTC):** {meta['timestamp_utc']}",
         f"- **Host:** {meta['platform']} | CPU: {meta['cpu_model']} ({meta['cpu_count']} logical cores)",
@@ -173,7 +181,7 @@ def render_markdown(data: dict[str, Any]) -> str:
         "",
         "## Runtime Comparison (Median Wall-Clock, ms)",
         "",
-        "| Workload | Output | Match | Isurus 3.1.1 (ms) | C99 `-O2` (ms) | Rust `-O` (ms) | Isurus / C99 | Isurus / Rust |",
+        f"| Workload | Output | Match | {isurus_label} (ms) | C99 `-O2` (ms) | Rust `-O` (ms) | Isurus / C99 | Isurus / Rust |",
         "| --- | --- | :---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for w in data["workloads"]:
@@ -239,7 +247,7 @@ def render_markdown(data: dict[str, Any]) -> str:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Benchmark Isurus 3.1.1 vs C99 (-O2) vs Rust (-O).")
+    parser = argparse.ArgumentParser(description="Benchmark Isurus vs C99 (-O2) vs Rust (-O).")
     parser.add_argument("--isurus", default=DEFAULT_ISURUS, help="Path to isurus compiler binary")
     parser.add_argument("--cc", default="cc", help="C99 compiler command")
     parser.add_argument("--rustc", default="rustc", help="Rust compiler command")

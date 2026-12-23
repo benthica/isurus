@@ -1,0 +1,107 @@
+mod test_http_router
+
+import lib
+
+pub fn test_parse_request_and_text_json_responses() -> bool {
+    let raw = "GET /users/42?tab=profile HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    let req = parse_request(raw)
+    let txt = encode_response(response_text(200, "hello"))
+    let js = encode_response(response_json(201, "{\"ok\":true}"))
+    return str_eq(req.method, "GET")
+        && str_eq(req.path, "/users/42")
+        && str_contains(txt, "200 OK")
+        && str_contains(txt, "text/plain; charset=utf-8")
+        && str_contains(txt, "hello")
+        && str_contains(js, "201 Created")
+        && str_contains(js, "application/json")
+        && str_contains(js, "{\"ok\":true}")
+}
+
+pub fn test_response_json_error_escapes_fields() -> bool {
+    let resp = response_json_error(400, "bad_input", "missing \"id\" field")
+    return resp.status == 400
+        && str_eq(resp.content_type, "application/json")
+        && str_contains(resp.body, "\"error\":\"bad_input\"")
+        && str_contains(resp.body, "\"message\":\"missing \\\"id\\\" field\"")
+        && str_contains(resp.body, "\"status\":400")
+}
+
+pub fn test_cors_and_security_headers() -> bool {
+    let cors = cors_headers("https://example.com", "GET, POST", "Content-Type")
+    let sec = security_headers()
+    let combined = str_concat(cors, sec)
+    let resp = response_json(200, "first\r\n\r\nsecond")
+    let wire = encode_response_with_headers(resp, combined)
+    let parts = str_split(wire, "\r\n\r\n")
+    return str_contains(cors, "Access-Control-Allow-Origin: https://example.com\r\n")
+        && str_contains(cors, "Access-Control-Allow-Methods: GET, POST\r\n")
+        && str_contains(cors, "Access-Control-Allow-Headers: Content-Type\r\n")
+        && str_contains(sec, "X-Content-Type-Options: nosniff\r\n")
+        && str_contains(sec, "X-Frame-Options: DENY\r\n")
+        && str_contains(sec, "Referrer-Policy: no-referrer\r\n")
+        && parts.len() == 3
+        && str_contains(parts[0], "Access-Control-Allow-Origin: https://example.com")
+        && str_contains(parts[0], "X-Content-Type-Options: nosniff")
+        && str_eq(parts[1], "first")
+        && str_eq(parts[2], "second")
+}
+
+pub fn test_encode_response_with_headers_edge_cases() -> bool {
+    let resp = response_text(200, "ok")
+    let plain = encode_response(resp)
+    let same = encode_response_with_headers(resp, "")
+    let no_crlf = encode_response_with_headers(resp, "X-Custom: 1")
+    return str_eq(plain, same)
+        && str_contains(no_crlf, "X-Custom: 1\r\n\r\nok")
+}
+
+pub fn test_route_dispatch_and_middleware() -> bool {
+    let get_user = fn(req: HttpRequest) -> HttpResponse {
+        match http_route_param("/users/:id", req.path, "id") {
+            Some(id) => { return response_text(200, str_concat("user=", id)) }
+            None => { return response_json_error(400, "missing_id", "missing id") }
+        }
+    }
+    let mw = fn(req: HttpRequest, next: fn(HttpRequest) -> HttpResponse) -> HttpResponse {
+        let inner = next(req)
+        return response_text(inner.status, str_concat("mw:", inner.body))
+    }
+    let routes = [Route { method: "GET", pattern: "/users/:id", handler: get_user }]
+
+    let ok_req = parse_request("GET /users/7 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    let nf_req = parse_request("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    let ma_req = parse_request("POST /users/7 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+
+    let ok_resp = route_dispatch(routes, ok_req)
+    let nf_resp = route_dispatch(routes, nf_req)
+    let ma_resp = route_dispatch(routes, ma_req)
+    let wrapped = apply_middleware(mw, get_user, ok_req)
+
+    return ok_resp.status == 200
+        && str_eq(ok_resp.body, "user=7")
+        && nf_resp.status == 404
+        && ma_resp.status == 405
+        && wrapped.status == 200
+        && str_eq(wrapped.body, "mw:user=7")
+}
+
+pub fn test_websocket_helpers() -> bool {
+    let ws_req = "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    let up = ws_handshake_or_bad_request(ws_req)
+    let bad = ws_handshake_or_bad_request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    let frame = ws_encode_text_frame("ping")
+    let mut echoed = false
+    match ws_echo_text_frame(frame) {
+        Some(out_frame) => {
+            match ws_decode_frame(out_frame) {
+                Some(msg) => { echoed = str_eq(msg, "ping") }
+                None => { echoed = false }
+            }
+        }
+        None => { echoed = false }
+    }
+    return str_contains(up, "101 Switching Protocols")
+        && str_contains(up, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+        && str_contains(bad, "400 Bad Request")
+        && echoed
+}
