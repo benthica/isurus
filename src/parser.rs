@@ -248,6 +248,12 @@ impl<'a> Parser<'a> {
             });
             if self.peek().kind == TokenKind::Comma {
                 self.advance();
+            } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                let sp = self.peek().span;
+                self.err(sp, "expected ',' after struct field (or '}' to close struct)");
+                if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                    break;
+                }
             } else {
                 break;
             }
@@ -1425,6 +1431,12 @@ impl<'a> Parser<'a> {
                         fields.push((fname, val));
                         if self.peek().kind == TokenKind::Comma {
                             self.advance();
+                        } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                            let sp = self.peek().span;
+                            self.err(sp, "expected ',' after struct field (or '}' to close struct)");
+                            if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                                break;
+                            }
                         } else {
                             break;
                         }

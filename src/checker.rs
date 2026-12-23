@@ -4417,6 +4417,14 @@ impl<'a> FnChecker<'a> {
                             }
                             self.type_info.resolved_methods.insert(expr.span, mangled.clone());
                             Some(sig.ret.clone())
+                        } else if let (Type::Vec(elem), "at") = (&recv_ty, method.as_str()) {
+                            self.err_patch(
+                                expr.span,
+                                "E201_UNKNOWN_SYMBOL",
+                                format!("no method 'at' on type {}", recv_ty.display()),
+                                "use indexing v[i] or v.get(i) (returns opt[T])",
+                            );
+                            Some((**elem).clone())
                         } else {
                             self.err(
                                 expr.span,

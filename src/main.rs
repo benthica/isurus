@@ -333,6 +333,24 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
                 out_opt = Some(args[i + 1].clone());
                 i += 1;
             }
+            other if other.starts_with("--")
+                || (other.starts_with('-')
+                    && other.len() >= 2
+                    && other.chars().nth(1).map(|c| c.is_ascii_alphabetic()).unwrap_or(false)) =>
+            {
+                eprintln!(
+                    "{}",
+                    diag::Diagnostic::new(
+                        "E001_IO_ERROR",
+                        "cli",
+                        0,
+                        0,
+                        format!("unknown flag '{}' (use '--' before passing flags to the program)", other),
+                    )
+                    .format_human()
+                );
+                exit(1);
+            }
             other => positional.push(other.to_string()),
         }
         i += 1;

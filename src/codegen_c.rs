@@ -2632,9 +2632,24 @@ fn c_escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) <= 0x1f || (c as u32) == 0x7f => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\{:03o}", c as u32);
+            }
             c => out.push(c),
         }
     }
     out
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::c_escape;
+
+    #[test]
+    fn c_escape_escapes_ascii_control_bytes_as_octal() {
+        assert_eq!(c_escape("\x1b[31mhi\x07\x7f\n\t\"\\"), "\\033[31mhi\\007\\177\\n\\t\\\"\\\\");
+    }
+}
