@@ -1875,6 +1875,16 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
     ) -> (String, Option<String>) {
         match pat {
             Pattern::Wildcard => ("1".to_string(), None),
+            Pattern::Int(n) => {
+                let lit = match scrut_ty {
+                    Type::U8 => format!("((uint8_t){})", n),
+                    Type::U32 => format!("((uint32_t){}U)", n),
+                    Type::U64 => format!("((uint64_t){}ULL)", n),
+                    _ if *n == i64::MIN => "((int64_t)(-9223372036854775807LL - 1))".to_string(),
+                    _ => format!("((int64_t){}LL)", n),
+                };
+                (format!("{} == {}", stmp, lit), None)
+            }
             Pattern::OptSome(binding) => {
                 let cond = format!("{}.is_some", stmp);
                 let bind = if let (Some(bname), Type::Opt(inner)) = (binding, scrut_ty) {

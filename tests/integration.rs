@@ -6285,4 +6285,230 @@ pub fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn match_int_patterns() {
+    let dir = std::env::temp_dir().join(format!("yant_match_int_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let p_ok = dir.join("ok.yt");
+    std::fs::write(
+        &p_ok,
+        r#"
+mod main
+
+fn classify(x: i64) -> str {
+    let borrowed = str_concat("bor", "rowed")
+    let out: str = match x {
+        0 => "zero",
+        1 => "one",
+        -1 => borrowed,
+        42 => str_concat("ans", "wer"),
+        _ => "other",
+    }
+    return out
+}
+
+fn stmt_match(x: i64) -> i64 {
+    let mut r: i64 = 0
+    match x {
+        0 => { r = 100 },
+        1 => { r = 101 },
+        -1 => { r = 99 },
+        42 => { r = 420 },
+        _ => { r = -999 },
+    }
+    return r
+}
+
+fn loop_match() -> i64 uses [IO] {
+    let mut i: i64 = -2
+    let mut sum: i64 = 0
+    while i < 50 {
+        i = i + 1
+        let tmp = str_concat("iter_", "tmp")
+        match i {
+            -1 => {
+                print(tmp)
+                continue
+            },
+            0 => { continue },
+            1 => { sum = sum + 1 },
+            42 => {
+                sum = sum + 42
+                break
+            },
+            _ => { sum = sum + 0 },
+        }
+    }
+    return sum
+}
+
+pub fn main() uses [IO] {
+    print(classify(0))
+    print(classify(1))
+    print(classify(-1))
+    print(classify(42))
+    print(classify(7))
+
+    print_i64(stmt_match(0))
+    print_i64(stmt_match(1))
+    print_i64(stmt_match(-1))
+    print_i64(stmt_match(42))
+    print_i64(stmt_match(7))
+
+    print_i64(loop_match())
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    // 1. Run via yant run
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "yant run stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let expected = "zero\none\nborrowed\nanswer\nother\n100\n101\n99\n420\n-999\niter_tmp\n43\n0\n0";
+    assert_eq!(stdout_norm(&run).trim(), expected);
+
+    // 2. Emit C and compile/run under strict C99 + ASan + UBSan
+    let c_path = dir.join("ok.c");
+    let bin_path = dir.join("ok_asan");
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "emit-c stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    std::fs::write(&c_path, &emit.stdout).unwrap();
+    let gcc = Command::new("gcc")
+        .args([
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=address,undefined",
+            "-pthread",
+            c_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc stderr:\n{}",
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+    let run_asan = Command::new(&bin_path).output().unwrap();
+    assert!(
+        run_asan.status.success(),
+        "asan stderr:\n{}",
+        String::from_utf8_lossy(&run_asan.stderr)
+    );
+    assert_eq!(stdout_norm(&run_asan).trim(), expected);
+
+    // 3. Reject missing wildcard on integer match
+    let p_no_wc = dir.join("no_wc.yt");
+    std::fs::write(
+        &p_no_wc,
+        r#"
+mod main
+
+pub fn main() -> i64 {
+    let x: i64 = 1
+    match x {
+        0 => { return 0 },
+        1 => { return 1 },
+    }
+    return 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_wc = Command::new(yant_bin())
+        .args(["check", p_no_wc.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_wc.status.success());
+    let stderr_wc = String::from_utf8_lossy(&chk_wc.stderr);
+    assert!(
+        stderr_wc.contains("E207_NON_EXHAUSTIVE_MATCH"),
+        "expected E207_NON_EXHAUSTIVE_MATCH, got:\n{}",
+        stderr_wc
+    );
+
+    // 4. Reject integer pattern on non-integer scrutinee
+    let p_bad_ty = dir.join("bad_ty.yt");
+    std::fs::write(
+        &p_bad_ty,
+        r#"
+mod main
+
+pub fn main() -> i64 {
+    let s: str = "hi"
+    match s {
+        0 => { return 0 },
+        _ => { return 1 },
+    }
+    return 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_ty = Command::new(yant_bin())
+        .args(["check", p_bad_ty.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_ty.status.success());
+    let stderr_ty = String::from_utf8_lossy(&chk_ty.stderr);
+    assert!(
+        stderr_ty.contains("E202_TYPE_MISMATCH"),
+        "expected E202_TYPE_MISMATCH, got:\n{}",
+        stderr_ty
+    );
+
+    // 5. Reject negative integer pattern on u64 scrutinee
+    let p_neg_u64 = dir.join("neg_u64.yt");
+    std::fs::write(
+        &p_neg_u64,
+        r#"
+mod main
+
+pub fn main() -> i64 {
+    let u: u64 = 1
+    match u {
+        -1 => { return 0 },
+        _ => { return 1 },
+    }
+    return 2
+}
+"#,
+    )
+    .unwrap();
+    let chk_neg = Command::new(yant_bin())
+        .args(["check", p_neg_u64.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!chk_neg.status.success());
+    let stderr_neg = String::from_utf8_lossy(&chk_neg.stderr);
+    assert!(
+        stderr_neg.contains("E202_TYPE_MISMATCH"),
+        "expected E202_TYPE_MISMATCH, got:\n{}",
+        stderr_neg
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 

@@ -235,6 +235,7 @@ pub enum Pattern {
     OptNone,
     ResOk(Option<String>),
     ResErr(Option<String>),
+    Int(i64),
     Wildcard,
 }
 

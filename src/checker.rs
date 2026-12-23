@@ -2630,6 +2630,56 @@ impl<'a> FnChecker<'a> {
             Pattern::Wildcard => {
                 *has_wildcard = true;
             }
+            Pattern::Int(n) => match scrut_ty {
+                Type::I64 => {
+                    covered.insert(n.to_string());
+                }
+                Type::U8 => {
+                    if *n < 0 || *n > u8::MAX as i64 {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!("integer pattern {} is out of range for type u8", n),
+                        );
+                    } else {
+                        covered.insert(n.to_string());
+                    }
+                }
+                Type::U32 => {
+                    if *n < 0 || *n > u32::MAX as i64 {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!("integer pattern {} is out of range for type u32", n),
+                        );
+                    } else {
+                        covered.insert(n.to_string());
+                    }
+                }
+                Type::U64 => {
+                    if *n < 0 {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "negative integer pattern {} does not match unsigned type u64",
+                                n
+                            ),
+                        );
+                    } else {
+                        covered.insert(n.to_string());
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!(
+                        "integer pattern {} does not match type {}",
+                        n,
+                        scrut_ty.display()
+                    ),
+                ),
+            },
             Pattern::OptSome(binding) => match scrut_ty {
                 Type::Opt(inner) => {
                     covered.insert("Some".to_string());
@@ -2785,6 +2835,7 @@ impl<'a> FnChecker<'a> {
                 }
                 m
             }
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 => vec!["_".to_string()],
             _ => Vec::new(),
         };
 

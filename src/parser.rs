@@ -683,6 +683,31 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RParen, "')'");
                 Some(Pattern::ResErr(binding))
             }
+            TokenKind::Int(n) => {
+                self.advance();
+                Some(Pattern::Int(n))
+            }
+            TokenKind::Minus => {
+                self.advance();
+                let next = self.peek().clone();
+                match next.kind {
+                    TokenKind::Int(n) => {
+                        self.advance();
+                        Some(Pattern::Int(-n))
+                    }
+                    TokenKind::UInt(n) if n == (i64::MAX as u64) + 1 => {
+                        self.advance();
+                        Some(Pattern::Int(i64::MIN))
+                    }
+                    _ => {
+                        self.err(
+                            next.span,
+                            "expected integer literal after '-' in match pattern",
+                        );
+                        None
+                    }
+                }
+            }
             TokenKind::Ident(s) if s == "_" => {
                 self.advance();
                 Some(Pattern::Wildcard)
@@ -1571,6 +1596,7 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
             Some(name) => format!("Err({})", name),
             None => "Err(_)".to_string(),
         },
+        Pattern::Int(n) => n.to_string(),
         Pattern::Wildcard => "_".to_string(),
     }
 }
