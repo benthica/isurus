@@ -309,7 +309,9 @@ fn hwkey_unix_dispatch_fail_closed_diagnostics() {
 
     let c_src = format!(
         r#"
+#if !defined(__APPLE__) && !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
+#endif
 #define YANT_HWKEY_REQUIRE_HARDWARE 1
 #include <stdio.h>
 #include <string.h>
