@@ -23,16 +23,19 @@ jobs:
             Repair-WinGetPackageManager -Force -Latest
           }
           winget --version
-          $manifest = 'packaging/winget/2.7.0'
+          $latestDir = Get-ChildItem -Path 'packaging/winget' -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (-not $latestDir) { throw 'No WinGet manifest directory found' }
+          $ver = $latestDir.Name
+          $manifest = $latestDir.FullName
           winget validate --manifest $manifest --disable-interactivity
           if ($LASTEXITCODE) { throw 'Manifest validation failed' }
           winget settings --enable LocalManifestFiles
           try {
             winget install --manifest $manifest --scope user --disable-interactivity
             if ($LASTEXITCODE) { throw 'WinGet install failed' }
-            $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\yant.exe'
-            if ((& $exe --version) -ne 'yant 2.7.0') { throw 'Wrong installed version' }
-            & $exe check examples/hello.yant
+            $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\isurus.exe'
+            if ((& $exe --version) -notlike "isurus $ver*") { throw "Wrong installed version (expected isurus $ver)" }
+            & $exe check examples/hello.isr
             if ($LASTEXITCODE) { throw 'Check failed' }
           } finally {
             winget settings --disable LocalManifestFiles
