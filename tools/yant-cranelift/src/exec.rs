@@ -10,7 +10,7 @@ use std::fmt;
 use std::io::{self, Write};
 
 use crate::ir_types::{YdirExpr, YdirFunction, YdirModule, YdirStmt, UNSUPPORTED_EXIT_CODE};
-use crate::rt::CONTRACT_TRAP_EXIT_CODE;
+use crate::rt::{ARITH_TRAP_EXIT_CODE, CONTRACT_TRAP_EXIT_CODE};
 
 /// Maximum recursive/nested call depth before aborting.
 pub const MAX_CALL_DEPTH: usize = 256;
@@ -53,7 +53,9 @@ pub enum ExecError {
     Unsupported(String),
     /// Failed `assert_eq` check -> exit `101`.
     AssertionFailed(String),
-    /// Runtime error (div by zero, unbound variable, step/depth limit, etc.) -> exit `1`.
+    /// Checked integer overflow or division/modulo by zero -> exit `106`.
+    ArithTrap(String),
+    /// Runtime error (unbound variable, step/depth limit, etc.) -> exit `1`.
     Runtime(String),
 }
 
@@ -62,6 +64,7 @@ impl ExecError {
         match self {
             ExecError::Unsupported(_) => UNSUPPORTED_EXIT_CODE as u8,
             ExecError::AssertionFailed(_) => CONTRACT_TRAP_EXIT_CODE as u8,
+            ExecError::ArithTrap(_) => ARITH_TRAP_EXIT_CODE as u8,
             ExecError::Runtime(_) => 1,
         }
     }
@@ -72,6 +75,7 @@ impl fmt::Display for ExecError {
         match self {
             ExecError::Unsupported(msg) => write!(f, "fallback to C99: {msg}"),
             ExecError::AssertionFailed(msg) => write!(f, "assertion failed: {msg}"),
+            ExecError::ArithTrap(msg) => write!(f, "arithmetic trap: {msg}"),
             ExecError::Runtime(msg) => write!(f, "runtime error: {msg}"),
         }
     }
@@ -471,7 +475,7 @@ fn eval_unary(op: &str, val: Value) -> Result<Value, ExecError> {
             Value::I64(v) => v
                 .checked_neg()
                 .map(Value::I64)
-                .ok_or_else(|| ExecError::Runtime("i64 negation overflow".to_string())),
+                .ok_or_else(|| ExecError::ArithTrap("i64 negation overflow".to_string())),
             Value::F32(v) => Ok(Value::F32(-v)),
             Value::F64(v) => Ok(Value::F64(-v)),
             other => Err(ExecError::Runtime(format!("cannot negate {other}"))),
@@ -508,31 +512,31 @@ fn eval_arith(op: &str, left: Value, right: Value) -> Result<Value, ExecError> {
             "+" => a
                 .checked_add(b)
                 .map(Value::I64)
-                .ok_or_else(|| ExecError::Runtime("i64 add overflow".to_string())),
+                .ok_or_else(|| ExecError::ArithTrap("i64 add overflow".to_string())),
             "-" => a
                 .checked_sub(b)
                 .map(Value::I64)
-                .ok_or_else(|| ExecError::Runtime("i64 sub overflow".to_string())),
+                .ok_or_else(|| ExecError::ArithTrap("i64 sub overflow".to_string())),
             "*" => a
                 .checked_mul(b)
                 .map(Value::I64)
-                .ok_or_else(|| ExecError::Runtime("i64 mul overflow".to_string())),
+                .ok_or_else(|| ExecError::ArithTrap("i64 mul overflow".to_string())),
             "/" => {
                 if b == 0 {
-                    Err(ExecError::Runtime("division by zero".to_string()))
+                    Err(ExecError::ArithTrap("division by zero".to_string()))
                 } else {
                     a.checked_div(b)
                         .map(Value::I64)
-                        .ok_or_else(|| ExecError::Runtime("i64 div overflow".to_string()))
+                        .ok_or_else(|| ExecError::ArithTrap("i64 div overflow".to_string()))
                 }
             }
             "%" => {
                 if b == 0 {
-                    Err(ExecError::Runtime("modulo by zero".to_string()))
+                    Err(ExecError::ArithTrap("modulo by zero".to_string()))
                 } else {
                     a.checked_rem(b)
                         .map(Value::I64)
-                        .ok_or_else(|| ExecError::Runtime("i64 rem overflow".to_string()))
+                        .ok_or_else(|| ExecError::ArithTrap("i64 rem overflow".to_string()))
                 }
             }
             _ => unreachable!(),
@@ -569,25 +573,25 @@ macro_rules! eval_unsigned_arith {
             "+" => $a
                 .checked_add($b)
                 .map(Value::$variant)
-                .ok_or_else(|| ExecError::Runtime(concat!(stringify!($variant), " add overflow").to_string())),
+                .ok_or_else(|| ExecError::ArithTrap(concat!(stringify!($variant), " add overflow").to_string())),
             "-" => $a
                 .checked_sub($b)
                 .map(Value::$variant)
-                .ok_or_else(|| ExecError::Runtime(concat!(stringify!($variant), " sub overflow").to_string())),
+                .ok_or_else(|| ExecError::ArithTrap(concat!(stringify!($variant), " sub overflow").to_string())),
             "*" => $a
                 .checked_mul($b)
                 .map(Value::$variant)
-                .ok_or_else(|| ExecError::Runtime(concat!(stringify!($variant), " mul overflow").to_string())),
+                .ok_or_else(|| ExecError::ArithTrap(concat!(stringify!($variant), " mul overflow").to_string())),
             "/" => {
                 if $b == 0 {
-                    Err(ExecError::Runtime("division by zero".to_string()))
+                    Err(ExecError::ArithTrap("division by zero".to_string()))
                 } else {
                     Ok(Value::$variant($a / $b))
                 }
             }
             "%" => {
                 if $b == 0 {
-                    Err(ExecError::Runtime("modulo by zero".to_string()))
+                    Err(ExecError::ArithTrap("modulo by zero".to_string()))
                 } else {
                     Ok(Value::$variant($a % $b))
                 }
