@@ -27,6 +27,8 @@ pub struct PublishInput {
     pub entry: String,
     pub checksum: String,
     pub dependencies: BTreeMap<String, String>,
+    pub capabilities: Option<Vec<String>>,
+    pub provenance: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -177,9 +179,27 @@ pub fn render_body(input: &PublishInput) -> String {
     out.push_str(&format!("rev = \"{}\"\n", toml_escape(&input.rev)));
     out.push_str(&format!("entry = \"{}\"\n", toml_escape(&input.entry)));
     out.push_str(&format!("checksum = \"{}\"\n", toml_escape(&input.checksum)));
+    if let Some(caps) = &input.capabilities {
+        let mut sorted = caps.clone();
+        sorted.sort();
+        sorted.dedup();
+        let formatted: Vec<String> = sorted
+            .iter()
+            .map(|c| format!("\"{}\"", toml_escape(c)))
+            .collect();
+        out.push_str(&format!("capabilities = [{}]\n", formatted.join(", ")));
+    }
     out.push_str("\n[dependencies]\n");
     for (name, req) in &input.dependencies {
         out.push_str(&format!("{} = \"{}\"\n", name, toml_escape(req)));
+    }
+    if let Some(prov) = &input.provenance {
+        if !prov.is_empty() {
+            out.push_str("\n[provenance]\n");
+            for (k, v) in prov {
+                out.push_str(&format!("{} = \"{}\"\n", k, toml_escape(v)));
+            }
+        }
     }
     out.push('\n');
     out
@@ -626,6 +646,8 @@ mod tests {
             entry: "src/main.isr".into(),
             checksum: format!("sha256:{}", "a".repeat(64)),
             dependencies: BTreeMap::from([("dep".to_string(), "^0.1.0".to_string())]),
+            capabilities: None,
+            provenance: None,
         };
         let body = render_body(&input);
         assert!(body.starts_with("schema = 2\n"));
@@ -664,6 +686,8 @@ mod tests {
             entry: "src/main.isr".into(),
             checksum: format!("sha256:{}", "a".repeat(64)),
             dependencies: BTreeMap::new(),
+            capabilities: None,
+            provenance: None,
         }
     }
 
@@ -762,4 +786,25 @@ mod tests {
         let loaded = registry::load_record(&rec_path, "demo").unwrap();
         assert!(!loaded.yanked);
     }
+    #[test]
+    fn test_render_body_emits_capabilities_and_provenance() {
+        let mut prov = BTreeMap::new();
+        prov.insert("repo".to_string(), "https://github.com/benthica/shoal".to_string());
+        prov.insert("commit".to_string(), "b09278c8".to_string());
+        let input = PublishInput {
+            name: "shoal".to_string(),
+            version: "0.3.0".to_string(),
+            git: "https://github.com/benthica/shoal".to_string(),
+            rev: "b09278c8".to_string(),
+            entry: "lib.isr".to_string(),
+            checksum: "abc".to_string(),
+            dependencies: BTreeMap::new(),
+            capabilities: Some(vec!["IO".to_string(), "Clock".to_string(), "IO".to_string()]),
+            provenance: Some(prov),
+        };
+        let body = render_body(&input);
+        assert!(body.contains("capabilities = [\"Clock\", \"IO\"]\n"), "{}", body);
+        assert!(body.contains("\n[provenance]\ncommit = \"b09278c8\"\nrepo = \"https://github.com/benthica/shoal\"\n\n"), "{}", body);
+    }
+
 }

@@ -2042,6 +2042,8 @@ pub fn fetch_locked(
                 entry: entry_rel.to_string(),
                 checksum,
                 dependencies: entry.dependencies.clone(),
+                capabilities: None,
+                provenance: BTreeMap::new(),
                 signature: None,
                 yanked: false,
                 yank_reason: None,
