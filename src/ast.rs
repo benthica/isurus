@@ -109,7 +109,7 @@ impl Type {
     }
 
     pub fn is_rc(&self) -> bool {
-        matches!(self, Type::Vec(_) | Type::Map(_, _))
+        matches!(self, Type::Vec(_) | Type::Map(_, _) | Type::Fn(_, _, _))
     }
 
     /// Total number of scalar elements for a static tensor shape, if valid.
@@ -215,6 +215,8 @@ pub struct FnDecl {
     pub is_extern: bool,
     pub name: String,
     pub type_params: Vec<String>,
+    pub type_param_bounds: Vec<(String, Vec<String>)>,
+    pub required_trait_impls: Vec<(Type, String, Span)>,
     pub params: Vec<Param>,
     pub ret_ty: Type,
     pub uses: Vec<String>,

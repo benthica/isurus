@@ -106,9 +106,9 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
         }
         ExprKind::Closure { params, ret_ty, body, .. } => {
             for pr in params {
-                subst_type(&mut pr.ty, subst);
+                pr.ty = subst_type(&pr.ty, subst);
             }
-            subst_type(ret_ty, subst);
+            *ret_ty = subst_type(ret_ty, subst);
             for st in body {
                 subst_stmt(st, subst);
             }
@@ -250,7 +250,17 @@ impl MonoCtx {
                         if self.generated.insert(mangled.clone()) {
                             let mut spec = gen_fn.clone();
                             spec.name = mangled.clone();
+                            let mut req_impls = Vec::new();
+                            for (tp_name, bounds) in &spec.type_param_bounds {
+                                if let Some(concrete_ty) = subst.get(tp_name) {
+                                    for tr_name in bounds {
+                                        req_impls.push((concrete_ty.clone(), tr_name.clone(), expr.span));
+                                    }
+                                }
+                            }
                             spec.type_params.clear();
+                            spec.type_param_bounds.clear();
+                            spec.required_trait_impls.extend(req_impls);
                             for p in &mut spec.params {
                                 p.ty = subst_type(&p.ty, &subst);
                             }

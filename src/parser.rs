@@ -316,6 +316,12 @@ impl<'a> Parser<'a> {
             self.expect(TokenKind::LParen, "'(' after 'fn'");
             let mut params = Vec::new();
             while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                if matches!(self.peek().kind, TokenKind::Ident(_))
+                    && self.tokens.get(self.pos + 1).is_some_and(|t| t.kind == TokenKind::Colon)
+                {
+                    self.advance();
+                    self.advance();
+                }
                 if let Some(pt) = self.parse_type() {
                     params.push(pt);
                 }
@@ -508,10 +514,27 @@ impl<'a> Parser<'a> {
         }
         let (name, _) = self.expect_ident("function name")?;
         let mut type_params = Vec::new();
+        let mut type_param_bounds: Vec<(String, Vec<String>)> = Vec::new();
         if self.peek().kind == TokenKind::LBracket {
             self.advance();
             while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
                 let (tp, _) = self.expect_ident("type parameter")?;
+                let mut bounds = Vec::new();
+                if self.peek().kind == TokenKind::Colon {
+                    self.advance();
+                    loop {
+                        let (tr_name, _) = self.expect_ident("trait bound name")?;
+                        bounds.push(tr_name);
+                        if self.peek().kind == TokenKind::Plus {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if !bounds.is_empty() {
+                    type_param_bounds.push((tp.clone(), bounds));
+                }
                 type_params.push(tp);
                 if self.peek().kind == TokenKind::Comma {
                     self.advance();
@@ -626,6 +649,8 @@ impl<'a> Parser<'a> {
             is_extern,
             name,
             type_params,
+            type_param_bounds,
+            required_trait_impls: Vec::new(),
             params,
             ret_ty,
             uses,
@@ -1417,6 +1442,8 @@ impl<'a> Parser<'a> {
                         }
                     }
                     self.expect(TokenKind::RBracket, "']'");
+                    uses.sort();
+                    uses.dedup();
                 }
                 let body = self.parse_block()?;
                 Some(Expr {

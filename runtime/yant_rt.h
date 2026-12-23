@@ -1468,6 +1468,29 @@ typedef struct {
     uint64_t rc;
 } yant_rc_hdr;
 
+/* Perceus-style Reference Counting header for capturing closure environments */
+typedef struct {
+    uint64_t rc;
+    void (*drop)(void*);
+} yant_closure_env_hdr;
+
+static inline void yant_closure_env_inc(void* env) {
+    if (!env) return;
+    yant_closure_env_hdr* hdr = (yant_closure_env_hdr*)env;
+    if (hdr->rc != UINT64_MAX) hdr->rc++;
+}
+
+static inline void yant_closure_env_dec(void* env) {
+    if (!env) return;
+    yant_closure_env_hdr* hdr = (yant_closure_env_hdr*)env;
+    if (hdr->rc == UINT64_MAX) return;
+    if (--hdr->rc == 0) {
+        if (hdr->drop) hdr->drop(env);
+        if (yant_rc_live_allocs > 0) yant_rc_live_allocs--;
+        free(env);
+    }
+}
+
 /* Optional value template: opt[T] */
 #define YANT_DEFINE_OPT(NAME, T) \
     typedef struct { \

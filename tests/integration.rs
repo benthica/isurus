@@ -7144,3 +7144,264 @@ deny = ["Proc"]
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+
+#[test]
+fn v29_closures_capturing_perceus_rc_and_named_params() {
+    let dir = std::env::temp_dir().join(format!("yant_v29_closures_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let src_path = dir.join("closures.yant");
+    let bin_path = dir.join("closures_bin");
+    std::fs::write(
+        &src_path,
+        r#"mod closures_v29
+
+fn double(x: i64) -> i64 {
+    return x * 2
+}
+
+fn apply(f: fn(x: i64) -> i64, v: i64) -> i64 {
+    return f(v)
+}
+
+fn make_adder(base: i64) -> fn(x: i64) -> i64 {
+    return fn(x: i64) -> i64 {
+        return base + x
+    }
+}
+
+fn run_rc_capture() -> i64 {
+    let nums: vec[i64] = [10, 20, 30]
+    let sum_with = fn(extra: i64) -> i64 {
+        let mut total: i64 = extra
+        for n in nums {
+            total = total + n
+        }
+        return total
+    }
+    let alias: fn(i64) -> i64 = sum_with
+    let r1: i64 = sum_with(5)
+    let r2: i64 = alias(7)
+    return r1 + r2
+}
+
+fn run_nested_capture() -> i64 {
+    let add10: fn(x: i64) -> i64 = make_adder(10)
+    let composed = fn(v: i64) -> i64 {
+        return add10(v) * 3
+    }
+    return composed(4)
+}
+
+fn run_scalar_capture() -> i64 {
+    let add5: fn(x: i64) -> i64 = make_adder(5)
+    return apply(add5, 7)
+}
+
+pub fn main() -> i64 uses [IO] {
+    let r_top: i64 = apply(double, 21)
+    let r_cap: i64 = run_scalar_capture()
+    let r_rc: i64 = run_rc_capture()
+    let r_nest: i64 = run_nested_capture()
+    let live: i64 = rc_live()
+    print_i64(r_top)
+    print_i64(r_cap)
+    print_i64(r_rc)
+    print_i64(r_nest)
+    print_i64(live)
+    return 0
+}
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(yant_bin())
+        .args(["build", src_path.to_str().unwrap(), "-o", bin_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = Command::new(&bin_path).output().unwrap();
+    assert!(run.status.success(), "run failed: {}", String::from_utf8_lossy(&run.stderr));
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines, vec!["42", "12", "132", "42", "0"], "unexpected output: {:?}", lines);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v29_closures_static_purity_and_mut_capture_checks() {
+    let cases = [
+        (
+            "purity_leak",
+            r#"mod pure_leak
+pub fn main() -> i64 uses [IO] {
+    let f = fn(x: i64) -> i64 {
+        print_i64(x)
+        return x
+    }
+    return f(1)
+}
+"#,
+            "E204_MISSING_CAPABILITY",
+        ),
+        (
+            "cap_escape",
+            r#"mod cap_esc
+pub fn main() -> i64 uses [IO] {
+    let f = fn(x: i64) -> i64 uses [FS.Read] {
+        return x
+    }
+    return f(1)
+}
+"#,
+            "E239_CLOSURE_CAP_ESCAPE",
+        ),
+        (
+            "mut_capture",
+            r#"mod mut_cap
+pub fn main() -> i64 {
+    let mut k: i64 = 10
+    let f = fn(x: i64) -> i64 {
+        return x + k
+    }
+    k = 20
+    return f(5)
+}
+"#,
+            "E256_CLOSURE_MUT_CAPTURE",
+        ),
+    ];
+
+    for (name, src, expected) in cases {
+        let tmp = std::env::temp_dir().join(format!("yant_v29_closure_{name}_{}.yant", std::process::id()));
+        std::fs::write(&tmp, src).unwrap();
+        let chk = Command::new(yant_bin()).args(["check", tmp.to_str().unwrap()]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&chk.stderr);
+        assert!(!chk.status.success(), "{name}: expected check failure");
+        assert!(stderr.contains(expected), "{name}: expected {expected}, got:\n{stderr}");
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+#[test]
+fn v29_trait_bounds_and_self_signature() {
+    let dir = std::env::temp_dir().join(format!("yant_v29_traits_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Positive case: Self in trait methods + bounded generics [T: Ord + Show]
+    let ok_src = dir.join("bounds_ok.yant");
+    let ok_bin = dir.join("bounds_ok_bin");
+    std::fs::write(
+        &ok_src,
+        r#"mod bounds_ok
+
+struct Score {
+    val: i64,
+}
+
+trait Ord {
+    fn cmp(a: Self, b: Self) -> i64
+}
+
+trait Show {
+    fn show(x: Self) -> str
+}
+
+impl Ord for Score {
+    fn cmp(a: Score, b: Score) -> i64 {
+        return a.val - b.val
+    }
+}
+
+impl Show for Score {
+    fn show(x: Score) -> str {
+        return i64_to_str(x.val)
+    }
+}
+
+fn max_of[T: Ord](a: T, b: T) -> T {
+    if a.cmp(b) >= 0 {
+        return a
+    }
+    return b
+}
+
+fn show_max[T: Ord + Show](a: T, b: T) -> str {
+    let m: T = max_of(a, b)
+    return m.show()
+}
+
+pub fn main() -> i64 uses [IO] {
+    let s1: Score = Score { val: 15 }
+    let s2: Score = Score { val: 42 }
+    let best: Score = max_of(s1, s2)
+    print_i64(best.val)
+    print(show_max(s1, s2))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(yant_bin())
+        .args(["build", ok_src.to_str().unwrap(), "-o", ok_bin.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "bounds_ok build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&ok_bin).output().unwrap();
+    assert!(run.status.success());
+    let lines: Vec<&str> = std::str::from_utf8(&run.stdout).unwrap().lines().collect();
+    assert_eq!(lines, vec!["42", "42"]);
+
+    // 2. Negative case: missing trait bound impl -> E260_TRAIT_BOUND_NOT_SATISFIED
+    let bad_src = dir.join("bounds_bad.yant");
+    std::fs::write(
+        &bad_src,
+        r#"mod bounds_bad
+
+struct NoOrd {
+    val: i64,
+}
+
+trait Ord {
+    fn cmp(a: Self, b: Self) -> i64
+}
+
+fn pick_first[T: Ord](a: T, b: T) -> T {
+    return a
+}
+
+pub fn main() -> i64 {
+    let x: NoOrd = NoOrd { val: 1 }
+    let y: NoOrd = NoOrd { val: 2 }
+    let z: NoOrd = pick_first(x, y)
+    return z.val
+}
+"#,
+    )
+    .unwrap();
+    let chk = Command::new(yant_bin()).args(["check", bad_src.to_str().unwrap()]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&chk.stderr);
+    assert!(!chk.status.success(), "expected bounds_bad to fail");
+    assert!(
+        stderr.contains("E260_TRAIT_BOUND_NOT_SATISFIED"),
+        "expected E260_TRAIT_BOUND_NOT_SATISFIED, got:\n{stderr}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

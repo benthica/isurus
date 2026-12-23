@@ -60,6 +60,7 @@ pub fn emit_with_hook_options(
         scope_stack: Vec::new(),
         trampolines: String::new(),
         fn_locals: HashSet::new(),
+        fn_wrappers: HashSet::new(),
         pqc_structs: &pqc_structs,
         emits_mlkem: false,
         emits_xwing: false,
@@ -146,6 +147,7 @@ struct CGen<'a> {
     scope_stack: Vec<String>,
     trampolines: String,
     fn_locals: HashSet<String>,
+    fn_wrappers: HashSet<String>,
     pqc_structs: &'a [StructDecl],
     emits_mlkem: bool,
     emits_xwing: bool,
@@ -329,8 +331,9 @@ impl<'a> CGen<'a> {
                         visit(p, seen, ordered);
                     }
                     visit(ret, seen, ordered);
-                    if seen.insert(ty.clone()) {
-                        ordered.push(ty.clone());
+                    let canon = Type::Fn(params.clone(), ret.clone(), Vec::new());
+                    if seen.insert(canon.clone()) {
+                        ordered.push(canon);
                     }
                 }
                 Type::Opt(inner) => {
@@ -621,9 +624,12 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             Type::Fn(params, ret, _) => {
                 let name = self.c_type(ty);
                 let rc = self.c_type(ret);
-                let ps: Vec<String> = params.iter().map(|p| self.c_type(p)).collect();
-                let pstr = if ps.is_empty() { "void".to_string() } else { ps.join(", ") };
-                self.out.push_str(&format!("typedef {rc} (*{name})({pstr});\n"));
+                let mut ps: Vec<String> = vec!["void*".to_string()];
+                ps.extend(params.iter().map(|p| self.c_type(p)));
+                let pstr = ps.join(", ");
+                self.out.push_str(&format!(
+                    "typedef struct {{ {rc} (*fn)({pstr}); void* env; }} {name};\n                     static inline {name} {name}_inc({name} c) {{ yant_closure_env_inc(c.env); return c; }}\n                     static inline void {name}_dec({name} c) {{ yant_closure_env_dec(c.env); }}\n"
+                ));
             }
             Type::Secret(inner) => {
                 let name = self.c_type(ty);
@@ -1995,16 +2001,83 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
             ExprKind::Ident(s) => {
-                if self.pqc_builtin(s, f).is_some() {
-                    format!("yant_{s}")
-                } else if self.module.functions.iter().any(|fun| fun.name == *s)
-                    && !f.params.iter().any(|p| p.name == *s)
-                {
-                    if self.module.functions.iter().any(|fun| fun.name == *s && fun.is_extern) {
-                        s.clone()
-                    } else {
-                        format!("yant_fn_{s}")
+                if let Some(builtin) = self.pqc_builtin(s, f) {
+                    let wname = format!("yant_fnwrap_{s}");
+                    if self.fn_wrappers.insert(s.clone()) {
+                        let c_ret = self.c_type(&builtin.ret);
+                        let mut ps = vec!["void* __env".to_string()];
+                        let mut call_args = Vec::new();
+                        for (i, pr_ty) in builtin.params.iter().enumerate() {
+                            ps.push(format!("{} __a{}", self.c_type(pr_ty), i));
+                            call_args.push(format!("__a{}", i));
+                        }
+                        let body_line = if builtin.ret == Type::Unit {
+                            format!("    yant_{s}({});\n", call_args.join(", "))
+                        } else {
+                            format!("    return yant_{s}({});\n", call_args.join(", "))
+                        };
+                        self.trampolines.push_str(&format!(
+                            "static {c_ret} {wname}({}) {{\n    (void)__env;\n{body_line}}}\n\n",
+                            ps.join(", ")
+                        ));
                     }
+                    let fn_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            Type::Fn(
+                                builtin.params.clone(),
+                                Box::new(builtin.ret.clone()),
+                                Vec::new(),
+                            )
+                        });
+                    let fn_ct = self.c_type(&fn_ty);
+                    format!("(({fn_ct}){{ .fn = {wname}, .env = NULL }})")
+                } else if !self.fn_locals.contains(s)
+                    && !f.params.iter().any(|p| p.name == *s)
+                    && self.module.functions.iter().any(|fun| fun.name == *s)
+                {
+                    let target_fn = self.module.functions.iter().find(|fun| fun.name == *s).unwrap().clone();
+                    let wname = format!("yant_fnwrap_{s}");
+                    if self.fn_wrappers.insert(s.clone()) {
+                        let c_ret = self.c_type(&target_fn.ret_ty);
+                        let mut ps = vec!["void* __env".to_string()];
+                        let mut call_args = Vec::new();
+                        for (i, pr) in target_fn.params.iter().enumerate() {
+                            ps.push(format!("{} __a{}", self.c_type(&pr.ty), i));
+                            call_args.push(format!("__a{}", i));
+                        }
+                        let real_callee = if target_fn.is_extern {
+                            s.clone()
+                        } else {
+                            format!("yant_fn_{s}")
+                        };
+                        let body_line = if target_fn.ret_ty == Type::Unit {
+                            format!("    {real_callee}({});\n", call_args.join(", "))
+                        } else {
+                            format!("    return {real_callee}({});\n", call_args.join(", "))
+                        };
+                        self.trampolines.push_str(&format!(
+                            "static {c_ret} {wname}({}) {{\n    (void)__env;\n{body_line}}}\n\n",
+                            ps.join(", ")
+                        ));
+                    }
+                    let fn_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            Type::Fn(
+                                target_fn.params.iter().map(|p| p.ty.clone()).collect(),
+                                Box::new(target_fn.ret_ty.clone()),
+                                target_fn.uses.clone(),
+                            )
+                        });
+                    let fn_ct = self.c_type(&fn_ty);
+                    format!("(({fn_ct}){{ .fn = {wname}, .env = NULL }})")
                 } else {
                     s.clone()
                 }
@@ -2557,7 +2630,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     "stdout_flush" => "yant_stdout_flush".to_string(),
                     other => {
                         if self.fn_locals.contains(other) || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _))) {
-                            other.to_string()
+                            let mut fat_args = vec![format!("{other}.env")];
+                            fat_args.extend(ac.iter().cloned());
+                            return format!("{other}.fn({})", fat_args.join(", "));
                         } else {
                             self.emit_integer_builtin_name(other)
                         }
@@ -3085,54 +3160,157 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             ExprKind::Closure {
                 params,
                 ret_ty,
+                uses,
                 body,
-                ..
             } => {
                 let cname = self.fresh_tmp("closure");
                 let c_ret = self.c_type(ret_ty);
-                let c_params: Vec<String> = params
-                    .iter()
-                    .map(|pr| format!("{} {}", self.c_type(&pr.ty), pr.name))
-                    .collect();
+                let captures = self
+                    .type_info
+                    .closure_captures
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_default();
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(
+                            params.iter().map(|p| p.ty.clone()).collect(),
+                            Box::new(ret_ty.clone()),
+                            uses.clone(),
+                        )
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+
+                let mut c_params: Vec<String> = vec!["void* __env".to_string()];
+                c_params.extend(
+                    params
+                        .iter()
+                        .map(|pr| format!("{} {}", self.c_type(&pr.ty), pr.name)),
+                );
+
+                let env_struct_name = format!("yant_env_{cname}");
+                let env_drop_name = format!("yant_env_drop_{cname}");
+                let mut env_defs = String::new();
+                if !captures.is_empty() {
+                    env_defs.push_str(&format!("typedef struct {{\n    yant_closure_env_hdr hdr;\n"));
+                    for cap in &captures {
+                        env_defs.push_str(&format!("    {} {};\n", self.c_type(&cap.ty), cap.name));
+                    }
+                    env_defs.push_str(&format!("}} {env_struct_name};\n"));
+                    env_defs.push_str(&format!("static void {env_drop_name}(void* __raw) {{\n"));
+                    env_defs.push_str(&format!("    {env_struct_name}* __e = ({env_struct_name}*)__raw;\n"));
+                    env_defs.push_str("    (void)__e;\n");
+                    for cap in &captures {
+                        if self.is_managed_ty(&cap.ty) {
+                            let cap_ct = self.c_type(&cap.ty);
+                            env_defs.push_str(&format!("    {cap_ct}_dec(__e->{});\n", cap.name));
+                        }
+                        if pqc::contains_secret(&cap.ty) || matches!(cap.ty, Type::Bytes(_)) {
+                            env_defs.push_str(&format!(
+                                "    yant_secret_barrier(&__e->{0}, sizeof(__e->{0}));\n    yant_zeroize(&__e->{0}, sizeof(__e->{0}));\n",
+                                cap.name
+                            ));
+                        }
+                    }
+                    env_defs.push_str("}\n\n");
+                }
+
                 let saved_out = std::mem::take(&mut self.out);
                 let saved_rc = std::mem::take(&mut self.rc_scopes);
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
                 let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
+                let saved_fn_locals = std::mem::take(&mut self.fn_locals);
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 self.out.push_str(&format!(
                     "static {} {}({}) {{\n",
                     c_ret,
                     cname,
-                    if c_params.is_empty() {
-                        "void".to_string()
-                    } else {
-                        c_params.join(", ")
-                    }
+                    c_params.join(", ")
                 ));
+                if captures.is_empty() {
+                    self.out.push_str("    (void)__env;\n");
+                } else {
+                    self.out.push_str(&format!(
+                        "    {env_struct_name}* __e = ({env_struct_name}*)__env;\n"
+                    ));
+                    for cap in &captures {
+                        let cap_ct = self.c_type(&cap.ty);
+                        self.out.push_str(&format!(
+                            "    {cap_ct} {0} = __e->{0};\n",
+                            cap.name
+                        ));
+                        if matches!(cap.ty, Type::Fn(_, _, _)) {
+                            self.fn_locals.insert(cap.name.clone());
+                        }
+                    }
+                }
+                let closure_fn = FnDecl {
+                    is_pub: false,
+                    is_extern: false,
+                    name: cname.clone(),
+                    type_params: Vec::new(),
+                    type_param_bounds: Vec::new(),
+                    required_trait_impls: Vec::new(),
+                    params: params.clone(),
+                    ret_ty: ret_ty.clone(),
+                    uses: uses.clone(),
+                    pre: Vec::new(),
+                    post: Vec::new(),
+                    body: body.clone(),
+                    span: expr.span,
+                };
                 for st in body {
-                    let closure_fn = FnDecl {
-                        is_pub: false,
-                        is_extern: false,
-                        name: cname.clone(),
-                        type_params: Vec::new(),
-                        params: params.clone(),
-                        ret_ty: ret_ty.clone(),
-                        uses: Vec::new(),
-                        pre: Vec::new(),
-                        post: Vec::new(),
-                        body: body.clone(),
-                        span: expr.span,
-                    };
                     self.emit_stmt(st, &closure_fn, 1);
+                }
+                let top_z = self.zeroize_scopes.pop().unwrap_or_default();
+                for vname in top_z.into_iter().rev() {
+                    self.out.push_str(&format!(
+                        "    yant_secret_barrier(&{0}, sizeof({0}));\n    yant_zeroize(&{0}, sizeof({0}));\n",
+                        vname
+                    ));
+                }
+                let top_rc = self.rc_scopes.pop().unwrap_or_default();
+                for (vname, cty) in top_rc.into_iter().rev() {
+                    if cty == Self::YANT_STR_IMMORTAL {
+                        continue;
+                    }
+                    self.out.push_str(&format!("    {cty}_dec({vname});\n"));
                 }
                 self.out.push_str("}\n\n");
                 let fn_def = std::mem::replace(&mut self.out, saved_out);
                 self.rc_scopes = saved_rc;
                 self.zeroize_scopes = saved_z;
                 self.loop_rc_depths = saved_loop_rc;
+                self.fn_locals = saved_fn_locals;
+                self.trampolines.push_str(&env_defs);
                 self.trampolines.push_str(&fn_def);
-                cname
+
+                if captures.is_empty() {
+                    format!("(({fn_ct}){{ .fn = {cname}, .env = NULL }})")
+                } else {
+                    let pad = "    ".repeat(indent);
+                    let env_tmp = self.fresh_tmp("cenv");
+                    prelude.push_str(&format!(
+                        "{pad}{env_struct_name}* {env_tmp} = ({env_struct_name}*)malloc(sizeof({env_struct_name}));\n                         {pad}if (!{env_tmp}) yant_oom();\n                         {pad}{env_tmp}->hdr.rc = 1;\n                         {pad}{env_tmp}->hdr.drop = {env_drop_name};\n                         {pad}yant_rc_live_allocs++;\n"
+                    ));
+                    for cap in &captures {
+                        if self.is_managed_ty(&cap.ty) {
+                            let cap_ct = self.c_type(&cap.ty);
+                            prelude.push_str(&format!(
+                                "{pad}{env_tmp}->{0} = {cap_ct}_inc({0});\n",
+                                cap.name
+                            ));
+                        } else {
+                            prelude.push_str(&format!("{pad}{env_tmp}->{0} = {0};\n", cap.name));
+                        }
+                    }
+                    format!("(({fn_ct}){{ .fn = {cname}, .env = (void*){env_tmp} }})")
+                }
             }
             ExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_ty = self

@@ -171,12 +171,45 @@ struct VarInfo {
     moved: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct CaptureInfo {
+    pub name: String,
+    pub ty: Type,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct TypeInfo {
     pub expr_types: HashMap<Span, Type>,
     pub let_types: HashMap<Span, Type>,
     pub for_elem_types: HashMap<Span, Type>,
     pub resolved_methods: HashMap<Span, String>,
+    pub closure_captures: HashMap<Span, Vec<CaptureInfo>>,
+}
+
+fn subst_self_ty(ty: &Type, target: &Type) -> Type {
+    match ty {
+        Type::Named(n) if n == "Self" => target.clone(),
+        Type::Opt(i) => Type::Opt(Box::new(subst_self_ty(i, target))),
+        Type::Res(a, b) => Type::Res(
+            Box::new(subst_self_ty(a, target)),
+            Box::new(subst_self_ty(b, target)),
+        ),
+        Type::Vec(i) => Type::Vec(Box::new(subst_self_ty(i, target))),
+        Type::Map(k, v) => Type::Map(
+            Box::new(subst_self_ty(k, target)),
+            Box::new(subst_self_ty(v, target)),
+        ),
+        Type::Secret(i) => Type::Secret(Box::new(subst_self_ty(i, target))),
+        Type::Untrusted(i) => Type::Untrusted(Box::new(subst_self_ty(i, target))),
+        Type::Canary(i) => Type::Canary(Box::new(subst_self_ty(i, target))),
+        Type::Uncertain(i) => Type::Uncertain(Box::new(subst_self_ty(i, target))),
+        Type::Fn(ps, r, u) => Type::Fn(
+            ps.iter().map(|p| subst_self_ty(p, target)).collect(),
+            Box::new(subst_self_ty(r, target)),
+            u.clone(),
+        ),
+        other => other.clone(),
+    }
 }
 
 pub struct CheckResult {
@@ -1492,12 +1525,17 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 continue;
             };
             let params_match = got.params.len() == req.params.len()
-                && got.params.iter().zip(req.params.iter()).all(|(g, r)| g.ty == r.ty);
+                && got
+                    .params
+                    .iter()
+                    .zip(req.params.iter())
+                    .all(|(g, r)| g.ty == subst_self_ty(&r.ty, &im.target_ty));
+            let expected_ret = subst_self_ty(&req.ret_ty, &im.target_ty);
             let mut g_uses = got.uses.clone();
             let mut r_uses = req.uses.clone();
             g_uses.sort();
             r_uses.sort();
-            if !params_match || got.ret_ty != req.ret_ty || g_uses != r_uses {
+            if !params_match || got.ret_ty != expected_ret || g_uses != r_uses {
                 diags.push(Diagnostic::new(
                     "E230_TRAIT_SIG_MISMATCH",
                     file,
@@ -1524,6 +1562,32 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                     },
                 ),
             );
+        }
+    }
+
+    for f in &module.functions {
+        for (concrete_ty, tr_name, call_span) in &f.required_trait_impls {
+            if !traits_map.contains_key(tr_name) {
+                diags.push(Diagnostic::new(
+                    "E201_UNKNOWN_SYMBOL",
+                    file,
+                    call_span.line,
+                    call_span.col,
+                    format!("unknown trait bound '{}'", tr_name),
+                ));
+            } else if !seen_impls.contains(&(tr_name.clone(), concrete_ty.c_mangled())) {
+                diags.push(Diagnostic::new(
+                    "E260_TRAIT_BOUND_NOT_SATISFIED",
+                    file,
+                    call_span.line,
+                    call_span.col,
+                    format!(
+                        "type '{}' does not implement required trait '{}'",
+                        concrete_ty.display(),
+                        tr_name
+                    ),
+                ));
+            }
         }
     }
 
@@ -4875,8 +4939,17 @@ impl<'a> FnChecker<'a> {
                 for st in body {
                     collect_free_vars_stmt(st, &mut bound, &mut free_vars);
                 }
+                let mut captures: Vec<CaptureInfo> = Vec::new();
                 for fv in &free_vars {
                     if let Some(info) = self.lookup_var(fv) {
+                        if info.mutable {
+                            self.err_patch(
+                                expr.span,
+                                "E256_CLOSURE_MUT_CAPTURE",
+                                format!("closure cannot capture mutable variable '{}'", fv),
+                                format!("bind an immutable copy before the closure (e.g. 'let {}_snap = {}')", fv, fv),
+                            );
+                        }
                         if let Type::Named(sname) = &info.ty {
                             if self.structs.get(sname).is_some_and(|sd| sd.is_linear) {
                                 if info.moved {
@@ -4891,14 +4964,19 @@ impl<'a> FnChecker<'a> {
                                 }
                             }
                         }
+                        captures.push(CaptureInfo {
+                            name: fv.clone(),
+                            ty: info.ty.clone(),
+                        });
                     }
+                }
+                if !captures.is_empty() {
+                    self.type_info.closure_captures.insert(expr.span, captures);
                 }
                 let saved_caps = self.allowed_caps.clone();
                 let saved_ret = self.ret_ty.clone();
                 let saved_loop_depth = self.loop_depth;
-                if !uses.is_empty() {
-                    self.allowed_caps = uses.iter().cloned().collect();
-                }
+                self.allowed_caps = uses.iter().cloned().collect();
                 self.ret_ty = ret_ty.clone();
                 self.loop_depth = 0;
                 self.scopes.push(HashMap::new());
@@ -5094,10 +5172,21 @@ fn collect_free_vars_expr(expr: &Expr, bound: &HashSet<String>, out: &mut Vec<St
                 collect_free_vars_expr(e, bound, out);
             }
         }
+        ExprKind::EnumLit { payload: Some(inner), .. } => {
+            collect_free_vars_expr(inner, bound, out);
+        }
         ExprKind::MatchExpr { scrutinee, arms } => {
             collect_free_vars_expr(scrutinee, bound, out);
             for arm in arms {
-                collect_free_vars_expr(&arm.expr, bound, out);
+                let mut b = bound.clone();
+                if let Pattern::OptSome(Some(n))
+                | Pattern::ResOk(Some(n))
+                | Pattern::ResErr(Some(n))
+                | Pattern::EnumVariant { binding: Some(n), .. } = &arm.pattern
+                {
+                    b.insert(n.clone());
+                }
+                collect_free_vars_expr(&arm.expr, &b, out);
             }
         }
         ExprKind::Closure { params, body, .. } => {
