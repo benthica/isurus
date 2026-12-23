@@ -15,9 +15,12 @@ fn standalone_compiler_runs_without_runtime_files() {
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
-    assert_eq!(
-        invoke(&["--version"]).trim(),
-        concat!("yant ", env!("CARGO_PKG_VERSION"))
+    let version = invoke(&["--version"]);
+    let version = version.trim();
+    assert!(
+        version.starts_with(concat!("yant ", env!("CARGO_PKG_VERSION"), " ("))
+            && version.ends_with(')'),
+        "unexpected --version output: {version:?}"
     );
     fs::write(dir.join("hello.yant"), include_str!("../examples/hello.yant")).unwrap();
     assert!(!invoke(&["emit-c", "hello.yant"]).contains("#include \"yant_rt.h\""));
