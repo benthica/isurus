@@ -241,10 +241,92 @@ fn solve_diagnostic(code: &'static str, message: String, patch: &str) -> Diagnos
     Diagnostic::new(code, "isurus.toml", 1, 1, message).with_patch(patch)
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct UpdateOptions {
+    /// If true, ignore existing lockfile pins for all dependencies.
+    pub update_all: bool,
+    /// Specific dependency names whose pins should be ignored (used when `!update_all`).
+    pub targets: BTreeSet<String>,
+    /// If true, resolve and compute diff in memory without writing `isurus.lock`.
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DepCapChange {
+    pub name: String,
+    pub old_version: Option<String>,
+    pub new_version: Option<String>,
+    pub old_rev: Option<String>,
+    pub new_rev: Option<String>,
+    pub diff: crate::cap_diff::CapDiff,
+}
+
+#[derive(Debug, Clone)]
+pub struct LockUpdateResult {
+    pub old_locked: Vec<LockedDep>,
+    pub new_locked: Vec<LockedDep>,
+    pub cap_changes: Vec<DepCapChange>,
+}
+
+/// Computes capability diffs between `old_locked` and `new_locked` using `cap_diff::diff_caps`.
+/// Includes:
+/// - Dependencies present in both whose `version`, `rev`, or `capabilities` changed.
+/// - Newly added dependencies (old caps = `[]`).
+pub fn compute_cap_changes(
+    old_locked: &[LockedDep],
+    new_locked: &[LockedDep],
+) -> Vec<DepCapChange> {
+    let old_by_name: BTreeMap<&str, &LockedDep> =
+        old_locked.iter().map(|d| (d.name.as_str(), d)).collect();
+    let mut changes = Vec::new();
+    for new_dep in new_locked {
+        match old_by_name.get(new_dep.name.as_str()) {
+            Some(old_dep) => {
+                let diff = crate::cap_diff::diff_caps(&old_dep.capabilities, &new_dep.capabilities);
+                let version_changed = old_dep.version != new_dep.version;
+                let rev_changed = old_dep.rev != new_dep.rev;
+                let caps_changed = !diff.added.is_empty() || !diff.removed.is_empty();
+                if version_changed || rev_changed || caps_changed {
+                    changes.push(DepCapChange {
+                        name: new_dep.name.clone(),
+                        old_version: old_dep.version.clone(),
+                        new_version: new_dep.version.clone(),
+                        old_rev: old_dep.rev.clone(),
+                        new_rev: new_dep.rev.clone(),
+                        diff,
+                    });
+                }
+            }
+            None => {
+                let diff = crate::cap_diff::diff_caps(&[], &new_dep.capabilities);
+                changes.push(DepCapChange {
+                    name: new_dep.name.clone(),
+                    old_version: None,
+                    new_version: new_dep.version.clone(),
+                    old_rev: None,
+                    new_rev: new_dep.rev.clone(),
+                    diff,
+                });
+            }
+        }
+    }
+    changes
+}
+
 pub fn generate_lockfile(
     manifest_path: &Path,
     manifest: &Manifest,
 ) -> Result<Vec<LockedDep>, Vec<Diagnostic>> {
+    generate_lockfile_with_options(manifest_path, manifest, &UpdateOptions::default())
+        .map(|r| r.new_locked)
+}
+
+/// Generates `isurus.lock` using `opts` to control pin reuse and dry-run behavior.
+pub fn generate_lockfile_with_options(
+    manifest_path: &Path,
+    manifest: &Manifest,
+    opts: &UpdateOptions,
+) -> Result<LockUpdateResult, Vec<Diagnostic>> {
     let mut locked: Vec<LockedDep> = Vec::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
     let base_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
@@ -304,6 +386,7 @@ pub fn generate_lockfile(
                     let pins: BTreeMap<String, Version> = existing
                         .iter()
                         .filter(|d| d.registry.as_deref() == Some(url.as_str()))
+                        .filter(|d| !opts.update_all && !opts.targets.contains(&d.name))
                         .filter_map(|d| {
                             let v = d.version.as_ref()?;
                             Some((d.name.clone(), v.parse::<Version>().ok()?))
@@ -440,13 +523,17 @@ pub fn generate_lockfile(
                 // git URL + requested reference and the cache already holds that exact
                 // commit, reuse the pin without touching the network.
                 let mut pinned: Option<String> = None;
-                if let Some(prev) = existing.iter().find(|d| &d.name == dep_name) {
-                    if prev.git.as_deref() == Some(url.as_str())
-                        && prev.reference.as_deref() == Some(requested.as_str())
-                    {
-                        if let Some(rev) = &prev.rev {
-                            if pkg::checkout_head_rev(&cache_dir).as_deref() == Some(rev.as_str()) {
-                                pinned = Some(rev.clone());
+                if !opts.update_all && !opts.targets.contains(dep_name) {
+                    if let Some(prev) = existing.iter().find(|d| &d.name == dep_name) {
+                        if prev.git.as_deref() == Some(url.as_str())
+                            && prev.reference.as_deref() == Some(requested.as_str())
+                        {
+                            if let Some(rev) = &prev.rev {
+                                if pkg::checkout_head_rev(&cache_dir).as_deref()
+                                    == Some(rev.as_str())
+                                {
+                                    pinned = Some(rev.clone());
+                                }
                             }
                         }
                     }
@@ -607,17 +694,24 @@ pub fn generate_lockfile(
             caps_toml.join(", ")
         ));
     }
-    if let Err(e) = fs::write(&lock_path, out) {
-        return Err(vec![Diagnostic::new(
-            "E001_IO_ERROR",
-            lock_path.to_string_lossy().as_ref(),
-            0,
-            0,
-            format!("failed to write isurus.lock: {}", e),
-        )]);
+    if !opts.dry_run {
+        if let Err(e) = fs::write(&lock_path, out) {
+            return Err(vec![Diagnostic::new(
+                "E001_IO_ERROR",
+                lock_path.to_string_lossy().as_ref(),
+                0,
+                0,
+                format!("failed to write isurus.lock: {}", e),
+            )]);
+        }
     }
 
-    Ok(locked)
+    let cap_changes = compute_cap_changes(&existing, &locked);
+    Ok(LockUpdateResult {
+        old_locked: existing,
+        new_locked: locked,
+        cap_changes,
+    })
 }
 
 fn is_valid_fnv1a64_hash(h: &str) -> bool {

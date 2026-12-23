@@ -657,18 +657,26 @@ impl<'a> SmtCtx<'a> {
                     let mut else_env = env.clone();
                     self.exec_block_env(then_body, &mut then_env, var_sorts, false)?;
                     self.exec_block_env(else_body, &mut else_env, var_sorts, false)?;
-                    let keys: Vec<String> = env.keys().cloned().collect();
+                    let mut keys: Vec<String> = then_env
+                        .keys()
+                        .chain(else_env.keys())
+                        .cloned()
+                        .collect();
+                    keys.sort();
+                    keys.dedup();
                     for k in keys {
-                        let tv = then_env
-                            .get(&k)
-                            .cloned()
-                            .unwrap_or_else(|| format!("v_{}", k));
-                        let ev = else_env
-                            .get(&k)
-                            .cloned()
-                            .unwrap_or_else(|| format!("v_{}", k));
-                        if tv != ev {
-                            env.insert(k, format!("(ite {} {} {})", c, tv, ev));
+                        match (then_env.get(&k), else_env.get(&k)) {
+                            (Some(tv), Some(ev)) => {
+                                if tv != ev {
+                                    env.insert(k, format!("(ite {} {} {})", c, tv, ev));
+                                } else {
+                                    env.insert(k, tv.clone());
+                                }
+                            }
+                            _ => {
+                                // Only defined in one branch (e.g., branch-local `let`);
+                                // do not leak it or synthesize an unbound `v_<k>`.
+                            }
                         }
                     }
                 }
@@ -2851,6 +2859,54 @@ pub fn loop_f64(n: i64, step: f64) -> f64
             "{}",
             fp_nonfinite.exit_condition_smt2
         );
+    }
+
+    #[test]
+    fn exec_block_env_if_merge_handles_new_and_branch_local_vars() {
+        let src = r#"
+mod t
+pub fn f(c: bool, x: i64) -> i64
+    uses []
+    pre x >= 0
+    post (r) => r >= 0
+{
+    if c {
+        let both = 10
+        let same = 7
+        let only_then = 1
+        x = x + 1
+    } else {
+        let both = 20
+        let same = 7
+        let only_else = 2
+        x = x - 1
+    }
+    return x
+}
+"#;
+        let m = parse_src(src);
+        let mut ctx = SmtCtx::new(Some(&m), false);
+        let mut env = HashMap::new();
+        env.insert("c".to_string(), "v_c".to_string());
+        env.insert("x".to_string(), "v_x".to_string());
+        let mut var_sorts = HashMap::new();
+        var_sorts.insert("c".to_string(), "Bool");
+        var_sorts.insert("x".to_string(), "Int");
+
+        ctx.exec_block_env(&m.functions[0].body[..1], &mut env, &mut var_sorts, false)
+            .unwrap();
+
+        assert_eq!(
+            env.get("x").map(String::as_str),
+            Some("(ite v_c (+ v_x 1) (- v_x 1))")
+        );
+        assert_eq!(
+            env.get("both").map(String::as_str),
+            Some("(ite v_c 10 20)")
+        );
+        assert_eq!(env.get("same").map(String::as_str), Some("7"));
+        assert!(!env.contains_key("only_then"));
+        assert!(!env.contains_key("only_else"));
     }
 
 }
