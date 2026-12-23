@@ -68,7 +68,13 @@ def get_cpu_model() -> str:
 
 def compile_workload(cmd: list[str], cwd: Path) -> tuple[bool, float, str]:
     t0 = time.perf_counter_ns()
-    proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        # Missing toolchain (e.g. no `cc` on Windows): report as a failed compile,
+        # never crash the whole benchmark.
+        elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
+        return False, elapsed_ms, f"toolchain not found: {cmd[0]}"
     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip()
