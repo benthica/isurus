@@ -17,20 +17,19 @@ pub fn json_null() -> str {
 }
 
 pub fn json_field_raw(key: str, raw_value: str) -> str {
-    let k = json_str(key)
-    return str_concat(str_concat(k, ":"), raw_value)
+    return json_raw_field_raw(key, raw_value)
 }
 
 pub fn json_field_str(key: str, value: str) -> str {
-    return json_field_raw(key, json_str(value))
+    return json_raw_field_str(key, value)
 }
 
 pub fn json_field_i64(key: str, value: i64) -> str {
-    return json_field_raw(key, json_i64(value))
+    return json_raw_field_i64(key, value)
 }
 
 pub fn json_field_bool(key: str, value: bool) -> str {
-    return json_field_raw(key, json_bool(value))
+    return json_raw_field_bool(key, value)
 }
 
 pub fn json_field_null(key: str) -> str {
@@ -42,18 +41,15 @@ pub fn json_object_empty() -> str {
 }
 
 pub fn json_object_1(f1: str) -> str {
-    return str_concat(str_concat("{", f1), "}")
+    return json_raw_object_1(f1)
 }
 
 pub fn json_object_2(f1: str, f2: str) -> str {
-    let inner = str_concat(str_concat(f1, ","), f2)
-    return str_concat(str_concat("{", inner), "}")
+    return json_raw_object_2(f1, f2)
 }
 
 pub fn json_object_3(f1: str, f2: str, f3: str) -> str {
-    let p1 = str_concat(str_concat(f1, ","), f2)
-    let inner = str_concat(str_concat(p1, ","), f3)
-    return str_concat(str_concat("{", inner), "}")
+    return json_raw_object_3(f1, f2, f3)
 }
 
 pub fn json_object_fields(fields: vec[str]) -> str {
