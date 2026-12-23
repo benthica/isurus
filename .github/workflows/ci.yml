@@ -48,6 +48,30 @@ jobs:
       - name: Run integration test suite
         timeout-minutes: 6
         run: cargo test --release --locked -- --nocapture
+      # Phase D #19 (active): explicitly surface reactor backend test results on all matrix OSes
+      # (Linux epoll, macOS kqueue, Windows WSAPoll in runtime/isurus_rt.h).
+      - name: Run explicit reactor backend tests
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          cargo test --release --locked --test integration v24_async_io_reactor -- --nocapture
+          cargo test --release --locked --test track2_generics_reactor reactor_nonblocking_http_and_tarpit_drip_concurrently -- --nocapture
+      # Phase D #19 (optional follow-up — macOS/Windows parity; see docs/audits/phase_d19_cross_platform_ci.md):
+      # - Z3 parity: add macOS (brew install z3) / Windows (choco install z3) install steps so lines
+      #   126-130 (prove examples/contracts.isr, loop_invariant_proof.isr) do not silently skip.
+      # - Line-map E2E: src/line_map.rs:518 gates e2e_dwarf_line_mapping_contains_isr_filename to
+      #   target_os = "linux". Once macOS (dwarfdump) / Windows (llvm-pdbutil or #line check) tests
+      #   are added, use --bin isurus (Cargo.toml has no [lib] target):
+      #   - name: Run line_map tests
+      #     shell: bash
+      #     run: cargo test --release --locked --bin isurus line_map -- --nocapture
+      # - FFI verify.sh parity: packages/ffi_sqlite/verify.sh and packages/ffi_postgres/verify.sh
+      #   check Linux-only /usr/include and ldconfig -p paths, printing SKIP on macOS/Windows.
+      # - Optional future matrix split (do not enable until runners/installers are verified):
+      #   * db-sqlite-parity (ubuntu-latest, macos-15-intel, windows-latest) compiling
+      #     isurus_sqlite3_shim.c to .so/.dylib/.dll (no Docker services needed).
+      #   * db-postgres-linux (keep existing postgres:16-alpine services job on ubuntu-latest).
+      #   * db-postgres-shim-parity (macos-15-intel via brew libpq, windows-latest via vcpkg).
       - name: Verify formatting, manifest, audit, and Z3 proof
         shell: bash
         run: |

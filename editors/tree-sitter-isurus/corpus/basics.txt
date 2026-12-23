@@ -1,0 +1,406 @@
+========================================
+Module header, imports, and struct/enum
+========================================
+
+mod demo
+import math
+
+pub struct Item {
+    id: i64,
+    weight: i64,
+}
+
+linear struct SecretToken {
+    raw: secret[bytes[32]],
+}
+
+pub enum State[T] {
+    Ready(T),
+    Stopped,
+}
+
+---
+
+(source_file
+  (module_declaration
+    name: (identifier))
+  (import_declaration
+    name: (identifier))
+  (struct_declaration
+    (visibility_modifier)
+    name: (identifier)
+    body: (struct_field_list
+      (struct_field
+        name: (identifier)
+        type: (primitive_type))
+      (struct_field
+        name: (identifier)
+        type: (primitive_type))))
+  (struct_declaration
+    name: (identifier)
+    body: (struct_field_list
+      (struct_field
+        name: (identifier)
+        type: (wrapper_type
+          inner: (bytes_type
+            length: (integer_literal))))))
+  (enum_declaration
+    (visibility_modifier)
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        name: (identifier)))
+    body: (enum_variant_list
+      (enum_variant
+        name: (identifier)
+        payload: (named_type (identifier)))
+      (enum_variant
+        name: (identifier)))))
+
+========================================
+Capabilities, contracts, and no_heap
+========================================
+
+mod contracts_demo
+
+#[no_heap]
+pub fn clamp_budget(requested: i64, max_budget: i64) -> i64
+    pre requested >= 0 && max_budget > 0
+    post (out) => out >= 0 && out <= max_budget
+{
+    if requested > max_budget {
+        return max_budget
+    }
+    return requested
+}
+
+pub fn fetch_config(url: str) -> res[str, str]
+    uses [Net.Https("api.service.internal"), IO]
+{
+    print(url)
+    return Ok(url)
+}
+
+---
+
+(source_file
+  (module_declaration
+    name: (identifier))
+  (attribute
+    name: (identifier))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (primitive_type))
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    return_type: (primitive_type)
+    (pre_clause
+      condition: (binary_expression
+        (binary_expression
+          (identifier)
+          (integer_literal))
+        (binary_expression
+          (identifier)
+          (integer_literal))))
+    (post_clause
+      result: (identifier)
+      condition: (binary_expression
+        (binary_expression
+          (identifier)
+          (integer_literal))
+        (binary_expression
+          (identifier)
+          (identifier))))
+    body: (block
+      (if_statement
+        condition: (binary_expression
+          (identifier)
+          (identifier))
+        consequence: (block
+          (return_statement
+            value: (identifier))))
+      (return_statement
+        value: (identifier))))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    return_type: (result_type
+      ok: (primitive_type)
+      err: (primitive_type))
+    (uses_clause
+      (capability
+        domain: (identifier)
+        sub: (identifier)
+        scope: (string_literal))
+      (capability
+        domain: (identifier)))
+    body: (block
+      (expression_statement
+        (call_expression
+          callee: (identifier)
+          arguments: (argument_list
+            (identifier))))
+      (return_statement
+        value: (ok_expression
+          (identifier))))))
+
+========================================
+opt/res/vec/try, match, and loop invariant
+========================================
+
+mod flow_demo
+
+pub fn first_plus_last(xs: vec[i64]) -> opt[i64] {
+    let first = xs.get(0)?
+    let last = xs.get(xs.len() - 1)?
+    return Some(first + last)
+}
+
+pub fn sum_to(n: i64) -> i64
+    pre n >= 0
+    post (r) => r >= 0
+{
+    let mut acc: i64 = 0
+    let mut i: i64 = 1
+    while i <= n invariant acc >= 0 && i >= 1 {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+
+pub fn check_res(r: res[i64, str]) -> i64 {
+    return match r {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+---
+
+(source_file
+  (module_declaration
+    name: (identifier))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (wrapper_type
+          inner: (primitive_type))))
+    return_type: (wrapper_type
+      inner: (primitive_type))
+    body: (block
+      (let_statement
+        name: (identifier)
+        value: (try_expression
+          value: (method_call_expression
+            receiver: (identifier)
+            method: (identifier)
+            arguments: (argument_list
+              (integer_literal)))))
+      (let_statement
+        name: (identifier)
+        value: (try_expression
+          value: (method_call_expression
+            receiver: (identifier)
+            method: (identifier)
+            arguments: (argument_list
+              (binary_expression
+                (method_call_expression
+                  receiver: (identifier)
+                  method: (identifier)
+                  arguments: (argument_list))
+                (integer_literal))))))
+      (return_statement
+        value: (some_expression
+          (binary_expression
+            (identifier)
+            (identifier))))))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    return_type: (primitive_type)
+    (pre_clause
+      condition: (binary_expression
+        (identifier)
+        (integer_literal)))
+    (post_clause
+      result: (identifier)
+      condition: (binary_expression
+        (identifier)
+        (integer_literal)))
+    body: (block
+      (let_statement
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer_literal))
+      (let_statement
+        name: (identifier)
+        type: (primitive_type)
+        value: (integer_literal))
+      (while_statement
+        condition: (binary_expression
+          (identifier)
+          (identifier))
+        invariant: (binary_expression
+          (binary_expression
+            (identifier)
+            (integer_literal))
+          (binary_expression
+            (identifier)
+            (integer_literal)))
+        body: (block
+          (assignment_statement
+            target: (identifier)
+            value: (binary_expression
+              (identifier)
+              (identifier)))
+          (assignment_statement
+            target: (identifier)
+            value: (binary_expression
+              (identifier)
+              (integer_literal)))))
+      (return_statement
+        value: (identifier))))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (result_type
+          ok: (primitive_type)
+          err: (primitive_type))))
+    return_type: (primitive_type)
+    body: (block
+      (return_statement
+        value: (match_expression
+          value: (identifier)
+          (match_expr_arm
+            pattern: (ok_pattern
+              binding: (identifier))
+            value: (identifier))
+          (match_expr_arm
+            pattern: (err_pattern
+              binding: (wildcard_pattern))
+            value: (integer_literal)))))))
+
+========================================
+Structured concurrency, traits, and tensors
+========================================
+
+mod concurrent_demo
+
+trait Show {
+    fn show(x: i64) -> str
+}
+
+extern fn c_helper(x: i64) -> i64 uses [FFI];
+
+pub fn worker(x: i64)
+    uses [IO]
+{
+    print_i64(x)
+}
+
+pub fn run_all()
+    uses [IO]
+{
+    let m: map[str, i64] = map[str, i64]()
+    let t: tensor[f32, 2, 3] = tensor_zeros()
+    scope {
+        spawn worker(1)
+        spawn worker(2)
+    }
+}
+
+---
+
+(source_file
+  (module_declaration
+    name: (identifier))
+  (trait_declaration
+    name: (identifier)
+    (function_signature_or_declaration
+      name: (identifier)
+      parameters: (parameter_list
+        (parameter
+          name: (identifier)
+          type: (primitive_type)))
+      return_type: (primitive_type)))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    return_type: (primitive_type)
+    (uses_clause
+      (capability
+        domain: (identifier))))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (primitive_type)))
+    (uses_clause
+      (capability
+        domain: (identifier)))
+    body: (block
+      (expression_statement
+        (call_expression
+          callee: (identifier)
+          arguments: (argument_list
+            (identifier))))))
+  (function_declaration
+    (visibility_modifier)
+    name: (identifier)
+    parameters: (parameter_list)
+    (uses_clause
+      (capability
+        domain: (identifier)))
+    body: (block
+      (let_statement
+        name: (identifier)
+        type: (map_type
+          key: (primitive_type)
+          value: (primitive_type))
+        value: (typed_map_constructor
+          key_type: (primitive_type)
+          value_type: (primitive_type)))
+      (let_statement
+        name: (identifier)
+        type: (tensor_type
+          element: (primitive_type)
+          dimension: (integer_literal)
+          dimension: (integer_literal))
+        value: (call_expression
+          callee: (identifier)
+          arguments: (argument_list)))
+      (scope_statement
+        body: (block
+          (spawn_statement
+            callee: (identifier)
+            arguments: (argument_list
+              (integer_literal)))
+          (spawn_statement
+            callee: (identifier)
+            arguments: (argument_list
+              (integer_literal))))))))

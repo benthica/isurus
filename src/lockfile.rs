@@ -2229,4 +2229,236 @@ mod tests {
         );
         assert!(diags.is_empty(), "unexpected diags: {:?}", diags);
     }
+    fn make_locked_dep(
+        name: &str,
+        version: Option<&str>,
+        rev: Option<&str>,
+        caps: &[&str],
+    ) -> LockedDep {
+        LockedDep {
+            name: name.to_string(),
+            path: format!("deps/{}.isr", name),
+            version: version.map(|v| v.to_string()),
+            hash: "fnv1a64:0123456789abcdef".to_string(),
+            checksum: None,
+            git: None,
+            rev: rev.map(|r| r.to_string()),
+            reference: None,
+            registry: None,
+            dependencies: BTreeMap::new(),
+            capabilities: caps.iter().map(|c| c.to_string()).collect(),
+        }
+    }
+
+    fn temp_project_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "isurus_lockfile_o02_{}_{}",
+            std::process::id(),
+            label
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("deps")).expect("create temp project dirs");
+        dir
+    }
+
+    #[test]
+    fn compute_cap_changes_added_dep_with_and_without_caps() {
+        let old_locked = Vec::new();
+        let new_locked = vec![
+            make_locked_dep("net_helper", Some("1.0.0"), None, &["FS.Read", "Net.Connect"]),
+            make_locked_dep("pure_lib", Some("0.2.0"), None, &[]),
+        ];
+
+        let changes = compute_cap_changes(&old_locked, &new_locked);
+        assert_eq!(changes.len(), 2);
+
+        let net = &changes[0];
+        assert_eq!(net.name, "net_helper");
+        assert_eq!(net.old_version, None);
+        assert_eq!(net.new_version.as_deref(), Some("1.0.0"));
+        assert_eq!(net.diff.added, vec!["FS.Read", "Net.Connect"]);
+        assert!(net.diff.removed.is_empty());
+        assert!(net.diff.unchanged.is_empty());
+        assert_eq!(net.diff.escalated, vec!["Net.Connect"]);
+        assert!(net.diff.has_escalation());
+
+        let pure = &changes[1];
+        assert_eq!(pure.name, "pure_lib");
+        assert_eq!(pure.old_version, None);
+        assert_eq!(pure.new_version.as_deref(), Some("0.2.0"));
+        assert!(pure.diff.added.is_empty());
+        assert!(pure.diff.removed.is_empty());
+        assert!(pure.diff.unchanged.is_empty());
+        assert!(pure.diff.escalated.is_empty());
+        assert!(!pure.diff.has_escalation());
+    }
+
+    #[test]
+    fn compute_cap_changes_removed_dep_is_omitted() {
+        let old_locked = vec![
+            make_locked_dep("legacy", Some("1.0.0"), None, &["FS.Read"]),
+            make_locked_dep("core", Some("1.0.0"), None, &["IO"]),
+        ];
+        let new_locked = vec![make_locked_dep("core", Some("1.0.0"), None, &["IO"])];
+
+        let changes = compute_cap_changes(&old_locked, &new_locked);
+        assert!(changes.is_empty(), "expected removed dep to be omitted: {:?}", changes);
+    }
+
+    #[test]
+    fn compute_cap_changes_unchanged_dep_produces_no_diff() {
+        let rev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let old_locked = vec![make_locked_dep("core", Some("1.0.0"), Some(rev), &["IO", "FS.Read"])];
+        let new_locked = vec![make_locked_dep("core", Some("1.0.0"), Some(rev), &["FS.Read", "IO"])];
+
+        let changes = compute_cap_changes(&old_locked, &new_locked);
+        assert!(changes.is_empty(), "expected no spurious diff: {:?}", changes);
+    }
+
+    #[test]
+    fn compute_cap_changes_escalation_and_reduction() {
+        let old_locked = vec![
+            make_locked_dep("esc", Some("1.0.0"), None, &["FS.Read"]),
+            make_locked_dep(
+                "red",
+                Some("1.0.0"),
+                None,
+                &["FS.Read", "Net.Connect", "FS.Write"],
+            ),
+        ];
+        let new_locked = vec![
+            make_locked_dep("esc", Some("1.1.0"), None, &["FS.Read", "Net.Connect"]),
+            make_locked_dep("red", Some("1.1.0"), None, &["FS.Read"]),
+        ];
+
+        let changes = compute_cap_changes(&old_locked, &new_locked);
+        assert_eq!(changes.len(), 2);
+
+        let esc = &changes[0];
+        assert_eq!(esc.name, "esc");
+        assert_eq!(esc.old_version.as_deref(), Some("1.0.0"));
+        assert_eq!(esc.new_version.as_deref(), Some("1.1.0"));
+        assert_eq!(esc.diff.added, vec!["Net.Connect"]);
+        assert!(esc.diff.removed.is_empty());
+        assert_eq!(esc.diff.unchanged, vec!["FS.Read"]);
+        assert_eq!(esc.diff.escalated, vec!["Net.Connect"]);
+        assert!(esc.diff.has_escalation());
+
+        let red = &changes[1];
+        assert_eq!(red.name, "red");
+        assert_eq!(red.old_version.as_deref(), Some("1.0.0"));
+        assert_eq!(red.new_version.as_deref(), Some("1.1.0"));
+        assert!(red.diff.added.is_empty());
+        assert_eq!(red.diff.removed, vec!["FS.Write", "Net.Connect"]);
+        assert_eq!(red.diff.unchanged, vec!["FS.Read"]);
+        assert!(red.diff.escalated.is_empty());
+        assert!(!red.diff.has_escalation());
+    }
+
+    #[test]
+    fn generate_lockfile_with_options_dry_run_does_not_create_lockfile() {
+        let dir = temp_project_dir("dry_run_create");
+        let manifest_path = dir.join("isurus.toml");
+        let dep_path = dir.join("deps/helper.isr");
+        let lock_path = dir.join("isurus.lock");
+
+        fs::write(&dep_path, "mod helper
+pub fn read_it() -> i64 uses [FS.Read] { return 1 }
+")
+            .expect("write dep");
+        fs::write(
+            &manifest_path,
+            r#"[package]
+name = "app"
+version = "0.1.0"
+entry = "main.isr"
+[dependencies]
+helper = "deps/helper.isr"
+"#,
+        )
+        .expect("write manifest");
+        let manifest = Manifest::load(&manifest_path).expect("load manifest");
+
+        let opts = UpdateOptions {
+            dry_run: true,
+            ..Default::default()
+        };
+        let res = generate_lockfile_with_options(&manifest_path, &manifest, &opts)
+            .expect("dry_run lockfile generation");
+
+        assert!(!lock_path.exists(), "dry_run must not create isurus.lock");
+        assert!(res.old_locked.is_empty());
+        assert_eq!(res.new_locked.len(), 1);
+        assert_eq!(res.new_locked[0].name, "helper");
+        assert_eq!(res.new_locked[0].capabilities, vec!["FS.Read"]);
+        assert_eq!(res.cap_changes.len(), 1);
+        assert_eq!(res.cap_changes[0].diff.added, vec!["FS.Read"]);
+        assert!(!res.cap_changes[0].diff.has_escalation());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generate_lockfile_with_options_dry_run_preserves_existing_lockfile() {
+        let dir = temp_project_dir("dry_run_preserve");
+        let manifest_path = dir.join("isurus.toml");
+        let dep_path = dir.join("deps/helper.isr");
+        let lock_path = dir.join("isurus.lock");
+
+        fs::write(&dep_path, "mod helper
+pub fn read_it() -> i64 uses [FS.Read] { return 1 }
+")
+            .expect("write initial dep");
+        fs::write(
+            &manifest_path,
+            r#"[package]
+name = "app"
+version = "0.1.0"
+entry = "main.isr"
+[dependencies]
+helper = "deps/helper.isr"
+"#,
+        )
+        .expect("write manifest");
+        let manifest = Manifest::load(&manifest_path).expect("load manifest");
+
+        generate_lockfile_with_options(&manifest_path, &manifest, &UpdateOptions::default())
+            .expect("write initial lockfile");
+        let original_lock = fs::read_to_string(&lock_path).expect("read initial lockfile");
+
+        fs::write(
+            &dep_path,
+            "mod helper
+pub fn read_it() -> i64 uses [FS.Read, Net.Connect] { return 1 }
+",
+        )
+        .expect("write updated dep");
+
+        let opts = UpdateOptions {
+            dry_run: true,
+            ..Default::default()
+        };
+        let res = generate_lockfile_with_options(&manifest_path, &manifest, &opts)
+            .expect("dry_run update");
+
+        let after_lock = fs::read_to_string(&lock_path).expect("read lockfile after dry_run");
+        assert_eq!(
+            after_lock, original_lock,
+            "dry_run must not modify existing isurus.lock"
+        );
+        assert_eq!(res.old_locked.len(), 1);
+        assert_eq!(res.old_locked[0].capabilities, vec!["FS.Read"]);
+        assert_eq!(res.new_locked.len(), 1);
+        assert_eq!(
+            res.new_locked[0].capabilities,
+            vec!["FS.Read", "Net.Connect"]
+        );
+        assert_eq!(res.cap_changes.len(), 1);
+        assert_eq!(res.cap_changes[0].name, "helper");
+        assert_eq!(res.cap_changes[0].diff.added, vec!["Net.Connect"]);
+        assert_eq!(res.cap_changes[0].diff.escalated, vec!["Net.Connect"]);
+        assert!(res.cap_changes[0].diff.has_escalation());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
