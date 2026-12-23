@@ -2343,7 +2343,7 @@ static inline bool yant_eq_str(yant_str a, yant_str b) {
     }
 
 
-/* === Deception & Tarpit runtime helpers (v1.8) === */
+/* === Deception & Tarpit runtime helpers (v1.8 / ROADMAP #18) === */
 static inline void yant_deception_alert(const char* tag) {
     fprintf(stderr, "YANT DECEPTION ALERT: %s\n", tag ? tag : "canary-triggered");
 }
@@ -2356,19 +2356,294 @@ static inline uint64_t yant_fnv1a_mix(uint64_t h, const char* s) {
     return h;
 }
 
+/* Self-contained FIPS 180-4 SHA-256 (strict ISO C99, zero external deps) */
+typedef struct {
+    uint32_t state[8];
+    uint64_t bitlen;
+    uint8_t data[64];
+    uint32_t datalen;
+} yant_sha256_ctx;
+
+static inline uint32_t yant_sha256_rotr32(uint32_t x, unsigned n) {
+    return (x >> n) | (x << (32U - n));
+}
+
+static inline void yant_sha256_transform(yant_sha256_ctx* ctx, const uint8_t data[64]) {
+    static const uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    uint32_t m[64];
+    for (uint32_t i = 0u; i < 16u; i++) {
+        uint32_t j = i * 4u;
+        m[i] = ((uint32_t)data[j] << 24)
+             | ((uint32_t)data[j + 1u] << 16)
+             | ((uint32_t)data[j + 2u] << 8)
+             | ((uint32_t)data[j + 3u]);
+    }
+    for (uint32_t i = 16u; i < 64u; i++) {
+        uint32_t s0 = yant_sha256_rotr32(m[i - 15u], 7u)
+                    ^ yant_sha256_rotr32(m[i - 15u], 18u)
+                    ^ (m[i - 15u] >> 3);
+        uint32_t s1 = yant_sha256_rotr32(m[i - 2u], 17u)
+                    ^ yant_sha256_rotr32(m[i - 2u], 19u)
+                    ^ (m[i - 2u] >> 10);
+        m[i] = m[i - 16u] + s0 + m[i - 7u] + s1;
+    }
+
+    uint32_t a = ctx->state[0];
+    uint32_t b = ctx->state[1];
+    uint32_t c = ctx->state[2];
+    uint32_t d = ctx->state[3];
+    uint32_t e = ctx->state[4];
+    uint32_t f = ctx->state[5];
+    uint32_t g = ctx->state[6];
+    uint32_t h = ctx->state[7];
+
+    for (uint32_t i = 0u; i < 64u; i++) {
+        uint32_t S1 = yant_sha256_rotr32(e, 6u)
+                    ^ yant_sha256_rotr32(e, 11u)
+                    ^ yant_sha256_rotr32(e, 25u);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t temp1 = h + S1 + ch + k[i] + m[i];
+        uint32_t S0 = yant_sha256_rotr32(a, 2u)
+                    ^ yant_sha256_rotr32(a, 13u)
+                    ^ yant_sha256_rotr32(a, 22u);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t temp2 = S0 + maj;
+
+        h = g;
+        g = f;
+        f = e;
+        e = d + temp1;
+        d = c;
+        c = b;
+        b = a;
+        a = temp1 + temp2;
+    }
+
+    ctx->state[0] += a;
+    ctx->state[1] += b;
+    ctx->state[2] += c;
+    ctx->state[3] += d;
+    ctx->state[4] += e;
+    ctx->state[5] += f;
+    ctx->state[6] += g;
+    ctx->state[7] += h;
+}
+
+static inline void yant_sha256_init(yant_sha256_ctx* ctx) {
+    ctx->datalen = 0u;
+    ctx->bitlen = 0ULL;
+    ctx->state[0] = 0x6a09e667u;
+    ctx->state[1] = 0xbb67ae85u;
+    ctx->state[2] = 0x3c6ef372u;
+    ctx->state[3] = 0xa54ff53au;
+    ctx->state[4] = 0x510e527fu;
+    ctx->state[5] = 0x9b05688cu;
+    ctx->state[6] = 0x1f83d9abu;
+    ctx->state[7] = 0x5be0cd19u;
+}
+
+static inline void yant_sha256_update(yant_sha256_ctx* ctx, const uint8_t* data, size_t len) {
+    for (size_t i = 0u; i < len; i++) {
+        ctx->data[ctx->datalen++] = data[i];
+        if (ctx->datalen == 64u) {
+            yant_sha256_transform(ctx, ctx->data);
+            ctx->bitlen += 512ULL;
+            ctx->datalen = 0u;
+        }
+    }
+}
+
+static inline void yant_sha256_final(yant_sha256_ctx* ctx, uint8_t hash[32]) {
+    uint32_t i = ctx->datalen;
+    ctx->bitlen += (uint64_t)ctx->datalen * 8ULL;
+    ctx->data[i++] = 0x80u;
+    if (i > 56u) {
+        while (i < 64u) {
+            ctx->data[i++] = 0x00u;
+        }
+        yant_sha256_transform(ctx, ctx->data);
+        i = 0u;
+    }
+    while (i < 56u) {
+        ctx->data[i++] = 0x00u;
+    }
+    for (int j = 7; j >= 0; j--) {
+        ctx->data[i++] = (uint8_t)((ctx->bitlen >> ((unsigned)j * 8u)) & 0xffu);
+    }
+    yant_sha256_transform(ctx, ctx->data);
+
+    for (uint32_t j = 0u; j < 8u; j++) {
+        hash[j * 4u]      = (uint8_t)((ctx->state[j] >> 24) & 0xffu);
+        hash[j * 4u + 1u] = (uint8_t)((ctx->state[j] >> 16) & 0xffu);
+        hash[j * 4u + 2u] = (uint8_t)((ctx->state[j] >> 8) & 0xffu);
+        hash[j * 4u + 3u] = (uint8_t)(ctx->state[j] & 0xffu);
+    }
+}
+
+static inline void yant_sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
+    yant_sha256_ctx ctx;
+    yant_sha256_init(&ctx);
+    if (data && len > 0u) {
+        yant_sha256_update(&ctx, data, len);
+    }
+    yant_sha256_final(&ctx, out);
+}
+
+#ifndef YANT_POW_MAX_CHALLENGE_LEN
+#define YANT_POW_MAX_CHALLENGE_LEN 4096u
+#endif
+
+static inline uint32_t yant_deception_pow_difficulty(uint32_t load_level, uint32_t base_bits, uint32_t max_bits) {
+    uint32_t cap = (max_bits > 256u) ? 256u : max_bits;
+    uint32_t base = (base_bits > cap) ? cap : base_bits;
+    if (load_level > cap - base) {
+        return cap;
+    }
+    return base + load_level;
+}
+
+static inline int yant_deception_pow_issue(char* out_buf, size_t out_cap, const char* domain, uint32_t difficulty_bits) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t rnd[16];
+    char nonce_hex[33];
+    const char* dom = (domain && domain[0] != '\0') ? domain : "default";
+    size_t dom_len = 0u;
+    if (!out_buf || out_cap == 0u) return -1;
+    out_buf[0] = '\0';
+    if (difficulty_bits > 256u) return -1;
+    if (!yant_check_max_bytes(dom, 128u, &dom_len)) return -1;
+
+    yant_csprng_fill(rnd, sizeof(rnd));
+    for (size_t i = 0u; i < sizeof(rnd); i++) {
+        nonce_hex[i * 2u]      = hex[(rnd[i] >> 4) & 0x0fu];
+        nonce_hex[i * 2u + 1u] = hex[rnd[i] & 0x0fu];
+    }
+    nonce_hex[32] = '\0';
+
+    int n = snprintf(out_buf, out_cap, "yant-pow-v1:%s:%u:%s", dom, (unsigned)difficulty_bits, nonce_hex);
+    if (n < 0 || (size_t)n >= out_cap) {
+        out_buf[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+static inline bool yant_deception_pow_verify_sha256(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
+    static const uint8_t tag[12] = "yant-pow-v1:";
+    if (zero_bits > 256u) return false;
+    if (!challenge) return false;
+    size_t chal_len = 0u;
+    if (!yant_check_max_bytes(challenge, YANT_POW_MAX_CHALLENGE_LEN, &chal_len)) return false;
+    if (zero_bits == 0u) return true;
+
+    uint8_t len_be[4];
+    len_be[0] = (uint8_t)((chal_len >> 24) & 0xffu);
+    len_be[1] = (uint8_t)((chal_len >> 16) & 0xffu);
+    len_be[2] = (uint8_t)((chal_len >> 8) & 0xffu);
+    len_be[3] = (uint8_t)(chal_len & 0xffu);
+
+    uint8_t nonce_be[8];
+    for (int i = 7; i >= 0; i--) {
+        nonce_be[7 - i] = (uint8_t)((nonce >> ((unsigned)i * 8u)) & 0xffu);
+    }
+
+    uint8_t digest[32];
+    yant_sha256_ctx ctx;
+    yant_sha256_init(&ctx);
+    yant_sha256_update(&ctx, tag, sizeof(tag));
+    yant_sha256_update(&ctx, len_be, sizeof(len_be));
+    if (chal_len > 0u) {
+        yant_sha256_update(&ctx, (const uint8_t*)challenge, chal_len);
+    }
+    yant_sha256_update(&ctx, nonce_be, sizeof(nonce_be));
+    yant_sha256_final(&ctx, digest);
+
+    uint32_t acc = 0u;
+    for (uint32_t i = 0u; i < 32u; i++) {
+        uint32_t bit_start = i * 8u;
+        uint8_t mask = 0u;
+        if (zero_bits >= bit_start + 8u) {
+            mask = 0xffu;
+        } else if (zero_bits > bit_start) {
+            uint32_t rem = zero_bits - bit_start;
+            mask = (uint8_t)(0xffu << (8u - rem));
+        }
+        acc |= (uint32_t)(digest[i] & mask);
+    }
+    return acc == 0u;
+}
+
 static inline bool yant_deception_pow_verify(const char* challenge, uint64_t nonce, uint32_t zero_bits) {
-    if (zero_bits == 0) return true;
-    if (zero_bits > 64) return false;
-    uint64_t h = yant_fnv1a_mix(14695981039346656037ULL, challenge);
-    h ^= nonce;
-    h *= 1099511628211ULL;
-    h ^= (h >> 30);
-    h *= 0xbf58476d1ce4e5b9ULL;
-    h ^= (h >> 27);
-    h *= 0x94d049bb133111ebULL;
-    h ^= (h >> 31);
-    uint64_t mask = (zero_bits == 64) ? ~0ULL : (~0ULL << (64U - zero_bits));
-    return (h & mask) == 0ULL;
+    return yant_deception_pow_verify_sha256(challenge, nonce, zero_bits);
+}
+
+/* Non-blocking, deadline-bounded byte-drip tarpit state machine (zero heap alloc, no blocking sleep) */
+#define YANT_TARPIT_WAIT 0
+#define YANT_TARPIT_DRIP 1
+#define YANT_TARPIT_DONE 2
+
+typedef struct {
+    uint64_t start_ms;
+    uint64_t deadline_ms;
+    uint64_t next_drip_ms;
+    uint32_t drip_interval_ms;
+    uint32_t bytes_sent;
+    uint32_t max_bytes;
+    bool finished;
+} yant_tarpit_state;
+
+static inline void yant_tarpit_init(yant_tarpit_state* st, uint64_t now_ms, uint64_t max_duration_ms, uint32_t drip_interval_ms, uint32_t max_bytes) {
+    if (!st) return;
+    st->start_ms = now_ms;
+    st->deadline_ms = (max_duration_ms > UINT64_MAX - now_ms) ? UINT64_MAX : (now_ms + max_duration_ms);
+    st->next_drip_ms = now_ms;
+    st->drip_interval_ms = drip_interval_ms;
+    st->bytes_sent = 0u;
+    st->max_bytes = max_bytes;
+    st->finished = (max_duration_ms == 0ULL || max_bytes == 0u);
+}
+
+static inline int yant_tarpit_step(yant_tarpit_state* st, uint64_t now_ms, uint8_t* out_byte) {
+    static const uint8_t drip_pattern[] = "X-Yant-Wait: 0\r\n";
+    static const uint32_t drip_len = (uint32_t)(sizeof(drip_pattern) - 1u);
+    if (!st || st->finished) return YANT_TARPIT_DONE;
+    if (now_ms >= st->deadline_ms || st->bytes_sent >= st->max_bytes) {
+        st->finished = true;
+        return YANT_TARPIT_DONE;
+    }
+    if (now_ms < st->next_drip_ms) {
+        return YANT_TARPIT_WAIT;
+    }
+    if (out_byte) {
+        *out_byte = drip_pattern[st->bytes_sent % drip_len];
+    }
+    st->bytes_sent++;
+    if (st->drip_interval_ms > UINT64_MAX - now_ms) {
+        st->next_drip_ms = UINT64_MAX;
+    } else {
+        st->next_drip_ms = now_ms + (uint64_t)st->drip_interval_ms;
+    }
+    if (st->bytes_sent >= st->max_bytes) {
+        st->finished = true;
+    }
+    return YANT_TARPIT_DRIP;
 }
 
 /* === Audited C99 Cryptographic Primitives & Honey Encryption (v1.6 / v1.8) === */
