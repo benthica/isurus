@@ -308,7 +308,43 @@ pub fn main() -> i64
     assert_eq!(c99_out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&c99_out.stdout), "7\n");
 
-    // Auto backend should transparently fall back to C99 and produce identical output.
+    // Since v2.9, structs execute natively on Cranelift JIT with full C99 parity.
+    assert_eq!(auto_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&auto_out.stdout), "7\n");
+    assert_eq!(cl_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&cl_out.stdout), "7\n");
+}
+
+#[test]
+fn parity_auto_fallback_on_secret() {
+    let Some(cranelift_bin) = cranelift_binary() else {
+        eprintln!("SKIP fallback_secret: yant-cranelift binary not found");
+        return;
+    };
+
+    let src = r#"mod p_secret
+
+pub fn main() -> i64
+    uses [IO]
+{
+    let k: secret[i64] = secret(7)
+    print_i64(declassify(k))
+    return 0
+}
+"#;
+    let path = write_temp_yant("fallback_secret", src);
+    let (c99_out, _) = run_with_backend(&path, "c99", &cranelift_bin);
+    let (auto_out, _) = run_with_backend(&path, "auto", &cranelift_bin);
+    let (cl_out, _) = run_with_backend(&path, "cranelift", &cranelift_bin);
+    let _ = fs::remove_file(&path);
+    if let Some(dir) = path.parent() {
+        let _ = fs::remove_dir(dir);
+    }
+
+    assert_eq!(c99_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&c99_out.stdout), "7\n");
+
+    // Auto backend must transparently fall back to C99 for secret[T].
     assert_eq!(auto_out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&auto_out.stdout), "7\n");
     let auto_stderr = String::from_utf8_lossy(&auto_out.stderr);
@@ -317,7 +353,7 @@ pub fn main() -> i64
         "expected fallback message in auto stderr, got: {auto_stderr}"
     );
 
-    // Explicit --backend cranelift must fail cleanly with exit 1 when unsupported.
+    // Explicit --backend cranelift must reject secret[T] with exit 1.
     assert_eq!(cl_out.status.code(), Some(1));
     let cl_stderr = String::from_utf8_lossy(&cl_out.stderr);
     assert!(
