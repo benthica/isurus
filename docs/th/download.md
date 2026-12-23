@@ -7,7 +7,7 @@ description: ดาวน์โหลด Isurus สำหรับ Windows, macO
 
 # ดาวน์โหลด Isurus
 
-[ดาวน์โหลดเวอร์ชันล่าสุดจาก GitHub Releases](https://github.com/__ORG_ISURUSNA__/isurus/releases/latest) หรือ [ทดลองใช้งานบนเบราว์เซอร์ผ่าน Playground](./playground) โดยเลือกไฟล์ให้ตรงกับระบบปฏิบัติการของคุณในหัวข้อ **Assets**
+[ดาวน์โหลดเวอร์ชันล่าสุดจาก GitHub Releases](https://github.com/benthica/isurus/releases/latest) หรือ [ทดลองใช้งานบนเบราว์เซอร์ผ่าน Playground](./playground) โดยเลือกไฟล์ให้ตรงกับระบบปฏิบัติการของคุณในหัวข้อ **Assets**
 
 | ระบบปฏิบัติการ | ไฟล์ดาวน์โหลด |
 | --- | --- |
@@ -39,33 +39,33 @@ cargo install --locked isurus
 
 ## ตัวติดตั้งบรรทัดเดียวและ GitHub Action
 
-ใช้ [`__ORG_ISURUSNA__/setup-isurus`](https://github.com/__ORG_ISURUSNA__/setup-isurus) พร้อมตรวจสอบค่าแฮช SHA-256 อัตโนมัติ:
+ใช้ [`benthica/setup-isurus`](https://github.com/benthica/setup-isurus) พร้อมตรวจสอบค่าแฮช SHA-256 อัตโนมัติ:
 
 ```sh
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/benthica/setup-isurus/main/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex
 ```
 
-ใน GitHub Actions ใช้ `uses: __ORG_ISURUSNA__/setup-isurus@v1`
+ใน GitHub Actions ใช้ `uses: benthica/setup-isurus@v1`
 
 ## Homebrew สำหรับ macOS และ Linux
 
 ```sh
-brew install __ORG_ISURUSNA__/tap/isurus
+brew install benthica/tap/isurus
 isurus --version
 ```
 
-[Homebrew tap ของ Isurus](https://github.com/__ORG_ISURUSNA__/homebrew-tap) รองรับทั้ง Intel และ ARM64
+[Homebrew tap ของ Isurus](https://github.com/benthica/homebrew-tap) รองรับทั้ง Intel และ ARM64
 
 ## Scoop สำหรับ Windows
 
 ```powershell
-scoop bucket add isurus https://github.com/__ORG_ISURUSNA__/scoop-bucket
+scoop bucket add isurus https://github.com/benthica/scoop-bucket
 scoop install isurus/isurus
 isurus --version
 ```
@@ -76,7 +76,7 @@ isurus --version
 
 ## Visual Studio Code
 
-ดาวน์โหลด [ส่วนขยาย Isurus](https://github.com/__ORG_ISURUSNA__/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/__ORG_ISURUSNA__/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
+ดาวน์โหลด [ส่วนขยาย Isurus](https://github.com/benthica/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/benthica/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
 
 ```sh
 code --install-extension isurus-1.3.1.vsix

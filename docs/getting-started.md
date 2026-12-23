@@ -9,7 +9,7 @@ title: Quick start
 [Download Isurus](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands.
 
 ```bash
-git clone https://github.com/__ORG_ISURUSNA__/isurus.git
+git clone https://github.com/benthica/isurus.git
 cd isurus
 cargo test --locked --release
 cargo install --locked --path .

@@ -638,12 +638,12 @@ mod tests {
     #[test]
     fn test_normalize_git_url() {
         assert_eq!(
-            normalize_git_url("git@github.com:__ORG_ISURUSNA__/kala.git"),
-            "https://github.com/__ORG_ISURUSNA__/kala.git"
+            normalize_git_url("git@github.com:benthica/kala.git"),
+            "https://github.com/benthica/kala.git"
         );
         assert_eq!(
-            normalize_git_url("https://github.com/__ORG_ISURUSNA__/kala.git"),
-            "https://github.com/__ORG_ISURUSNA__/kala.git"
+            normalize_git_url("https://github.com/benthica/kala.git"),
+            "https://github.com/benthica/kala.git"
         );
     }
 

@@ -6,7 +6,7 @@ title: Download
 
 # Download Isurus
 
-[Get the latest release on GitHub](https://github.com/__ORG_ISURUSNA__/isurus/releases/latest) or [try the browser playground](./playground). Choose the archive for your system from **Assets**.
+[Get the latest release on GitHub](https://github.com/benthica/isurus/releases/latest) or [try the browser playground](./playground). Choose the archive for your system from **Assets**.
 
 | System | Archive |
 | --- | --- |
@@ -38,33 +38,33 @@ cargo install --locked isurus
 
 ## One-line installers & GitHub Action
 
-Using [`__ORG_ISURUSNA__/setup-isurus`](https://github.com/__ORG_ISURUSNA__/setup-isurus) with automatic SHA-256 verification:
+Using [`benthica/setup-isurus`](https://github.com/benthica/setup-isurus) with automatic SHA-256 verification:
 
 ```sh
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/benthica/setup-isurus/main/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/__ORG_ISURUSNA__/setup-isurus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex
 ```
 
-In GitHub Actions: `uses: __ORG_ISURUSNA__/setup-isurus@v1`.
+In GitHub Actions: `uses: benthica/setup-isurus@v1`.
 
 ## Homebrew on macOS and Linux
 
 ```sh
-brew install __ORG_ISURUSNA__/tap/isurus
+brew install benthica/tap/isurus
 isurus --version
 ```
 
-The [Homebrew tap](https://github.com/__ORG_ISURUSNA__/homebrew-tap) supports Intel and ARM64.
+The [Homebrew tap](https://github.com/benthica/homebrew-tap) supports Intel and ARM64.
 
 ## Scoop on Windows
 
 ```powershell
-scoop bucket add isurus https://github.com/__ORG_ISURUSNA__/scoop-bucket
+scoop bucket add isurus https://github.com/benthica/scoop-bucket
 scoop install isurus/isurus
 isurus --version
 ```
@@ -75,7 +75,7 @@ The `2.7.0` manifest lives under `packaging/winget/2.7.0/` and is validated in C
 
 ## Visual Studio Code
 
-Download the [Isurus extension](https://github.com/__ORG_ISURUSNA__/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix) and compare its digest with the [VSIX checksum](https://github.com/__ORG_ISURUSNA__/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix.sha256). From the download directory, run the following command or select **Extensions → Install from VSIX** in VS Code.
+Download the [Isurus extension](https://github.com/benthica/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix) and compare its digest with the [VSIX checksum](https://github.com/benthica/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix.sha256). From the download directory, run the following command or select **Extensions → Install from VSIX** in VS Code.
 
 ```sh
 code --install-extension isurus-1.3.1.vsix

@@ -215,7 +215,7 @@ already tracked under v1.4 item 2.)
   - Filesystem & OS: directory traversal, cross-OS path manipulation, streaming
     stdin/stdout, CLI flag parsing, and signal handling (`SIGINT`/`SIGTERM`). (Shipped:
     `args_len`/`args_get`/`cli_flag`/`cli_has_flag` for `--name=value`, `--name value`, and bare flags under
-    `CLI` (`#103`; adopted in `__ORG_ISURUSNA__/sonar#6`, `__ORG_ISURUSNA__/seabox#11`); `stdin_read_line`; `path_join`; `signal_trap_int`/`signal_interrupted`
+    `CLI` (`#103`; adopted in `benthica/sonar#6`, `benthica/seabox#11`); `stdin_read_line`; `path_join`; `signal_trap_int`/`signal_interrupted`
     handling both `SIGINT` and `SIGTERM`. Remaining: directory traversal and
     streaming stdout.)
   - Networking & time: complete HTTP server routing, raw TCP/UDP and WebSocket
@@ -275,7 +275,7 @@ already tracked under v1.4 item 2.)
       immutable `schema = 2` record with a `[signature]` section over the exact
       record body and verifies it before writing; `isurus registry verify
       [--require-signature]` validates an index (used by central-registry CI).
-      The central index lives at `github.com/__ORG_ISURUSNA__/registry`.
+      The central index lives at `github.com/benthica/registry`.
     - Remaining: package yank workflow, and namespaced/multi-version package
       support.
   - Incremental module compilation / build caching and single-command

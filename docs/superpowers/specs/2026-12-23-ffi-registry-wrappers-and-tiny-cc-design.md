@@ -6,7 +6,7 @@ Target path: `docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-c
 
 ## Outcome
 
-A Isurus project can install curated, ML-DSA-65-signed C99 wrapper packages from `__ORG_ISURUSNA__/registry` (`sqlite`, `tls`, `http2`, `zstd`, `blas`) under explicit `FFI("<lib>")` capability scopes, lock their source and native link metadata in `isurus.lock` with SHA-256 verification, and compile offline via `isurus build` / `isurus run`. Optionally, `setup-isurus` can provision a SHA-256-verified prebuilt tiny C toolchain (`zig` / `tcc`).
+A Isurus project can install curated, ML-DSA-65-signed C99 wrapper packages from `benthica/registry` (`sqlite`, `tls`, `http2`, `zstd`, `blas`) under explicit `FFI("<lib>")` capability scopes, lock their source and native link metadata in `isurus.lock` with SHA-256 verification, and compile offline via `isurus build` / `isurus run`. Optionally, `setup-isurus` can provision a SHA-256-verified prebuilt tiny C toolchain (`zig` / `tcc`).
 
 ## Scoped `FFI("<id>")` Enforcement
 

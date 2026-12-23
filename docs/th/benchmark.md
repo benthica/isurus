@@ -7,7 +7,7 @@ description: ผลทดสอบการตรวจจับและซ่�
 
 # ผลทดสอบ AI Self-Repair
 
-สคริปต์ [`bench/self_repair_bench.py`](https://github.com/__ORG_ISURUSNA__/isurus/blob/main/bench/self_repair_bench.py) ทดสอบวงจรการตรวจจับและซ่อมแซมโค้ดแบบ deterministic ระหว่าง `isurus mcp` (JSON-RPC 2.0) กับ `rustc --error-format=json` บน 10 โจทย์ข้อผิดพลาดที่พบบ่อยในโค้ดระดับระบบที่สร้างโดย AI โดย GitHub Actions รันชุดทดสอบนี้ทุกครั้งที่มีการอัปเดตบน `main`
+สคริปต์ [`bench/self_repair_bench.py`](https://github.com/benthica/isurus/blob/main/bench/self_repair_bench.py) ทดสอบวงจรการตรวจจับและซ่อมแซมโค้ดแบบ deterministic ระหว่าง `isurus mcp` (JSON-RPC 2.0) กับ `rustc --error-format=json` บน 10 โจทย์ข้อผิดพลาดที่พบบ่อยในโค้ดระดับระบบที่สร้างโดย AI โดย GitHub Actions รันชุดทดสอบนี้ทุกครั้งที่มีการอัปเดตบน `main`
 
 ## ผลทดสอบ (v1.0.0+)
 

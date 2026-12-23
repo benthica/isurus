@@ -5,7 +5,7 @@ description: Author, verify, audit, fuzz, and build Isurus (.isr) programs using
 
 # Isurus AI Agent Skill
 
-**Isurus** (`github.com/__ORG_ISURUSNA__/isurus`) is an AI-native (90/10) systems programming language compiling to strict ISO C99 across Linux, macOS, and Windows.
+**Isurus** (`github.com/benthica/isurus`) is an AI-native (90/10) systems programming language compiling to strict ISO C99 across Linux, macOS, and Windows.
 
 ## Fast Agent Loop
 
