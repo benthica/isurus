@@ -137,3 +137,59 @@ pub fn test_is_valid_content_type_json() -> bool {
         && !is_valid_content_type_json("application/ld+json")
         && !is_valid_content_type_json("application/x-www-form-urlencoded")
 }
+
+pub fn test_verify_jwt_hs256() -> bool {
+    let key = secret("0123456789abcdef0123456789abcdef")
+    let h = base64url_encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")
+    let p = base64url_encode("{\"sub\":\"1\"}")
+    let si = str_concat(str_concat(h, "."), p)
+    let sig = hmac_sha256_b64url(key, si)
+    let token = str_concat(str_concat(si, "."), sig)
+
+    match verify_jwt_hs256(token, key) {
+        Some(payload) => {
+            if !str_eq(payload, p) { return false }
+        }
+        None => { return false }
+    }
+    // Wrong key must fail.
+    match verify_jwt_hs256(token, secret("ffffffffffffffffffffffffffffffff")) {
+        Some(_) => { return false }
+        None => {}
+    }
+    // Tampered payload must fail.
+    let bad = str_concat(str_concat(h, "."), base64url_encode("{\"sub\":\"2\"}"))
+    let bad_token = str_concat(str_concat(bad, "."), sig)
+    match verify_jwt_hs256(bad_token, key) {
+        Some(_) => { return false }
+        None => {}
+    }
+    // alg: none downgrade must fail even with a valid HMAC.
+    let hn = base64url_encode("{\"alg\":\"none\"}")
+    let sin = str_concat(str_concat(hn, "."), p)
+    let sign = hmac_sha256_b64url(key, sin)
+    let tn = str_concat(str_concat(sin, "."), sign)
+    match verify_jwt_hs256(tn, key) {
+        Some(_) => { return false }
+        None => {}
+    }
+    // Bearer wrapper.
+    let bearer = str_concat("Bearer ", token)
+    match verify_bearer_jwt_hs256(bearer, key) {
+        Some(payload) => { return str_eq(payload, p) }
+        None => { return false }
+    }
+}
+
+pub fn test_verify_jwt_ed25519_rejects_bad_key() -> bool {
+    // alg is EdDSA, signature is too short: must fail closed, not trap.
+    match verify_jwt_ed25519("eyJhbGciOiJFZERTQSJ9.e30.AAAA", "not-a-key") {
+        Some(_) => { return false }
+        None => {}
+    }
+    match verify_bearer_jwt_ed25519("Basic dXNlcjpwYXNz", "not-a-key") {
+        Some(_) => { return false }
+        None => {}
+    }
+    return true
+}

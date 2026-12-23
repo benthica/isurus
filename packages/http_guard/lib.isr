@@ -161,3 +161,75 @@ pub fn is_valid_content_type_json(header_val: str) -> bool {
     let media = str_trim(parts[0])
     return is_application_json_media_type(media)
 }
+
+// ---- JWT (JWS compact) signature verification (Phase B #7) ----
+
+fn jwt_header_alg(header_seg: str) -> opt[str] {
+    match base64url_decode(header_seg) {
+        Some(hdr) => return json_get_str(hdr, "alg"),
+        None => return None,
+    }
+}
+
+// Returns the payload segment of a 3-segment compact JWS, or None when the
+// token is malformed, the header `alg` does not match, or the signature fails.
+fn jwt_verified_payload(token: str, expected_alg: str, sig_ok: bool) -> opt[str] {
+    let parts = str_split(token, ".")
+    if parts.len() != 3 {
+        return None
+    }
+    if str_len(parts[0]) == 0 || str_len(parts[1]) == 0 || str_len(parts[2]) == 0 {
+        return None
+    }
+    match jwt_header_alg(parts[0]) {
+        Some(alg) => {
+            if !str_eq(alg, expected_alg) {
+                return None
+            }
+        }
+        None => { return None }
+    }
+    if !sig_ok {
+        return None
+    }
+    return Some(parts[1])
+}
+
+// Verifies a compact JWS signed with HMAC-SHA256 (`alg: HS256`) and returns
+// its payload segment (still base64url-encoded) on success.
+pub fn verify_jwt_hs256(token: str, key: secret[str]) -> opt[str] {
+    let parts = str_split(token, ".")
+    if parts.len() != 3 {
+        return None
+    }
+    let signing_input = str_concat(str_concat(parts[0], "."), parts[1])
+    let ok = hmac_sha256_verify_b64url(key, signing_input, parts[2])
+    return jwt_verified_payload(token, "HS256", ok)
+}
+
+// Verifies a compact JWS signed with Ed25519 (`alg: EdDSA`) and returns its
+// payload segment on success. `pk_b64url` is the 32-byte public key.
+pub fn verify_jwt_ed25519(token: str, pk_b64url: str) -> opt[str] {
+    let parts = str_split(token, ".")
+    if parts.len() != 3 {
+        return None
+    }
+    let signing_input = str_concat(str_concat(parts[0], "."), parts[1])
+    let ok = ed25519_verify_b64url(pk_b64url, signing_input, parts[2])
+    return jwt_verified_payload(token, "EdDSA", ok)
+}
+
+// Bearer-header convenience wrappers: extract the token, then verify it.
+pub fn verify_bearer_jwt_hs256(auth_header: str, key: secret[str]) -> opt[str] {
+    match extract_bearer_token(auth_header) {
+        Some(token) => return verify_jwt_hs256(token, key),
+        None => return None,
+    }
+}
+
+pub fn verify_bearer_jwt_ed25519(auth_header: str, pk_b64url: str) -> opt[str] {
+    match extract_bearer_token(auth_header) {
+        Some(token) => return verify_jwt_ed25519(token, pk_b64url),
+        None => return None,
+    }
+}
