@@ -1899,22 +1899,18 @@ fn cmd_update(args: &[String]) -> i32 {
         return 1;
     }
 
-    let res = if fail_on_escalation && !dry_run {
-        let write_opts = lockfile::UpdateOptions {
-            update_all: opts.update_all,
-            targets: opts.targets,
-            dry_run: false,
-        };
-        match lockfile::generate_lockfile_with_options(&mp, &m, &write_opts) {
-            Ok(r) => r,
-            Err(diags) => {
-                print_diags(&diags, ai_mode);
+    if fail_on_escalation && !dry_run {
+        if let Some(content) = res.serialized.as_deref() {
+            let lock_path = mp
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("isurus.lock");
+            if let Err(d) = lockfile::write_lockfile(&lock_path, content) {
+                print_diags(&[d], ai_mode);
                 return 1;
             }
         }
-    } else {
-        res
-    };
+    }
 
     if dry_run {
         println!(
