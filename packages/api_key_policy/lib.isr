@@ -76,7 +76,7 @@ fn mask_err(code: str) -> ApiKeyMaskResult
 // ── Constructors ──────────────────────────────────────────────────────────────
 
 // Creates an ApiKeyPolicy with explicit prefix, environment, and length bounds.
-pub fn policy_new(
+pub fn api_key_policy_new(
     expected_prefix: str,
     env: str,
     min_body_len: i64,
@@ -100,14 +100,14 @@ pub fn policy_new(
 pub fn policy_live_default() -> ApiKeyPolicy
     uses []
 {
-    return policy_new("sk_live_", "prod", 24, 128, 32, 136)
+    return api_key_policy_new("sk_live_", "prod", 24, 128, 32, 136)
 }
 
 // Default test policy: `sk_test_` prefix, `test` env, body 24..128 chars.
 pub fn policy_test_default() -> ApiKeyPolicy
     uses []
 {
-    return policy_new("sk_test_", "test", 24, 128, 32, 136)
+    return api_key_policy_new("sk_test_", "test", 24, 128, 32, 136)
 }
 
 // Builds a policy for a custom prefix and environment, deriving total length
@@ -121,7 +121,7 @@ pub fn policy_custom(
     uses []
 {
     let p_len = str_len(prefix)
-    return policy_new(
+    return api_key_policy_new(
         prefix,
         env,
         min_body_len,

@@ -263,3 +263,41 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - Element access: `.get(i0, ..., in) -> E` and `.set(i0, ..., in, value)` (requires a mutable variable receiver, `E203_IMMUTABLE_ASSIGN` otherwise); one index per dimension, all zero-based `i64` with bounds failures exiting `102`. Rank-1 tensors also support `t[i]` indexing.
   - Elementwise/math: `.add(other)`, `.sub(other)` (same shape), `.scale(s: E)`, `.relu()`, `.sum() -> E`, `.to_vec() -> vec[E]`.
   - Linear algebra: `.matmul(other)` requires rank-2 tensors with matching inner dimensions and returns the statically computed rank-2 shape; `.matvec(v)` requires a rank-2 tensor and rank-1 vector with matching dimension and returns a rank-1 tensor. Shape mismatches are rejected at compile time (`E202_TYPE_MISMATCH`).
+
+## Diagnostic Error Code Catalog (`E2xx` Supplement)
+
+Implemented `E2xx_*` diagnostic codes present in `src/` that were not yet named in the sections above (source paths verified against `src/`):
+
+| Code | Source | Trigger Condition |
+| --- | --- | --- |
+| `E201_UNKNOWN_SYMBOL` | `src/checker.rs`, `src/loader.rs` | Reference to an undefined function, variable, type, trait, or trait bound |
+| `E204_MISSING_CAPABILITY` | `src/checker.rs` | Function, `spawn`, indirect call, trait method, `csprng_bytes`, or `extern fn` lacks required `uses [...]` capability (note: short form `E204` is referenced above; `SPEC.md` line 156 writes `E210_MISSING_CAPABILITY`, whereas `src/checker.rs:1866` emits `E204_MISSING_CAPABILITY`) |
+| `E206_UNKNOWN_CAPABILITY` | `src/checker.rs` | Function declares an unrecognized capability identifier in `uses [...]` |
+| `E207_NON_EXHAUSTIVE_MATCH` | `src/checker.rs` | `match` expression does not cover all variants/cases of the scrutinee type |
+| `E208_INVALID_TRY_OP` | `src/checker.rs` | `?` operator used on `opt[T]` or `res[T, E]` inside a function with an incompatible return type |
+| `E210_POLICY_DENIED_CAPABILITY` | `src/policy.rs` | Function declares or invokes a capability forbidden by `--allow`/`--deny` or manifest policy (short form `E210` is referenced above) |
+| `E212_IMPORT_NOT_FOUND` | `src/loader.rs`, `src/lockfile.rs` | Imported module `<mod>.isr` or declared dependency path cannot be found |
+| `E228_CYCLIC_TYPE` | `src/checker.rs` | Cyclic type reference prevents deterministic Perceus RC reclamation |
+| `E229_MISSING_TRAIT_IMPL` | `src/checker.rs` | `impl` block omits a required method declared by the trait |
+| `E230_TRAIT_SIG_MISMATCH` | `src/checker.rs` | Trait `impl` method signature (params, return type, or `uses`) does not match the trait declaration |
+| `E231_DUPLICATE_TRAIT_IMPL` | `src/checker.rs` | Duplicate `impl` of the same trait for the same target type |
+| `E232_DIV_BY_ZERO` | `src/checker.rs` | Division or modulo by a statically proven zero divisor |
+| `E233_SHIFT_OUT_OF_RANGE` | `src/checker.rs` | Shift amount interval is outside `0..width-1` for the operand integer type |
+| `E234_PRECONDITION_VIOLATED` | `src/checker.rs` | Call arguments statically violate the callee's `pre` contract |
+| `E235_POSTCONDITION_VIOLATED` | `src/checker.rs` | Return value interval statically violates the function's `post` contract |
+| `E236_CONTRADICTORY_PRE` | `src/checker.rs` | Function `pre` contract is statically contradictory (always false) |
+| `E237_CLOSURE_CAPTURE_MOVE` | `src/checker.rs` | Closure captures an already-moved `linear` variable |
+| `E238_CLOSURE_NON_SEND_CAPTURE` | `src/checker.rs` | `spawn` invokes a closure that captures a non-`Send` value (`vec`/`map`) |
+| `E239_CLOSURE_CAP_ESCAPE` | `src/checker.rs` | Closure declares a capability that exceeds the enclosing function's `uses [...]` scope |
+| `E241_PKG_CHECKSUM_MISMATCH` | `src/lockfile.rs` | Legacy `fnv1a64` dependency `hash` mismatch during lockfile verification (SHA-256 `checksum` uses `E249_PKG_CHECKSUM_MISMATCH`) |
+| `E243_PKG_INVALID_LOCKFILE` | `src/lockfile.rs` | Malformed or incomplete `[[dependency]]` entry in `isurus.lock` |
+| `E244_HWKEY_EXPORT_FORBIDDEN` | `src/checker.rs` | Attempt to export private key material from a `Crypto.HardwareKey` handle |
+| `E246_HWKEY_RAW_ENV_ORIGIN` | `src/checker.rs` | Raw `env_get(...)` value used directly as a hardware key origin |
+| `E252_CONTINUE_OUTSIDE_LOOP` | `src/checker.rs` | `continue` used outside a `while` or `for` loop |
+| `E253_BREAK_OUTSIDE_LOOP` | `src/checker.rs` | `break` used outside a `while` or `for` loop |
+| `E254_INVALID_NATIVE_SPEC` | `src/native_spec.rs` | Invalid native FFI wrapper specification in manifest or lockfile |
+| `E255_NATIVE_CC_UNSUPPORTED` | `src/cc.rs` | Active C compiler does not satisfy a wrapper's `native_min_cc` requirement |
+| `E256_CLOSURE_MUT_CAPTURE` | `src/checker.rs` | Closure attempts to capture a mutable variable |
+| `E260_TRAIT_BOUND_NOT_SATISFIED` | `src/checker.rs` | Concrete type argument at a generic call site does not satisfy the declared trait bound |
+| `E262_NO_HEAP_VIOLATION` | `src/no_heap.rs` | Function annotated with `no_heap` / `#[no_heap]` / `@no_heap` uses a heap/RC-allocating type or builtin |
+| `E263_SYMBOL_CONFLICT` | `src/loader.rs` | Loaded dependency introduces a struct, enum, trait, or function name that conflicts with an existing symbol |

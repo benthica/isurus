@@ -7,6 +7,7 @@ import json_patch_guard
 import graphql_guard
 import audit_event
 import http_problem
+import sbom_manifest
 
 // Zero-capability (`allow = []`) defense-in-depth API gate composing:
 //   ip_cidr (source IP allow/denylist -> 403)
@@ -14,9 +15,7 @@ import http_problem
 //   -> url_ssrf_guard (outbound webhook URL SSRF check -> 400)
 //   -> json_patch_guard (RFC 6902 patch & RFC 6901 pointer safety -> 400)
 //   -> graphql_guard (GraphQL depth / alias / field / introspection -> 400)
-//   -> sbom_metadata (inline fallback; see README.md for E263_SYMBOL_CONFLICT
-//                     between json_patch_guard.ValidationResult and
-//                     sbom_manifest.ValidationResult)
+//   -> sbom_manifest (CycloneDX / SPDX-lite SBOM metadata validation -> 400)
 //   -> audit_event (canonical redacted security audit event JSON)
 //   -> http_problem (RFC 9457 application/problem+json).
 
@@ -79,30 +78,6 @@ pub fn default_defense_config(
         require_zero_cap_sbom: true,
         instance_base: instance_base,
     }
-}
-
-fn check_sbom_metadata_inline(req: DefenseRequest, require_zero_cap: bool) -> str
-    uses []
-{
-    if str_len(str_trim(req.sbom_name)) == 0 {
-        return "empty_sbom_name"
-    }
-    if str_len(str_trim(req.sbom_version)) == 0 {
-        return "empty_sbom_version"
-    }
-    if str_len(req.sbom_sha256) != 64 {
-        return "invalid_sbom_sha256"
-    }
-    if str_len(str_trim(req.sbom_license)) == 0 {
-        return "empty_sbom_license"
-    }
-    if require_zero_cap {
-        let caps = str_trim(req.sbom_caps)
-        if str_len(caps) > 0 && !str_eq(caps, "[]") && !str_eq(caps, "none") {
-            return "sbom_not_zero_cap"
-        }
-    }
-    return ""
 }
 
 fn build_audit_json(
@@ -247,17 +222,36 @@ pub fn evaluate_defense_gate(cfg: DefenseConfig, req: DefenseRequest) -> Defense
         )
     }
 
-    // Stage 6: SBOM metadata check (inline fallback; see README.md)
-    let sbom_err = check_sbom_metadata_inline(req, cfg.require_zero_cap_sbom)
-    if str_len(sbom_err) > 0 {
+    // Stage 6: SBOM metadata check (`sbom_manifest` -> 400)
+    let sbom_comp = component_new(
+        req.sbom_name,
+        req.sbom_version,
+        req.sbom_sha256,
+        req.sbom_license,
+        req.sbom_caps,
+        "",
+    )
+    let sbom_res = validate_component(sbom_comp)
+    if !sbom_res.valid {
         return deny_decision(
             cfg,
             req,
             400,
-            "sbom_metadata",
+            "sbom_manifest",
             "https://errors.isurus.dev/invalid-sbom",
-            sbom_err,
-            str_concat("SBOM metadata rejected: ", sbom_err),
+            sbom_res.error,
+            str_concat("SBOM metadata rejected: ", sbom_res.error),
+        )
+    }
+    if cfg.require_zero_cap_sbom && !is_zero_cap(req.sbom_caps) {
+        return deny_decision(
+            cfg,
+            req,
+            400,
+            "sbom_manifest",
+            "https://errors.isurus.dev/invalid-sbom",
+            "sbom_not_zero_cap",
+            "SBOM metadata rejected: component declares non-empty capabilities",
         )
     }
 

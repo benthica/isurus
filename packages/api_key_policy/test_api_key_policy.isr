@@ -64,17 +64,17 @@ pub fn test_env_mismatch_fail_closed() -> bool
 pub fn test_length_bounds_and_policy_guards() -> bool
     uses []
 {
-    let pol = policy_new(str_concat("sk_", "live_"), "prod", 8, 12, 16, 20)
+    let pol = api_key_policy_new(str_concat("sk_", "live_"), "prod", 8, 12, 16, 20)
     let d_short = validate_api_key(str_concat("sk_", "live_1234567"), pol)
     let d_min_ok = validate_api_key(str_concat("sk_", "live_12345678"), pol)
     let d_max_ok = validate_api_key(str_concat("sk_", "live_123456789012"), pol)
     let d_long = validate_api_key(str_concat("sk_", "live_1234567890123"), pol)
     let d_empty = validate_api_key("", pol)
 
-    let bad_bounds = policy_new(str_concat("sk_", "live_"), "prod", 16, 8, 24, 32)
-    let bad_prefix = policy_new("bad:prefix!", "prod", 8, 16, 19, 27)
-    let bad_env = policy_new(str_concat("sk_", "live_"), "prod\n", 8, 16, 16, 24)
-    let body_short_pol = policy_new(str_concat("sk_", "live_"), "prod", 12, 20, 16, 28)
+    let bad_bounds = api_key_policy_new(str_concat("sk_", "live_"), "prod", 16, 8, 24, 32)
+    let bad_prefix = api_key_policy_new("bad:prefix!", "prod", 8, 16, 19, 27)
+    let bad_env = api_key_policy_new(str_concat("sk_", "live_"), "prod\n", 8, 16, 16, 24)
+    let body_short_pol = api_key_policy_new(str_concat("sk_", "live_"), "prod", 12, 20, 16, 28)
 
     let d_bad_bounds = validate_api_key(str_concat("sk_", "live_12345678"), bad_bounds)
     let d_bad_prefix = validate_api_key(str_concat("sk_", "live_12345678"), bad_prefix)

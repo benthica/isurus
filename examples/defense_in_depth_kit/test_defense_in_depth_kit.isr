@@ -157,6 +157,30 @@ fn test_sbom_bad_sha256_returns_400() -> bool
     let d = evaluate_defense_gate(sample_cfg(), r)
     return !d.allowed
         && d.status == 400
-        && str_eq(d.stage, "sbom_metadata")
-        && str_eq(d.error_code, "invalid_sbom_sha256")
+        && str_eq(d.stage, "sbom_manifest")
+        && str_eq(d.error_code, "sha256 digest must be exactly 64 hex characters")
+}
+
+fn test_sbom_disallowed_license_returns_400() -> bool
+    uses []
+{
+    let mut r = sample_req()
+    r.sbom_license = "Proprietary-Custom-99"
+    let d = evaluate_defense_gate(sample_cfg(), r)
+    return !d.allowed
+        && d.status == 400
+        && str_eq(d.stage, "sbom_manifest")
+        && str_eq(d.error_code, "license ID is not in SPDX allowlist")
+}
+
+fn test_sbom_non_zero_cap_returns_400() -> bool
+    uses []
+{
+    let mut r = sample_req()
+    r.sbom_caps = "net.http"
+    let d = evaluate_defense_gate(sample_cfg(), r)
+    return !d.allowed
+        && d.status == 400
+        && str_eq(d.stage, "sbom_manifest")
+        && str_eq(d.error_code, "sbom_not_zero_cap")
 }

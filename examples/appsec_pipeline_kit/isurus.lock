@@ -4,8 +4,8 @@
 name = "api_key_policy"
 path = "../../packages/api_key_policy/lib.isr"
 version = "0.1.0"
-checksum = "sha256:c68f73dda914cdd70d1a3b749cf1242d06404d07c21ecd582a25d15a17280faa"
-hash = "fnv1a64:a08a7e209746ab7d"
+checksum = "sha256:a32b9f8cc1a554d2d938a6733c601a65ba782439c15c052fdcbfda54cb2e8b30"
+hash = "fnv1a64:45f3d4aadf365349"
 capabilities = []
 
 [[dependency]]

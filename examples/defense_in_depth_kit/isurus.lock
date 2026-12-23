@@ -36,8 +36,8 @@ capabilities = []
 name = "json_patch_guard"
 path = "../../packages/json_patch_guard/lib.isr"
 version = "0.1.0"
-checksum = "sha256:f8f78aef2719fb911d7ae14bca5a237ac1f46bd534ee598068db3379897813ed"
-hash = "fnv1a64:c1376f120e8542e3"
+checksum = "sha256:3974afb45220888ac0e51d734495cb53d42c765b0daa1e61d153a627f0b44533"
+hash = "fnv1a64:4cc499b482f3a141"
 capabilities = []
 
 [[dependency]]
@@ -46,6 +46,14 @@ path = "../../packages/oauth_scope/lib.isr"
 version = "0.1.0"
 checksum = "sha256:535884980d405973e09c0e449e3b1ffaa653e203d8bd7b5881d30927c26b5d52"
 hash = "fnv1a64:0a6228102f7f3048"
+capabilities = []
+
+[[dependency]]
+name = "sbom_manifest"
+path = "../../packages/sbom_manifest/lib.isr"
+version = "0.1.0"
+checksum = "sha256:cc00fa52954b399d126d470acdce9f15739dfcd9d69f7ea9afef6b2e6511861c"
+hash = "fnv1a64:90aa28719ca26c90"
 capabilities = []
 
 [[dependency]]

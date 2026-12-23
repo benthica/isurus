@@ -11,7 +11,7 @@ Zero-capability (`allow = []`) NIST SP 800-63B-aligned password policy validator
 ## API
 
 - Constructors:
-  - `policy_new(min_len, max_len, reject_username, reject_common, reject_repeated, strong_min_len) -> PasswordPolicy`
+  - `password_policy_new(min_len, max_len, reject_username, reject_common, reject_repeated, strong_min_len) -> PasswordPolicy`
   - `policy_default() -> PasswordPolicy` (`min_len = 12`, `max_len = 128`, `reject_username = true`, `reject_common = true`, `reject_repeated = true`, `strong_min_len = 16`)
   - `context_new(username, email) -> PasswordContext`
   - `context_empty() -> PasswordContext`
