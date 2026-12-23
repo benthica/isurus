@@ -5852,8 +5852,8 @@ pub fn main() uses [IO] {
     );
     let c_src = stdout_norm(&emit);
     assert!(
-        c_src.contains("yant_str _yant_next_s = yant_str_inc(other); yant_str_dec(p.label); p.label = _yant_next_s;"),
-        "expected RC-safe borrowed swap for p.label = other"
+        c_src.contains("yant_str _yant_next_s = other; yant_str_dec(p.label); p.label = _yant_next_s;"),
+        "expected RC-safe immortal-elided swap for p.label = other"
     );
     assert!(
         c_src.contains("yant_str _yant_next_s = yant_str_inc((p).label); yant_str_dec(p.label); p.label = _yant_next_s;"),

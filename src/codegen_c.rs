@@ -917,6 +917,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
+                    if cty == Self::YANT_STR_IMMORTAL {
+                        continue;
+                    }
                     self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
                 }
                 if matches!(f.ret_ty, Type::Unit) {
@@ -993,6 +996,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             // Emit RC dec for function-level vec locals on fallthrough
             let top_rc = self.rc_scopes.pop().unwrap_or_default();
             for (vname, cty) in top_rc.into_iter().rev() {
+                if cty == Self::YANT_STR_IMMORTAL {
+                    continue;
+                }
                 self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
             }
 
@@ -1051,6 +1057,26 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
             format!("{} {}({})", self.c_type(&f.ret_ty), f.name, pstr)
         } else {
             format!("{} yant_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
+        }
+    }
+
+    const YANT_STR_IMMORTAL: &'static str = "yant_str_immortal";
+
+    fn is_immortal_str_name(&self, name: &str) -> bool {
+        self.rc_scopes
+            .iter()
+            .rev()
+            .flat_map(|sc| sc.iter().rev())
+            .find(|(vn, _)| vn == name)
+            .map(|(_, cty)| cty == Self::YANT_STR_IMMORTAL)
+            .unwrap_or(false)
+    }
+
+    fn is_immortal_str_expr(&self, kind: &ExprKind) -> bool {
+        match kind {
+            ExprKind::Str(_) => true,
+            ExprKind::Ident(name) => self.is_immortal_str_name(name),
+            _ => false,
         }
     }
 
@@ -1125,7 +1151,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         let mut to_dec = Vec::new();
         for scope in self.rc_scopes.iter().rev() {
             for (vname, cty) in scope.iter().rev() {
-                if skip_vars.iter().any(|s| s == vname) {
+                if cty == Self::YANT_STR_IMMORTAL || skip_vars.iter().any(|s| s == vname) {
                     continue;
                 }
                 to_dec.push((vname.clone(), cty.clone()));
@@ -1173,6 +1199,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         }
         if let Some(scope) = self.rc_scopes.pop() {
             for (vname, cty) in scope.into_iter().rev() {
+                if cty == Self::YANT_STR_IMMORTAL {
+                    continue;
+                }
                 self.out
                     .push_str(&format!("{}{}_dec({});\n", pad, cty, vname));
             }
@@ -1191,6 +1220,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         }
         for scope in self.rc_scopes.iter().skip(target_depth).rev() {
             for (vname, cty) in scope.iter().rev() {
+                if cty == Self::YANT_STR_IMMORTAL {
+                    continue;
+                }
                 self.out
                     .push_str(&format!("{}{}_dec({});\n", pad, cty, vname));
             }
@@ -1202,6 +1234,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
         let pad = "    ".repeat(indent);
         match stmt {
             Stmt::Let {
+                mutable,
                 name,
                 ty,
                 value,
@@ -1223,9 +1256,12 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     self.fn_locals.insert(name.clone());
                 }
                 self.out.push_str(&prelude);
+                let is_immortal_str =
+                    resolved_ty == Type::Str && self.is_immortal_str_expr(&value.kind);
                 // If aliasing an existing RC vec/map/str/struct variable or borrowing a field/index, increment refcount (Perceus RC)
                 let is_managed = self.is_managed_ty(&resolved_ty);
-                let needs_inc = is_managed && Self::is_borrowed_alias(&value.kind);
+                let needs_inc =
+                    is_managed && Self::is_borrowed_alias(&value.kind) && !is_immortal_str;
                 if needs_inc {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
@@ -1242,7 +1278,12 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 if is_managed {
                     if let Some(scope) = self.rc_scopes.last_mut() {
-                        scope.push((name.clone(), ct));
+                        let tag = if is_immortal_str && !*mutable {
+                            Self::YANT_STR_IMMORTAL.to_string()
+                        } else {
+                            ct
+                        };
+                        scope.push((name.clone(), tag));
                     }
                 }
             }
@@ -1267,7 +1308,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         self.out
                             .push_str(&format!("{}{} = {};\n", pad, name, val_c));
                     } else {
-                        let rhs_c = if Self::is_borrowed_alias(&value.kind) {
+                        let skip_immortal =
+                            ct == "yant_str" && self.is_immortal_str_expr(&value.kind);
+                        let rhs_c = if Self::is_borrowed_alias(&value.kind) && !skip_immortal {
                             format!("{}_inc({})", ct, val_c)
                         } else {
                             val_c
@@ -1297,7 +1340,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     Some(Type::Str)
                 );
                 if is_str_rc {
-                    let rhs_c = if Self::is_borrowed_alias(&value.kind) {
+                    let rhs_c = if Self::is_borrowed_alias(&value.kind)
+                        && !self.is_immortal_str_expr(&value.kind)
+                    {
                         format!("yant_str_inc({})", val_c)
                     } else {
                         val_c
@@ -1687,10 +1732,18 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                                 let k_ty = self.type_info.expr_types.get(&args[0].span).cloned();
                                 let v_ty = self.type_info.expr_types.get(&args[1].span).cloned();
                                 let k_dec = k_ty
-                                    .filter(|t| (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&args[0].kind))
+                                    .filter(|t| {
+                                        (t.is_rc() || *t == Type::Str)
+                                            && !Self::is_borrowed_alias(&args[0].kind)
+                                            && !self.is_immortal_str_expr(&args[0].kind)
+                                    })
                                     .map(|t| (self.fresh_tmp("mkey"), self.c_type(&t)));
                                 let v_dec = v_ty
-                                    .filter(|t| (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&args[1].kind))
+                                    .filter(|t| {
+                                        (t.is_rc() || *t == Type::Str)
+                                            && !Self::is_borrowed_alias(&args[1].kind)
+                                            && !self.is_immortal_str_expr(&args[1].kind)
+                                    })
                                     .map(|t| (self.fresh_tmp("mval"), self.c_type(&t)));
                                 let k_arg = if let Some((ref tmp, ref ct)) = k_dec {
                                     prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, k_c));
@@ -1731,7 +1784,11 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                             let mut prelude = String::new();
                             let arg_c = self.emit_expr(&args[0], f, indent, &mut prelude);
                             let a_dec = self.type_info.expr_types.get(&args[0].span).cloned()
-                                .filter(|t| (t.is_rc() || *t == Type::Str) && !Self::is_borrowed_alias(&args[0].kind))
+                                .filter(|t| {
+                                    (t.is_rc() || *t == Type::Str)
+                                        && !Self::is_borrowed_alias(&args[0].kind)
+                                        && !self.is_immortal_str_expr(&args[0].kind)
+                                })
                                 .map(|t| (self.fresh_tmp("varg"), self.c_type(&t)));
                             let elem_arg = if let Some((ref tmp, ref ct)) = a_dec {
                                 prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, arg_c));
@@ -2920,6 +2977,9 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                 }
                 for scope in self.rc_scopes.iter().rev() {
                     for (vname, cty) in scope.iter().rev() {
+                        if cty == Self::YANT_STR_IMMORTAL {
+                            continue;
+                        }
                         dec_lines
                             .push_str(&format!("{}    {}_dec({});\n", pad, cty, vname));
                     }

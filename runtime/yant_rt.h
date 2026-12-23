@@ -600,6 +600,16 @@ static inline void yant_str_rc_grow(void) {
     yant_str_rc_cap = new_cap;
 }
 
+static inline int64_t yant_str_rc_live_fast(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(&yant_str_rc_live_allocs, __ATOMIC_ACQUIRE);
+#elif defined(_MSC_VER)
+    return InterlockedCompareExchange64((volatile LONG64*)&yant_str_rc_live_allocs, 0, 0);
+#else
+    return yant_str_rc_live_allocs;
+#endif
+}
+
 static inline char* yant_str_own(char* ptr) {
     if (!ptr) return NULL;
     yant_str_rc_lock();
@@ -626,13 +636,19 @@ static inline char* yant_str_own(char* ptr) {
     yant_str_rc_tab[ins].ptr = key;
     yant_str_rc_tab[ins].rc = 1U;
     yant_str_rc_tab[ins].state = 1U;
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&yant_str_rc_live_allocs, yant_str_rc_live_allocs + 1, __ATOMIC_RELEASE);
+#elif defined(_MSC_VER)
+    InterlockedIncrement64((volatile LONG64*)&yant_str_rc_live_allocs);
+#else
     yant_str_rc_live_allocs++;
+#endif
     yant_str_rc_unlock();
     return ptr;
 }
 
 static inline yant_str yant_str_inc(yant_str s) {
-    if (!s) return s;
+    if (!s || yant_str_rc_live_fast() == 0) return s;
     yant_str_rc_lock();
     if (yant_str_rc_cap > 0U) {
         size_t mask = yant_str_rc_cap - 1U;
@@ -651,7 +667,7 @@ static inline yant_str yant_str_inc(yant_str s) {
 }
 
 static inline void yant_str_dec(yant_str s) {
-    if (!s) return;
+    if (!s || yant_str_rc_live_fast() == 0) return;
     uintptr_t to_free = 0U;
     yant_str_rc_lock();
     if (yant_str_rc_cap > 0U) {
@@ -665,7 +681,13 @@ static inline void yant_str_dec(yant_str s) {
                     yant_str_rc_tab[idx].ptr = 0U;
                     yant_str_rc_tab[idx].rc = 0U;
                     yant_str_rc_tab[idx].state = 2U;
+#if defined(__GNUC__) || defined(__clang__)
+                    __atomic_store_n(&yant_str_rc_live_allocs, yant_str_rc_live_allocs - 1, __ATOMIC_RELEASE);
+#elif defined(_MSC_VER)
+                    InterlockedDecrement64((volatile LONG64*)&yant_str_rc_live_allocs);
+#else
                     yant_str_rc_live_allocs--;
+#endif
                 } else {
                     yant_str_rc_tab[idx].rc--;
                 }
