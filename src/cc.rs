@@ -584,7 +584,6 @@ pub fn compile_c_target(
 
     match kind {
         CompilerKind::GccLike => {
-            let compiler_info = probe_compiler_info(&compiler);
             let is_zig = is_zig_name(&compiler);
             if is_zig {
                 cmd.arg("cc");
@@ -607,6 +606,7 @@ pub fn compile_c_target(
                     cmd.arg("-O3").arg("-DNDEBUG");
                 }
                 OptLevel::Hardened => {
+                    let compiler_info = probe_compiler_info(&compiler);
                     cmd.arg("-O2").arg("-DISURUS_HARDENED=1");
                     let hflags = hardening_flags(compiler_info, target_info, opt);
                     for f in hflags.compile {

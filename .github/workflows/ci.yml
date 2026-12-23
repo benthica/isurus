@@ -175,6 +175,27 @@ jobs:
           if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_json_get_fuzz.c" ]; then
             gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_json_get_fuzz.c -o /tmp/test_json_get_fuzz && /tmp/test_json_get_fuzz
           fi
+          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_strbuf_fuzz.c" ]; then
+            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_strbuf_fuzz.c -lm -o /tmp/test_strbuf_fuzz && /tmp/test_strbuf_fuzz
+          fi
+      - name: Smoke-test CycloneDX SBOM generator (determinism & schema)
+        run: |
+          set -eu
+          if [ -f "tools/gen_sbom.py" ]; then
+            python3 tools/gen_sbom.py . --out /tmp/isurus_sbom.cdx.json
+            python3 tools/gen_sbom.py . --out /tmp/isurus_sbom_2.cdx.json
+            cmp -s /tmp/isurus_sbom.cdx.json /tmp/isurus_sbom_2.cdx.json
+            python3 - << 'PY'
+          import json
+          with open("/tmp/isurus_sbom.cdx.json", encoding="utf-8") as fh:
+              bom = json.load(fh)
+          assert bom.get("bomFormat") == "CycloneDX", bom.get("bomFormat")
+          assert bom.get("specVersion") == "1.5", bom.get("specVersion")
+          assert isinstance(bom.get("components"), list) and len(bom["components"]) > 0
+          assert isinstance(bom.get("dependencies"), list)
+          assert str(bom.get("serialNumber", "")).startswith("urn:uuid:")
+          PY
+          fi
 
   db-integration:
     runs-on: ubuntu-latest

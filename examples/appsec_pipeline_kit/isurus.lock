@@ -41,6 +41,14 @@ hash = "fnv1a64:170c08bc214fe034"
 capabilities = []
 
 [[dependency]]
+name = "password_policy"
+path = "../../packages/password_policy/lib.isr"
+version = "0.1.0"
+checksum = "sha256:7116053b4c85f09ee5f5e72522eca2ceef77bb4af1ccc8c2c19d5d3d9768b976"
+hash = "fnv1a64:15a60e4f890f66f1"
+capabilities = []
+
+[[dependency]]
 name = "secrets_env_guard"
 path = "../../packages/secrets_env_guard/lib.isr"
 version = "0.1.0"

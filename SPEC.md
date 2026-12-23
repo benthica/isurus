@@ -153,7 +153,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 ## Safe C FFI & Runtime Stack Traces (v1.9)
 
-- `extern fn <name>(<params>) -> <ret> uses [FFI]` declares a foreign C function linked directly by symbol name. Omitting `uses [FFI]` is rejected with `E210_MISSING_CAPABILITY`.
+- `extern fn <name>(<params>) -> <ret> uses [FFI]` declares a foreign C function linked directly by symbol name. Omitting `uses [FFI]` is rejected with `E204_MISSING_CAPABILITY` (disallowed `FFI` capabilities under compiler or `[policy].allow_ffi` policy emit `E210_POLICY_DENIED_CAPABILITY`).
 - Non-hardened builds maintain a lightweight thread-local `.isr` call stack (`isurus_frame_push` / `isurus_frame_pop`) and print `Stack trace:` frames on contract (`101`), bounds (`102`), and arithmetic (`106`) failures. Under `--hardened` (`-DUR_HARDENED=1`), frame tracking compiles to a zero-oracle no-op.
 
 ## Linear Types, Honeytokens & Deception Lures (v1.8)
@@ -189,7 +189,6 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 - **Capability Ratchet (`E247_CAPABILITY_RATCHET`)**:
   - Once a function invokes `ai_infer` or `ai_infer_retry`, calling high-impact mutation sinks (`proc_run`, `proc_status`, `fs_write`, `fs_remove`) later in the same function without declaring `Human.Approve` is rejected statically with `E247_CAPABILITY_RATCHET`.
 
-<<<<<<< HEAD
 ## v2.6 Living Systems Clock, Hybrid PQC Envelopes & MCP v2
 
 - **Living Systems Clock (`sleep_ms`)**:
@@ -271,7 +270,7 @@ Implemented `E2xx_*` diagnostic codes present in `src/` that were not yet named 
 | Code | Source | Trigger Condition |
 | --- | --- | --- |
 | `E201_UNKNOWN_SYMBOL` | `src/checker.rs`, `src/loader.rs` | Reference to an undefined function, variable, type, trait, or trait bound |
-| `E204_MISSING_CAPABILITY` | `src/checker.rs` | Function, `spawn`, indirect call, trait method, `csprng_bytes`, or `extern fn` lacks required `uses [...]` capability (note: short form `E204` is referenced above; `SPEC.md` line 156 writes `E210_MISSING_CAPABILITY`, whereas `src/checker.rs:1866` emits `E204_MISSING_CAPABILITY`) |
+| `E204_MISSING_CAPABILITY` | `src/checker.rs` | Function, `spawn`, indirect call, trait method, `csprng_bytes`, or `extern fn` lacks required `uses [...]` capability (note: short form `E204` is referenced above) |
 | `E206_UNKNOWN_CAPABILITY` | `src/checker.rs` | Function declares an unrecognized capability identifier in `uses [...]` |
 | `E207_NON_EXHAUSTIVE_MATCH` | `src/checker.rs` | `match` expression does not cover all variants/cases of the scrutinee type |
 | `E208_INVALID_TRY_OP` | `src/checker.rs` | `?` operator used on `opt[T]` or `res[T, E]` inside a function with an incompatible return type |

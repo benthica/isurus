@@ -4996,12 +4996,102 @@ static inline const char* isurus_json_skip_string(const char* p) {
     return NULL;
 }
 
+static inline int isurus_json_key_hexval(char ch) {
+    if (ch >= '0' && ch <= '9') return (int)(ch - '0');
+    if (ch >= 'a' && ch <= 'f') return (int)(ch - 'a') + 10;
+    if (ch >= 'A' && ch <= 'F') return (int)(ch - 'A') + 10;
+    return -1;
+}
+
+static inline int isurus_json_key_matches(const char* ks, const char* ke, const char* key, size_t klen) {
+    const char* p = ks;
+    size_t ki = 0;
+    int match = 1;
+    while (p < ke) {
+        unsigned char ch = (unsigned char)*p;
+        char tmp[4];
+        size_t n = 0;
+        if (ch < 0x20u) return -1;
+        if (ch != '\\') {
+            tmp[0] = (char)ch;
+            n = 1;
+            p++;
+        } else {
+            p++;
+            if (p >= ke) return -1;
+            char e = *p++;
+            switch (e) {
+                case '"':  tmp[0] = '"';  n = 1; break;
+                case '\\': tmp[0] = '\\'; n = 1; break;
+                case '/':  tmp[0] = '/';  n = 1; break;
+                case 'b':  tmp[0] = '\b'; n = 1; break;
+                case 'f':  tmp[0] = '\f'; n = 1; break;
+                case 'n':  tmp[0] = '\n'; n = 1; break;
+                case 'r':  tmp[0] = '\r'; n = 1; break;
+                case 't':  tmp[0] = '\t'; n = 1; break;
+                case 'u': {
+                    uint32_t cp = 0;
+                    int k;
+                    if (p + 4 > ke) return -1;
+                    for (k = 0; k < 4; k++) {
+                        int hv = isurus_json_key_hexval(p[k]);
+                        if (hv < 0) return -1;
+                        cp = (cp << 4) | (uint32_t)hv;
+                    }
+                    p += 4;
+                    if (cp >= 0xD800u && cp <= 0xDBFFu && p + 6 <= ke && p[0] == '\\' && p[1] == 'u') {
+                        uint32_t lo = 0;
+                        for (k = 0; k < 4; k++) {
+                            int hv = isurus_json_key_hexval(p[2 + k]);
+                            if (hv < 0) return -1;
+                            lo = (lo << 4) | (uint32_t)hv;
+                        }
+                        if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                            cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+                            p += 6;
+                        }
+                    }
+                    if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
+                    if (cp <= 0x7Fu) {
+                        tmp[0] = (char)cp; n = 1;
+                    } else if (cp <= 0x7FFu) {
+                        tmp[0] = (char)(0xC0u | (cp >> 6));
+                        tmp[1] = (char)(0x80u | (cp & 0x3Fu));
+                        n = 2;
+                    } else if (cp <= 0xFFFFu) {
+                        tmp[0] = (char)(0xE0u | (cp >> 12));
+                        tmp[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+                        tmp[2] = (char)(0x80u | (cp & 0x3Fu));
+                        n = 3;
+                    } else {
+                        tmp[0] = (char)(0xF0u | (cp >> 18));
+                        tmp[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+                        tmp[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+                        tmp[3] = (char)(0x80u | (cp & 0x3Fu));
+                        n = 4;
+                    }
+                    break;
+                }
+                default: return -1;
+            }
+        }
+        if (match) {
+            if (ki + n > klen || memcmp(key + ki, tmp, n) != 0) match = 0;
+            else ki += n;
+        }
+    }
+    return (match && ki == klen) ? 1 : 0;
+}
+
 static inline const char* isurus_json_skip_value_depth(const char* p, int initial_depth) {
     int depth = initial_depth;
+    if (depth < 0) return NULL;
     p = isurus_json_skip_ws(p);
     if (!*p) return NULL;
     if (*p == '"') return isurus_json_skip_string(p);
     if (*p == '{' || *p == '[') {
+        char stack[ISURUS_MAX_JSON_DEPTH];
+        int sp = 0;
         do {
             if (*p == '"') {
                 p = isurus_json_skip_string(p);
@@ -5009,14 +5099,17 @@ static inline const char* isurus_json_skip_value_depth(const char* p, int initia
                 continue;
             }
             if (*p == '{' || *p == '[') {
+                if (depth >= ISURUS_MAX_JSON_DEPTH || sp >= ISURUS_MAX_JSON_DEPTH) return NULL;
+                stack[sp++] = (*p == '{') ? '}' : ']';
                 depth++;
-                if (depth > ISURUS_MAX_JSON_DEPTH) return NULL;
             } else if (*p == '}' || *p == ']') {
+                if (sp <= 0 || stack[sp - 1] != *p) return NULL;
+                sp--;
                 depth--;
             }
             p++;
         } while (*p && depth > initial_depth);
-        return depth == initial_depth ? p : NULL;
+        return (depth == initial_depth && sp == 0) ? p : NULL;
     }
     while (*p && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
     return p;
@@ -5040,14 +5133,15 @@ static inline isurus_str isurus_raw_json_obj_get(isurus_str json, isurus_str key
         const char* ks = p + 1;
         const char* ke_after = isurus_json_skip_string(p);
         if (!ke_after) return NULL;
-        size_t cur_klen = (size_t)((ke_after - 1) - ks);
+        int kmatch = isurus_json_key_matches(ks, ke_after - 1, key, klen);
+        if (kmatch < 0) return NULL;
         p = isurus_json_skip_ws(ke_after);
         if (*p != ':') return NULL;
         p = isurus_json_skip_ws(p + 1);
         const char* vs = p;
         const char* ve = isurus_json_skip_value_depth(p, 1);
         if (!ve) return NULL;
-        if (cur_klen == klen && memcmp(ks, key, klen) == 0) {
+        if (kmatch == 1) {
             if (*vs == '"' && ve >= vs + 2) {
                 size_t len = (size_t)((ve - 1) - (vs + 1));
                 char* out = (char*)malloc(len + 1);
@@ -7336,6 +7430,12 @@ static inline unsigned char isurus_http_ascii_lower(unsigned char c) {
     return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
 }
 
+static inline bool isurus_http_is_hex_digit(unsigned char c) {
+    return (c >= '0' && c <= '9') ||
+           (c >= 'a' && c <= 'f') ||
+           (c >= 'A' && c <= 'F');
+}
+
 static inline bool isurus_http_path_has_traversal(const char* path) {
     if (!path) return true;
     const char* s = path;
@@ -7354,6 +7454,12 @@ static inline bool isurus_http_path_has_traversal(const char* path) {
                 if ((h1 == '2' && (h2 == 'e' || h2 == 'f')) ||
                     (h1 == '5' && h2 == 'c') ||
                     (h1 == '0' && h2 == '0')) {
+                    return true;
+                }
+                if (h1 == '2' && h2 == '5' &&
+                    s[3] != '\0' && s[4] != '\0' &&
+                    isurus_http_is_hex_digit((unsigned char)s[3]) &&
+                    isurus_http_is_hex_digit((unsigned char)s[4])) {
                     return true;
                 }
             }
@@ -7862,6 +7968,10 @@ static inline isurus_str isurus_http_parse_method(isurus_str raw_req) {
     if (!raw_req) return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
     const char* sp = strchr(raw_req, ' ');
     if (!sp || sp == raw_req) return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
+    for (const char* p = raw_req; p < sp; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20U || c == 0x7FU) return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
+    }
     return (isurus_str)isurus_arena_track(isurus_dup_slice(raw_req, (size_t)(sp - raw_req)));
 }
 
@@ -7871,7 +7981,11 @@ static inline isurus_str isurus_http_parse_path(isurus_str raw_req) {
     if (!sp1) return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
     const char* start = sp1 + 1;
     const char* p = start;
-    while (*p && *p != ' ' && *p != '?' && *p != '\r' && *p != '\n') p++;
+    while (*p && *p != ' ' && *p != '?' && *p != '\r' && *p != '\n') {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20U || c == 0x7FU) return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
+        p++;
+    }
     return (isurus_str)isurus_arena_track(isurus_dup_slice(start, (size_t)(p - start)));
 }
 
@@ -7881,13 +7995,18 @@ static inline int isurus_ascii_tolower(int c) {
 
 static inline isurus_str isurus_raw_http_parse_header(isurus_str raw_req, isurus_str header_name) {
     if (!raw_req || !header_name || header_name[0] == '\0') return NULL;
+    if (raw_req[0] == '\r' || raw_req[0] == '\n') return NULL;
     size_t hlen = strlen(header_name);
     const char* line = strstr(raw_req, "\r\n");
     if (!line) return NULL;
     line += 2;
     while (*line && !(line[0] == '\r' && line[1] == '\n')) {
         const char* eol = strstr(line, "\r\n");
-        size_t llen = eol ? (size_t)(eol - line) : strlen(line);
+        if (!eol) return NULL;
+        size_t llen = (size_t)(eol - line);
+        for (size_t i = 0U; i < llen; i++) {
+            if (line[i] == '\r' || line[i] == '\n') return NULL;
+        }
         if (llen > hlen && line[hlen] == ':') {
             bool match = true;
             for (size_t i = 0U; i < hlen; i++) {
@@ -7935,6 +8054,14 @@ static inline isurus_str isurus_http_format_response(int64_t status, isurus_str 
     const char* reason = isurus_http_status_reason(status);
     const char* ct = (content_type && content_type[0] != '\0') ? content_type : "text/plain; charset=utf-8";
     const char* b = body ? body : "";
+    for (const unsigned char* p = (const unsigned char*)ct; *p != '\0'; p++) {
+        if (*p == '\r' || *p == '\n') {
+            char* err = (char*)malloc(1U);
+            if (!err) isurus_oom();
+            err[0] = '\0';
+            return (isurus_str)isurus_arena_track(err);
+        }
+    }
     size_t blen = strlen(b);
     size_t cap = strlen(reason) + strlen(ct) + blen + 128U;
     char* out = (char*)malloc(cap);

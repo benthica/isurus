@@ -16,6 +16,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
+import struct
 import sys
 import tomllib
 from typing import Any
@@ -31,6 +33,53 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+_IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)\b", re.MULTILINE)
+
+
+def collect_module_tree(entry_file: Path) -> dict[str, bytes]:
+    """Collect entry file plus transitively imported sibling `.isr` modules.
+
+    Mirrors `src/pkg.rs::collect_module_tree` (relative POSIX path -> bytes).
+    """
+    base_dir = entry_file.parent
+    out: dict[str, bytes] = {}
+    seen: set[Path] = set()
+
+    def visit(file: Path) -> None:
+        key_path = file.resolve()
+        if key_path in seen:
+            return
+        seen.add(key_path)
+        data = file.read_bytes()
+        try:
+            rel = file.relative_to(base_dir).as_posix()
+        except ValueError:
+            rel = file.as_posix()
+        out[rel] = data
+        text = data.decode("utf-8", errors="replace")
+        for match in _IMPORT_RE.finditer(text):
+            sibling = file.parent / f"{match.group(1)}.isr"
+            if sibling.is_file():
+                visit(sibling)
+
+    visit(entry_file)
+    return out
+
+
+def checksum_path_dep(entry_file: Path) -> str:
+    """Compute `isurus-dep-tree-v1` SHA-256 checksum matching `src/pkg.rs::hash_tree`."""
+    entries = collect_module_tree(entry_file)
+    h = hashlib.sha256()
+    h.update(b"isurus-dep-tree-v1\n")
+    for key in sorted(entries):
+        data = entries[key]
+        h.update(key.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(struct.pack("<Q", len(data)))
+        h.update(data)
+    return f"sha256:{h.hexdigest()}"
 
 
 def deterministic_uuid_from_hex(hex_digest: str) -> str:
@@ -160,7 +209,7 @@ def build_component(
 
     lock_matches = lock_index.get(name, [])
     if lock_matches and entry_sha:
-        expected = f"sha256:{entry_sha}"
+        expected = checksum_path_dep(entry_path)
         mismatches = [m["lockfile"] for m in lock_matches if m["checksum"] and m["checksum"] != expected]
         props.append({"name": "isurus:lock:references", "value": str(len(lock_matches))})
         props.append({"name": "isurus:lock:verified", "value": "false" if mismatches else "true"})
