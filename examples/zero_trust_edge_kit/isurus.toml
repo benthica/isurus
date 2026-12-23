@@ -1,0 +1,16 @@
+[package]
+name = "zero_trust_edge_kit"
+version = "0.1.0"
+entry = "lib.isr"
+
+[dependencies]
+http_forwarded = "../../packages/http_forwarded/lib.isr"
+circuit_breaker = "../../packages/circuit_breaker/lib.isr"
+csrf_policy = "../../packages/csrf_policy/lib.isr"
+tenant_isolation = "../../packages/tenant_isolation/lib.isr"
+mime_sniff = "../../packages/mime_sniff/lib.isr"
+structured_log = "../../packages/structured_log/lib.isr"
+http_problem = "../../packages/http_problem/lib.isr"
+
+[policy]
+allow = []

@@ -1,4 +1,4 @@
-use crate::ast::{Expr, ExprKind, MatchArm, MatchExprArm, Module, Pattern, Stmt, Type};
+use crate::ast::{EnumDecl, Expr, ExprKind, FnDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
 use crate::diag::Diagnostic;
 use crate::lexer;
 use crate::lockfile::LockedDep;
@@ -133,27 +133,100 @@ pub fn load_module_dag_with_context(
     let mut traits = Vec::new();
     let mut impls = Vec::new();
     let mut functions = Vec::new();
-    let mut seen_structs: HashMap<String, ()> = HashMap::new();
-    let mut seen_enums: HashMap<String, ()> = HashMap::new();
-    let mut seen_traits: HashMap<String, ()> = HashMap::new();
+    let mut seen_structs: HashMap<String, (PathBuf, StructDecl)> = HashMap::new();
+    let mut seen_enums: HashMap<String, (PathBuf, EnumDecl)> = HashMap::new();
+    let mut seen_traits: HashMap<String, (PathBuf, TraitDecl)> = HashMap::new();
     let mut seen_impls: HashMap<(String, String), ()> = HashMap::new();
-    let mut seen_fns: HashMap<String, ()> = HashMap::new();
+    let mut seen_fns: HashMap<String, (PathBuf, FnDecl)> = HashMap::new();
 
     for (dep_path, mut dep) in loaded {
+        let dep_str = dep_path.to_string_lossy().to_string();
         mangle_and_rewrite_dep(&dep_path, &mut dep);
         for s in dep.structs {
-            if seen_structs.insert(s.name.clone(), ()).is_none() {
-                structs.push(s);
+            match seen_structs.get(&s.name) {
+                None => {
+                    seen_structs.insert(s.name.clone(), (dep_path.clone(), s.clone()));
+                    structs.push(s);
+                }
+                Some((prev_path, prev)) if !structs_equiv(prev, &s) => {
+                    diags.push(
+                        Diagnostic::new(
+                            "E263_SYMBOL_CONFLICT",
+                            &dep_str,
+                            s.span.line,
+                            s.span.col,
+                            format!(
+                                "conflicting struct '{}' exported by '{}' and '{}'",
+                                s.name,
+                                prev_path.display(),
+                                dep_path.display()
+                            ),
+                        )
+                        .with_patch(format!(
+                            "rename struct '{}' in one of the conflicting modules or keep identical definitions for diamond dependencies",
+                            s.name
+                        )),
+                    );
+                }
+                Some(_) => {}
             }
         }
         for e in dep.enums {
-            if seen_enums.insert(e.name.clone(), ()).is_none() {
-                enums.push(e);
+            match seen_enums.get(&e.name) {
+                None => {
+                    seen_enums.insert(e.name.clone(), (dep_path.clone(), e.clone()));
+                    enums.push(e);
+                }
+                Some((prev_path, prev)) if !enums_equiv(prev, &e) => {
+                    diags.push(
+                        Diagnostic::new(
+                            "E263_SYMBOL_CONFLICT",
+                            &dep_str,
+                            e.span.line,
+                            e.span.col,
+                            format!(
+                                "conflicting enum '{}' exported by '{}' and '{}'",
+                                e.name,
+                                prev_path.display(),
+                                dep_path.display()
+                            ),
+                        )
+                        .with_patch(format!(
+                            "rename enum '{}' in one of the conflicting modules or keep identical definitions for diamond dependencies",
+                            e.name
+                        )),
+                    );
+                }
+                Some(_) => {}
             }
         }
         for tr in dep.traits {
-            if seen_traits.insert(tr.name.clone(), ()).is_none() {
-                traits.push(tr);
+            match seen_traits.get(&tr.name) {
+                None => {
+                    seen_traits.insert(tr.name.clone(), (dep_path.clone(), tr.clone()));
+                    traits.push(tr);
+                }
+                Some((prev_path, prev)) if !traits_equiv(prev, &tr) => {
+                    diags.push(
+                        Diagnostic::new(
+                            "E263_SYMBOL_CONFLICT",
+                            &dep_str,
+                            tr.span.line,
+                            tr.span.col,
+                            format!(
+                                "conflicting trait '{}' exported by '{}' and '{}'",
+                                tr.name,
+                                prev_path.display(),
+                                dep_path.display()
+                            ),
+                        )
+                        .with_patch(format!(
+                            "rename trait '{}' in one of the conflicting modules or keep identical definitions for diamond dependencies",
+                            tr.name
+                        )),
+                    );
+                }
+                Some(_) => {}
             }
         }
         for im in dep.impls {
@@ -162,10 +235,41 @@ pub fn load_module_dag_with_context(
             }
         }
         for f in dep.functions {
-            if f.name != "main" && seen_fns.insert(f.name.clone(), ()).is_none() {
-                functions.push(f);
+            if f.name == "main" {
+                continue;
+            }
+            match seen_fns.get(&f.name) {
+                None => {
+                    seen_fns.insert(f.name.clone(), (dep_path.clone(), f.clone()));
+                    functions.push(f);
+                }
+                Some((prev_path, prev)) if !fn_sig_equiv(prev, &f) => {
+                    diags.push(
+                        Diagnostic::new(
+                            "E263_SYMBOL_CONFLICT",
+                            &dep_str,
+                            f.span.line,
+                            f.span.col,
+                            format!(
+                                "conflicting function '{}' exported by '{}' and '{}'",
+                                f.name,
+                                prev_path.display(),
+                                dep_path.display()
+                            ),
+                        )
+                        .with_patch(format!(
+                            "rename function '{}' in one of the conflicting modules or keep identical signatures for diamond dependencies",
+                            f.name
+                        )),
+                    );
+                }
+                Some(_) => {}
             }
         }
+    }
+
+    if !diags.is_empty() {
+        return Err(diags);
     }
 
     structs.extend(merged.structs);
@@ -181,6 +285,66 @@ pub fn load_module_dag_with_context(
     merged.functions = functions;
 
     Ok(merged)
+}
+
+fn structs_equiv(a: &StructDecl, b: &StructDecl) -> bool {
+    a.is_pub == b.is_pub
+        && a.is_linear == b.is_linear
+        && a.type_params == b.type_params
+        && a.type_param_bounds == b.type_param_bounds
+        && a.fields.len() == b.fields.len()
+        && a.fields
+            .iter()
+            .zip(&b.fields)
+            .all(|(fa, fb)| fa.name == fb.name && fa.ty == fb.ty)
+}
+
+fn enums_equiv(a: &EnumDecl, b: &EnumDecl) -> bool {
+    a.is_pub == b.is_pub
+        && a.type_params == b.type_params
+        && a.type_param_bounds == b.type_param_bounds
+        && a.variants.len() == b.variants.len()
+        && a.variants
+            .iter()
+            .zip(&b.variants)
+            .all(|(va, vb)| va.name == vb.name && va.payload == vb.payload)
+}
+
+fn traits_equiv(a: &TraitDecl, b: &TraitDecl) -> bool {
+    a.is_pub == b.is_pub
+        && a.methods.len() == b.methods.len()
+        && a.methods
+            .iter()
+            .zip(&b.methods)
+            .all(|(ma, mb)| fn_sig_equiv(ma, mb))
+}
+
+fn fn_sig_equiv(a: &FnDecl, b: &FnDecl) -> bool {
+    a.is_pub == b.is_pub
+        && a.is_extern == b.is_extern
+        && a.is_no_heap == b.is_no_heap
+        && a.name == b.name
+        && a.type_params == b.type_params
+        && a.type_param_bounds == b.type_param_bounds
+        && a.required_trait_impls.len() == b.required_trait_impls.len()
+        && a.required_trait_impls
+            .iter()
+            .zip(&b.required_trait_impls)
+            .all(|((ta, na, _), (tb, nb, _))| ta == tb && na == nb)
+        && a.params.len() == b.params.len()
+        && a.params
+            .iter()
+            .zip(&b.params)
+            .all(|(pa, pb)| pa.name == pb.name && pa.ty == pb.ty)
+        && a.ret_ty == b.ret_ty
+        && a.uses == b.uses
+        && a.pre.len() == b.pre.len()
+        && a.pre.iter().zip(&b.pre).all(|(pa, pb)| pa.raw == pb.raw)
+        && a.post.len() == b.post.len()
+        && a.post
+            .iter()
+            .zip(&b.post)
+            .all(|(pa, pb)| pa.result_name == pb.result_name && pa.raw == pb.raw)
 }
 
 fn canonical_or_raw(p: &Path) -> PathBuf {
