@@ -5,9 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn render_audit(module: &Module) -> String {
     let mut out = String::new();
     let mut all_caps = BTreeSet::new();
+    let mut ffi_scopes = BTreeSet::new();
     for f in &module.functions {
         for c in &f.uses {
             all_caps.insert(c.as_str());
+            let (base, scope) = crate::checker::split_cap(c);
+            if base == "FFI" {
+                if let Some(id) = scope {
+                    ffi_scopes.insert(id);
+                }
+            }
         }
     }
 
@@ -16,7 +23,12 @@ pub fn render_audit(module: &Module) -> String {
         out.push_str("  capabilities: [none — pure module]\n\n");
     } else {
         let caps: Vec<&str> = all_caps.into_iter().collect();
-        out.push_str(&format!("  capabilities: [{}]\n\n", caps.join(", ")));
+        out.push_str(&format!("  capabilities: [{}]\n", caps.join(", ")));
+        if !ffi_scopes.is_empty() {
+            let scopes: Vec<&str> = ffi_scopes.into_iter().collect();
+            out.push_str(&format!("  ffi_scopes: [{}]\n", scopes.join(", ")));
+        }
+        out.push('\n');
     }
 
     for s in &module.structs {
@@ -85,6 +97,57 @@ pub fn render_audit(module: &Module) -> String {
     }
 
     out
+}
+
+pub fn render_audit_json(module: &Module, diags: &[crate::diag::Diagnostic]) -> String {
+    let mut all_caps = BTreeSet::new();
+    let mut ffi_scopes = BTreeSet::new();
+    for f in &module.functions {
+        for c in &f.uses {
+            all_caps.insert(c.as_str());
+            let (base, scope) = crate::checker::split_cap(c);
+            if base == "FFI" {
+                if let Some(id) = scope {
+                    ffi_scopes.insert(id);
+                }
+            }
+        }
+    }
+    let caps_json: Vec<String> = all_caps
+        .into_iter()
+        .map(|c| format!("\"{}\"", json_escape(c)))
+        .collect();
+    let ffi_scopes_json: Vec<String> = ffi_scopes
+        .into_iter()
+        .map(|s| format!("\"{}\"", json_escape(s)))
+        .collect();
+    let fns_json: Vec<String> = module
+        .functions
+        .iter()
+        .map(|f| {
+            let uses_json: Vec<String> = f
+                .uses
+                .iter()
+                .map(|c| format!("\"{}\"", json_escape(c)))
+                .collect();
+            format!(
+                "{{\"name\":\"{}\",\"pub\":{},\"extern\":{},\"uses\":[{}]}}",
+                json_escape(&f.name),
+                f.is_pub,
+                f.is_extern,
+                uses_json.join(",")
+            )
+        })
+        .collect();
+    let diags_json: Vec<String> = diags.iter().map(|d| d.to_json()).collect();
+    format!(
+        "{{\"module\":\"{}\",\"capabilities\":[{}],\"ffi_scopes\":[{}],\"functions\":[{}],\"diagnostics\":[{}]}}",
+        json_escape(&module.name),
+        caps_json.join(","),
+        ffi_scopes_json.join(","),
+        fns_json.join(","),
+        diags_json.join(",")
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -566,5 +629,33 @@ mod tests {
         assert!(sarif.contains("\"ruleId\":\"W252_PKG_YANKED\""), "{}", sarif);
         assert!(sarif.contains("\"level\":\"warning\""), "{}", sarif);
         assert!(!sarif.contains("\"level\":\"error\""), "{}", sarif);
+    }
+
+    #[test]
+    fn test_audit_reports_scoped_ffi_in_human_json_and_sarif() {
+        let tokens = crate::lexer::tokenize(
+            "ffi.yant",
+            r#"
+mod ffi_demo
+extern fn sqlite3_open() -> i64 uses [FFI("sqlite3")]
+pub fn open_db() -> i64 uses [FFI("sqlite3")] {
+    return sqlite3_open()
+}
+"#,
+        )
+        .expect("lex");
+        let m = crate::parser::parse_module("ffi.yant", &tokens).expect("parse");
+
+        let human = render_audit(&m);
+        assert!(human.contains("FFI(\"sqlite3\")"), "{}", human);
+        assert!(human.contains("ffi_scopes: [sqlite3]"), "{}", human);
+
+        let json = render_audit_json(&m, &[]);
+        assert!(json.contains("\"ffi_scopes\":[\"sqlite3\"]"), "{}", json);
+        assert!(json.contains("FFI(\\\"sqlite3\\\")"), "{}", json);
+
+        let sarif = render_sarif("ffi.yant", &m, &[]);
+        assert!(sarif.contains("YANT_CAPABILITY_SURFACE"), "{}", sarif);
+        assert!(sarif.contains("sqlite3"), "{}", sarif);
     }
 }

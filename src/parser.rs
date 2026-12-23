@@ -238,9 +238,86 @@ impl<'a> Parser<'a> {
         Some(ImplDecl { trait_name, target_ty, methods, span })
     }
 
+    fn parse_type_params(&mut self) -> (Vec<String>, Vec<(String, Vec<String>)>) {
+        let mut type_params = Vec::new();
+        let mut type_param_bounds: Vec<(String, Vec<String>)> = Vec::new();
+        if self.peek().kind == TokenKind::LBracket {
+            self.advance();
+            while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                let Some((tp, _)) = self.expect_ident("type parameter") else {
+                    break;
+                };
+                let mut bounds = Vec::new();
+                if self.peek().kind == TokenKind::Colon {
+                    self.advance();
+                    loop {
+                        let Some((tr_name, _)) = self.expect_ident("trait bound name") else {
+                            break;
+                        };
+                        bounds.push(tr_name);
+                        if self.peek().kind == TokenKind::Plus {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if !bounds.is_empty() {
+                    type_param_bounds.push((tp.clone(), bounds));
+                }
+                type_params.push(tp);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBracket, "']'");
+        }
+        (type_params, type_param_bounds)
+    }
+
+    fn try_parse_type_args_before(&mut self, follow: &TokenKind) -> Vec<Type> {
+        if self.peek().kind != TokenKind::LBracket {
+            return Vec::new();
+        }
+        let saved_pos = self.pos;
+        let saved_diags = self.diags.len();
+        self.advance(); // '['
+        let mut args = Vec::new();
+        while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+            if let Some(ty) = self.parse_type() {
+                args.push(ty);
+            } else {
+                self.pos = saved_pos;
+                self.diags.truncate(saved_diags);
+                return Vec::new();
+            }
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        if self.peek().kind != TokenKind::RBracket || args.is_empty() {
+            self.pos = saved_pos;
+            self.diags.truncate(saved_diags);
+            return Vec::new();
+        }
+        self.advance(); // ']'
+        if &self.peek().kind == follow {
+            args
+        } else {
+            self.pos = saved_pos;
+            self.diags.truncate(saved_diags);
+            Vec::new()
+        }
+    }
+
     fn parse_struct(&mut self, is_pub: bool, is_linear: bool, span: Span) -> Option<StructDecl> {
         self.expect(TokenKind::Struct, "'struct'");
         let (name, _) = self.expect_ident("struct name")?;
+        let (type_params, type_param_bounds) = self.parse_type_params();
         self.expect(TokenKind::LBrace, "'{'");
         let mut fields = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
@@ -269,6 +346,8 @@ impl<'a> Parser<'a> {
             is_pub,
             is_linear,
             name,
+            type_params,
+            type_param_bounds,
             fields,
             span,
         })
@@ -277,6 +356,7 @@ impl<'a> Parser<'a> {
     fn parse_enum(&mut self, is_pub: bool, span: Span) -> Option<EnumDecl> {
         self.expect(TokenKind::Enum, "'enum'");
         let (name, _) = self.expect_ident("enum name")?;
+        let (type_params, type_param_bounds) = self.parse_type_params();
         self.expect(TokenKind::LBrace, "'{'");
         let mut variants = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
@@ -304,6 +384,8 @@ impl<'a> Parser<'a> {
         Some(EnumDecl {
             is_pub,
             name,
+            type_params,
+            type_param_bounds,
             variants,
             span,
         })
@@ -471,7 +553,32 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Map(Box::new(kt), Box::new(vt)))
                 }
-                _ => Some(Type::Named(s)),
+                _ => {
+                    if self.peek().kind == TokenKind::LBracket {
+                        self.advance();
+                        let mut args = Vec::new();
+                        while !matches!(self.peek().kind, TokenKind::RBracket | TokenKind::Eof) {
+                            if let Some(arg) = self.parse_type() {
+                                args.push(arg);
+                            } else {
+                                break;
+                            }
+                            if self.peek().kind == TokenKind::Comma {
+                                self.advance();
+                            } else {
+                                break;
+                            }
+                        }
+                        self.expect(TokenKind::RBracket, "']'");
+                        if args.is_empty() {
+                            Some(Type::Named(s))
+                        } else {
+                            Some(Type::GenericInst(s, args))
+                        }
+                    } else {
+                        Some(Type::Named(s))
+                    }
+                }
             }
         } else {
             self.err(
@@ -739,6 +846,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Ident(enum_name) => {
                 self.advance();
+                let type_args = self.try_parse_type_args_before(&TokenKind::Dot);
                 self.expect(TokenKind::Dot, "'.' in enum pattern");
                 let (variant, _) = self.expect_ident("variant name")?;
                 let binding = if self.peek().kind == TokenKind::LParen {
@@ -751,6 +859,7 @@ impl<'a> Parser<'a> {
                 };
                 Some(Pattern::EnumVariant {
                     enum_name,
+                    type_args,
                     variant,
                     binding,
                 })
@@ -1515,7 +1624,14 @@ impl<'a> Parser<'a> {
                         span: tok.span,
                     });
                 }
-                // Struct literal: Name { field: expr, ... }
+                // Struct literal: Name { field: expr, ... } or Name[T, ...] { field: expr, ... }
+                let struct_type_args = if !self.no_struct_lit
+                    && name.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false)
+                {
+                    self.try_parse_type_args_before(&TokenKind::LBrace)
+                } else {
+                    Vec::new()
+                };
                 if !self.no_struct_lit
                     && self.peek().kind == TokenKind::LBrace
                     && name.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false)
@@ -1541,11 +1657,20 @@ impl<'a> Parser<'a> {
                     }
                     self.expect(TokenKind::RBrace, "'}'");
                     return Some(Expr {
-                        kind: ExprKind::StructLit { name, fields },
+                        kind: ExprKind::StructLit {
+                            name,
+                            type_args: struct_type_args,
+                            fields,
+                        },
                         span: tok.span,
                     });
                 }
-                // Enum literal: EnumName.Variant or EnumName.Variant(expr)
+                // Enum literal: EnumName.Variant or EnumName[T, ...].Variant(expr)
+                let enum_type_args = if name.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false) {
+                    self.try_parse_type_args_before(&TokenKind::Dot)
+                } else {
+                    Vec::new()
+                };
                 if name.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false)
                     && self.peek().kind == TokenKind::Dot
                 {
@@ -1562,6 +1687,7 @@ impl<'a> Parser<'a> {
                     return Some(Expr {
                         kind: ExprKind::EnumLit {
                             enum_name: name,
+                            type_args: enum_type_args,
                             variant,
                             payload,
                         },
@@ -1604,12 +1730,21 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
     match pat {
         Pattern::EnumVariant {
             enum_name,
+            type_args,
             variant,
             binding,
-        } => match binding {
-            Some(b) => format!("{}.{}({})", enum_name, variant, b),
-            None => format!("{}.{}", enum_name, variant),
-        },
+        } => {
+            let ta = if type_args.is_empty() {
+                String::new()
+            } else {
+                let ts: Vec<String> = type_args.iter().map(|t| t.display()).collect();
+                format!("[{}]", ts.join(", "))
+            };
+            match binding {
+                Some(b) => format!("{}{}.{}({})", enum_name, ta, variant, b),
+                None => format!("{}{}.{}", enum_name, ta, variant),
+            }
+        }
         Pattern::OptSome(b) => match b {
             Some(name) => format!("Some({})", name),
             None => "Some(_)".to_string(),
@@ -1656,21 +1791,40 @@ pub fn expr_to_string(expr: &Expr) -> String {
             let a: Vec<String> = args.iter().map(expr_to_string).collect();
             format!("{}({})", callee, a.join(", "))
         }
-        ExprKind::StructLit { name, fields } => {
+        ExprKind::StructLit {
+            name,
+            type_args,
+            fields,
+        } => {
+            let ta = if type_args.is_empty() {
+                String::new()
+            } else {
+                let ts: Vec<String> = type_args.iter().map(|t| t.display()).collect();
+                format!("[{}]", ts.join(", "))
+            };
             let fs: Vec<String> = fields
                 .iter()
                 .map(|(k, v)| format!("{}: {}", k, expr_to_string(v)))
                 .collect();
-            format!("{} {{ {} }}", name, fs.join(", "))
+            format!("{}{} {{ {} }}", name, ta, fs.join(", "))
         }
         ExprKind::EnumLit {
             enum_name,
+            type_args,
             variant,
             payload,
-        } => match payload {
-            Some(p) => format!("{}.{}({})", enum_name, variant, expr_to_string(p)),
-            None => format!("{}.{}", enum_name, variant),
-        },
+        } => {
+            let ta = if type_args.is_empty() {
+                String::new()
+            } else {
+                let ts: Vec<String> = type_args.iter().map(|t| t.display()).collect();
+                format!("[{}]", ts.join(", "))
+            };
+            match payload {
+                Some(p) => format!("{}{}.{}({})", enum_name, ta, variant, expr_to_string(p)),
+                None => format!("{}{}.{}", enum_name, ta, variant),
+            }
+        }
         ExprKind::FieldAccess { object, field } => {
             format!("{}.{}", expr_to_string(object), field)
         }

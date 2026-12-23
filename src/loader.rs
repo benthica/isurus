@@ -419,6 +419,14 @@ fn rewrite_type(ty: &mut Type, map: &RenameMap) {
                 *n = new_n.clone();
             }
         }
+        Type::GenericInst(n, args) => {
+            if let Some(new_n) = map.structs.get(n).or_else(|| map.enums.get(n)) {
+                *n = new_n.clone();
+            }
+            for a in args {
+                rewrite_type(a, map);
+            }
+        }
         Type::Opt(inner)
         | Type::Vec(inner)
         | Type::Tensor(inner, _)
@@ -444,11 +452,15 @@ fn rewrite_pattern(pat: &mut Pattern, map: &RenameMap, scope: &mut HashSet<Strin
     match pat {
         Pattern::EnumVariant {
             enum_name,
+            type_args,
             binding,
             ..
         } => {
             if let Some(new_e) = map.enums.get(enum_name) {
                 *enum_name = new_e.clone();
+            }
+            for a in type_args {
+                rewrite_type(a, map);
             }
             if let Some(b) = binding {
                 scope.insert(b.clone());
@@ -587,19 +599,32 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
                 rewrite_expr(a, map, scopes);
             }
         }
-        ExprKind::StructLit { name, fields } => {
+        ExprKind::StructLit {
+            name,
+            type_args,
+            fields,
+        } => {
             if let Some(new_s) = map.structs.get(name) {
                 *name = new_s.clone();
+            }
+            for a in type_args {
+                rewrite_type(a, map);
             }
             for (_, val) in fields {
                 rewrite_expr(val, map, scopes);
             }
         }
         ExprKind::EnumLit {
-            enum_name, payload, ..
+            enum_name,
+            type_args,
+            payload,
+            ..
         } => {
             if let Some(new_e) = map.enums.get(enum_name) {
                 *enum_name = new_e.clone();
+            }
+            for a in type_args {
+                rewrite_type(a, map);
             }
             if let Some(p) = payload {
                 rewrite_expr(p, map, scopes);

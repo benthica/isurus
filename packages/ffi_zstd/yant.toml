@@ -1,0 +1,15 @@
+[package]
+name = "ffi_zstd"
+version = "0.1.0"
+entry = "lib.yant"
+
+[policy]
+allow = ["FFI(\"zstd\")"]
+allow_ffi = ["zstd"]
+
+[native]
+native_id = "zstd"
+native_mode = "system_lib"
+native_defines = ["ZSTD_STATIC_LINKING_ONLY=1"]
+native_link_libs = ["zstd"]
+native_min_cc = "any"

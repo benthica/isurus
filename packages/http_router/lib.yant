@@ -1,0 +1,113 @@
+mod http_router
+
+pub struct HttpRequest {
+    method: str,
+    path: str,
+    raw: str,
+}
+
+pub struct HttpResponse {
+    status: i64,
+    content_type: str,
+    body: str,
+}
+
+pub struct Route {
+    method: str,
+    pattern: str,
+    handler: fn(HttpRequest) -> HttpResponse,
+}
+
+pub fn parse_request(raw: str) -> HttpRequest {
+    let method = http_parse_method(raw)
+    let path = http_parse_path(raw)
+    return HttpRequest { method: method, path: path, raw: raw }
+}
+
+pub fn response_text(status: i64, body: str) -> HttpResponse {
+    return HttpResponse {
+        status: status,
+        content_type: "text/plain; charset=utf-8",
+        body: body,
+    }
+}
+
+pub fn response_json(status: i64, body: str) -> HttpResponse {
+    return HttpResponse {
+        status: status,
+        content_type: "application/json",
+        body: body,
+    }
+}
+
+pub fn encode_response(resp: HttpResponse) -> str {
+    return http_format_response(resp.status, resp.content_type, resp.body)
+}
+
+pub fn apply_middleware(
+    mw: fn(HttpRequest, fn(HttpRequest) -> HttpResponse) -> HttpResponse,
+    next: fn(HttpRequest) -> HttpResponse,
+    req: HttpRequest,
+) -> HttpResponse {
+    return mw(req, next)
+}
+
+pub fn route_dispatch(routes: vec[Route], req: HttpRequest) -> HttpResponse {
+    let mut path_matched = false
+    let mut i = 0
+    while i < routes.len() {
+        let r = routes[i]
+        if http_route_match(r.pattern, req.path) {
+            path_matched = true
+            if str_eq(r.method, req.method) {
+                let h = r.handler
+                return h(req)
+            }
+        }
+        i = i + 1
+    }
+    if path_matched {
+        return response_text(405, "Method Not Allowed")
+    }
+    return response_text(404, "Not Found")
+}
+
+pub fn ws_handshake_or_bad_request(raw_req: str) -> str {
+    match ws_upgrade_response(raw_req) {
+        Some(resp) => {
+            return resp
+        }
+        None => {
+            return encode_response(response_text(400, "Invalid WebSocket Upgrade"))
+        }
+    }
+}
+
+pub fn ws_echo_text_frame(frame_hex: str) -> opt[str] {
+    match ws_decode_frame(frame_hex) {
+        Some(msg) => {
+            return Some(ws_encode_text_frame(msg))
+        }
+        None => {
+            return None
+        }
+    }
+}
+
+pub fn reactor_tarpit_start(fd: i64, max_duration_ms: i64, drip_interval_ms: i64, max_bytes: i64) -> i64
+    uses [Deception.Tarpit]
+{
+    return tarpit_new(fd, max_duration_ms, drip_interval_ms, max_bytes)
+}
+
+pub fn reactor_tarpit_step(handle: i64) -> i64
+    uses [Deception.Tarpit]
+{
+    return tarpit_tick(handle)
+}
+
+pub fn reactor_tarpit_stop(handle: i64) -> unit
+    uses [Deception.Tarpit]
+{
+    tarpit_close(handle)
+}

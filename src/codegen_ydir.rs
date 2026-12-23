@@ -128,6 +128,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Tensor(inner, _) => type_fallback_reason(inner),
         Type::Res(ok, err) => type_fallback_reason(ok).or_else(|| type_fallback_reason(err)),
         Type::Map(k, v) => type_fallback_reason(k).or_else(|| type_fallback_reason(v)),
+        Type::GenericInst(_, args) => args.iter().find_map(type_fallback_reason),
         Type::Fn(params, ret, uses) => {
             if uses_ffi(uses) {
                 return Some("uses [FFI]");
@@ -266,17 +267,43 @@ pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, Y
         return Err(YdirError::Unsupported("impl declarations".to_string()));
     }
 
+    let mut structs_json = Vec::with_capacity(module.structs.len());
     for s in &module.structs {
+        let mut fields_json = Vec::with_capacity(s.fields.len());
         for field in &s.fields {
-            let _ = ydir_type_name(&field.ty)?;
+            let ty = ydir_type_name(&field.ty)?;
+            fields_json.push(format!(
+                "{{\"name\":\"{}\",\"ty\":\"{}\"}}",
+                json_escape(&field.name),
+                json_escape(&ty)
+            ));
         }
+        structs_json.push(format!(
+            "{{\"name\":\"{}\",\"fields\":[{}]}}",
+            json_escape(&s.name),
+            fields_json.join(",")
+        ));
     }
+    let mut enums_json = Vec::with_capacity(module.enums.len());
     for e in &module.enums {
-        for v in &e.variants {
-            if let Some(payload) = &v.payload {
-                let _ = ydir_type_name(payload)?;
-            }
+        let mut variants_json = Vec::with_capacity(e.variants.len());
+        for (tag, v) in e.variants.iter().enumerate() {
+            let payload_json = match &v.payload {
+                Some(payload) => format!("\"{}\"", json_escape(&ydir_type_name(payload)?)),
+                None => "null".to_string(),
+            };
+            variants_json.push(format!(
+                "{{\"name\":\"{}\",\"tag\":{},\"payload_ty\":{}}}",
+                json_escape(&v.name),
+                tag,
+                payload_json
+            ));
         }
+        enums_json.push(format!(
+            "{{\"name\":\"{}\",\"variants\":[{}]}}",
+            json_escape(&e.name),
+            variants_json.join(",")
+        ));
     }
 
     let mut fns_json = Vec::with_capacity(module.functions.len());
@@ -285,10 +312,12 @@ pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, Y
     }
 
     Ok(format!(
-        "{{\"ydir_version\":{},\"module\":\"{}\",\"functions\":[{}]}}",
+        "{{\"ydir_version\":{},\"module\":\"{}\",\"functions\":[{}],\"structs\":[{}],\"enums\":[{}]}}",
         YDIR_VERSION,
         json_escape(&module.name),
-        fns_json.join(",")
+        fns_json.join(","),
+        structs_json.join(","),
+        enums_json.join(",")
     ))
 }
 
@@ -365,6 +394,7 @@ fn emit_pattern(pat: &Pattern) -> String {
             enum_name,
             variant,
             binding,
+            ..
         } => {
             let bind_json = match binding {
                 Some(b) => format!("\"{}\"", json_escape(b)),
@@ -581,7 +611,7 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
                 args_json.join(",")
             ))
         }
-        ExprKind::StructLit { name, fields } => {
+        ExprKind::StructLit { name, fields, .. } => {
             let mut fields_json = Vec::with_capacity(fields.len());
             for (fname, fexpr) in fields {
                 fields_json.push(format!(
@@ -600,6 +630,7 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
             enum_name,
             variant,
             payload,
+            ..
         } => {
             let payload_json = match payload {
                 Some(p) => emit_expr(p)?,

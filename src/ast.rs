@@ -24,6 +24,7 @@ pub enum Type {
     Canary(Box<Type>),
     Uncertain(Box<Type>),
     Named(String),
+    GenericInst(String, Vec<Type>),
     Opt(Box<Type>),
     Res(Box<Type>, Box<Type>),
     Vec(Box<Type>),
@@ -53,6 +54,10 @@ impl Type {
             Type::Canary(inner) => format!("canary[{}]", inner.display()),
             Type::Uncertain(inner) => format!("uncertain[{}]", inner.display()),
             Type::Named(n) => n.clone(),
+            Type::GenericInst(n, args) => {
+                let ds: Vec<String> = args.iter().map(|a| a.display()).collect();
+                format!("{}[{}]", n, ds.join(", "))
+            }
             Type::Opt(inner) => format!("opt[{}]", inner.display()),
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
             Type::Vec(inner) => format!("vec[{}]", inner.display()),
@@ -93,6 +98,10 @@ impl Type {
             Type::Canary(inner) => format!("canary_{}", inner.c_mangled()),
             Type::Uncertain(inner) => format!("uncertain_{}", inner.c_mangled()),
             Type::Named(n) => n.clone(),
+            Type::GenericInst(n, args) => {
+                let ds: Vec<String> = args.iter().map(|a| a.c_mangled()).collect();
+                format!("{}__{}", n, ds.join("__"))
+            }
             Type::Opt(inner) => format!("opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("vec_{}", inner.c_mangled()),
@@ -168,6 +177,8 @@ pub struct StructDecl {
     pub is_pub: bool,
     pub is_linear: bool,
     pub name: String,
+    pub type_params: Vec<String>,
+    pub type_param_bounds: Vec<(String, Vec<String>)>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -183,6 +194,8 @@ pub struct VariantDecl {
 pub struct EnumDecl {
     pub is_pub: bool,
     pub name: String,
+    pub type_params: Vec<String>,
+    pub type_param_bounds: Vec<(String, Vec<String>)>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -230,6 +243,7 @@ pub struct FnDecl {
 pub enum Pattern {
     EnumVariant {
         enum_name: String,
+        type_args: Vec<Type>,
         variant: String,
         binding: Option<String>,
     },
@@ -405,10 +419,12 @@ pub enum ExprKind {
     },
     StructLit {
         name: String,
+        type_args: Vec<Type>,
         fields: Vec<(String, Expr)>,
     },
     EnumLit {
         enum_name: String,
+        type_args: Vec<Type>,
         variant: String,
         payload: Option<Box<Expr>>,
     },

@@ -1906,6 +1906,28 @@ fn main() {
                             exit(1);
                         }
                     }
+                } else if parsed.ai_mode {
+                    match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
+                        Ok((m, _)) => {
+                            println!("{}", audit::render_audit_json(&m, &yank_warns));
+                        }
+                        Err(mut all_diags) => {
+                            all_diags.extend(yank_warns);
+                            let m = load_and_parse(&path)
+                                .map(|(_, m)| m)
+                                .unwrap_or_else(|_| ast::Module {
+                                    name: String::new(),
+                                    imports: Vec::new(),
+                                    structs: Vec::new(),
+                                    enums: Vec::new(),
+                                    traits: Vec::new(),
+                                    impls: Vec::new(),
+                                    functions: Vec::new(),
+                                });
+                            println!("{}", audit::render_audit_json(&m, &all_diags));
+                            exit(1);
+                        }
+                    }
                 } else {
                     match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                         Ok((m, _)) => {
