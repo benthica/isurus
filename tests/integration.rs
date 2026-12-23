@@ -1174,6 +1174,59 @@ fn main() -> i64 uses [IO] {
 }
 
 #[test]
+fn v32_base64url_decode_and_jwt_signature_verify() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!(
+        "isurus_v32_b64d_verify_{}.isr",
+        std::process::id()
+    ));
+    fs::write(
+        &tmp,
+        r#"mod b64d_verify
+fn main() -> i64 uses [IO] {
+    match base64url_decode("aGVsbG8") {
+        Some(s) => print(s),
+        None => print("decode-failed"),
+    }
+    match base64url_decode("aGVsbG8=") {
+        Some(_) => print("bad-accepted"),
+        None => print("pad-rejected"),
+    }
+    match base64url_decode("a") {
+        Some(_) => print("bad-accepted"),
+        None => print("len1-rejected"),
+    }
+    let key = secret("0123456789abcdef0123456789abcdef")
+    let msg = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0"
+    let sig = hmac_sha256_b64url(key, msg)
+    print_bool(hmac_sha256_verify_b64url(key, msg, sig))
+    print_bool(hmac_sha256_verify_b64url(key, "tampered", sig))
+    let pk = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+    let esig = "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc-bRr0lv18FlbviRlUUFDjnoQCw"
+    print_bool(ed25519_verify_b64url(pk, "", esig))
+    print_bool(ed25519_verify_b64url(pk, "x", esig))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(isurus_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .expect("run v32 base64url/jwt verify");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        "hello\npad-rejected\nlen1-rejected\ntrue\nfalse\ntrue\nfalse"
+    );
+}
+
+#[test]
 fn v14_i64_overflow_and_division_traps() {
     use std::fs;
     let cases = [

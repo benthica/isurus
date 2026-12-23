@@ -75,6 +75,7 @@ pub fn emit_with_hook_options(
         emits_xwing: false,
         emits_mldsa: false,
         emits_hybrid_sig: false,
+        emits_ed25519: false,
         pending_stdlib_wrappers: Vec::new(),
         pending_opt_res_rc_defs: Vec::new(),
         hardened,
@@ -441,6 +442,7 @@ struct CGen<'a> {
     emits_xwing: bool,
     emits_mldsa: bool,
     emits_hybrid_sig: bool,
+    emits_ed25519: bool,
     pending_stdlib_wrappers: Vec<(&'static str, &'static str)>,
     pending_opt_res_rc_defs: Vec<String>,
     hardened: bool,
@@ -2163,10 +2165,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         if self.emits_mlkem {
             pqc_sources.push_str(include_str!("../runtime/isurus_mlkem.h"));
         }
-        if self.emits_xwing || self.emits_hybrid_sig {
+        if self.emits_xwing || self.emits_hybrid_sig || self.emits_ed25519 {
             pqc_sources.push_str(&include_str!("../runtime/vendor/monocypher.c").replacen(
                 "#include \"monocypher.h\"", include_str!("../runtime/vendor/monocypher.h"), 1,
             ));
+        }
+        if self.emits_hybrid_sig || self.emits_ed25519 {
+            pqc_sources.push_str(include_str!("../runtime/isurus_ed25519.h"));
         }
         if self.emits_xwing {
             pqc_sources.push_str(include_str!("../runtime/isurus_xwing_core.h"));
@@ -3562,7 +3567,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         | "crypto_bytes_to_hex"
                         | "hmac_sha256"
                         | "hmac_sha256_b64url"
+                        | "hmac_sha256_verify_b64url"
                         | "base64url_encode"
+                        | "base64url_decode"
+                        | "ed25519_verify_b64url"
                         | "crypto_aead_encrypt"
                         | "crypto_aead_decrypt"
                         | "crypto_kdf"
@@ -3626,6 +3634,74 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     return format!(
                         "isurus_str_own(isurus_base64url_bytes((const uint8_t*)({a0} ? {a0} : \"\"), strlen({a0} ? {a0} : \"\")))"
                     );
+                }
+                if is_intrinsic && callee == "base64url_decode" {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("b64d");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    prelude.push_str(&format!(
+                        "{pad}isurus_opt_str {tmp};\n{pad}{{\n\
+                         {pad}    size_t {tmp}_in = ({a0} ? strlen({a0}) : 0U);\n\
+                         {pad}    size_t {tmp}_cap = {tmp}_in / 4U * 3U + 3U;\n\
+                         {pad}    uint8_t* {tmp}_buf = (uint8_t*)malloc({tmp}_cap + 1U);\n\
+                         {pad}    size_t {tmp}_len = 0U;\n\
+                         {pad}    if (!{tmp}_buf) {{ isurus_oom(); }}\n\
+                         {pad}    if (isurus_base64url_decode({a0} ? {a0} : \"\", {tmp}_in, {tmp}_buf, {tmp}_cap, &{tmp}_len) == 0 && memchr({tmp}_buf, 0, {tmp}_len) == NULL) {{\n\
+                         {pad}        {tmp}_buf[{tmp}_len] = '\\0';\n\
+                         {pad}        {tmp} = isurus_opt_str_some(isurus_str_own((char*){tmp}_buf));\n\
+                         {pad}    }} else {{\n\
+                         {pad}        free({tmp}_buf);\n\
+                         {pad}        {tmp} = isurus_opt_str_none();\n\
+                         {pad}    }}\n\
+                         {pad}}}\n"
+                    ));
+                    return tmp;
+                }
+                if is_intrinsic && callee == "hmac_sha256_verify_b64url" {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("hmacv");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let key = format!("(({a0}).value ? ({a0}).value : \"\")");
+                    prelude.push_str(&format!(
+                        "{pad}bool {tmp};\n{pad}{{\n\
+                         {pad}    uint8_t {tmp}_sig[64];\n\
+                         {pad}    size_t {tmp}_sig_len = 0U;\n\
+                         {pad}    if (isurus_base64url_decode({a2} ? {a2} : \"\", {a2} ? strlen({a2}) : 0U, {tmp}_sig, 32U, &{tmp}_sig_len) == 0 && {tmp}_sig_len == 32U) {{\n\
+                         {pad}        uint8_t {tmp}_mac[32];\n\
+                         {pad}        isurus_hmac_sha256((const uint8_t*){key}, strlen({key}), (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\"), {tmp}_mac);\n\
+                         {pad}        {tmp} = isurus_ct_eq_mem({tmp}_mac, {tmp}_sig, 32U);\n\
+                         {pad}        isurus_zeroize({tmp}_mac, sizeof({tmp}_mac));\n\
+                         {pad}    }} else {{\n\
+                         {pad}        {tmp} = false;\n\
+                         {pad}    }}\n\
+                         {pad}}}\n"
+                    ));
+                    return tmp;
+                }
+                if is_intrinsic && callee == "ed25519_verify_b64url" {
+                    let pad = "    ".repeat(indent);
+                    let tmp = self.fresh_tmp("edv");
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("\"\"");
+                    self.emits_ed25519 = true;
+                    prelude.push_str(&format!(
+                        "{pad}bool {tmp};\n{pad}{{\n\
+                         {pad}    uint8_t {tmp}_pk[32];\n\
+                         {pad}    uint8_t {tmp}_sig[64];\n\
+                         {pad}    size_t {tmp}_pk_len = 0U;\n\
+                         {pad}    size_t {tmp}_sig_len = 0U;\n\
+                         {pad}    if (isurus_base64url_decode({a0} ? {a0} : \"\", {a0} ? strlen({a0}) : 0U, {tmp}_pk, 32U, &{tmp}_pk_len) == 0 && {tmp}_pk_len == 32U\n\
+                         {pad}        && isurus_base64url_decode({a2} ? {a2} : \"\", {a2} ? strlen({a2}) : 0U, {tmp}_sig, 64U, &{tmp}_sig_len) == 0 && {tmp}_sig_len == 64U) {{\n\
+                         {pad}        {tmp} = (isurus_ed25519_verify({tmp}_sig, {tmp}_pk, (const uint8_t*)({a1} ? {a1} : \"\"), strlen({a1} ? {a1} : \"\")) == 0);\n\
+                         {pad}    }} else {{\n\
+                         {pad}        {tmp} = false;\n\
+                         {pad}    }}\n\
+                         {pad}}}\n"
+                    ));
+                    return tmp;
                 }
                 if is_intrinsic && (callee == "crypto_aead_encrypt" || callee == "honey_encrypt") {
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");

@@ -1184,6 +1184,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "base64url_decode".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "hmac_sha256_verify_b64url".to_string(),
+        FnSig {
+            params: vec![Type::Secret(Box::new(Type::Str)), Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "ed25519_verify_b64url".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "crypto_aead_encrypt".to_string(),
         FnSig {
             params: vec![
