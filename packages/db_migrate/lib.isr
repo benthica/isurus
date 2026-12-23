@@ -1,0 +1,89 @@
+mod db_migrate
+
+pub struct Migration {
+    version: i64,
+    name: str,
+    checksum: str,
+}
+
+// Constructs a Migration record describing a schema migration step.
+pub fn migration_new(version: i64, name: str, checksum: str) -> Migration {
+    return Migration {
+        version: version,
+        name: name,
+        checksum: checksum,
+    }
+}
+
+// Compares expected and actual migration checksums using constant-time equality.
+// Rejects an empty expected checksum so an unconfigured checksum cannot match "".
+pub fn checksum_matches(expected: str, actual: str) -> bool {
+    let same = ct_eq(expected, actual)
+    if str_len(expected) == 0 {
+        return false
+    }
+    return same
+}
+
+// Returns true if the version list contains:
+// - any non-positive version (<= 0),
+// - any duplicate version, or
+// - any gap between the minimum and maximum versions (max - min != len - 1).
+// Returns false for an empty list.
+pub fn has_version_gap_or_dup(versions: vec[i64]) -> bool {
+    let n = versions.len()
+    if n == 0 {
+        return false
+    }
+    let mut min_v = versions[0]
+    let mut max_v = versions[0]
+    let mut i = 0
+    while i < n {
+        let vi = versions[i]
+        if vi <= 0 {
+            return true
+        }
+        if vi < min_v {
+            min_v = vi
+        }
+        if vi > max_v {
+            max_v = vi
+        }
+        let mut j = i + 1
+        while j < n {
+            if vi == versions[j] {
+                return true
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    // Both min_v and max_v are > 0 with max_v >= min_v, so (max_v - min_v) cannot overflow i64.
+    return (max_v - min_v) != (n - 1)
+}
+
+fn contains_version(versions: vec[i64], target: i64) -> bool {
+    let mut i = 0
+    while i < versions.len() {
+        if versions[i] == target {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// Filters `all` down to migrations whose `version` is not in `applied_versions`,
+// preserving the original order of `all`.
+pub fn pending_migrations(all: vec[Migration], applied_versions: vec[i64]) -> vec[Migration] {
+    let mut out: vec[Migration] = []
+    let mut i = 0
+    while i < all.len() {
+        let m = all[i]
+        if !contains_version(applied_versions, m.version) {
+            out.push(m)
+        }
+        i = i + 1
+    }
+    return out
+}

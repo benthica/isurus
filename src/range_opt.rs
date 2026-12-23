@@ -284,6 +284,15 @@ pub fn analyze_fn(func: &FnDecl, plan: &mut RangePlan) {
     for p in &func.params {
         env.insert(p.name.clone(), Interval::TOP);
     }
+    for pre in &func.pre {
+        if let Some(refined) = refine_env(&env, &pre.expr, true) {
+            for p in &func.params {
+                if let Some(iv) = refined.get(&p.name) {
+                    env.insert(p.name.clone(), *iv);
+                }
+            }
+        }
+    }
     let _ = analyze_block(&func.body, env, plan, true);
 }
 
@@ -912,5 +921,171 @@ mod tests {
         analyze_fn(&unbounded, &mut plan);
         assert!(plan.can_elide_overflow(inc_span));
         assert!(!plan.can_elide_overflow(inc_span2));
+    }
+
+    #[test]
+    fn pre_seeded_contracts_elide_bounded_loop_and_math_soundly() {
+        use crate::ast::PreContract;
+
+        let bin = |op, l, r, sp| Expr {
+            kind: ExprKind::Binary {
+                op,
+                left: Box::new(l),
+                right: Box::new(r),
+            },
+            span: sp,
+        };
+        let id = |name: &str, sp| Expr {
+            kind: ExprKind::Ident(name.to_string()),
+            span: sp,
+        };
+        let lit = |v, sp| Expr {
+            kind: ExprKind::Int(v),
+            span: sp,
+        };
+
+        let inc_span = s(23, 5);
+        let bounded_with_pre = FnDecl {
+            is_pub: true,
+            is_extern: false,
+            is_no_heap: false,
+            name: "bounded_pre".to_string(),
+            type_params: vec![],
+            type_param_bounds: vec![],
+            required_trait_impls: vec![],
+            params: vec![Param {
+                name: "n".to_string(),
+                ty: Type::I64,
+                span: s(20, 0),
+            }],
+            ret_ty: Type::I64,
+            uses: vec![],
+            pre: vec![PreContract {
+                expr: bin(
+                    BinOp::And,
+                    bin(BinOp::Ge, id("n", s(20, 1)), lit(0, s(20, 2)), s(20, 3)),
+                    bin(BinOp::Le, id("n", s(20, 4)), lit(200_000, s(20, 5)), s(20, 6)),
+                    s(20, 7),
+                ),
+                raw: "n >= 0 && n <= 200000".to_string(),
+                span: s(20, 7),
+            }],
+            post: vec![],
+            body: vec![
+                Stmt::Let {
+                    mutable: true,
+                    name: "i".to_string(),
+                    ty: Some(Type::I64),
+                    value: lit(0, s(21, 1)),
+                    span: s(21, 0),
+                },
+                Stmt::While {
+                    cond: bin(BinOp::Le, id("i", s(22, 1)), id("n", s(22, 2)), s(22, 0)),
+                    invariant: None,
+                    body: vec![Stmt::Assign {
+                        name: "i".to_string(),
+                        value: bin(BinOp::Add, id("i", s(23, 1)), lit(1, s(23, 2)), inc_span),
+                        span: s(23, 0),
+                    }],
+                    span: s(22, 0),
+                },
+            ],
+            span: s(20, 0),
+        };
+
+        let mul_span = s(31, 5);
+        let div_span = s(32, 5);
+        let math_with_pre = FnDecl {
+            is_pub: true,
+            is_extern: false,
+            is_no_heap: false,
+            name: "math_pre".to_string(),
+            type_params: vec![],
+            type_param_bounds: vec![],
+            required_trait_impls: vec![],
+            params: vec![Param {
+                name: "x".to_string(),
+                ty: Type::I64,
+                span: s(30, 0),
+            }],
+            ret_ty: Type::I64,
+            uses: vec![],
+            pre: vec![
+                PreContract {
+                    expr: bin(BinOp::Gt, id("x", s(30, 1)), lit(0, s(30, 2)), s(30, 3)),
+                    raw: "x > 0".to_string(),
+                    span: s(30, 3),
+                },
+                PreContract {
+                    expr: bin(BinOp::Lt, id("x", s(30, 4)), lit(100, s(30, 5)), s(30, 6)),
+                    raw: "x < 100".to_string(),
+                    span: s(30, 6),
+                },
+            ],
+            post: vec![],
+            body: vec![
+                Stmt::Let {
+                    mutable: false,
+                    name: "sq".to_string(),
+                    ty: Some(Type::I64),
+                    value: bin(BinOp::Mul, id("x", s(31, 1)), id("x", s(31, 2)), mul_span),
+                    span: s(31, 0),
+                },
+                Stmt::Let {
+                    mutable: false,
+                    name: "q".to_string(),
+                    ty: Some(Type::I64),
+                    value: bin(BinOp::Div, lit(100, s(32, 1)), id("x", s(32, 2)), div_span),
+                    span: s(32, 0),
+                },
+            ],
+            span: s(30, 0),
+        };
+
+        let unsafe_mul_span = s(41, 5);
+        let contradictory_pre = FnDecl {
+            is_pub: true,
+            is_extern: false,
+            is_no_heap: false,
+            name: "contra_pre".to_string(),
+            type_params: vec![],
+            type_param_bounds: vec![],
+            required_trait_impls: vec![],
+            params: vec![Param {
+                name: "x".to_string(),
+                ty: Type::I64,
+                span: s(40, 0),
+            }],
+            ret_ty: Type::I64,
+            uses: vec![],
+            pre: vec![PreContract {
+                expr: bin(
+                    BinOp::And,
+                    bin(BinOp::Gt, id("x", s(40, 1)), lit(10, s(40, 2)), s(40, 3)),
+                    bin(BinOp::Lt, id("x", s(40, 4)), lit(5, s(40, 5)), s(40, 6)),
+                    s(40, 7),
+                ),
+                raw: "x > 10 && x < 5".to_string(),
+                span: s(40, 7),
+            }],
+            post: vec![],
+            body: vec![Stmt::Let {
+                mutable: false,
+                name: "sq".to_string(),
+                ty: Some(Type::I64),
+                value: bin(BinOp::Mul, id("x", s(41, 1)), id("x", s(41, 2)), unsafe_mul_span),
+                span: s(41, 0),
+            }],
+            span: s(40, 0),
+        };
+
+        let mut plan = RangePlan::default();
+        analyze_fn(&bounded_with_pre, &mut plan);
+        analyze_fn(&math_with_pre, &mut plan);
+        analyze_fn(&contradictory_pre, &mut plan);
+        assert!(plan.can_elide_overflow(inc_span));
+        assert!(plan.can_elide_overflow(mul_span));
+        assert!(plan.can_elide_overflow(div_span));
+        assert!(!plan.can_elide_overflow(unsafe_mul_span));
     }
 }
