@@ -263,6 +263,29 @@ Existing integer literals in the `i64` range still default to `i64` without an u
   - Elementwise/math: `.add(other)`, `.sub(other)` (same shape), `.scale(s: E)`, `.relu()`, `.sum() -> E`, `.to_vec() -> vec[E]`.
   - Linear algebra: `.matmul(other)` requires rank-2 tensors with matching inner dimensions and returns the statically computed rank-2 shape; `.matvec(v)` requires a rank-2 tensor and rank-1 vector with matching dimension and returns a rank-1 tensor. Shape mismatches are rejected at compile time (`E202_TYPE_MISMATCH`).
 
+## `#[derive(Json)]` / `@derive(Json)` (MVP)
+
+- **Syntax & Placement** (`src/parser.rs`): Attach `#[derive(Json)]` or `@derive(Json)` (optional trailing comma inside `(...)` allowed) directly to a `struct` declaration. Applying `#[derive(...)]` or `@derive(...)` to `enum`, `extern fn`, `trait`, `impl`, `fn`, or trait methods is a parse error (`#[derive(...)] is only supported on struct declarations`). Only `Json` is recognized; any other derive name is rejected with `E201_UNKNOWN_SYMBOL` (`unknown derive '<name>' on struct '<Struct>'`; patch hint: `supported derives: Json`).
+- **Generated Functions** (`src/checker.rs`, `src/codegen_c.rs`): For each valid derived struct `<S>`, two pure (`uses []`, no capability required) functions are synthesized and forward-declared in C so nested derived structs compile in any declaration order:
+  - `<S>_to_json(v: <S>) -> str`: Encodes `<S>` as a JSON object with fields emitted in declaration order.
+  - `<S>_from_json(raw: str) -> res[<S>, str]`: Strictly validates and decodes a JSON object into `<S>`.
+  - If either function name collides with an existing function, compilation fails with `E263_SYMBOL_CONFLICT` (`derived function '<name>' conflicts with an existing function`).
+- **MVP Field Types**: `i64`, `f64`, `bool`, `str`, and nested `#[derive(Json)]` / `@derive(Json)` structs.
+  - `str` fields are JSON-escaped on encode and decoded on parse.
+  - `bool` fields encode as `true`/`false` and require exact literal `true` or `false` tokens on decode.
+- **`f64` Non-Finite Handling** (`src/codegen_c.rs`): Uses a portable C99 check (`isurus_json_isfinite`: `x == x && (x - x) == 0.0`, no `<math.h>`/`-lm` dependency).
+  - Encode: Finite `f64` values are formatted with `snprintf("%.17g")`; non-finite values (`NaN`, `±Inf`) encode as JSON `null`.
+  - Decode: `isurus_jx_range_f64` requires the raw token to start with `-` or `'0'..'9'`, consumes the entire token via `strtod`, and rejects non-finite results (including overflow to `±Inf`) as `invalid type for field: <field>`. Consequently, `null` encoded from a non-finite `f64` is rejected on decode.
+- **Validation, Depth Limit & Unknown Fields** (`src/codegen_c.rs`, `runtime/isurus_rt.h`):
+  - Top-level `<S>_from_json` first validates syntax via `isurus_raw_json_is_valid(raw)` (returns `Err("invalid json")` on malformed JSON or input exceeding `ISURUS_MAX_JSON_DEPTH`), then skips leading JSON whitespace and checks for a root `'{'` (returns `Err("expected json object")` otherwise).
+  - Recursive nested decoding tracks `depth` against `ISURUS_MAX_JSON_DEPTH` (default `64` in `runtime/isurus_rt.h`), returning `Err("json nesting depth exceeded")` when `depth >= ISURUS_MAX_JSON_DEPTH`.
+  - Missing required fields return `Err("missing field: <field>")`; field type mismatches return `Err("invalid type for field: <field>")`. Unknown/extra JSON object fields are silently ignored. On failure, already-decoded managed (RC) fields are released before returning `Err`.
+- **Rejected Targets & Types** (`src/checker.rs`):
+  - `linear struct`: Rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] is not supported on linear struct '<S>'`).
+  - `secret[T]` fields: Forbidden and rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] field '<S>.<f>' has forbidden type '<ty>' (secret[T] cannot be auto-serialized)`).
+  - Other unsupported field types (e.g., `vec[T]`, `opt[T]`, `res[T, E]`, `map[K, V]`, `u8`/`u32`/`u64`/`f32`, non-derived structs, enums): Rejected with `E202_TYPE_MISMATCH` (`#[derive(Json)] field '<S>.<f>' has unsupported type '<ty>' (MVP supports i64, f64, bool, str, and nested #[derive(Json)] structs)`).
+  - **Known bug (generic structs)**: `src/checker.rs` implements an `E202_TYPE_MISMATCH` rejection for generic structs (`#[derive(Json)] is not supported on generic struct '<S>'`), but `src/main.rs` runs `mono::monomorphize_module` before `checker::check_module`, stripping generic struct declarations before `check_and_register_derives` inspects `type_params`. Tracked by the `#[ignore]` test `checker_rejects_generic_struct_derive` in `tests/derive_json.rs`.
+
 ## Diagnostic Error Code Catalog (`E2xx` Supplement)
 
 Implemented `E2xx_*` diagnostic codes present in `src/` that were not yet named in the sections above (source paths verified against `src/`):
@@ -299,4 +322,4 @@ Implemented `E2xx_*` diagnostic codes present in `src/` that were not yet named 
 | `E256_CLOSURE_MUT_CAPTURE` | `src/checker.rs` | Closure attempts to capture a mutable variable |
 | `E260_TRAIT_BOUND_NOT_SATISFIED` | `src/checker.rs` | Concrete type argument at a generic call site does not satisfy the declared trait bound |
 | `E262_NO_HEAP_VIOLATION` | `src/no_heap.rs` | Function annotated with `no_heap` / `#[no_heap]` / `@no_heap` uses a heap/RC-allocating type or builtin |
-| `E263_SYMBOL_CONFLICT` | `src/loader.rs` | Loaded dependency introduces a struct, enum, trait, or function name that conflicts with an existing symbol |
+| `E263_SYMBOL_CONFLICT` | `src/loader.rs`, `src/checker.rs` | Loaded dependency introduces a struct, enum, trait, or function name that conflicts with an existing symbol, or a derived `<Struct>_to_json` / `<Struct>_from_json` conflicts with an existing function |

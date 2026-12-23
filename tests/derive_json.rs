@@ -276,7 +276,6 @@ fn checker_rejects_linear_struct_derive() {
 }
 
 #[test]
-#[ignore = "BUG: src/main.rs runs mono::monomorphize_module before checker::check_module, stripping generic structs before check_and_register_derives sees type_params"]
 fn checker_rejects_generic_struct_derive() {
     let case = TempCase::new("check_generic");
     let file = case.write_file(
