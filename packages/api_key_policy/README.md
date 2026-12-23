@@ -11,7 +11,7 @@ Zero-capability (`allow = []`) API key format/prefix validator, environment-mism
 ## API
 
 - Constructors:
-  - `policy_new(expected_prefix, env, min_body_len, max_body_len, min_total_len, max_total_len) -> ApiKeyPolicy`
+  - `api_key_policy_new(expected_prefix, env, min_body_len, max_body_len, min_total_len, max_total_len) -> ApiKeyPolicy`
   - `policy_live_default() -> ApiKeyPolicy` (`sk_live_`, `prod`, body 24–128 chars, total 32–136 chars)
   - `policy_test_default() -> ApiKeyPolicy` (`sk_test_`, `test`, body 24–128 chars, total 32–136 chars)
   - `policy_custom(prefix, env, min_body_len, max_body_len) -> ApiKeyPolicy`

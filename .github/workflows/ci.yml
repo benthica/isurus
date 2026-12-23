@@ -82,7 +82,7 @@ jobs:
             "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
             "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
           done
-          for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation oauth_scope audit_event ip_cidr url_ssrf_guard json_patch_guard graphql_guard sbom_manifest http_basic_auth api_key_policy sql_guard http_redirect_guard password_policy feature_flags secrets_env_guard; do
+          for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation oauth_scope audit_event ip_cidr url_ssrf_guard json_patch_guard graphql_guard sbom_manifest http_basic_auth api_key_policy sql_guard http_redirect_guard password_policy feature_flags secrets_env_guard webhook_hmac_policy http_security_headers rate_limit_key http_method_override path_traversal_guard email_header_guard log_redaction; do
             if [ -f "packages/$pkg/isurus.toml" ]; then
               "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
               "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
@@ -113,6 +113,11 @@ jobs:
             "$ISURUS_BIN" check --manifest "examples/defense_in_depth_kit/isurus.toml"
             "$ISURUS_BIN" audit --manifest "examples/defense_in_depth_kit/isurus.toml"
             "$ISURUS_BIN" test "examples/defense_in_depth_kit/test_defense_in_depth_kit.isr"
+          fi
+          if [ -f "examples/appsec_pipeline_kit/isurus.toml" ]; then
+            "$ISURUS_BIN" check --manifest "examples/appsec_pipeline_kit/isurus.toml"
+            "$ISURUS_BIN" audit --manifest "examples/appsec_pipeline_kit/isurus.toml"
+            "$ISURUS_BIN" test "examples/appsec_pipeline_kit/test_appsec_pipeline_kit.isr"
           fi
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null

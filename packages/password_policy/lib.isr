@@ -65,7 +65,7 @@ fn decision_allow(tier: str, score: i64, length: i64) -> PasswordDecision
 // ── Constructors ──────────────────────────────────────────────────────────────
 
 // Creates a new PasswordPolicy with explicit configuration.
-pub fn policy_new(
+pub fn password_policy_new(
     min_len: i64,
     max_len: i64,
     reject_username: bool,
@@ -90,7 +90,7 @@ pub fn policy_new(
 pub fn policy_default() -> PasswordPolicy
     uses []
 {
-    return policy_new(12, 128, true, true, true, 16)
+    return password_policy_new(12, 128, true, true, true, 16)
 }
 
 // Creates a PasswordContext with username and email strings.
