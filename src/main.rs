@@ -26,6 +26,7 @@ mod native_spec;
 mod no_heap;
 mod parser;
 mod perceus_opt;
+mod range_opt;
 mod pkg;
 mod policy;
 mod prove;
