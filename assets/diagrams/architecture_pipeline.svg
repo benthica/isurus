@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420">
+
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E2E8F0" stroke-width="0.8"/>
+    </pattern>
+    <pattern id="grid-major" width="120" height="120" patternUnits="userSpaceOnUse">
+      <rect width="120" height="120" fill="url(#grid)"/>
+      <path d="M 120 0 L 0 0 0 120" fill="none" stroke="#CBD5E1" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#134E4A"/>
+    </marker>
+    <marker id="arrow-ochre" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+  <style>
+    .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .title { font-size: 20px; font-weight: 800; fill: #134E4A; letter-spacing: 0.4px; }
+    .subtitle { font-size: 12px; font-weight: 600; fill: #475569; letter-spacing: 0.8px; }
+    .card-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .card-title-light { font-size: 15px; font-weight: 700; fill: #FFFFFF; }
+    .card-sub { font-size: 11.5px; font-weight: 500; fill: #475569; }
+    .card-sub-light { font-size: 11.5px; font-weight: 500; fill: #CCFBF1; }
+    .badge { font-size: 10.5px; font-weight: 700; fill: #B45309; }
+    .code { font-size: 11px; font-weight: 600; fill: #134E4A; }
+    .metric-big { font-size: 22px; font-weight: 800; fill: #134E4A; }
+    .metric-ochre { font-size: 22px; font-weight: 800; fill: #B45309; }
+    .axis-label { font-size: 11px; font-weight: 600; fill: #334155; }
+    .small-note { font-size: 10.5px; font-weight: 500; fill: #64748B; }
+  </style>
+
+  <!-- Blueprint Background -->
+  <rect width="1120" height="420" rx="12" fill="#F7F8FA"/>
+  <rect width="1120" height="420" rx="12" fill="url(#grid-major)"/>
+  <rect x="12" y="12" width="1096" height="396" rx="8" fill="none" stroke="#CBD5E1" stroke-width="1.2"/>
+  <!-- Header -->
+  <rect x="32" y="28" width="6" height="36" rx="3" fill="#B45309"/>
+  <text x="48" y="45" class="font-sans title">YANT v2.8.0 COMPILER &amp; DUAL-BACKEND ARCHITECTURE</text>
+  <text x="48" y="62" class="font-sans subtitle">ZERO-DEPENDENCY PURE RUST FRONTEND → ISO C99 AOT + CRANELIFT JIT</text>
+  <line x1="32" y1="76" x2="1088" y2="76" stroke="#CBD5E1" stroke-width="1"/>
+
+  <!-- Stage 1: Source -->
+  <g filter="url(#shadow)">
+    <rect x="36" y="106" width="165" height="170" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.5"/>
+    <rect x="36" y="106" width="165" height="28" rx="8" fill="#F1F5F9"/>
+    <text x="118" y="125" text-anchor="middle" class="font-sans card-title" style="font-size:13px;">1. SOURCE (.yant)</text>
+    <text x="50" y="156" class="font-mono code">uses [IO, Net]</text>
+    <text x="50" y="178" class="font-mono code">pre / post</text>
+    <text x="50" y="200" class="font-mono code">secret[T]</text>
+    <text x="50" y="222" class="font-mono code">untrusted[T]</text>
+    <text x="50" y="244" class="font-mono code">uncertain[T]</text>
+    <text x="50" y="264" class="font-sans small-note">Canonical · Zero macros</text>
+  </g>
+
+  <line x1="201" y1="191" x2="234" y2="191" stroke="#134E4A" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
+
+  <!-- Stage 2: Zero-Dep Pure Rust Frontend -->
+  <g filter="url(#shadow)">
+    <rect x="242" y="96" width="380" height="190" rx="10" fill="#134E4A"/>
+    <rect x="242" y="96" width="380" height="6" rx="3" fill="#B45309"/>
+    <text x="432" y="124" text-anchor="middle" class="font-sans card-title-light">2. ZERO-DEP PURE RUST COMPILER</text>
+    <text x="432" y="142" text-anchor="middle" class="font-sans card-sub-light">29,328 LOC · 0 External Crates · 0.3–0.4 ms/check</text>
+    
+    <!-- 4 internal pass boxes -->
+    <rect x="258" y="156" width="168" height="52" rx="6" fill="#0F3D3A" stroke="#2DD4BF" stroke-width="1"/>
+    <text x="342" y="177" text-anchor="middle" class="font-sans" style="font-size:12px; font-weight:700; fill:#FFFFFF;">Type &amp; Capability</text>
+    <text x="342" y="195" text-anchor="middle" class="font-mono" style="font-size:10.5px; fill:#99F6E4;">uses [...] · E221/E247</text>
+
+    <rect x="438" y="156" width="168" height="52" rx="6" fill="#0F3D3A" stroke="#2DD4BF" stroke-width="1"/>
+    <text x="522" y="177" text-anchor="middle" class="font-sans" style="font-size:12px; font-weight:700; fill:#FFFFFF;">Taint &amp; Hygiene</text>
+    <text x="522" y="195" text-anchor="middle" class="font-mono" style="font-size:10.5px; fill:#99F6E4;">E223 Sink · yant_zeroize</text>
+
+    <rect x="258" y="218" width="168" height="52" rx="6" fill="#0F3D3A" stroke="#F59E0B" stroke-width="1"/>
+    <text x="342" y="239" text-anchor="middle" class="font-sans" style="font-size:12px; font-weight:700; fill:#FFFFFF;">Formal Contracts</text>
+    <text x="342" y="257" text-anchor="middle" class="font-mono" style="font-size:10.5px; fill:#FDE68A;">yant prove · pre/post</text>
+
+    <rect x="438" y="218" width="168" height="52" rx="6" fill="#0F3D3A" stroke="#F59E0B" stroke-width="1"/>
+    <text x="522" y="239" text-anchor="middle" class="font-sans" style="font-size:12px; font-weight:700; fill:#FFFFFF;">Perceus RC IR</text>
+    <text x="522" y="257" text-anchor="middle" class="font-mono" style="font-size:10.5px; fill:#FDE68A;">Zero GC · No Lifetimes</text>
+  </g>
+
+  <!-- Fork Arrows to Dual Backends -->
+  <path d="M 622 152 L 664 152 L 664 142 L 694 142" fill="none" stroke="#134E4A" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
+  <path d="M 622 232 L 664 232 L 664 242 L 694 242" fill="none" stroke="#B45309" stroke-width="2.2" marker-end="url(#arrow-ochre)"/>
+
+  <!-- Backend A: ISO C99 AOT -->
+  <g filter="url(#shadow)">
+    <rect x="702" y="96" width="382" height="86" rx="8" fill="#FFFFFF" stroke="#134E4A" stroke-width="1.8"/>
+    <rect x="702" y="96" width="10" height="86" rx="4" fill="#134E4A"/>
+    <text x="726" y="121" class="font-sans card-title" style="fill:#134E4A;">3A. STRICT ISO C99 AOT BACKEND</text>
+    <text x="726" y="142" class="font-sans card-sub">Production native binaries via clang / gcc / msvc / zig cc (-O3)</text>
+    <text x="726" y="164" class="font-mono code">Linux · macOS · Windows · Audited yant_rt.h (7,374 LOC)</text>
+  </g>
+
+  <!-- Backend B: Cranelift JIT -->
+  <g filter="url(#shadow)">
+    <rect x="702" y="200" width="382" height="86" rx="8" fill="#FFFFFF" stroke="#B45309" stroke-width="1.8"/>
+    <rect x="702" y="200" width="10" height="86" rx="4" fill="#B45309"/>
+    <text x="726" y="225" class="font-sans card-title" style="fill:#B45309;">3B. CRANELIFT JIT BACKEND (DEV LOOP)</text>
+    <text x="726" y="246" class="font-sans card-sub">Instant native execution · 2.29–2.85 ms E2E (33–38× faster)</text>
+    <text x="726" y="268" class="font-mono" style="font-size:11px; font-weight:600; fill:#B45309;">7/7 Exact Parity vs C99 · Overflow &amp; Div0 Trap 106 Verified</text>
+  </g>
+
+  <!-- Bottom Bar: 90/10 Control Loop -->
+  <rect x="36" y="312" width="1048" height="84" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="36" y="312" width="660" height="84" rx="8" fill="#E6F4F1"/>
+  <rect x="704" y="312" width="380" height="84" rx="8" fill="#FEF3C7"/>
+  
+  <text x="58" y="338" class="font-sans" style="font-size:13px; font-weight:800; fill:#134E4A;">90% AUTONOMOUS AI LOOP</text>
+  <text x="58" y="359" class="font-mono code">yant mcp (12 tools) · yant check --ai · yant context · yant fuzz --ai</text>
+  <text x="58" y="380" class="font-sans small-note">10/10 single-round self-repair · machine-readable JSON diagnostics · zero context bloat</text>
+
+  <text x="726" y="338" class="font-sans" style="font-size:13px; font-weight:800; fill:#B45309;">10% HUMAN GOVERNANCE</text>
+  <text x="726" y="359" class="font-mono" style="font-size:11px; font-weight:600; fill:#92400E;">yant.toml · yant audit --diff · Human.Approve</text>
+  <text x="726" y="380" class="font-sans small-note" style="fill:#92400E;">Declarative capability budgets &amp; escalation gates</text>
+
+</svg>
