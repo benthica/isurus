@@ -92,6 +92,10 @@ pub struct RegistryRecord {
     pub checksum: String,
     /// Alias (== canonical package name in v1) -> raw SemVer requirement.
     pub dependencies: BTreeMap<String, String>,
+    #[allow(dead_code)]
+    pub capabilities: Option<Vec<String>>,
+    #[allow(dead_code)]
+    pub provenance: BTreeMap<String, String>,
     /// Optional ML-DSA-65 signature over the record body (schema 2).
     pub signature: Option<RecordSignature>,
     /// True when a valid, verified sibling `<version>.yank` revocation record exists.
@@ -178,6 +182,8 @@ fn parse_record_core(path: &Path, expected_name: &str) -> Result<RegistryRecord,
     let mut entry: Option<String> = None;
     let mut checksum: Option<String> = None;
     let mut dependencies: BTreeMap<String, String> = BTreeMap::new();
+    let mut capabilities: Option<Vec<String>> = None;
+    let mut provenance: BTreeMap<String, String> = BTreeMap::new();
     let mut sig_algorithm: Option<String> = None;
     let mut sig_public_key: Option<String> = None;
     let mut sig_value: Option<String> = None;
@@ -191,7 +197,7 @@ fn parse_record_core(path: &Path, expected_name: &str) -> Result<RegistryRecord,
         }
         if line.starts_with('[') && line.ends_with(']') {
             let sec = line[1..line.len() - 1].trim();
-            if sec != "dependencies" && sec != "signature" {
+            if sec != "dependencies" && sec != "provenance" && sec != "signature" {
                 return Err(format!(
                     "{}:{}: unknown section '[{}]' in registry record",
                     path_str, line_no, sec
@@ -208,6 +214,21 @@ fn parse_record_core(path: &Path, expected_name: &str) -> Result<RegistryRecord,
         };
         let key = k.trim();
         let val = v.trim();
+        if section == "provenance" {
+            let value = parse_quoted(val).ok_or_else(|| {
+                format!(
+                    "{}:{}: provenance field '{}' must be a quoted string",
+                    path_str, line_no, key
+                )
+            })?;
+            if provenance.insert(key.to_string(), value).is_some() {
+                return Err(format!(
+                    "{}:{}: duplicate provenance field '{}'",
+                    path_str, line_no, key
+                ));
+            }
+            continue;
+        }
         if section == "dependencies" {
             if !is_valid_package_name(key) {
                 return Err(format!(
@@ -296,6 +317,29 @@ fn parse_record_core(path: &Path, expected_name: &str) -> Result<RegistryRecord,
                 checksum = Some(parse_quoted(val).ok_or_else(|| {
                     format!("{}:{}: checksum must be a quoted string", path_str, line_no)
                 })?);
+            }
+            "capabilities" => {
+                let inner = val.trim();
+                if !inner.starts_with('[') || !inner.ends_with(']') {
+                    return Err(format!(
+                        "{}:{}: capabilities must be an array of quoted strings",
+                        path_str, line_no
+                    ));
+                }
+                let list = inner[1..inner.len() - 1].trim();
+                let mut caps = Vec::new();
+                if !list.is_empty() {
+                    for part in list.split(',') {
+                        let s = parse_quoted(part.trim()).ok_or_else(|| {
+                            format!(
+                                "{}:{}: capability entry must be a quoted string",
+                                path_str, line_no
+                            )
+                        })?;
+                        caps.push(s);
+                    }
+                }
+                capabilities = Some(caps);
             }
             "yanked" => {
                 let yanked = parse_bool(val).ok_or_else(|| {
@@ -436,6 +480,8 @@ fn parse_record_core(path: &Path, expected_name: &str) -> Result<RegistryRecord,
         entry,
         checksum,
         dependencies,
+        capabilities,
+        provenance,
         signature,
         yanked: false,
         yank_reason: None,

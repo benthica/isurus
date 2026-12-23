@@ -885,6 +885,14 @@ fn cmd_publish(args: &[String]) -> i32 {
         );
         return 1;
     }
+    let mut provenance = std::collections::BTreeMap::new();
+    provenance.insert("git".to_string(), git.clone());
+    provenance.insert("rev".to_string(), rev.clone());
+    if let Ok(wf) = env::var("GITHUB_WORKFLOW_REF") {
+        if !wf.trim().is_empty() {
+            provenance.insert("builder".to_string(), wf.trim().to_string());
+        }
+    }
     let input = publish::PublishInput {
         name: manifest.name.clone(),
         version: manifest.version.clone(),
@@ -893,6 +901,8 @@ fn cmd_publish(args: &[String]) -> i32 {
         entry,
         checksum,
         dependencies,
+        capabilities: manifest.allow.clone(),
+        provenance: Some(provenance),
     };
 
     let key_path = key_opt
