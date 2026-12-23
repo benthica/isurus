@@ -42,7 +42,13 @@
 #endif
 
 /* Compile-time guarantee that opaque libpq pointers fit in Isurus i64 handles. */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(void *) <= sizeof(int64_t), "pointer must fit in int64_t");
+#elif defined(__GNUC__) || defined(__clang__)
+__extension__ _Static_assert(sizeof(void *) <= sizeof(int64_t), "pointer must fit in int64_t");
+#else
 typedef char isurus_pq_ptr_fits_i64[(sizeof(void *) <= sizeof(int64_t)) ? 1 : -1];
+#endif
 
 static int64_t pgconn_to_handle(PGconn *conn) {
     if (conn == NULL) {

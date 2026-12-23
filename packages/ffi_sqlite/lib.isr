@@ -37,6 +37,11 @@ pub fn sqlite_is_open(conn: SqliteConn) -> bool {
     return conn.handle != 0
 }
 
+// Non-consuming predicate for raw connection handles (avoids consuming linear SqliteConn).
+pub fn sqlite_is_open_handle(h: i64) -> bool {
+    return h != 0
+}
+
 pub fn sqlite_close(conn: SqliteConn) -> i64
     uses [FFI("sqlite3")]
 {

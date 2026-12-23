@@ -42,6 +42,11 @@ pub fn pg_is_connected(conn: PgConn) -> bool {
     return conn.handle != 0
 }
 
+// Non-consuming predicate for raw connection handles (avoids consuming linear PgConn).
+pub fn pg_is_connected_handle(h: i64) -> bool {
+    return h != 0
+}
+
 pub fn pg_status(conn: i64) -> i64
     uses [FFI("pq")]
 {

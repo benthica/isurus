@@ -24,6 +24,7 @@ static void* worker(void* arg) {
 }
 
 int main(void) {
+    isurus_str_rc_mt = 1;
     /* Null and empty string */
     assert(isurus_str_len(NULL) == 0);
     assert(isurus_str_len("") == 0);

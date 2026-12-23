@@ -746,6 +746,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "http_format_response_ka".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::Str, Type::Str, Type::Str, Type::Bool],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "ws_is_upgrade".to_string(),
         FnSig {
             params: vec![Type::Str],
