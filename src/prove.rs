@@ -303,10 +303,10 @@ impl<'a> SmtCtx<'a> {
                 }
             }
             ExprKind::Bool(b) => Ok(if *b { "true" } else { "false" }.to_string()),
-            ExprKind::Ident(name) => Ok(env
+            ExprKind::Ident(name) => env
                 .get(name)
                 .cloned()
-                .unwrap_or_else(|| format!("v_{}", name))),
+                .ok_or_else(|| format!("unbound variable '{}' in SMT proof model", name)),
             ExprKind::Unary { op, expr } => {
                 let is_fp = self.ieee754 && self.is_real_expr(expr);
                 let inner = self.expr_to_smt(expr, env)?;
@@ -2962,6 +2962,67 @@ pub fn f(c: bool, x: i64) -> i64
         assert_eq!(env.get("same").map(String::as_str), Some("7"));
         assert!(!env.contains_key("only_then"));
         assert!(!env.contains_key("only_else"));
+    }
+
+    #[test]
+    fn expr_to_smt_rejects_unbound_variables_in_post_and_invariant() {
+        let post_src = r#"
+mod t
+pub fn f(c: bool, x: i64) -> i64
+    uses []
+    pre x >= 0
+    post (r) => r >= only_then
+{
+    if c {
+        let only_then = 1
+        x = x + only_then
+    } else {
+        x = x + 2
+    }
+    return x
+}
+"#;
+        let m = parse_src(post_src);
+        let err = emit_fn_smt2_ctx(&m.functions[0], Some(&m), ProveOptions::default())
+            .expect_err("unbound variable in post must fail instead of synthesizing v_only_then");
+        assert!(err.contains("unbound variable 'only_then'"), "{}", err);
+
+        let loop_src = r#"
+mod t
+pub fn sum_to(n: i64) -> i64
+    uses []
+    pre n >= 0
+    post (r) => r >= 0
+{
+    let i = 0
+    while i < n {
+        i = i + 1
+    }
+    return i
+}
+"#;
+        let lm = parse_src(loop_src);
+        let inv_src = r#"
+mod inv
+pub fn __inv_stub(ghost: i64) -> i64
+    uses []
+    pre ghost >= 0
+    post (r) => r == 0
+{
+    return 0
+}
+"#;
+        let inv = parse_src(inv_src).functions[0].pre[0].expr.clone();
+        let err = emit_loop_inductive_smt2(
+            &lm.functions[0],
+            Some(&lm),
+            &LoopInvariantSpec {
+                invariants: vec![inv],
+            },
+            ProveOptions::default(),
+        )
+        .expect_err("unbound variable in loop invariant must fail instead of synthesizing v_ghost");
+        assert!(err.contains("unbound variable 'ghost'"), "{}", err);
     }
 
 }

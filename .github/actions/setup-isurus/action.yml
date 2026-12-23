@@ -97,12 +97,18 @@ runs:
         case "$os" in
           Linux)
             os_name="linux"
+            archive_ext="tar.gz"
+            bin_name="isurus"
             ;;
           Darwin)
             os_name="macos"
+            archive_ext="tar.gz"
+            bin_name="isurus"
             ;;
           MINGW*|MSYS*|CYGWIN*)
-            die "Windows shell detected ($os). Download isurus-windows-x86_64.zip from https://github.com/$REPO/releases."
+            os_name="windows"
+            archive_ext="zip"
+            bin_name="isurus.exe"
             ;;
           *)
             die "unsupported operating system: $os"
@@ -121,7 +127,14 @@ runs:
             ;;
         esac
 
-        asset="isurus-${os_name}-${arch_name}.tar.gz"
+        if [ "$os_name" = "windows" ]; then
+          if [ "$arch_name" != "x86_64" ]; then
+            die "unsupported Windows architecture: $arch (only isurus-windows-x86_64.zip is published)"
+          fi
+          asset="isurus-windows-x86_64.zip"
+        else
+          asset="isurus-${os_name}-${arch_name}.${archive_ext}"
+        fi
         if [ "$version" = "latest" ]; then
           base_url="https://github.com/$REPO/releases/latest/download"
         else
@@ -131,7 +144,7 @@ runs:
         archive_url="$base_url/$asset"
         checksums_url="$base_url/SHA256SUMS"
         bin_dir="$prefix/bin"
-        install_path="$bin_dir/isurus"
+        install_path="$bin_dir/$bin_name"
 
         find_downloader() {
           if command -v curl >/dev/null 2>&1; then
@@ -197,6 +210,43 @@ runs:
           ' "$sums_file"
         }
 
+        extract_archive() {
+          local archive_path="$1" dest_dir="$2"
+          case "$archive_path" in
+            *.tar.gz)
+              tar -xzf "$archive_path" -C "$dest_dir"
+              ;;
+            *.zip)
+              if command -v unzip >/dev/null 2>&1; then
+                unzip -q "$archive_path" -d "$dest_dir"
+              else
+                local ps_bin ps_src ps_dst
+                if command -v pwsh >/dev/null 2>&1; then
+                  ps_bin="pwsh"
+                elif command -v powershell.exe >/dev/null 2>&1; then
+                  ps_bin="powershell.exe"
+                elif command -v powershell >/dev/null 2>&1; then
+                  ps_bin="powershell"
+                else
+                  die "neither unzip nor PowerShell (pwsh/powershell.exe) is available to extract $archive_path"
+                fi
+                ps_src="$archive_path"
+                ps_dst="$dest_dir"
+                if command -v cygpath >/dev/null 2>&1; then
+                  ps_src="$(cygpath -w "$archive_path")"
+                  ps_dst="$(cygpath -w "$dest_dir")"
+                fi
+                ISURUS_ZIP_SRC="$ps_src" ISURUS_ZIP_DST="$ps_dst" "$ps_bin" \
+                  -NoProfile -NonInteractive -Command \
+                  'Expand-Archive -LiteralPath $env:ISURUS_ZIP_SRC -DestinationPath $env:ISURUS_ZIP_DST -Force'
+              fi
+              ;;
+            *)
+              die "unsupported archive format: $archive_path"
+              ;;
+          esac
+        }
+
         downloader="$(find_downloader)"
         sha_tool="$(find_sha256_tool)"
         tmp_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/setup-isurus.XXXXXX")"
@@ -244,11 +294,11 @@ runs:
           log "SHA-256 verified ($sha_tool): $actual_lower"
         fi
 
-        tar -xzf "$archive_path" -C "$tmp_dir"
-        [ -f "$tmp_dir/isurus" ] || die "expected binary 'isurus' not found inside $asset"
+        extract_archive "$archive_path" "$tmp_dir"
+        [ -f "$tmp_dir/$bin_name" ] || die "expected binary '$bin_name' not found inside $asset"
 
         mkdir -p "$bin_dir"
-        install -m 0755 "$tmp_dir/isurus" "$install_path"
+        install -m 0755 "$tmp_dir/$bin_name" "$install_path"
 
         printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
         {

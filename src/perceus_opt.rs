@@ -1807,6 +1807,7 @@ mod tests {
             name: "BoxStr".to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             fields: vec![FieldDecl {
                 name: "val".to_string(),
                 ty: Type::Str,
@@ -1915,6 +1916,7 @@ mod tests {
             name: "Node".to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             fields: vec![
                 FieldDecl {
                     name: "label".to_string(),
@@ -2085,6 +2087,7 @@ mod tests {
             name: "List".to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             fields: vec![FieldDecl {
                 name: "head".to_string(),
                 ty: Type::Str,

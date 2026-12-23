@@ -6,6 +6,7 @@
 #   isurus-linux-arm64.tar.gz    (aarch64-unknown-linux-gnu)
 #   isurus-macos-arm64.tar.gz    (aarch64-apple-darwin)
 #   isurus-macos-x86_64.tar.gz   (x86_64-apple-darwin)
+#   isurus-windows-x86_64.zip    (x86_64-pc-windows-msvc)
 #   SHA256SUMS                   (sha256sum output for all release archives)
 
 set -eu
@@ -54,12 +55,15 @@ detect_asset() {
     case "$os" in
         Linux)
             os_name="linux"
+            archive_ext="tar.gz"
             ;;
         Darwin)
             os_name="macos"
+            archive_ext="tar.gz"
             ;;
         MINGW*|MSYS*|CYGWIN*)
-            die "Windows shell detected ($os). Download isurus-windows-x86_64.zip from https://github.com/$REPO/releases or use the PowerShell installer."
+            os_name="windows"
+            archive_ext="zip"
             ;;
         *)
             die "unsupported operating system: $os"
@@ -78,7 +82,14 @@ detect_asset() {
             ;;
     esac
 
-    printf 'isurus-%s-%s.tar.gz' "$os_name" "$arch_name"
+    if [ "$os_name" = "windows" ]; then
+        if [ "$arch_name" != "x86_64" ]; then
+            die "unsupported Windows architecture: $arch (only isurus-windows-x86_64.zip is published)"
+        fi
+        printf 'isurus-windows-x86_64.zip'
+    else
+        printf 'isurus-%s-%s.%s' "$os_name" "$arch_name" "$archive_ext"
+    fi
 }
 
 normalize_version() {
@@ -167,6 +178,43 @@ extract_expected_sha256() {
     ' "$sums_file"
 }
 
+extract_archive() {
+    archive_path="$1"
+    dest_dir="$2"
+    case "$archive_path" in
+        *.tar.gz)
+            tar -xzf "$archive_path" -C "$dest_dir"
+            ;;
+        *.zip)
+            if command -v unzip >/dev/null 2>&1; then
+                unzip -q "$archive_path" -d "$dest_dir"
+            else
+                if command -v pwsh >/dev/null 2>&1; then
+                    ps_bin="pwsh"
+                elif command -v powershell.exe >/dev/null 2>&1; then
+                    ps_bin="powershell.exe"
+                elif command -v powershell >/dev/null 2>&1; then
+                    ps_bin="powershell"
+                else
+                    die "neither unzip nor PowerShell (pwsh/powershell.exe) is available to extract $archive_path"
+                fi
+                ps_src="$archive_path"
+                ps_dst="$dest_dir"
+                if command -v cygpath >/dev/null 2>&1; then
+                    ps_src="$(cygpath -w "$archive_path")"
+                    ps_dst="$(cygpath -w "$dest_dir")"
+                fi
+                ISURUS_ZIP_SRC="$ps_src" ISURUS_ZIP_DST="$ps_dst" "$ps_bin" \
+                    -NoProfile -NonInteractive -Command \
+                    'Expand-Archive -LiteralPath $env:ISURUS_ZIP_SRC -DestinationPath $env:ISURUS_ZIP_DST -Force'
+            fi
+            ;;
+        *)
+            die "unsupported archive format: $archive_path"
+            ;;
+    esac
+}
+
 main() {
     version="${ISURUS_VERSION:-$DEFAULT_VERSION}"
     prefix="${ISURUS_PREFIX:-$DEFAULT_PREFIX}"
@@ -224,7 +272,15 @@ main() {
     archive_url="$base_url/$asset"
     checksums_url="$base_url/SHA256SUMS"
     bin_dir="$prefix/bin"
-    install_path="$bin_dir/isurus"
+    case "$asset" in
+        *.zip)
+            bin_name="isurus.exe"
+            ;;
+        *)
+            bin_name="isurus"
+            ;;
+    esac
+    install_path="$bin_dir/$bin_name"
     sha_tool="$(find_sha256_tool)"
 
     if [ "$dry_run" -eq 1 ]; then
@@ -286,14 +342,14 @@ main() {
         log "SHA-256 verified ($sha_tool): $actual_lower"
     fi
 
-    tar -xzf "$archive_path" -C "$tmp_dir"
-    [ -f "$tmp_dir/isurus" ] || die "expected binary 'isurus' not found inside $asset"
+    extract_archive "$archive_path" "$tmp_dir"
+    [ -f "$tmp_dir/$bin_name" ] || die "expected binary '$bin_name' not found inside $asset"
 
     mkdir -p "$bin_dir"
     if command -v install >/dev/null 2>&1; then
-        install -m 0755 "$tmp_dir/isurus" "$install_path"
+        install -m 0755 "$tmp_dir/$bin_name" "$install_path"
     else
-        cp "$tmp_dir/isurus" "$install_path"
+        cp "$tmp_dir/$bin_name" "$install_path"
         chmod 0755 "$install_path"
     fi
 

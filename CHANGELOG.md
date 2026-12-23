@@ -3,6 +3,51 @@
 All notable changes to `isurus` (`isurus`) are documented here.
 For the full historical changelog across earlier releases, see [`docs/changelog.md`](docs/changelog.md).
 
+## [Unreleased]
+
+Post-`v3.2.0` changes on `main` (`c738dd4..628b1b5`, PRs #146–#162):
+
+### Waves G–O (PRs #154–#162)
+- **Wave O (PR #162, `628b1b5`)**: wired `add`/`update`/`remove` CLI (0 warnings), lockfile tests (8/8), OS-aware FFI `verify.sh`, CI reactor step, `prove` `eval_block_return` if-merge, `README.md` `v3.2.0` sync, tree-sitter / `setup-isurus` starters, and rt-cache & JSON-derive specs.
+- **Wave N (PR #161, `ef4b624`)**: HTTP fuzz 101/101 + CI, relock `kv_wal` (40/40 SBOM), manifest/lockfile pkg-UX foundation, dev `-O1`, `prove` if-merge, `STABILITY.md`, `install.sh`, and cross-OS CI audit.
+- **Wave M (PR #160, `2f4ea86`)**: fixed 9 HTTP/JSON bugs + `%25` double-encoding, gated stdlib wrappers (-56% C size), wired `password_policy`, `prove` axioms, SBOM tree-hash, `SPEC.md` cleanup, and CI updates.
+- **Wave L (PR #159, `1380440`)**: `policy_new` rename, `sbom_manifest` kit wiring, CI Wave K, `SPEC.md` error codes, strbuf fuzz, `gen_sbom`, and Phase C/D audits.
+- **Wave K (PR #158, `9c3b5a6`)**: renamed `ValidationResult`, CI Wave J, 7 AppSec 0-cap packages, and `appsec_pipeline_kit`.
+- **Wave J (PR #157, `a59a1ea`)**: `E263` loader tests, CI Wave I, 7 AppSec 0-cap packages, and `defense_in_depth_kit`.
+- **Wave I (PR #156, `ae37681`)**: added `E263_SYMBOL_CONFLICT` diagnostic in `src/loader.rs` (preserving diamond deduplication), updated `.github/workflows/ci.yml` for Wave H packages and `examples/http_conditional_kit`, added 7 pure 0-cap packages (`oauth_scope`, `audit_event`, `ip_cidr`, `url_ssrf_guard`, `json_patch_guard`, `graphql_guard`, `sbom_manifest`), and `examples/zero_trust_edge_kit`.
+- **Wave H (PR #155, `e52ba01`)**: fixed `ISURUS_NOOP_RC` use-after-free for `vec[Struct]` and `map[K,V]` with `str`/RC fields in `src/codegen_c.rs`, updated CI for Wave G and `examples/api_web_edge_kit`, renamed colliding `ParseResult` structs (`EtagParseResult`, `CacheControlParseResult`, `RangeParseResult`), added 7 pure 0-cap packages (`http_date`, `csrf_policy`, `circuit_breaker`, `structured_log`, `http_forwarded`, `mime_sniff`, `tenant_isolation`), and `examples/http_conditional_kit`.
+- **Wave G (PR #154, `78806b1`)**: fixed all 7 semantic edge cases in `isurus_raw_json_get` (`test_json_get_fuzz` 2055/2055 pass, 0 findings), fixed C99 codegen ordering for structs containing `vec[T]` fields (renamed `CodegenC` -> `CGen`), updated CI for Wave F, `security_gateway_kit`, and `test_json_get_fuzz` (ASan+UBSan), added 6 pure 0-cap packages (`http_etag`, `content_negotiation`, `http_cache_control`, `jwt_policy`, `http_range`, `health_probe`), and `examples/api_web_edge_kit`.
+
+### Phases A–F & Post-Tag Ecosystem/CI (PRs #146–#153)
+- **Phase F (PR #153, `97a172d`)**: wired fused JSON helpers (`json_raw_field_{raw,str,i64,bool}`, `json_raw_object_{1,2,3}`) and `strbuf` JSON helpers (`strbuf_{reset,reserve,push_i64,push_json_str,finish_own}`) into checker, `codegen_c`, `no_heap`, and `json_codec`; wired pure `i64` two-branch `isurus_i64_select` into `Stmt::If` codegen; added `bench/http_baselines/isurus_server_reactor_v2.isr` (8,785 req/s keep-alive, 140 KiB RSS) and `REACTOR_V2_REPORT.md`; added `tests/test_json_get_fuzz.c` (ASan+UBSan, 2,048/2,048 pass); added 4 pure 0-cap packages (`url_query`, `cookie_policy`, `pagination`, `retry_budget`) and `examples/security_gateway_kit`.
+- **Phase E (PR #152, `1345cfb`)**: JSON `strbuf` 1.00x C99 parity, nested `json_get` fix, keep-alive 9,178 rps, reactor status API, `i64_select`, and 4 security packages.
+- **Phase D (PR #151, `ee96a77`)**: JSON 3.81x/7.3x-RSS fast path, `arena_reset` TLS fix, reactor 6,051 rps, HTTP keep-alive, and 4 Phase B packages.
+- **Phase A (PR #150, `fba37a8`)**: `str_len` 2.79x, codegen toposort, 9 pure DB/Redis packages, hardened SQLite/PG shims, and HTTP bench.
+- **Roadmap (PR #149, `9668a3f`)**: added 20-item post-`v3.2.0` main-product readiness roadmap (`ROADMAP.md`).
+- **Cap-diff & CI (PR #148, `6036b92`)**: added `--old-record`/`--new-record` support to `isurus cap-diff` and live Postgres/SQLite CI job.
+- **HTTP client & CI (PR #147, `a667fd0`)**: added pure `http_client` package, loop invariant proof fixture, and full backend CI.
+- **Ecosystem (PR #146, `0168c0c`)**: added `env_config`, `openapi`, `api_service_kit` (Docker/Caddy), and WinGet `3.2.0` manifests (`packaging/winget/3.2.0/`).
+
+## [v3.2.0] - 2026-12-23
+
+Tag `v3.2.0` @ `c738dd4` (shallow clone; commits prior to `f7663be` are not present in this repository's git history).
+
+### Changed
+- **Release bump (PR #145, `c738dd4`)**: bumped Isurus crate (`Cargo.toml`, `Cargo.lock`) and VS Code extension (`editors/vscode/package.json`, `editors/vscode/package-lock.json`) to `3.2.0`; added `invariant` syntax highlighting in `editors/vscode/syntaxes/isurus.tmLanguage.json`.
+- **Included base commit (PR #144, `f7663be`, grafted)**: fast `str_len` + pre-seeded `range_opt`, `obs_log` & `db_migrate` packages, and `cap-diff` CLI.
+
+## [v3.1.2]
+- _Release date and commit history not available in this shallow clone (no `v3.1.2` tag; commits prior to `f7663be` are omitted)._ WinGet manifests exist under `packaging/winget/3.1.2/`.
+
+## [v3.1.1]
+- _Release date and commit history not available in this shallow clone (no `v3.1.1` tag; commits prior to `f7663be` are omitted)._ Referenced by `bench/results_v311.json`.
+
+## [v3.1.0]
+- _Release date and commit history not available in this shallow clone (no `v3.1.0` tag; commits prior to `f7663be` are omitted)._
+
+## [v3.0.0]
+- _Release date and commit history not available in this shallow clone (no `v3.0.0` tag; commits prior to `f7663be` are omitted)._ WinGet manifests exist under `packaging/winget/3.0.0/`; `ROADMAP.md` records baseline `v3.0.0` @ `fb228c4`.
+
 ## [v2.8.0] - 2026-12-23
 
 Release notes: [`docs/RELEASE_NOTES_v2.8.0.md`](docs/RELEASE_NOTES_v2.8.0.md)

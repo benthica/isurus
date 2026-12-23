@@ -175,6 +175,12 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ItemAttrs {
+    pub is_no_heap: bool,
+    pub derives: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructDecl {
     pub is_pub: bool,
@@ -182,6 +188,7 @@ pub struct StructDecl {
     pub name: String,
     pub type_params: Vec<String>,
     pub type_param_bounds: Vec<(String, Vec<String>)>,
+    pub derives: Vec<String>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }

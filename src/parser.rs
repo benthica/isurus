@@ -129,7 +129,8 @@ impl<'a> Parser<'a> {
 
         while !matches!(self.peek().kind, TokenKind::Eof) {
             let span = self.peek().span;
-            let is_no_heap = self.parse_no_heap_attrs();
+            let attrs = self.parse_item_attrs();
+            let is_no_heap = attrs.is_no_heap;
             let is_pub = if self.peek().kind == TokenKind::Pub {
                 self.advance();
                 true
@@ -140,39 +141,54 @@ impl<'a> Parser<'a> {
             match self.peek().kind {
                 TokenKind::Ident(ref s) if s == "linear" => {
                     self.advance();
-                    if let Some(st) = self.parse_struct(is_pub, true, span) {
+                    if let Some(st) = self.parse_struct(is_pub, true, attrs.derives, span) {
                         structs.push(st);
                     }
                 }
                 TokenKind::Struct => {
-                    if let Some(s) = self.parse_struct(is_pub, false, span) {
+                    if let Some(s) = self.parse_struct(is_pub, false, attrs.derives, span) {
                         structs.push(s);
                     }
                 }
                 TokenKind::Enum => {
+                    if !attrs.derives.is_empty() {
+                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                    }
                     if let Some(e) = self.parse_enum(is_pub, span) {
                         enums.push(e);
                     }
                 }
                 TokenKind::Ident(ref s) if s == "extern" => {
+                    if !attrs.derives.is_empty() {
+                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                    }
                     self.advance();
                     if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, span) {
                         functions.push(f);
                     }
                 }
                 TokenKind::Ident(ref s) if s == "trait" => {
+                    if !attrs.derives.is_empty() {
+                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                    }
                     self.advance();
                     if let Some(t) = self.parse_trait(is_pub, span) {
                         traits.push(t);
                     }
                 }
                 TokenKind::Ident(ref s) if s == "impl" => {
+                    if !attrs.derives.is_empty() {
+                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                    }
                     self.advance();
                     if let Some(im) = self.parse_impl(span) {
                         impls.push(im);
                     }
                 }
                 TokenKind::Fn => {
+                    if !attrs.derives.is_empty() {
+                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                    }
                     if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, span) {
                         functions.push(f);
                     }
@@ -205,8 +221,25 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_no_heap_attrs(&mut self) -> bool {
-        let mut is_no_heap = false;
+    fn parse_derive_args(&mut self, derives: &mut Vec<String>) {
+        self.expect(TokenKind::LParen, "'('");
+        while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+            if let Some((dname, _)) = self.expect_ident("derive name") {
+                derives.push(dname);
+            } else {
+                break;
+            }
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(TokenKind::RParen, "')'");
+    }
+
+    fn parse_item_attrs(&mut self) -> ItemAttrs {
+        let mut attrs = ItemAttrs::default();
         loop {
             match self.peek().kind {
                 TokenKind::Hash if self.peek_next().kind == TokenKind::LBracket => {
@@ -214,7 +247,9 @@ impl<'a> Parser<'a> {
                     self.advance(); // '['
                     if let Some((attr, _)) = self.expect_ident("attribute name") {
                         if crate::no_heap::is_no_heap_attr(&attr) {
-                            is_no_heap = true;
+                            attrs.is_no_heap = true;
+                        } else if attr == "derive" && self.peek().kind == TokenKind::LParen {
+                            self.parse_derive_args(&mut attrs.derives);
                         }
                     }
                     self.expect(TokenKind::RBracket, "']'");
@@ -223,14 +258,16 @@ impl<'a> Parser<'a> {
                     self.advance(); // '@'
                     if let Some((attr, _)) = self.expect_ident("attribute name") {
                         if crate::no_heap::is_no_heap_attr(&attr) {
-                            is_no_heap = true;
+                            attrs.is_no_heap = true;
+                        } else if attr == "derive" && self.peek().kind == TokenKind::LParen {
+                            self.parse_derive_args(&mut attrs.derives);
                         }
                     }
                 }
                 _ => break,
             }
         }
-        is_no_heap
+        attrs
     }
 
     fn parse_trait(&mut self, is_pub: bool, span: Span) -> Option<TraitDecl> {
@@ -239,8 +276,11 @@ impl<'a> Parser<'a> {
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let mspan = self.peek().span;
-            let is_no_heap = self.parse_no_heap_attrs();
-            if let Some(m) = self.parse_fn(true, true, is_no_heap, mspan) {
+            let attrs = self.parse_item_attrs();
+            if !attrs.derives.is_empty() {
+                self.err(mspan, "#[derive(...)] is only supported on struct declarations");
+            }
+            if let Some(m) = self.parse_fn(true, true, attrs.is_no_heap, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -258,8 +298,11 @@ impl<'a> Parser<'a> {
         let mut methods = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
             let mspan = self.peek().span;
-            let is_no_heap = self.parse_no_heap_attrs();
-            if let Some(m) = self.parse_fn(true, false, is_no_heap, mspan) {
+            let attrs = self.parse_item_attrs();
+            if !attrs.derives.is_empty() {
+                self.err(mspan, "#[derive(...)] is only supported on struct declarations");
+            }
+            if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -345,7 +388,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_struct(&mut self, is_pub: bool, is_linear: bool, span: Span) -> Option<StructDecl> {
+    fn parse_struct(
+        &mut self,
+        is_pub: bool,
+        is_linear: bool,
+        derives: Vec<String>,
+        span: Span,
+    ) -> Option<StructDecl> {
         self.expect(TokenKind::Struct, "'struct'");
         let (name, _) = self.expect_ident("struct name")?;
         let (type_params, type_param_bounds) = self.parse_type_params();
@@ -379,6 +428,7 @@ impl<'a> Parser<'a> {
             name,
             type_params,
             type_param_bounds,
+            derives,
             fields,
             span,
         })
@@ -2006,6 +2056,82 @@ fn f(xs: vec[i64], invariant: bool) -> i64 {
             Stmt::For { invariant, .. } => assert!(invariant.is_none()),
             other => panic!("expected For, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_parse_derive_json_and_preserve_no_heap() {
+        let m = parse_src(
+            r#"
+mod derive_json_test
+
+#[derive(Json)]
+struct User {
+    id: i64,
+    name: str,
+}
+
+@derive(Json)
+struct Config {
+    enabled: bool,
+}
+
+#[no_heap]
+#[derive(Json,)]
+struct StackedA {
+    x: i64,
+}
+
+@no_heap
+@derive(Json)
+struct StackedB {
+    y: i64,
+}
+
+#[no_heap]
+fn pure_add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+@no_heap
+fn pure_sub(a: i64, b: i64) -> i64 {
+    a - b
+}
+"#,
+        )
+        .expect("parse failed");
+
+        assert_eq!(m.structs.len(), 4);
+        assert_eq!(m.structs[0].name, "User");
+        assert_eq!(m.structs[0].derives, vec!["Json".to_string()]);
+        assert_eq!(m.structs[1].name, "Config");
+        assert_eq!(m.structs[1].derives, vec!["Json".to_string()]);
+        assert_eq!(m.structs[2].name, "StackedA");
+        assert_eq!(m.structs[2].derives, vec!["Json".to_string()]);
+        assert_eq!(m.structs[3].name, "StackedB");
+        assert_eq!(m.structs[3].derives, vec!["Json".to_string()]);
+
+        assert_eq!(m.functions.len(), 2);
+        assert!(m.functions[0].is_no_heap);
+        assert!(m.functions[1].is_no_heap);
+    }
+
+    #[test]
+    fn test_parse_derive_on_fn_rejected() {
+        let diags = parse_src(
+            r#"
+mod derive_bad
+#[derive(Json)]
+fn nope() -> i64 { 1 }
+"#,
+        )
+        .expect_err("expected parse error for derive on fn");
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("only supported on struct declarations")),
+            "unexpected diags: {:?}",
+            diags
+        );
     }
 }
 

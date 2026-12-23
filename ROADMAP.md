@@ -617,6 +617,33 @@ publish releases until these core milestones are ready and explicitly requested)
   `ffi_postgres`, reactor, and line maps on macOS and Windows (not only Linux).
 - [ ] **20. Docs site, web playground & real production dogfooding app.**
 
+### Post-Wave O Live Status Snapshot (`628b1b5`, PRs `#150`–`#162`)
+
+Audited read-only against `/tmp/isurus_320` after Waves A–O. All 20 roadmap bullets above are preserved verbatim; status codes: `[x]` shipped · `[~]` partial · `[ ]` blocked/external.
+
+| # | Item | Status | Evidence (Paths / PRs) | Honest Remaining Blocker(s) |
+| ---: | :--- | :---: | :--- | :--- |
+| 1 | HTTP/JSON load benchmark | `[~]` | `bench/http_load_bench.py`, `bench/HTTP_BENCH.md`, `bench/merge_http_bench.py`, `.github/workflows/http_bench.yml`, `bench/http_baselines/` (`#150`–`#152`) | `bench/HTTP_BENCH.md` is methodology-only; comparative req/sec, p50/p99, and RSS matrix vs Axum/Go/C99 not yet archived there |
+| 2 | Close remaining CPU gaps | `[~]` | `bench/COLLATZ_BRANCH_REPORT.md`, `bench/I64_SELECT_REPORT.md` (`isurus_i64_select` XOR-mask `cmov`, `#152`), `str_len` (`#150`) | Checked-overflow trap overhead (`3*n+1`, `steps+1`, ~13.6 ms gap vs Rust) and remaining `str_len` gap |
+| 3 | Live `.isr` → SQLite / Postgres E2E CI | `[x]` | `.github/workflows/ci.yml:227-281` (`db-integration` w/ `postgres:16-alpine` + SQLite), `packages/ffi_{sqlite,postgres}/verify.sh` OS-aware (`#148`, `#150`, `#162`) | Linux-only in `db-integration`; macOS/Windows parity tracked in #19 |
+| 4 | DB pool, async DB driver & Redis client | `[~]` | Pure 0-cap packages: `packages/db_{pool,async,retry,tx,health}`, `packages/sql_builder`, `packages/redis_{client,resp3,cache}` (`#150`) | Live networked async DB driver & Redis TCP E2E tests in CI |
+| 5 | Typed JSON serde | `[~]` | `docs/audits/phase_b05_json_derive_spec.md` (`#162`), `packages/json_codec` (`#151`, `#152`) | Compiler implementation of `#[derive(Json)]` derivation (spec only) |
+| 6 | Seamless cross-package imports | `[~]` | `src/loader.rs` `E263_SYMBOL_CONFLICT` + `SPEC.md:302` (`#156`, `#157`); `examples/appsec_pipeline_kit/` wired to `sbom_manifest` & `password_policy` (`#159`, `#160`) | Migrating `examples/api_service_kit/` to direct multi-package imports |
+| 7 | JWT verification | `[~]` | `packages/jwt_policy`, `packages/auth_claims`, `packages/http_guard` | Cryptographic HMAC/Ed25519 verification wired into `packages/http_guard` w/ RFC vectors |
+| 8 | HTTP/1.1 keep-alive/chunked, HTTP/2 & TLS | `[~]` | Keep-alive (`#151`, `#152`), 9 HTTP/JSON bug fixes + `%25` (`#160`), `tests/test_http_parse_fuzz.c` in CI (`.github/workflows/ci.yml:205-206`, `#161`), `packages/ffi_tls` | HTTP/2, chunked load testing, and load-tested native TLS (`ffi_tls`) |
+| 9 | Re-sign `benthica/registry` `0.3.0.toml` | `[ ]` | Not in this repo (external `benthica/registry`) | Maintainer `ML-DSA-65` private key signing in external registry repo |
+| 10 | External onboarding tooling | `[~]` | `install.sh` (`#161`), `.github/actions/setup-isurus/` (`#162`), `editors/tree-sitter-isurus/` (`#162`), `.github/workflows/winget.yml` | Publishing external `benthica/setup-isurus` & `benthica/homebrew-tap` repos and editor registry listings |
+| 11 | Production async/concurrency runtime | `[~]` | `epoll`/`kqueue`/`WSAPoll` reactor (`runtime/isurus_rt.h`), reactor status/v2 (`#152`, `#153`), explicit CI reactor step (`.github/workflows/ci.yml:51-58`, `#162`) | Work-stealing scheduler, timers, cancellation, backpressure, graceful shutdown |
+| 12 | Debugger, stack trace & crash diagnostics | `[~]` | `src/line_map.rs` (Linux DWARF), `asan-ubsan-lsan` CI fuzzers (`test_json_get_fuzz.c`, `test_strbuf_fuzz.c`, `test_http_parse_fuzz.c`; `#153`, `#159`, `#161`) | macOS dSYM / Windows PDB line-map E2E tests, GDB/LLDB pretty-printers, heap profiler, parser/checker fuzzing |
+| 13 | Compile speed & incremental build | `[~]` | `docs/audits/phase_d13_compile_latency.md` (`#159`), gated stdlib wrappers `-56%` C size (`#160`), dev `-O1` (`#161`), `docs/audits/phase_d13_rt_obj_cache_spec.md` (`#162`) | Precompiled `isurus_rt` object cache implementation, per-module incremental C compile, differential testing |
+| 14 | Formal verification expansion | `[~]` | `docs/audits/phase_d14_invariant_audit.md` (`#159`), `src/prove.rs` axioms (`#160`), `if`-merge (`#161`), `eval_block_return` `if`-merge (`#162`) | `for` loops, nested loops, multiple `invariant` clauses, full callee triggers, `vec`/slice axioms, audit soundness fixes |
+| 15 | Web & streaming protocols | `[~]` | `packages/{cookie_policy,otel_trace,content_negotiation,mime_sniff,http_range,http_cache_control,http_etag,http_forwarded,cors_policy,csp_headers,csrf_policy}` | Full WebSocket client/server, SSE, multipart uploads, sessions, gRPC/Protobuf, live OTel exporter |
+| 16 | Enterprise supply-chain & build security | `[~]` | `tools/gen_sbom.py` CycloneDX + tree-hash verified in CI (`.github/workflows/ci.yml:211-217`, `#159`, `#160`), `packages/sbom_manifest`, relocked `pq_vault`/`micro_mind` (`#161`) | SPDX output, reproducible cross-OS binary builds, key rotation/revocation UX, DoS/OOM limits |
+| 17 | Complete package manager UX | `[~]` | `docs/audits/phase_c17_pkg_ux_spec.md` (`#159`), `src/manifest.rs` + `src/lockfile.rs` (`#161`), `cmd_add`/`cmd_remove`/`cmd_update` wired in `src/main.rs:1541,1703,1809,2174-2180` (`#162`) | Automatic `cap-diff` warning polish, workspaces, private registry mirror support |
+| 18 | Formal language spec & stability guarantee | `[~]` | `STABILITY.md` (`#161`), `SPEC.md` cleanup + `E263_SYMBOL_CONFLICT` (`#159`, `#160`), `README.md` synced to `v3.2.0` (`#162`) | `CHANGELOG.md` (at `v2.8.0`) and `AGENTS.md` version sync; full language reference audit |
+| 19 | Full cross-platform parity | `[~]` | `docs/audits/phase_d19_cross_platform_ci.md` (`#161`), CI reactor step on all 3 OSes (`.github/workflows/ci.yml:51-58`, `#162`), OS-aware `ffi_sqlite`/`ffi_postgres` `verify.sh` (`#162`) | macOS/Windows `db-integration` (shim compile + E2E), dSYM/PDB line-map E2E, non-Linux `z3`/sanitizer jobs |
+| 20 | Docs site, playground & dogfooding app | `[~]` | `docs/`, `playground/`, `docs/playground.html`, kit examples (`api_service_kit`, `appsec_pipeline_kit`, `defense_in_depth_kit`, `zero_trust_edge_kit`, etc.) | Live hosted production dogfooding application with real traffic |
+
 ---
 
 ## Cross-cutting rules
