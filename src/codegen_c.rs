@@ -75,6 +75,7 @@ pub fn emit_with_hook_options(
         emits_xwing: false,
         emits_mldsa: false,
         emits_hybrid_sig: false,
+        pending_stdlib_wrappers: Vec::new(),
         hardened,
         mtd_seed,
         debug,
@@ -408,6 +409,7 @@ struct CGen<'a> {
     emits_xwing: bool,
     emits_mldsa: bool,
     emits_hybrid_sig: bool,
+    pending_stdlib_wrappers: Vec<(&'static str, &'static str)>,
     hardened: bool,
     mtd_seed: u64,
     debug: bool,
@@ -899,29 +901,29 @@ impl<'a> CGen<'a> {
                     .push_str(&format!("ISURUS_DEFINE_OPT({}, {})\n", name, inner_c));
             
                 if name == "isurus_opt_str" {
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_args_get(int64_t idx) { isurus_str v = isurus_raw_args_get(idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_obj_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_obj_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_csv_parse_field(isurus_str row, int64_t col) { isurus_str v = isurus_raw_csv_parse_field(row, col); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_csv_encode_field(isurus_str s) { isurus_str v = isurus_raw_csv_encode_field(s); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_toml_get(isurus_str doc, isurus_str section, isurus_str key) { isurus_str v = isurus_raw_toml_get(doc, section, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_toml_encode_kv(isurus_str key, isurus_str val) { isurus_str v = isurus_raw_toml_encode_kv(key, val); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_stdin_read_line(void) { char* v = isurus_raw_stdin_read_line(); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_cli_flag(isurus_str name) { isurus_str v = isurus_raw_cli_flag(name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_get_str(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get_str(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_json_array_at(isurus_str json, int64_t idx) { isurus_str v = isurus_raw_json_array_at(json, idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_ws_decode_frame(isurus_str frame_hex) { isurus_str v = isurus_raw_ws_decode_frame(frame_hex); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_http_route_param(isurus_str pattern, isurus_str path, isurus_str name) { isurus_str v = isurus_raw_http_route_param(pattern, path, name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_http_parse_header(isurus_str raw_req, isurus_str name) { isurus_str v = isurus_raw_http_parse_header(raw_req, name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_ws_upgrade_response(isurus_str raw_req) { isurus_str v = isurus_raw_ws_upgrade_response(raw_req); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_env_get", "static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_args_get", "static inline isurus_opt_str isurus_stdlib_args_get(int64_t idx) { isurus_str v = isurus_raw_args_get(idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_get", "static inline isurus_opt_str isurus_stdlib_json_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_obj_get", "static inline isurus_opt_str isurus_stdlib_json_obj_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_obj_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_csv_parse_field", "static inline isurus_opt_str isurus_stdlib_csv_parse_field(isurus_str row, int64_t col) { isurus_str v = isurus_raw_csv_parse_field(row, col); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_csv_encode_field", "static inline isurus_opt_str isurus_stdlib_csv_encode_field(isurus_str s) { isurus_str v = isurus_raw_csv_encode_field(s); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_toml_get", "static inline isurus_opt_str isurus_stdlib_toml_get(isurus_str doc, isurus_str section, isurus_str key) { isurus_str v = isurus_raw_toml_get(doc, section, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_toml_encode_kv", "static inline isurus_opt_str isurus_stdlib_toml_encode_kv(isurus_str key, isurus_str val) { isurus_str v = isurus_raw_toml_encode_kv(key, val); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_stdin_read_line", "static inline isurus_opt_str isurus_stdlib_stdin_read_line(void) { char* v = isurus_raw_stdin_read_line(); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_cli_flag", "static inline isurus_opt_str isurus_stdlib_cli_flag(isurus_str name) { isurus_str v = isurus_raw_cli_flag(name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_get_str", "static inline isurus_opt_str isurus_stdlib_json_get_str(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get_str(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_array_at", "static inline isurus_opt_str isurus_stdlib_json_array_at(isurus_str json, int64_t idx) { isurus_str v = isurus_raw_json_array_at(json, idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_ws_decode_frame", "static inline isurus_opt_str isurus_stdlib_ws_decode_frame(isurus_str frame_hex) { isurus_str v = isurus_raw_ws_decode_frame(frame_hex); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_route_param", "static inline isurus_opt_str isurus_stdlib_http_route_param(isurus_str pattern, isurus_str path, isurus_str name) { isurus_str v = isurus_raw_http_route_param(pattern, path, name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_parse_header", "static inline isurus_opt_str isurus_stdlib_http_parse_header(isurus_str raw_req, isurus_str name) { isurus_str v = isurus_raw_http_parse_header(raw_req, name); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_ws_upgrade_response", "static inline isurus_opt_str isurus_stdlib_ws_upgrade_response(isurus_str raw_req) { isurus_str v = isurus_raw_ws_upgrade_response(raw_req); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                 }
                 if name == "isurus_opt_i64" {
-                    self.out.push_str("static inline isurus_opt_i64 isurus_stdlib_json_get_i64(isurus_str json, isurus_str key) { int64_t v = 0; return isurus_raw_json_get_i64(json, key, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n");
-                    self.out.push_str("static inline isurus_opt_i64 isurus_stdlib_json_array_len(isurus_str json) { int64_t v = 0; return isurus_raw_json_array_len(json, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n");
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_get_i64", "static inline isurus_opt_i64 isurus_stdlib_json_get_i64(isurus_str json, isurus_str key) { int64_t v = 0; return isurus_raw_json_get_i64(json, key, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_array_len", "static inline isurus_opt_i64 isurus_stdlib_json_array_len(isurus_str json) { int64_t v = 0; return isurus_raw_json_array_len(json, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n"));
                 }
                 if name == "isurus_opt_bool" {
-                    self.out.push_str("static inline isurus_opt_bool isurus_stdlib_json_get_bool(isurus_str json, isurus_str key) { bool v = false; return isurus_raw_json_get_bool(json, key, &v) ? isurus_opt_bool_some(v) : isurus_opt_bool_none(); }\n");
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_get_bool", "static inline isurus_opt_bool isurus_stdlib_json_get_bool(isurus_str json, isurus_str key) { bool v = false; return isurus_raw_json_get_bool(json, key, &v) ? isurus_opt_bool_some(v) : isurus_opt_bool_none(); }\n"));
                 }
             }
             Type::Res(ok, err) => {
@@ -932,25 +934,25 @@ impl<'a> CGen<'a> {
                     .push_str(&format!("ISURUS_DEFINE_RES({}, {}, {})\n", name, ok_c, err_c));
             
                 if name == "isurus_res_str_str" {
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_fs_list_dir(isurus_str path) { char* b = isurus_raw_fs_list_dir(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_list_dir failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_proc_run(isurus_str cmd) { char* b = isurus_raw_proc_run(cmd); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"proc_run failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_http_post(isurus_str url, isurus_str body) { char* b = isurus_raw_http_post(url, body); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_http_serve_once(int64_t port, isurus_str body) { char* p = isurus_raw_http_serve_once(port, body); return p ? isurus_res_str_str_ok(p) : isurus_res_str_str_err(\"http_serve_once failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_hwkey_seal(isurus_str data) { char* b = isurus_raw_hwkey_seal(data); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n");
-                    self.out.push_str("static inline isurus_res_str_str isurus_stdlib_hwkey_unseal(isurus_str blob_hex) { char* b = isurus_raw_hwkey_unseal(blob_hex); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n");
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_read", "static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_list_dir", "static inline isurus_res_str_str isurus_stdlib_fs_list_dir(isurus_str path) { char* b = isurus_raw_fs_list_dir(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_list_dir failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_proc_run", "static inline isurus_res_str_str isurus_stdlib_proc_run(isurus_str cmd) { char* b = isurus_raw_proc_run(cmd); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"proc_run failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_get", "static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_post", "static inline isurus_res_str_str isurus_stdlib_http_post(isurus_str url, isurus_str body) { char* b = isurus_raw_http_post(url, body); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_serve_once", "static inline isurus_res_str_str isurus_stdlib_http_serve_once(int64_t port, isurus_str body) { char* p = isurus_raw_http_serve_once(port, body); return p ? isurus_res_str_str_ok(p) : isurus_res_str_str_err(\"http_serve_once failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_hwkey_seal", "static inline isurus_res_str_str isurus_stdlib_hwkey_seal(isurus_str data) { char* b = isurus_raw_hwkey_seal(data); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_hwkey_unseal", "static inline isurus_res_str_str isurus_stdlib_hwkey_unseal(isurus_str blob_hex) { char* b = isurus_raw_hwkey_unseal(blob_hex); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n"));
                 } else if name == "isurus_res_i64_str" {
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_write(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_write(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_remove(isurus_str path) { int64_t r = isurus_raw_fs_remove(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_remove failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_mkdir(isurus_str path) { int64_t r = isurus_raw_fs_mkdir(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_mkdir failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_append(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_append(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_append failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_rename(isurus_str from, isurus_str to) { int64_t r = isurus_raw_fs_rename(from, to); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_rename failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_sync(isurus_str path) { int64_t r = isurus_raw_fs_sync(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_sync failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_fs_write_atomic(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_write_atomic(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write_atomic failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_proc_status(isurus_str cmd) { int64_t st = isurus_raw_proc_status(cmd); return st >= 0 ? isurus_res_i64_str_ok(st) : isurus_res_i64_str_err(\"proc_status failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_http_serve_n(int64_t port, int64_t max_reqs, isurus_str body) { int64_t n = isurus_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"http_serve_n failed\"); }\n");
-                    self.out.push_str("static inline isurus_res_i64_str isurus_stdlib_time_parse_utc(isurus_str s) { int64_t v = 0; return isurus_raw_time_parse_utc(s, &v) ? isurus_res_i64_str_ok(v) : isurus_res_i64_str_err(\"invalid UTC timestamp\"); }\n");
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_write", "static inline isurus_res_i64_str isurus_stdlib_fs_write(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_write(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_remove", "static inline isurus_res_i64_str isurus_stdlib_fs_remove(isurus_str path) { int64_t r = isurus_raw_fs_remove(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_remove failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_mkdir", "static inline isurus_res_i64_str isurus_stdlib_fs_mkdir(isurus_str path) { int64_t r = isurus_raw_fs_mkdir(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_mkdir failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_append", "static inline isurus_res_i64_str isurus_stdlib_fs_append(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_append(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_append failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_rename", "static inline isurus_res_i64_str isurus_stdlib_fs_rename(isurus_str from, isurus_str to) { int64_t r = isurus_raw_fs_rename(from, to); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_rename failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_sync", "static inline isurus_res_i64_str isurus_stdlib_fs_sync(isurus_str path) { int64_t r = isurus_raw_fs_sync(path); return r == 0 ? isurus_res_i64_str_ok(0) : isurus_res_i64_str_err(\"fs_sync failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_write_atomic", "static inline isurus_res_i64_str isurus_stdlib_fs_write_atomic(isurus_str path, isurus_str content) { int64_t n = isurus_raw_fs_write_atomic(path, content); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write_atomic failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_proc_status", "static inline isurus_res_i64_str isurus_stdlib_proc_status(isurus_str cmd) { int64_t st = isurus_raw_proc_status(cmd); return st >= 0 ? isurus_res_i64_str_ok(st) : isurus_res_i64_str_err(\"proc_status failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_serve_n", "static inline isurus_res_i64_str isurus_stdlib_http_serve_n(int64_t port, int64_t max_reqs, isurus_str body) { int64_t n = isurus_raw_http_serve_n(port, max_reqs, body); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"http_serve_n failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_time_parse_utc", "static inline isurus_res_i64_str isurus_stdlib_time_parse_utc(isurus_str s) { int64_t v = 0; return isurus_raw_time_parse_utc(s, &v) ? isurus_res_i64_str_ok(v) : isurus_res_i64_str_err(\"invalid UTC timestamp\"); }\n"));
                 }
             }
             Type::Vec(inner) => {
@@ -967,9 +969,9 @@ impl<'a> CGen<'a> {
                     name, inner_c, opt_c, e_inc, e_dec
                 ));
                 if name == "isurus_vec_str" {
-                    self.out.push_str("static inline isurus_str isurus_stdlib_json_array_build(isurus_vec_str items) { return isurus_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n");
-                    self.out.push_str("static inline isurus_opt_str isurus_stdlib_csv_encode_row(isurus_vec_str items) { isurus_str v = isurus_raw_csv_encode_row((const char* const*)(items ? items->data : NULL), items ? items->len : 0); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n");
-                    self.out.push_str(
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_array_build", "static inline isurus_str isurus_stdlib_json_array_build(isurus_vec_str items) { return isurus_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_csv_encode_row", "static inline isurus_opt_str isurus_stdlib_csv_encode_row(isurus_vec_str items) { isurus_str v = isurus_raw_csv_encode_row((const char* const*)(items ? items->data : NULL), items ? items->len : 0); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_str_split",
 r#"static inline isurus_vec_str isurus_stdlib_str_split(isurus_str s, isurus_str sep) {
     isurus_vec_str out = isurus_vec_str_new();
     const char* p = s ? s : "";
@@ -1000,7 +1002,10 @@ r#"static inline isurus_vec_str isurus_stdlib_str_split(isurus_str s, isurus_str
     }
     return out;
 }
-static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str sep) {
+"#
+                    ));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_str_join",
+r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str sep) {
     int64_t n = parts ? parts->len : 0;
     const char* d = sep ? sep : "";
     size_t dlen = strlen(d);
@@ -1023,12 +1028,12 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
     return isurus_str_own(buf);
 }
 "#
-                    );
+                    ));
 
-                    self.out.push_str("static inline isurus_str isurus_stdlib_json_object_build(isurus_vec_str keys, isurus_vec_str vals) { int64_t n = keys ? keys->len : 0; if (vals && vals->len < n) n = vals->len; if (!keys || !vals) n = 0; return isurus_raw_json_object_build((const char* const*)(keys ? keys->data : NULL), (const char* const*)(vals ? vals->data : NULL), n); }\n");
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_json_object_build", "static inline isurus_str isurus_stdlib_json_object_build(isurus_vec_str keys, isurus_vec_str vals) { int64_t n = keys ? keys->len : 0; if (vals && vals->len < n) n = vals->len; if (!keys || !vals) n = 0; return isurus_raw_json_object_build((const char* const*)(keys ? keys->data : NULL), (const char* const*)(vals ? vals->data : NULL), n); }\n"));
                 }
                 if name == "isurus_vec_f64" {
-                    self.out.push_str(
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_ai_embed",
                         "static inline isurus_vec_f64 isurus_stdlib_ai_embed(isurus_str model, isurus_str text) {\n\
                          \tisurus_vec_f64 v = isurus_vec_f64_new();\n\
                          \tif (!isurus_policy_ai_model_allowed(model)) return v;\n\
@@ -1048,7 +1053,10 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                          \tfor (int i = 0; i < 8; i++) v = isurus_vec_f64_push(v, raw[i] / norm);\n\
                          \treturn v;\n\
                          }\n\
-                         static inline double isurus_stdlib_ml_dot(isurus_vec_f64 a, isurus_vec_f64 b) {\n\
+"
+                    ));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_ml_dot",
+                        "                         static inline double isurus_stdlib_ml_dot(isurus_vec_f64 a, isurus_vec_f64 b) {\n\
                          \tconst int64_t la = isurus_vec_f64_len(a);\n\
                          \tconst int64_t lb = isurus_vec_f64_len(b);\n\
                          \tif (la != lb) { fprintf(stderr, \"ISURUS BOUNDS FAILURE: ml_dot vector length mismatch\\n\"); exit(102); }\n\
@@ -1058,7 +1066,10 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                          \tfor (int64_t i = 0; i < la; i++) sum += da[i] * db[i];\n\
                          \treturn sum;\n\
                          }\n\
-                         static inline double isurus_stdlib_ml_cosine_sim(isurus_vec_f64 a, isurus_vec_f64 b) {\n\
+"
+                    ));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_ml_cosine_sim",
+                        "                         static inline double isurus_stdlib_ml_cosine_sim(isurus_vec_f64 a, isurus_vec_f64 b) {\n\
                          \tconst int64_t la = isurus_vec_f64_len(a);\n\
                          \tconst int64_t lb = isurus_vec_f64_len(b);\n\
                          \tif (la != lb) { fprintf(stderr, \"ISURUS BOUNDS FAILURE: ml_cosine_sim vector length mismatch\\n\"); exit(102); }\n\
@@ -1077,7 +1088,7 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                          \tif (na == 0.0 || nb == 0.0) return 0.0;\n\
                          \treturn d / (na * nb);\n\
                          }\n"
-                    );
+                    ));
                 }
             }
             Type::Untrusted(inner) => {
@@ -1785,6 +1796,17 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
             pqc_sources.push_str(include_str!("../runtime/isurus_hybrid_sig.h"));
         }
         self.out.insert_str(pqc_insert_pos, &pqc_sources);
+        if !self.pending_stdlib_wrappers.is_empty() {
+            let mut stdlib_defs = String::new();
+            for (sym, def) in &self.pending_stdlib_wrappers {
+                if contains_c_ident(&self.out, sym) {
+                    stdlib_defs.push_str(def);
+                }
+            }
+            if !stdlib_defs.is_empty() {
+                self.out.insert_str(pqc_insert_pos, &stdlib_defs);
+            }
+        }
     }
 
     fn fn_sig_c(&self, f: &FnDecl) -> String {
@@ -4443,6 +4465,24 @@ fn secret_pattern_binding<'a>(pattern: &'a Pattern, ty: &Type) -> Option<&'a str
         _ => return None,
     };
     binding.as_deref().filter(|_| pqc::contains_secret(payload))
+}
+
+fn contains_c_ident(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let nlen = needle.len();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let pos = start + rel;
+        let before_ok = pos == 0 || !is_ident(bytes[pos - 1]);
+        let after = pos + nlen;
+        let after_ok = after == bytes.len() || !is_ident(bytes[after]);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
 }
 
 fn c_escape(s: &str) -> String {

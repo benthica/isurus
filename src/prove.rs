@@ -918,6 +918,7 @@ pub fn emit_loop_inductive_smt2(
 
     let mut env = HashMap::new();
     let mut var_sorts = HashMap::new();
+    let mut var_types: HashMap<String, Type> = HashMap::new();
     for p in &f.params {
         let sort = smt_sort(&p.ty, opts.ieee754).ok_or_else(|| {
             format!(
@@ -944,6 +945,7 @@ pub fn emit_loop_inductive_smt2(
             ));
         }
         var_sorts.insert(p.name.clone(), sort);
+        var_types.insert(p.name.clone(), p.ty.clone());
         env.insert(p.name.clone(), sym);
     }
 
@@ -955,6 +957,16 @@ pub fn emit_loop_inductive_smt2(
 
     // Symbolically execute straight-line/branching statements before the loop.
     base_ctx.exec_block_env(pre_loop, &mut env, &mut var_sorts, true)?;
+    for stmt in pre_loop {
+        if let Stmt::Let {
+            name,
+            ty: Some(ty),
+            ..
+        } = stmt
+        {
+            var_types.insert(name.clone(), ty.clone());
+        }
+    }
 
     let mut mutated = Vec::new();
     SmtCtx::collect_assigned_vars(loop_body, &mut mutated);
@@ -1015,6 +1027,17 @@ pub fn emit_loop_inductive_smt2(
         });
         let sym = format!("st_{}", name);
         step_ctx.decls.push(format!("(declare-const {} {})", sym, sort));
+        if let Some(ty) = var_types.get(name) {
+            if let Some(ax) = smt_range_axiom(&sym, ty) {
+                step_ctx.decls.push(ax);
+            }
+        }
+        if opts.ieee754 && opts.assume_finite && sort == step_ctx.float_sort() {
+            step_ctx.decls.push(format!(
+                "(assert (not (or (fp.isNaN {}) (fp.isInfinite {}))))",
+                sym, sym
+            ));
+        }
         step_env.insert(name.clone(), sym);
     }
     let inv_before = eval_invariants_smt(&mut step_ctx, &spec.invariants, &step_env)?;
@@ -1053,6 +1076,17 @@ pub fn emit_loop_inductive_smt2(
         });
         let sym = format!("ex_{}", name);
         exit_ctx.decls.push(format!("(declare-const {} {})", sym, sort));
+        if let Some(ty) = var_types.get(name) {
+            if let Some(ax) = smt_range_axiom(&sym, ty) {
+                exit_ctx.decls.push(ax);
+            }
+        }
+        if opts.ieee754 && opts.assume_finite && sort == exit_ctx.float_sort() {
+            exit_ctx.decls.push(format!(
+                "(assert (not (or (fp.isNaN {}) (fp.isInfinite {}))))",
+                sym, sym
+            ));
+        }
         exit_env.insert(name.clone(), sym);
     }
     let inv_exit = eval_invariants_smt(&mut exit_ctx, &spec.invariants, &exit_env)?;
@@ -2653,6 +2687,170 @@ pub fn sum_to(n: i64) -> i64
         assert!(results[0].smt2.contains("; === inductive_step ==="), "{}", results[0].smt2);
         assert!(results[0].smt2.contains("; === exit_condition ==="), "{}", results[0].smt2);
         assert!(!results[0].smt2.contains("; loop over-approximated"), "{}", results[0].smt2);
+    }
+
+    #[test]
+    fn emit_loop_inductive_emits_range_and_finite_axioms() {
+        let u_src = r#"
+mod t
+pub fn loop_unsigned(n: u8, m_init: u32) -> u64
+    uses []
+    post (r) => r >= 0
+{
+    let mut b: u8 = n
+    let mut m: u32 = m_init
+    let mut big: u64 = 0
+    while b < 10 {
+        b = b + 1
+        m = m + 1
+        big = big + 1
+    }
+    return big
+}
+"#;
+        let u_mod = parse_src(u_src);
+        let u_fn = &u_mod.functions[0];
+        let u_inv_src = r#"
+mod inv
+pub fn __inv_stub(b: u8, m: u32, big: u64) -> u64
+    uses []
+    pre b >= 0 && m >= 0 && big >= 0
+    post (r) => r >= 0
+{
+    return 0
+}
+"#;
+        let u_inv = parse_src(u_inv_src).functions[0].pre[0].expr.clone();
+        let u_obl = emit_loop_inductive_smt2(
+            u_fn,
+            Some(&u_mod),
+            &LoopInvariantSpec {
+                invariants: vec![u_inv],
+            },
+            ProveOptions::default(),
+        )
+        .unwrap();
+
+        for smt in [
+            &u_obl.base_case_smt2,
+            &u_obl.inductive_step_smt2,
+            &u_obl.exit_condition_smt2,
+        ] {
+            assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        }
+        assert!(
+            u_obl
+                .inductive_step_smt2
+                .contains("(assert (and (>= st_b 0) (<= st_b 255)))"),
+            "{}",
+            u_obl.inductive_step_smt2
+        );
+        assert!(
+            u_obl
+                .inductive_step_smt2
+                .contains("(assert (and (>= st_m 0) (<= st_m 4294967295)))"),
+            "{}",
+            u_obl.inductive_step_smt2
+        );
+        assert!(
+            u_obl
+                .inductive_step_smt2
+                .contains("(assert (and (>= st_big 0) (<= st_big 18446744073709551615)))"),
+            "{}",
+            u_obl.inductive_step_smt2
+        );
+        assert!(
+            u_obl
+                .exit_condition_smt2
+                .contains("(assert (and (>= ex_b 0) (<= ex_b 255)))"),
+            "{}",
+            u_obl.exit_condition_smt2
+        );
+        assert!(
+            u_obl
+                .exit_condition_smt2
+                .contains("(assert (and (>= ex_m 0) (<= ex_m 4294967295)))"),
+            "{}",
+            u_obl.exit_condition_smt2
+        );
+        assert!(
+            u_obl
+                .exit_condition_smt2
+                .contains("(assert (and (>= ex_big 0) (<= ex_big 18446744073709551615)))"),
+            "{}",
+            u_obl.exit_condition_smt2
+        );
+        assert!(!u_obl.base_case_smt2.contains("st_b"), "{}", u_obl.base_case_smt2);
+        assert!(!u_obl.base_case_smt2.contains("ex_b"), "{}", u_obl.base_case_smt2);
+
+        let f_src = r#"
+mod t
+pub fn loop_f64(n: i64, step: f64) -> f64
+    uses []
+    pre n >= 0 && step >= 0.0
+    post (total) => total >= 0.0
+{
+    let mut acc: f64 = 0.0
+    let mut i: i64 = 1
+    while i <= n {
+        acc = acc + step
+        i = i + 1
+    }
+    return acc
+}
+"#;
+        let f_mod = parse_src(f_src);
+        let f_spec = LoopInvariantSpec {
+            invariants: vec![parse_f64_invariant_expr("acc >= 0.0 && i >= 1")],
+        };
+
+        let fp_finite = emit_loop_inductive_smt2(
+            &f_mod.functions[0],
+            Some(&f_mod),
+            &f_spec,
+            ProveOptions {
+                ieee754: true,
+                assume_finite: true,
+            },
+        )
+        .unwrap();
+        assert!(parens_balanced(&fp_finite.inductive_step_smt2));
+        assert!(parens_balanced(&fp_finite.exit_condition_smt2));
+        assert!(
+            fp_finite
+                .inductive_step_smt2
+                .contains("(assert (not (or (fp.isNaN st_acc) (fp.isInfinite st_acc))))"),
+            "{}",
+            fp_finite.inductive_step_smt2
+        );
+        assert!(
+            fp_finite
+                .exit_condition_smt2
+                .contains("(assert (not (or (fp.isNaN ex_acc) (fp.isInfinite ex_acc))))"),
+            "{}",
+            fp_finite.exit_condition_smt2
+        );
+
+        let fp_nonfinite = emit_loop_inductive_smt2(
+            &f_mod.functions[0],
+            Some(&f_mod),
+            &f_spec,
+            ProveOptions {
+                ieee754: true,
+                assume_finite: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            !fp_nonfinite.inductive_step_smt2.contains("(fp.isNaN st_acc)"),
+            "{}",
+            fp_nonfinite.inductive_step_smt2
+        );
+        assert!(
+            !fp_nonfinite.exit_condition_smt2.contains("(fp.isNaN ex_acc)"),
+            "{}",
+            fp_nonfinite.exit_condition_smt2
+        );
     }
 
 }

@@ -29,7 +29,7 @@ fn make_config(flag: FeatureFlag) -> AppSecConfig
         expected_user: "alice",
         expected_pass: "s3cret",
         expected_api_key: dummy_live_key(),
-        pw_policy: pw_policy_default(),
+        pw_policy: policy_default(),
         sql_policy: default_policy(),
         redirect_policy: redirect_policy_with_hosts(hosts),
         instance_base: "/requests",

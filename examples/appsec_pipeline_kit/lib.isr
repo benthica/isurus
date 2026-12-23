@@ -7,6 +7,7 @@ import http_redirect_guard
 import feature_flags
 import secrets_env_guard
 import http_problem
+import password_policy
 
 // Pure 0-cap (`[policy] allow = []`) AppSec startup + request gate composing:
 //   Startup:
@@ -15,249 +16,10 @@ import http_problem
 //     1. feature_flags        (rollout bucketing, kill-switch, denylist/allowlist)
 //     2. http_basic_auth      (RFC 7617 Basic Auth + constant-time ct_eq)
 //        / api_key_policy     (prefix/env guard + constant-time ct_eq + safe masking)
-//     3. password_policy      (inline fallback; see README.md for E263_SYMBOL_CONFLICT
-//                              on `pub fn policy_new` with api_key_policy)
+//     3. password_policy      (NIST SP 800-63B-aligned password validation & tiering)
 //     4. sql_guard            (single-quoted string-aware SQL safety & read-only guard)
 //     5. http_redirect_guard  (open-redirect & backslash/CRLF bypass prevention)
 //     6. http_problem         (RFC 9457 application/problem+json error formatting)
-
-// ── Inline fallback for password_policy (E263_SYMBOL_CONFLICT on policy_new) ─
-
-pub struct PwPolicy {
-    min_len: i64,
-    max_len: i64,
-    reject_username: bool,
-    reject_common: bool,
-    reject_repeated: bool,
-    strong_min_len: i64,
-}
-
-pub struct PwContext {
-    username: str,
-    email: str,
-}
-
-pub struct PwDecision {
-    allowed: bool,
-    err: str,
-    tier: str,
-    score: i64,
-}
-
-pub fn pw_policy_default() -> PwPolicy
-    uses []
-{
-    return PwPolicy {
-        min_len: 12,
-        max_len: 128,
-        reject_username: true,
-        reject_common: true,
-        reject_repeated: true,
-        strong_min_len: 16,
-    }
-}
-
-pub fn pw_context_new(username: str, email: str) -> PwContext
-    uses []
-{
-    return PwContext {
-        username: username,
-        email: email,
-    }
-}
-
-pub fn pw_context_empty() -> PwContext
-    uses []
-{
-    return PwContext {
-        username: "",
-        email: "",
-    }
-}
-
-fn pw_has_control_char(s: str) -> bool
-    uses []
-{
-    if str_contains(s, "\r") || str_contains(s, "\n") || str_contains(s, "\t") {
-        return true
-    }
-    if str_contains(s, "\x1b") || str_contains(s, "\x7f") {
-        return true
-    }
-    return false
-}
-
-fn pw_is_all_repeated(s: str) -> bool
-    uses []
-{
-    let n = str_len(s)
-    if n < 2 {
-        return false
-    }
-    let first = str_slice(s, 0, 1)
-    let mut i = 1
-    while i < n {
-        if !str_eq(str_slice(s, i, i + 1), first) {
-            return false
-        }
-        i = i + 1
-    }
-    return true
-}
-
-fn pw_is_common(password: str) -> bool
-    uses []
-{
-    let p = to_lower_ascii(password)
-    if str_eq(p, "password") { return true }
-    if str_eq(p, "password123") { return true }
-    if str_eq(p, "password1234") { return true }
-    if str_eq(p, "password12345") { return true }
-    if str_eq(p, "passwordpassword") { return true }
-    if str_eq(p, "123456789012") { return true }
-    if str_eq(p, "qwerty123456") { return true }
-    if str_eq(p, "letmein12345") { return true }
-    if str_eq(p, "admin1234567") { return true }
-    if str_eq(p, "changeme1234") { return true }
-    if str_eq(p, "welcome12345") { return true }
-    if str_eq(p, "correcthorse") { return true }
-    return false
-}
-
-fn pw_email_local(email: str) -> str
-    uses []
-{
-    let n = str_len(email)
-    let mut i = 0
-    while i < n {
-        if str_eq(str_slice(email, i, i + 1), "@") {
-            if i == 0 {
-                return ""
-            }
-            return str_slice(email, 0, i)
-        }
-        i = i + 1
-    }
-    return ""
-}
-
-fn pw_char_classes(s: str) -> i64
-    uses []
-{
-    let mut lo = false
-    let mut hi = false
-    let mut di = false
-    let mut ot = false
-    let n = str_len(s)
-    let mut i = 0
-    while i < n {
-        let ch = str_slice(s, i, i + 1)
-        if str_contains("abcdefghijklmnopqrstuvwxyz", ch) {
-            lo = true
-        } else if str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ch) {
-            hi = true
-        } else if str_contains("0123456789", ch) {
-            di = true
-        } else {
-            ot = true
-        }
-        i = i + 1
-    }
-    let mut c = 0
-    if lo { c = c + 1 }
-    if hi { c = c + 1 }
-    if di { c = c + 1 }
-    if ot { c = c + 1 }
-    return c
-}
-
-fn pw_unique_chars(s: str) -> i64
-    uses []
-{
-    let mut seen = ""
-    let mut count = 0
-    let n = str_len(s)
-    let mut i = 0
-    while i < n {
-        let ch = str_slice(s, i, i + 1)
-        if !str_contains(seen, ch) {
-            seen = str_concat(seen, ch)
-            count = count + 1
-        }
-        i = i + 1
-    }
-    return count
-}
-
-fn pw_reject(err: str) -> PwDecision
-    uses []
-{
-    return PwDecision {
-        allowed: false,
-        err: err,
-        tier: "Reject",
-        score: 0,
-    }
-}
-
-pub fn validate_password_inline(password: str, ctx: PwContext, policy: PwPolicy) -> PwDecision
-    uses []
-{
-    let n = str_len(password)
-    if policy.min_len < 1 || policy.max_len < policy.min_len {
-        return pw_reject("invalid_policy_bounds")
-    }
-    if has_crlf(password) || has_crlf(ctx.username) || has_crlf(ctx.email) {
-        return pw_reject("crlf_detected")
-    }
-    if pw_has_control_char(password) || pw_has_control_char(ctx.username) || pw_has_control_char(ctx.email) {
-        return pw_reject("control_char_detected")
-    }
-    if n == 0 {
-        return pw_reject("empty_password")
-    }
-    if n < policy.min_len {
-        return pw_reject("password_too_short")
-    }
-    if n > policy.max_len {
-        return pw_reject("password_too_long")
-    }
-    if policy.reject_repeated && pw_is_all_repeated(password) {
-        return pw_reject("all_repeated_char")
-    }
-    if policy.reject_common && pw_is_common(password) {
-        return pw_reject("common_weak_password")
-    }
-    if policy.reject_username {
-        let user = str_trim(ctx.username)
-        if str_len(user) >= 3 && str_contains(to_lower_ascii(password), to_lower_ascii(user)) {
-            return pw_reject("contains_username")
-        }
-        let local = str_trim(pw_email_local(ctx.email))
-        if str_len(local) >= 3 && str_contains(to_lower_ascii(password), to_lower_ascii(local)) {
-            return pw_reject("contains_email_local_part")
-        }
-    }
-    let mut score = 0
-    if n >= policy.min_len { score = score + 1 }
-    if n >= policy.strong_min_len { score = score + 1 }
-    if pw_char_classes(password) >= 3 { score = score + 1 }
-    if pw_unique_chars(password) >= 8 { score = score + 1 }
-    if score >= 3 {
-        return PwDecision {
-            allowed: true,
-            err: "",
-            tier: "Strong",
-            score: score,
-        }
-    }
-    return PwDecision {
-        allowed: true,
-        err: "",
-        tier: "Fair",
-        score: score,
-    }
-}
 
 // ── Startup environment validation gate ──────────────────────────────────────
 
@@ -323,7 +85,7 @@ pub struct AppSecConfig {
     expected_user: str,
     expected_pass: str,
     expected_api_key: str,
-    pw_policy: PwPolicy,
+    pw_policy: PasswordPolicy,
     sql_policy: GuardPolicy,
     redirect_policy: RedirectPolicy,
     instance_base: str,
@@ -438,12 +200,12 @@ pub fn evaluate_request(cfg: AppSecConfig, req: AppSecRequest) -> AppSecDecision
         return make_deny(401, "auth", "unsupported_auth_mode", instance, "", flag_dec.bucket)
     }
 
-    // 3. Password policy gate (inline fallback for password_policy)
+    // 3. Password policy gate (password_policy)
     let mut pw_tier = ""
     if req.require_password_check || str_len(req.new_password) > 0 {
-        let pw_dec = validate_password_inline(
+        let pw_dec = validate_password(
             req.new_password,
-            pw_context_new(req.username, req.email),
+            context_new(req.username, req.email),
             cfg.pw_policy,
         )
         if !pw_dec.allowed {
