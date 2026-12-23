@@ -514,9 +514,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn e2e_dwarf_line_mapping_contains_isr_filename() {
-        let tmp_dir = PathBuf::from(format!(
-            "/tmp/isurus_line_map_e2e_{}",
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "isurus_line_map_e2e_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&tmp_dir);

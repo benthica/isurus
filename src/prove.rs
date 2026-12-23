@@ -723,7 +723,16 @@ fn run_z3(smt2: &str) -> Result<(String, String), String> {
     let first_line = stdout.lines().next().unwrap_or("").trim();
     match first_line {
         "unsat" => Ok(("proved".to_string(), "all post-contracts hold for every valid input".to_string())),
-        "sat" => Ok(("counterexample".to_string(), stdout)),
+        "sat" => {
+            if smt2.contains("; loop over-approximated") {
+                Ok((
+                    "skipped".to_string(),
+                    "inconclusive: loop over-approximated (havoc) without invariant".to_string(),
+                ))
+            } else {
+                Ok(("counterexample".to_string(), stdout))
+            }
+        }
         _ => Ok(("skipped".to_string(), format!("unexpected z3 output: {}", stdout))),
     }
 }
