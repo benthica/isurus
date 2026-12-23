@@ -1,6 +1,6 @@
 [package]
 name = "yant-lang"
-version = "2.7.0"
+version = "2.8.0"
 edition = "2021"
 description = "Yant systems language compiler with capability checks, contracts, C99 code generation, MCP and LSP"
 license = "MIT"

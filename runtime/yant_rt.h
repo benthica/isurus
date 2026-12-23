@@ -4890,7 +4890,10 @@ static inline void yant_reactor_close(int64_t rx) { (void)rx; }
  *
  * Supported provider probes:
  *   - Windows: DPAPI (CryptProtectData / CryptUnprotectData) for seal/unseal.
- *   - macOS:   Keychain hook (compile with -DYANT_HWKEY_ENABLE_KEYCHAIN).
+ *   - macOS:   Keychain master-key wrap + XChaCha20-Poly1305 AEAD backend
+ *              (opt-in; compile and link with:
+ *               -DYANT_HWKEY_KEYCHAIN -framework Security -framework CoreFoundation).
+ *              Default builds require zero extra link flags.
  *   - Linux:   TPM2 TSS2 device probe (/dev/tpmrm0, /dev/tpm0; compile with
  *              -DYANT_HWKEY_ENABLE_TPM2) and freedesktop Secret Service /
  *              secret-tool probe (compile with -DYANT_HWKEY_ENABLE_SECRET_TOOL).
@@ -4945,21 +4948,49 @@ static inline int yant_hwkey_probe_file_exists(const char* path) {
     return (path && access(path, F_OK) == 0) ? 1 : 0;
 }
 
+static inline int yant_hwkey_probe_file_rw(const char* path) {
+    return (path && access(path, R_OK | W_OK) == 0) ? 1 : 0;
+}
+
+typedef struct {
+    int tpmrm0_exists;
+    int tpmrm0_accessible;
+    int tpm0_exists;
+    int tpm0_accessible;
+    int secret_tool_exists;
+    int dbus_session_available;
+    yant_hwkey_provider_t recommended_provider;
+} yant_hwkey_linux_probe_t;
+
+static inline yant_hwkey_linux_probe_t yant_hwkey_probe_linux(void) {
+    yant_hwkey_linux_probe_t info;
+    const char* dbus = getenv("DBUS_SESSION_BUS_ADDRESS");
+    info.tpmrm0_exists = yant_hwkey_probe_file_exists("/dev/tpmrm0");
+    info.tpmrm0_accessible = info.tpmrm0_exists ? yant_hwkey_probe_file_rw("/dev/tpmrm0") : 0;
+    info.tpm0_exists = yant_hwkey_probe_file_exists("/dev/tpm0");
+    info.tpm0_accessible = info.tpm0_exists ? yant_hwkey_probe_file_rw("/dev/tpm0") : 0;
+    info.secret_tool_exists =
+        (yant_hwkey_probe_file_exists("/usr/bin/secret-tool") ||
+         yant_hwkey_probe_file_exists("/bin/secret-tool")) ? 1 : 0;
+    info.dbus_session_available = (dbus != NULL && dbus[0] != '\0') ? 1 : 0;
+    if (info.tpmrm0_exists || info.tpm0_exists) {
+        info.recommended_provider = YANT_HWKEY_PROVIDER_TPM2_TSS2;
+    } else if (info.secret_tool_exists && info.dbus_session_available) {
+        info.recommended_provider = YANT_HWKEY_PROVIDER_SECRET_TOOL;
+    } else {
+        info.recommended_provider = YANT_HWKEY_PROVIDER_NONE;
+    }
+    return info;
+}
+
 static inline yant_hwkey_provider_t yant_hwkey_probe_provider(void) {
 #if defined(__APPLE__)
     if (yant_hwkey_probe_file_exists("/usr/bin/security")) {
         return YANT_HWKEY_PROVIDER_MACOS_KEYCHAIN;
     }
 #endif
-    if (yant_hwkey_probe_file_exists("/dev/tpmrm0") || yant_hwkey_probe_file_exists("/dev/tpm0")) {
-        return YANT_HWKEY_PROVIDER_TPM2_TSS2;
-    }
-    if ((yant_hwkey_probe_file_exists("/usr/bin/secret-tool") ||
-         yant_hwkey_probe_file_exists("/bin/secret-tool")) &&
-        getenv("DBUS_SESSION_BUS_ADDRESS") != NULL) {
-        return YANT_HWKEY_PROVIDER_SECRET_TOOL;
-    }
-    return YANT_HWKEY_PROVIDER_NONE;
+    yant_hwkey_linux_probe_t lp = yant_hwkey_probe_linux();
+    return lp.recommended_provider;
 }
 
 static inline void yant_hwkey_set_unavailable_error(const char* op) {
@@ -4968,7 +4999,7 @@ static inline void yant_hwkey_set_unavailable_error(const char* op) {
     const char* name = yant_hwkey_provider_name(p);
     if (p == YANT_HWKEY_PROVIDER_MACOS_KEYCHAIN) {
         (void)snprintf(msg, sizeof(msg),
-            "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (detected=%s; rebuild with -DYANT_HWKEY_ENABLE_KEYCHAIN)",
+            "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (detected=%s; rebuild with -DYANT_HWKEY_KEYCHAIN -framework Security -framework CoreFoundation)",
             op, name);
     } else if (p == YANT_HWKEY_PROVIDER_TPM2_TSS2) {
         (void)snprintf(msg, sizeof(msg),
@@ -5075,6 +5106,55 @@ static inline void yant_hwkey_close(int64_t handle) {
 #else
 #define YANT_HWKEY_STRICT_HW 0
 #endif
+
+static inline const char* yant_hwkey_backend_info(void) {
+#if defined(_MSC_VER)
+    static __declspec(thread) char buf[256];
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+    static _Thread_local char buf[256];
+#elif defined(__GNUC__) || defined(__clang__)
+    static __thread char buf[256];
+#else
+    static char buf[256];
+#endif
+    const char* active =
+#if defined(_WIN32)
+        "windows_dpapi";
+#elif defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+        "macos_keychain";
+#elif defined(YANT_HWKEY_ENABLE_TPM2)
+        "tpm2_tss2";
+#elif defined(YANT_HWKEY_ENABLE_SECRET_TOOL)
+        "secret_tool";
+#elif YANT_HWKEY_STRICT_HW
+        "none_strict_hw";
+#else
+        "software_aead_fallback";
+#endif
+#ifndef _WIN32
+    yant_hwkey_linux_probe_t lp = yant_hwkey_probe_linux();
+    yant_hwkey_provider_t detected = yant_hwkey_probe_provider();
+    (void)snprintf(
+        buf,
+        sizeof(buf),
+        "provider=%s strict_hw=%d detected=%s tpmrm0=%s tpm0=%s secret_tool=%d dbus=%d",
+        active,
+        YANT_HWKEY_STRICT_HW,
+        yant_hwkey_provider_name(detected),
+        lp.tpmrm0_accessible ? "rw" : (lp.tpmrm0_exists ? "exists" : "none"),
+        lp.tpm0_accessible ? "rw" : (lp.tpm0_exists ? "exists" : "none"),
+        lp.secret_tool_exists,
+        lp.dbus_session_available);
+#else
+    (void)snprintf(
+        buf,
+        sizeof(buf),
+        "provider=%s strict_hw=%d detected=windows_dpapi asymmetric=unavailable",
+        active,
+        YANT_HWKEY_STRICT_HW);
+#endif
+    return buf;
+}
 #ifdef _WIN32
 static inline char* yant_raw_hwkey_seal(yant_str data) {
     const char* src = data ? data : "";
@@ -5165,8 +5245,227 @@ static inline void yant_hwkey_derive_host_key(uint8_t key[32]) {
     yant_zeroize(material, sizeof(material));
 }
 
+#if defined(__APPLE__) && defined(YANT_HWKEY_KEYCHAIN)
+/* Opt-in macOS Keychain backend (strict C99 via CoreFoundation + Security.h).
+ *
+ * Build & link flags (required ONLY when YANT_HWKEY_KEYCHAIN is defined):
+ *   cc -std=c99 -DYANT_HWKEY_KEYCHAIN <src.c> -framework Security -framework CoreFoundation
+ *
+ * Stores a 32-byte random master key as a kSecClassGenericPassword item scoped
+ * to this device (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) and seals/
+ * unseals arbitrary payloads using the existing XChaCha20-Poly1305 AEAD helper.
+ * Fails closed with E245_HWKEY_BACKEND_UNAVAILABLE on any Keychain error or
+ * missing master key during unseal.
+ */
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+
+#ifndef YANT_HWKEY_KEYCHAIN_SERVICE
+#define YANT_HWKEY_KEYCHAIN_SERVICE "org.yant.hwkey"
+#endif
+
+#ifndef YANT_HWKEY_KEYCHAIN_ACCOUNT
+#define YANT_HWKEY_KEYCHAIN_ACCOUNT "master-key-v1"
+#endif
+
+static inline void yant_hwkey_keychain_set_osstatus_error(const char* op, OSStatus st) {
+    char msg[256];
+    (void)snprintf(msg, sizeof(msg),
+        "E245_HWKEY_BACKEND_UNAVAILABLE: %s failed (macos_keychain OSStatus=%d)",
+        op ? op : "hwkey", (int)st);
+    yant_hwkey_set_error(msg);
+}
+
+static inline CFMutableDictionaryRef yant_hwkey_keychain_base_query(void) {
+    CFMutableDictionaryRef q = CFDictionaryCreateMutable(
+        NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!q) return NULL;
+    CFStringRef service = CFStringCreateWithCString(
+        NULL, YANT_HWKEY_KEYCHAIN_SERVICE, kCFStringEncodingUTF8);
+    CFStringRef account = CFStringCreateWithCString(
+        NULL, YANT_HWKEY_KEYCHAIN_ACCOUNT, kCFStringEncodingUTF8);
+    if (!service || !account) {
+        if (service) CFRelease(service);
+        if (account) CFRelease(account);
+        CFRelease(q);
+        return NULL;
+    }
+    CFDictionarySetValue(q, kSecClass, kSecClassGenericPassword);
+    CFDictionarySetValue(q, kSecAttrService, service);
+    CFDictionarySetValue(q, kSecAttrAccount, account);
+    CFRelease(service);
+    CFRelease(account);
+    return q;
+}
+
+/* Returns: 1 = loaded, 0 = not found, -1 = error (error buffer populated). */
+static inline int yant_hwkey_keychain_load_master_key(uint8_t out_key[32]) {
+    CFMutableDictionaryRef q = yant_hwkey_keychain_base_query();
+    if (!q) {
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey failed to allocate Keychain query");
+        return -1;
+    }
+    CFDictionarySetValue(q, kSecReturnData, kCFBooleanTrue);
+    CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitOne);
+
+    CFTypeRef result = NULL;
+    OSStatus st = SecItemCopyMatching(q, &result);
+    CFRelease(q);
+
+    if (st == errSecItemNotFound) {
+        if (result) CFRelease(result);
+        return 0;
+    }
+    if (st != errSecSuccess || !result) {
+        if (result) CFRelease(result);
+        yant_hwkey_keychain_set_osstatus_error("hwkey_keychain_load", st);
+        return -1;
+    }
+    if (CFGetTypeID(result) != CFDataGetTypeID() ||
+        CFDataGetLength((CFDataRef)result) != 32) {
+        CFRelease(result);
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: macos_keychain master key has invalid length");
+        return -1;
+    }
+    CFDataGetBytes((CFDataRef)result, CFRangeMake(0, 32), out_key);
+    CFRelease(result);
+    return 1;
+}
+
+/* Returns: 1 = stored, 2 = duplicate item already exists, 0 = error. */
+static inline int yant_hwkey_keychain_store_master_key(const uint8_t key[32]) {
+    CFMutableDictionaryRef q = yant_hwkey_keychain_base_query();
+    if (!q) {
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey failed to allocate Keychain item");
+        return 0;
+    }
+    CFDataRef data_ref = CFDataCreate(NULL, key, 32);
+    if (!data_ref) {
+        CFRelease(q);
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey failed to allocate Keychain key data");
+        return 0;
+    }
+    CFDictionarySetValue(q, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
+    CFDictionarySetValue(q, kSecValueData, data_ref);
+
+    OSStatus st = SecItemAdd(q, NULL);
+    CFRelease(data_ref);
+    CFRelease(q);
+
+    if (st == errSecSuccess) return 1;
+    if (st == errSecDuplicateItem) return 2;
+    yant_hwkey_keychain_set_osstatus_error("hwkey_keychain_store", st);
+    return 0;
+}
+
+/* Deletes the master key item from the Keychain (1 = deleted or absent, 0 = error). */
+static inline int yant_hwkey_keychain_delete_master_key(void) {
+    CFMutableDictionaryRef q = yant_hwkey_keychain_base_query();
+    if (!q) {
+        yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey failed to allocate Keychain delete query");
+        return 0;
+    }
+    OSStatus st = SecItemDelete(q);
+    CFRelease(q);
+    if (st == errSecSuccess || st == errSecItemNotFound) return 1;
+    yant_hwkey_keychain_set_osstatus_error("hwkey_keychain_delete", st);
+    return 0;
+}
+
+static inline char* yant_hwkey_keychain_seal(yant_str data) {
+    uint8_t key[32];
+    uint8_t nonce[24];
+    int rc = yant_hwkey_keychain_load_master_key(key);
+    if (rc < 0) {
+        yant_zeroize(key, sizeof(key));
+        return NULL;
+    }
+    if (rc == 0) {
+        yant_csprng_fill(key, sizeof(key));
+        int src = yant_hwkey_keychain_store_master_key(key);
+        if (src == 2) {
+            /* Concurrent writer stored the master key first; reload it. */
+            if (yant_hwkey_keychain_load_master_key(key) != 1) {
+                yant_zeroize(key, sizeof(key));
+                return NULL;
+            }
+        } else if (src != 1) {
+            yant_zeroize(key, sizeof(key));
+            return NULL;
+        }
+    }
+
+    yant_csprng_fill(nonce, sizeof(nonce));
+    yant_str nonce_hex = yant_bytes_to_hex(nonce, sizeof(nonce));
+    yant_str ct_hex = yant_crypto_aead_encrypt_raw(key, nonce, data ? data : "");
+    size_t nlen = strlen(nonce_hex);
+    size_t clen = strlen(ct_hex);
+    char* out = (char*)malloc(nlen + clen + 1U);
+    if (!out) {
+        free((void*)nonce_hex);
+        free((void*)ct_hex);
+        yant_zeroize(key, sizeof(key));
+        yant_zeroize(nonce, sizeof(nonce));
+        yant_oom();
+    }
+    memcpy(out, nonce_hex, nlen);
+    memcpy(out + nlen, ct_hex, clen);
+    out[nlen + clen] = '\0';
+    free((void*)nonce_hex);
+    free((void*)ct_hex);
+    yant_zeroize(key, sizeof(key));
+    yant_zeroize(nonce, sizeof(nonce));
+    return yant_str_own(out);
+}
+
+static inline char* yant_hwkey_keychain_unseal(yant_str blob_hex) {
+    if (!blob_hex) {
+        yant_hwkey_set_error("hwkey_unseal failed: null blob");
+        return NULL;
+    }
+    size_t hlen = strlen(blob_hex);
+    if (hlen < 48U + 32U) {
+        yant_hwkey_set_error("hwkey_unseal failed: blob too short");
+        return NULL;
+    }
+    char nonce_hex[49];
+    memcpy(nonce_hex, blob_hex, 48U);
+    nonce_hex[48] = '\0';
+    uint8_t* nonce_raw = NULL;
+    size_t nonce_len = 0;
+    if (!yant_hex_decode(nonce_hex, &nonce_raw, &nonce_len) || nonce_len != 24U) {
+        free(nonce_raw);
+        yant_hwkey_set_error("hwkey_unseal failed: malformed nonce hex");
+        return NULL;
+    }
+
+    uint8_t key[32];
+    int rc = yant_hwkey_keychain_load_master_key(key);
+    if (rc != 1) {
+        if (rc == 0) {
+            yant_hwkey_set_error("E245_HWKEY_BACKEND_UNAVAILABLE: hwkey_unseal failed (macos_keychain master key not found)");
+        }
+        yant_zeroize(key, sizeof(key));
+        yant_zeroize(nonce_raw, nonce_len);
+        free(nonce_raw);
+        return NULL;
+    }
+
+    char* pt = yant_crypto_aead_decrypt_raw(key, nonce_raw, blob_hex + 48U);
+    yant_zeroize(key, sizeof(key));
+    yant_zeroize(nonce_raw, nonce_len);
+    free(nonce_raw);
+    if (!pt) {
+        yant_hwkey_set_error("hwkey_unseal failed: authentication tag mismatch or corrupted blob");
+    }
+    return pt;
+}
+#endif /* defined(__APPLE__) && defined(YANT_HWKEY_KEYCHAIN) */
+
 static inline char* yant_raw_hwkey_seal(yant_str data) {
-#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+#if defined(__APPLE__) && defined(YANT_HWKEY_KEYCHAIN)
+    return yant_hwkey_keychain_seal(data);
+#elif defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
     return yant_hwkey_keychain_seal(data);
 #elif defined(YANT_HWKEY_ENABLE_TPM2)
     return yant_hwkey_tpm2_seal(data);
@@ -5205,7 +5504,9 @@ static inline char* yant_raw_hwkey_seal(yant_str data) {
 }
 
 static inline char* yant_raw_hwkey_unseal(yant_str blob_hex) {
-#if defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
+#if defined(__APPLE__) && defined(YANT_HWKEY_KEYCHAIN)
+    return yant_hwkey_keychain_unseal(blob_hex);
+#elif defined(YANT_HWKEY_ENABLE_KEYCHAIN) && defined(__APPLE__)
     return yant_hwkey_keychain_unseal(blob_hex);
 #elif defined(YANT_HWKEY_ENABLE_TPM2)
     return yant_hwkey_tpm2_unseal(blob_hex);

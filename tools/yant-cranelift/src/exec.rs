@@ -125,7 +125,8 @@ impl Env {
     fn assign(&mut self, name: &str, value: Value) -> Result<(), ExecError> {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(slot) = scope.get_mut(name) {
-                *slot = value;
+                let target_ty = value_type_name(slot);
+                *slot = coerce_value(value, target_ty)?;
                 return Ok(());
             }
         }
@@ -164,48 +165,250 @@ impl<'a, W: Write> Evaluator<'a, W> {
         Ok(())
     }
 
-    fn call_function(&mut self, name: &str, args: Vec<Value>) -> Result<Value, ExecError> {
-        // Builtins first.
-        match name {
-            "print" => {
-                if args.len() != 1 {
-                    return Err(ExecError::Runtime(format!(
-                        "builtin 'print' expects 1 arg, got {}",
-                        args.len()
-                    )));
-                }
+    fn eval_builtin(&mut self, name: &str, args: &[Value]) -> Option<Result<Value, ExecError>> {
+        let check_arity = |expected: usize| -> Result<(), ExecError> {
+            if args.len() != expected {
+                Err(ExecError::Runtime(format!(
+                    "builtin '{name}' expects {expected} arg(s), got {}",
+                    args.len()
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        let res = match name {
+            // Print builtins
+            "print" => (|| {
+                check_arity(1)?;
                 writeln!(self.out, "{}", args[0])
                     .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
-                return Ok(Value::Unit);
-            }
-            "print_i64" => {
-                if args.len() != 1 {
-                    return Err(ExecError::Runtime(format!(
-                        "builtin 'print_i64' expects 1 arg, got {}",
-                        args.len()
-                    )));
-                }
+                Ok(Value::Unit)
+            })(),
+            "print_i64" => (|| {
+                check_arity(1)?;
                 let val = as_i64(&args[0], "print_i64")?;
                 writeln!(self.out, "{val}")
                     .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
-                return Ok(Value::Unit);
-            }
-            "assert_eq" => {
-                if args.len() != 2 {
-                    return Err(ExecError::Runtime(format!(
-                        "builtin 'assert_eq' expects 2 args, got {}",
-                        args.len()
-                    )));
+                Ok(Value::Unit)
+            })(),
+            "print_bool" => (|| {
+                check_arity(1)?;
+                let b = expect_bool(&args[0], "print_bool")?;
+                writeln!(self.out, "{}", if b { "true" } else { "false" })
+                    .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
+                Ok(Value::Unit)
+            })(),
+            "print_f64" => (|| {
+                check_arity(1)?;
+                let v = expect_f64(&args[0], "print_f64")?;
+                writeln!(self.out, "{v}")
+                    .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
+                Ok(Value::Unit)
+            })(),
+            "print_f32" => (|| {
+                check_arity(1)?;
+                let v = expect_f32(&args[0], "print_f32")?;
+                writeln!(self.out, "{v}")
+                    .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
+                Ok(Value::Unit)
+            })(),
+            "print_u8" => (|| {
+                check_arity(1)?;
+                let v = match coerce_value(args[0].clone(), "u8")? {
+                    Value::U8(x) => x,
+                    _ => unreachable!(),
+                };
+                writeln!(self.out, "{v}")
+                    .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
+                Ok(Value::Unit)
+            })(),
+            "print_u32" => (|| {
+                check_arity(1)?;
+                let v = match coerce_value(args[0].clone(), "u32")? {
+                    Value::U32(x) => x,
+                    _ => unreachable!(),
+                };
+                writeln!(self.out, "{v}")
+                    .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
+                Ok(Value::Unit)
+            })(),
+            "print_u64" => (|| {
+                check_arity(1)?;
+                let v = match coerce_value(args[0].clone(), "u64")? {
+                    Value::U64(x) => x,
+                    _ => unreachable!(),
+                };
+                writeln!(self.out, "{v}")
+                    .map_err(|e| ExecError::Runtime(format!("write failed: {e}")))?;
+                Ok(Value::Unit)
+            })(),
+            // Assertion builtins
+            "assert" => (|| {
+                check_arity(1)?;
+                let cond = expect_bool(&args[0], "assert")?;
+                if !cond {
+                    return Err(ExecError::AssertionFailed("assert(false) failed".to_string()));
                 }
+                Ok(Value::Unit)
+            })(),
+            "assert_eq" => (|| {
+                check_arity(2)?;
                 if !values_equal(&args[0], &args[1]) {
                     return Err(ExecError::AssertionFailed(format!(
                         "{} != {}",
                         args[0], args[1]
                     )));
                 }
-                return Ok(Value::Unit);
-            }
-            _ => {}
+                Ok(Value::Unit)
+            })(),
+            "assert_str_eq" => (|| {
+                check_arity(2)?;
+                let a = expect_str(&args[0], "assert_str_eq")?;
+                let b = expect_str(&args[1], "assert_str_eq")?;
+                if a != b {
+                    return Err(ExecError::AssertionFailed(format!("'{a}' != '{b}'")));
+                }
+                Ok(Value::Unit)
+            })(),
+            // String builtins
+            "str_len" => (|| {
+                check_arity(1)?;
+                let s = expect_str(&args[0], "str_len")?;
+                Ok(Value::I64(s.len() as i64))
+            })(),
+            "str_concat" => (|| {
+                check_arity(2)?;
+                let a = expect_str(&args[0], "str_concat")?;
+                let b = expect_str(&args[1], "str_concat")?;
+                Ok(Value::Str(format!("{a}{b}")))
+            })(),
+            "str_eq" => (|| {
+                check_arity(2)?;
+                let a = expect_str(&args[0], "str_eq")?;
+                let b = expect_str(&args[1], "str_eq")?;
+                Ok(Value::Bool(a == b))
+            })(),
+            "str_contains" => (|| {
+                check_arity(2)?;
+                let hay = expect_str(&args[0], "str_contains")?;
+                let needle = expect_str(&args[1], "str_contains")?;
+                Ok(Value::Bool(hay.contains(needle)))
+            })(),
+            "str_starts_with" => (|| {
+                check_arity(2)?;
+                let s = expect_str(&args[0], "str_starts_with")?;
+                let prefix = expect_str(&args[1], "str_starts_with")?;
+                Ok(Value::Bool(s.starts_with(prefix)))
+            })(),
+            "str_ends_with" => (|| {
+                check_arity(2)?;
+                let s = expect_str(&args[0], "str_ends_with")?;
+                let suffix = expect_str(&args[1], "str_ends_with")?;
+                Ok(Value::Bool(s.ends_with(suffix)))
+            })(),
+            "str_trim" => (|| {
+                check_arity(1)?;
+                let s = expect_str(&args[0], "str_trim")?;
+                let trimmed = s.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+                Ok(Value::Str(trimmed.to_string()))
+            })(),
+            // Scalar conversion & math builtins
+            "i64_to_f64" => (|| {
+                check_arity(1)?;
+                Ok(Value::F64(as_i64(&args[0], "i64_to_f64")? as f64))
+            })(),
+            "f64_to_i64" => (|| {
+                check_arity(1)?;
+                Ok(Value::I64(expect_f64(&args[0], "f64_to_i64")? as i64))
+            })(),
+            "f64_abs" => (|| {
+                check_arity(1)?;
+                let x = expect_f64(&args[0], "f64_abs")?;
+                Ok(Value::F64(if x < 0.0 { -x } else { x }))
+            })(),
+            "i64_to_f32" => (|| {
+                check_arity(1)?;
+                Ok(Value::F32(as_i64(&args[0], "i64_to_f32")? as f32))
+            })(),
+            "f32_to_i64" => (|| {
+                check_arity(1)?;
+                Ok(Value::I64(expect_f32(&args[0], "f32_to_i64")? as i64))
+            })(),
+            "f32_to_f64" => (|| {
+                check_arity(1)?;
+                Ok(Value::F64(expect_f32(&args[0], "f32_to_f64")? as f64))
+            })(),
+            "f64_to_f32" => (|| {
+                check_arity(1)?;
+                Ok(Value::F32(expect_f64(&args[0], "f64_to_f32")? as f32))
+            })(),
+            "f32_abs" => (|| {
+                check_arity(1)?;
+                let x = expect_f32(&args[0], "f32_abs")?;
+                Ok(Value::F32(if x < 0.0 { -x } else { x }))
+            })(),
+            "i64_to_str" => (|| {
+                check_arity(1)?;
+                Ok(Value::Str(as_i64(&args[0], "i64_to_str")?.to_string()))
+            })(),
+            "u8_to_i64" => (|| {
+                check_arity(1)?;
+                match coerce_value(args[0].clone(), "u8")? {
+                    Value::U8(v) => Ok(Value::I64(v as i64)),
+                    _ => unreachable!(),
+                }
+            })(),
+            "u32_to_i64" => (|| {
+                check_arity(1)?;
+                match coerce_value(args[0].clone(), "u32")? {
+                    Value::U32(v) => Ok(Value::I64(v as i64)),
+                    _ => unreachable!(),
+                }
+            })(),
+            "u64_to_i64" => (|| {
+                check_arity(1)?;
+                match coerce_value(args[0].clone(), "u64")? {
+                    Value::U64(v) => Ok(Value::I64(v as i64)),
+                    _ => unreachable!(),
+                }
+            })(),
+            "i64_to_u64" => (|| {
+                check_arity(1)?;
+                Ok(Value::U64(as_i64(&args[0], "i64_to_u64")? as u64))
+            })(),
+            // Explicit two's-complement wrapping i64 arithmetic (never traps, matches yant_i64_wrapping_*)
+            "wrapping_add" => (|| {
+                check_arity(2)?;
+                let a = as_i64(&args[0], "wrapping_add")?;
+                let b = as_i64(&args[1], "wrapping_add")?;
+                Ok(Value::I64(a.wrapping_add(b)))
+            })(),
+            "wrapping_sub" => (|| {
+                check_arity(2)?;
+                let a = as_i64(&args[0], "wrapping_sub")?;
+                let b = as_i64(&args[1], "wrapping_sub")?;
+                Ok(Value::I64(a.wrapping_sub(b)))
+            })(),
+            "wrapping_mul" => (|| {
+                check_arity(2)?;
+                let a = as_i64(&args[0], "wrapping_mul")?;
+                let b = as_i64(&args[1], "wrapping_mul")?;
+                Ok(Value::I64(a.wrapping_mul(b)))
+            })(),
+            "wrapping_neg" => (|| {
+                check_arity(1)?;
+                let a = as_i64(&args[0], "wrapping_neg")?;
+                Ok(Value::I64(a.wrapping_neg()))
+            })(),
+            _ => return None,
+        };
+        Some(res)
+    }
+
+    fn call_function(&mut self, name: &str, args: Vec<Value>) -> Result<Value, ExecError> {
+        // Builtins first.
+        if let Some(res) = self.eval_builtin(name, &args) {
+            return res;
         }
 
         let func = *self
@@ -389,6 +592,67 @@ impl<'a, W: Write> Evaluator<'a, W> {
     }
 }
 
+fn value_type_name(val: &Value) -> &'static str {
+    match val {
+        Value::I64(_) => "i64",
+        Value::U8(_) => "u8",
+        Value::U32(_) => "u32",
+        Value::U64(_) => "u64",
+        Value::F32(_) => "f32",
+        Value::F64(_) => "f64",
+        Value::Bool(_) => "bool",
+        Value::Str(_) => "str",
+        Value::Unit => "unit",
+    }
+}
+
+fn expect_str<'a>(val: &'a Value, ctx: &str) -> Result<&'a str, ExecError> {
+    match val {
+        Value::Str(s) => Ok(s.as_str()),
+        other => Err(ExecError::Runtime(format!("expected str for {ctx}, got {other}"))),
+    }
+}
+
+fn expect_f64(val: &Value, ctx: &str) -> Result<f64, ExecError> {
+    match val {
+        Value::F64(f) => Ok(*f),
+        Value::F32(f) => Ok(*f as f64),
+        other => Err(ExecError::Runtime(format!("expected f64 for {ctx}, got {other}"))),
+    }
+}
+
+fn expect_f32(val: &Value, ctx: &str) -> Result<f32, ExecError> {
+    match val {
+        Value::F32(f) => Ok(*f),
+        Value::F64(f) => Ok(*f as f32),
+        other => Err(ExecError::Runtime(format!("expected f32 for {ctx}, got {other}"))),
+    }
+}
+
+/// Coerce untyped integer/float literals (YDIR emits `int` -> `I64`, `float` -> `F64`)
+/// to match an explicit `u8`/`u32`/`u64`/`f32` operand.
+fn unify_numeric_pair(left: Value, right: Value) -> Result<(Value, Value), ExecError> {
+    match (left, right) {
+        (l @ Value::U8(_), r @ (Value::I64(_) | Value::U64(_))) => {
+            Ok((l, coerce_value(r, "u8")?))
+        }
+        (l @ (Value::I64(_) | Value::U64(_)), r @ Value::U8(_)) => {
+            Ok((coerce_value(l, "u8")?, r))
+        }
+        (l @ Value::U32(_), r @ (Value::I64(_) | Value::U64(_))) => {
+            Ok((l, coerce_value(r, "u32")?))
+        }
+        (l @ (Value::I64(_) | Value::U64(_)), r @ Value::U32(_)) => {
+            Ok((coerce_value(l, "u32")?, r))
+        }
+        (l @ Value::U64(_), r @ Value::I64(_)) => Ok((l, coerce_value(r, "u64")?)),
+        (l @ Value::I64(_), r @ Value::U64(_)) => Ok((coerce_value(l, "u64")?, r)),
+        (l @ Value::F32(_), Value::F64(f)) => Ok((l, Value::F32(f as f32))),
+        (Value::F64(f), r @ Value::F32(_)) => Ok((Value::F32(f as f32), r)),
+        pair => Ok(pair),
+    }
+}
+
 fn expect_bool(val: &Value, ctx: &str) -> Result<bool, ExecError> {
     match val {
         Value::Bool(b) => Ok(*b),
@@ -507,6 +771,7 @@ fn eval_binary(op: &str, left: Value, right: Value) -> Result<Value, ExecError> 
 }
 
 fn eval_arith(op: &str, left: Value, right: Value) -> Result<Value, ExecError> {
+    let (left, right) = unify_numeric_pair(left, right)?;
     match (left, right) {
         (Value::I64(a), Value::I64(b)) => match op {
             "+" => a
@@ -603,6 +868,7 @@ macro_rules! eval_unsigned_arith {
 use eval_unsigned_arith;
 
 fn eval_cmp(op: &str, left: Value, right: Value) -> Result<Value, ExecError> {
+    let (left, right) = unify_numeric_pair(left, right)?;
     let ord = match (left, right) {
         (Value::I64(a), Value::I64(b)) => a.partial_cmp(&b),
         (Value::U8(a), Value::U8(b)) => a.partial_cmp(&b),
@@ -631,6 +897,7 @@ fn eval_cmp(op: &str, left: Value, right: Value) -> Result<Value, ExecError> {
 }
 
 fn eval_bitwise(op: &str, left: Value, right: Value) -> Result<Value, ExecError> {
+    let (left, right) = unify_numeric_pair(left, right)?;
     match (left, right) {
         (Value::I64(a), Value::I64(b)) => Ok(Value::I64(match op {
             "&" => a & b,

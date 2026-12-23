@@ -6,16 +6,42 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            timeout: 12
+          # macos-latest maps to ARM64; fallback to macos-14 or macos-15-intel
+          # if runner queues stall or image availability shifts.
+          - os: macos-latest
+            timeout: 15
+          - os: windows-latest
+            timeout: 18
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - name: Build yant compiler
         run: cargo build --release --locked
       - name: Run integration test suite
@@ -46,6 +72,7 @@ jobs:
 
   asan-lsan:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       YANT_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
       ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:allocator_may_return_null=1"
@@ -53,6 +80,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - name: Build yant compiler
         run: cargo build --release --locked
       - name: Run container & RC tests under ASan/UBSan/LSan

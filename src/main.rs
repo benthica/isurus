@@ -7,6 +7,7 @@ mod checker;
 mod codegen_c;
 mod codegen_ydir;
 mod diag;
+mod doc;
 mod fmt;
 mod fuzz;
 mod lexer;
@@ -47,6 +48,7 @@ fn print_usage() {
     eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
     eprintln!("  yant fetch [--ai] [--manifest <yant.toml>]");
     eprintln!("  yant fmt [--check | --stdout] <file.yant>");
+    eprintln!("  yant doc <file.yant> [--out <path>]");
     eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant audit [--manifest <yant.toml>] [--sarif] [<file.yant>]");
     eprintln!("  yant audit --diff [--ai | --autonomy-gate] <old.yant> <new.yant>");
@@ -1326,6 +1328,55 @@ fn main() {
                         exit(1);
                     } else {
                         println!("formatted: {}", path);
+                    }
+                }
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
+            }
+        }
+        "doc" => {
+            let mut file: Option<&str> = None;
+            let mut out_path: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                let arg = args[i].as_str();
+                if arg == "--out" || arg == "-o" {
+                    if i + 1 >= args.len() {
+                        eprintln!("missing path after {}", arg);
+                        exit(1);
+                    }
+                    out_path = Some(args[i + 1].clone());
+                    i += 2;
+                } else if let Some(val) = arg.strip_prefix("--out=") {
+                    out_path = Some(val.to_string());
+                    i += 1;
+                } else if arg.starts_with('-') {
+                    eprintln!("unknown flag for yant doc: {}", arg);
+                    exit(1);
+                } else {
+                    file = Some(arg);
+                    i += 1;
+                }
+            }
+            let Some(path) = file else {
+                print_usage();
+                exit(1);
+            };
+            match load_and_parse(path) {
+                Ok((src, module)) => {
+                    let markdown = doc::generate_markdown(&module, &src);
+                    if let Some(out) = out_path {
+                        if let Err(e) = fs::write(&out, &markdown) {
+                            eprintln!("failed to write {}: {}", out, e);
+                            exit(1);
+                        }
+                        println!("wrote docs: {}", out);
+                    } else {
+                        print!("{}", markdown);
                     }
                 }
                 Err(diags) => {

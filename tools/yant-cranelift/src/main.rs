@@ -512,4 +512,153 @@ mod tests {
             assert!(matches!(err, exec::ExecError::ArithTrap(_)));
         }
     }
+
+    #[test]
+    fn exec_print_and_assert_builtins() {
+        let json = r#"{
+            "ydir_version": 1,
+            "module": "print_assert_demo",
+            "functions": [
+                {
+                    "name": "main",
+                    "is_pub": true,
+                    "params": [],
+                    "ret_ty": "unit",
+                    "uses": [],
+                    "body": [
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_bool", "args": [{"kind": "bool", "value": true}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_bool", "args": [{"kind": "bool", "value": false}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_f64", "args": [{"kind": "float", "value": "3.5"}]}},
+                        {"op": "let", "name": "f", "mutable": false, "ty": "f32", "value": {"kind": "float", "value": "1.25"}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_f32", "args": [{"kind": "ident", "name": "f"}]}},
+                        {"op": "let", "name": "a", "mutable": false, "ty": "u8", "value": {"kind": "int", "value": 7}},
+                        {"op": "let", "name": "b", "mutable": false, "ty": "u32", "value": {"kind": "int", "value": 42}},
+                        {"op": "let", "name": "c", "mutable": false, "ty": "u64", "value": {"kind": "uint", "value": 99}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_u8", "args": [{"kind": "ident", "name": "a"}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_u32", "args": [{"kind": "ident", "name": "b"}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "print_u64", "args": [{"kind": "ident", "name": "c"}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "assert", "args": [{"kind": "bool", "value": true}]}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "assert_str_eq", "args": [{"kind": "str", "value": "ok"}, {"kind": "str", "value": "ok"}]}},
+                        {"op": "return", "value": null}
+                    ]
+                }
+            ]
+        }"#;
+        let module = process_ydir_json(json).expect("valid module");
+        let mut out = Vec::new();
+        let val = exec::run_module_with_writer(&module, "main", &mut out).expect("exec ok");
+        assert_eq!(val, exec::Value::Unit);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "true\nfalse\n3.5\n1.25\n7\n42\n99\n"
+        );
+
+        let fail_assert = r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"unit","uses":[],"body":[{"op":"expr","value":{"kind":"call","callee":"assert","args":[{"kind":"bool","value":false}]}}]}]}"#;
+        let err = exec::run_module_with_writer(
+            &process_ydir_json(fail_assert).unwrap(),
+            "main",
+            &mut Vec::new(),
+        )
+        .expect_err("expected assertion failure");
+        assert!(matches!(err, exec::ExecError::AssertionFailed(_)));
+
+        let fail_str_eq = r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"unit","uses":[],"body":[{"op":"expr","value":{"kind":"call","callee":"assert_str_eq","args":[{"kind":"str","value":"a"},{"kind":"str","value":"b"}]}}]}]}"#;
+        let err = exec::run_module_with_writer(
+            &process_ydir_json(fail_str_eq).unwrap(),
+            "main",
+            &mut Vec::new(),
+        )
+        .expect_err("expected assert_str_eq failure");
+        assert!(matches!(err, exec::ExecError::AssertionFailed(_)));
+    }
+
+    #[test]
+    fn exec_string_and_conversion_and_wrapping_builtins() {
+        let json = format!(
+            r#"{{
+            "ydir_version": 1,
+            "module": "builtins_demo",
+            "functions": [
+                {{
+                    "name": "main",
+                    "is_pub": true,
+                    "params": [],
+                    "ret_ty": "i64",
+                    "uses": [],
+                    "body": [
+                        {{"op": "let", "name": "s", "mutable": false, "ty": "str", "value": {{"kind": "call", "callee": "str_trim", "args": [{{"kind": "str", "value": "  hello yant\r\n"}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_str_eq", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "hello yant"}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "str_len", "args": [{{"kind": "ident", "name": "s"}}]}}, {{"kind": "int", "value": 10}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_eq", "args": [{{"kind": "call", "callee": "str_concat", "args": [{{"kind": "str", "value": "a"}}, {{"kind": "str", "value": "b"}}]}}, {{"kind": "str", "value": "ab"}}]}} ]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_contains", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "yant"}}]}} ]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_starts_with", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "hello"}}]}} ]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_ends_with", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "yant"}}]}} ]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_str_eq", "args": [{{"kind": "call", "callee": "i64_to_str", "args": [{{"kind": "int", "value": -42}}]}}, {{"kind": "str", "value": "-42"}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "f64_to_i64", "args": [{{"kind": "call", "callee": "f64_abs", "args": [{{"kind": "call", "callee": "i64_to_f64", "args": [{{"kind": "int", "value": -9}}]}}]}}]}}, {{"kind": "int", "value": 9}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "f32_to_i64", "args": [{{"kind": "call", "callee": "f32_abs", "args": [{{"kind": "call", "callee": "i64_to_f32", "args": [{{"kind": "int", "value": -7}}]}}]}}]}}, {{"kind": "int", "value": 7}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "f64_to_i64", "args": [{{"kind": "call", "callee": "f32_to_f64", "args": [{{"kind": "call", "callee": "f64_to_f32", "args": [{{"kind": "float", "value": "12.0"}}]}}]}}]}}, {{"kind": "int", "value": 12}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "u8_to_i64", "args": [{{"kind": "int", "value": 200}}]}}, {{"kind": "int", "value": 200}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "u32_to_i64", "args": [{{"kind": "int", "value": 1000}}]}}, {{"kind": "int", "value": 1000}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "u64_to_i64", "args": [{{"kind": "call", "callee": "i64_to_u64", "args": [{{"kind": "int", "value": -5}}]}}]}}, {{"kind": "int", "value": -5}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "wrapping_add", "args": [{{"kind": "int", "value": {max}}},{{"kind": "int", "value": 1}}]}}, {{"kind": "int", "value": {min}}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "wrapping_sub", "args": [{{"kind": "int", "value": {min}}},{{"kind": "int", "value": 1}}]}}, {{"kind": "int", "value": {max}}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "wrapping_mul", "args": [{{"kind": "int", "value": {max}}},{{"kind": "int", "value": 2}}]}}, {{"kind": "int", "value": -2}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "wrapping_neg", "args": [{{"kind": "int", "value": {min}}}]}}, {{"kind": "int", "value": {min}}}]}}}},
+                        {{"op": "return", "value": {{"kind": "int", "value": 0}}}}
+                    ]
+                }}
+            ]
+        }}"#,
+            max = i64::MAX,
+            min = i64::MIN
+        );
+        let module = process_ydir_json(&json).expect("valid module");
+        let mut out = Vec::new();
+        let val = exec::run_module_with_writer(&module, "main", &mut out).expect("exec ok");
+        assert_eq!(val, exec::Value::I64(0));
+    }
+
+    #[test]
+    fn exec_unsigned_literal_unification_and_exit_106_traps() {
+        let ok_json = r#"{
+            "ydir_version": 1,
+            "module": "unsigned_ops",
+            "functions": [
+                {
+                    "name": "main",
+                    "is_pub": true,
+                    "params": [],
+                    "ret_ty": "u8",
+                    "uses": [],
+                    "body": [
+                        {"op": "let", "name": "x", "mutable": true, "ty": "u8", "value": {"kind": "int", "value": 10}},
+                        {"op": "assign", "name": "x", "value": {"kind": "binary", "op": "+", "left": {"kind": "ident", "name": "x"}, "right": {"kind": "int", "value": 5}}},
+                        {"op": "assign", "name": "x", "value": {"kind": "binary", "op": "<<", "left": {"kind": "ident", "name": "x"}, "right": {"kind": "int", "value": 1}}},
+                        {"op": "expr", "value": {"kind": "call", "callee": "assert", "args": [{"kind": "binary", "op": "<", "left": {"kind": "ident", "name": "x"}, "right": {"kind": "int", "value": 255}}]}},
+                        {"op": "return", "value": {"kind": "ident", "name": "x"}}
+                    ]
+                }
+            ]
+        }"#;
+        let module = process_ydir_json(ok_json).expect("valid module");
+        let val =
+            exec::run_module_with_writer(&module, "main", &mut Vec::new()).expect("exec ok");
+        assert_eq!(val, exec::Value::U8(30));
+
+        let trap_cases = [
+            // u8 add overflow via literal unification -> exit 106
+            r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"u8","uses":[],"body":[{"op":"let","name":"x","mutable":false,"ty":"u8","value":{"kind":"int","value":250}},{"op":"return","value":{"kind":"binary","op":"+","left":{"kind":"ident","name":"x"},"right":{"kind":"int","value":10}}}]}]}"#,
+            // u32 div by zero -> exit 106
+            r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"u32","uses":[],"body":[{"op":"let","name":"x","mutable":false,"ty":"u32","value":{"kind":"int","value":10}},{"op":"return","value":{"kind":"binary","op":"/","left":{"kind":"ident","name":"x"},"right":{"kind":"int","value":0}}}]}]}"#,
+            // u64 sub underflow -> exit 106
+            r#"{"ydir_version":1,"module":"t","functions":[{"name":"main","is_pub":true,"params":[],"ret_ty":"u64","uses":[],"body":[{"op":"let","name":"x","mutable":false,"ty":"u64","value":{"kind":"uint","value":0}},{"op":"return","value":{"kind":"binary","op":"-","left":{"kind":"ident","name":"x"},"right":{"kind":"int","value":1}}}]}]}"#,
+        ];
+        for json in &trap_cases {
+            let m = process_ydir_json(json).expect("valid schema");
+            let err = exec::run_module_with_writer(&m, "main", &mut Vec::new())
+                .expect_err("expected exit 106 arith trap");
+            assert_eq!(err.exit_code(), rt::ARITH_TRAP_EXIT_CODE as u8);
+            assert!(matches!(err, exec::ExecError::ArithTrap(_)));
+        }
+    }
 }

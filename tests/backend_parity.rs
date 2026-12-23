@@ -1,0 +1,327 @@
+//! Backend parity integration tests: C99 (`--backend c99`) vs `yant-cranelift` (`--backend cranelift`).
+//!
+//! Compares exact stdout and exit codes (including arithmetic trap `106` and
+//! assertion failure `101`) across representative scalar Yant programs, and
+//! verifies the `--backend auto` fallback path to C99 for unsupported constructs.
+//!
+//! Locate `yant-cranelift` via `YANT_CRANELIFT`, sibling of `current_exe()`,
+//! `tools/yant-cranelift/target/{release,debug}/yant-cranelift`, or `PATH`.
+//! If `yant-cranelift` has not been built, tests print a `SKIP` notice and pass
+//! so root `cargo test` stays green without requiring the optional companion crate.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn yant_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_yant")
+}
+
+fn find_yant_cranelift() -> Option<PathBuf> {
+    if let Ok(val) = env::var("YANT_CRANELIFT") {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+
+    let bin_name = if cfg!(windows) {
+        "yant-cranelift.exe"
+    } else {
+        "yant-cranelift"
+    };
+
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join(bin_name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            if let Some(parent) = dir.parent() {
+                let sibling_parent = parent.join(bin_name);
+                if sibling_parent.is_file() {
+                    return Some(sibling_parent);
+                }
+            }
+        }
+    }
+
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for profile in ["release", "debug"] {
+        let candidate = manifest_dir
+            .join("tools")
+            .join("yant-cranelift")
+            .join("target")
+            .join(profile)
+            .join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    if let Some(paths) = env::var_os("PATH") {
+        for dir in env::split_paths(&paths) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+fn write_temp_yant(name: &str, src: &str) -> PathBuf {
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let dir = env::temp_dir().join(format!("yant_backend_parity_{pid}_{id}"));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join(format!("{name}.yant"));
+    fs::write(&path, src).expect("write temp .yant file");
+    path
+}
+
+fn run_with_backend(path: &Path, backend: &str, cranelift_bin: &Path) -> (Output, Duration) {
+    let start = Instant::now();
+    let output = Command::new(yant_bin())
+        .args(["run", "--backend", backend])
+        .arg(path)
+        .env("YANT_CRANELIFT", cranelift_bin)
+        .output()
+        .expect("spawn yant run");
+    (output, start.elapsed())
+}
+
+fn assert_parity(name: &str, src: &str, expected_exit: i32, expected_stdout: &str) {
+    let Some(cranelift_bin) = find_yant_cranelift() else {
+        eprintln!("SKIP {name}: yant-cranelift binary not found");
+        return;
+    };
+
+    let path = write_temp_yant(name, src);
+    let (c99_out, _c99_dur) = run_with_backend(&path, "c99", &cranelift_bin);
+    let (cl_out, _cl_dur) = run_with_backend(&path, "cranelift", &cranelift_bin);
+    let _ = fs::remove_file(&path);
+    if let Some(dir) = path.parent() {
+        let _ = fs::remove_dir(dir);
+    }
+
+    let c99_code = c99_out.status.code().unwrap_or(-1);
+    let cl_code = cl_out.status.code().unwrap_or(-1);
+    let c99_stdout = String::from_utf8_lossy(&c99_out.stdout);
+    let cl_stdout = String::from_utf8_lossy(&cl_out.stdout);
+    let c99_stderr = String::from_utf8_lossy(&c99_out.stderr);
+    let cl_stderr = String::from_utf8_lossy(&cl_out.stderr);
+
+    assert_eq!(
+        c99_code, expected_exit,
+        "[{name}] C99 exit code mismatch (stderr: {c99_stderr})"
+    );
+    assert_eq!(
+        cl_code, expected_exit,
+        "[{name}] Cranelift exit code mismatch (stderr: {cl_stderr})"
+    );
+    assert_eq!(
+        c99_stdout, expected_stdout,
+        "[{name}] C99 stdout mismatch"
+    );
+    assert_eq!(
+        cl_stdout, expected_stdout,
+        "[{name}] Cranelift stdout mismatch"
+    );
+    assert_eq!(
+        cl_stdout, c99_stdout,
+        "[{name}] stdout parity mismatch between C99 and Cranelift"
+    );
+}
+
+#[test]
+fn parity_hello_and_print_i64() {
+    let src = r#"mod p_hello
+
+pub fn main() -> i64
+    uses [IO]
+{
+    print("hello parity")
+    print_i64(42)
+    return 0
+}
+"#;
+    assert_parity("hello_print", src, 0, "hello parity\n42\n");
+}
+
+#[test]
+fn parity_arithmetic_and_precedence() {
+    let src = r#"mod p_arith
+
+pub fn main() -> i64
+    uses [IO]
+{
+    print_i64(7 + 5)
+    print_i64(7 - 12)
+    print_i64(6 * 7)
+    print_i64(-7 / 2)
+    print_i64(-7 % 2)
+    print_i64(2 + 3 * 4 - 1)
+    let x: i64 = 10
+    let y: i64 = 3
+    print_i64((x + y) * (x - y))
+    if x > y && y > 0 {
+        print("cond_true")
+    } else {
+        print("cond_false")
+    }
+    return 0
+}
+"#;
+    assert_parity(
+        "arith_prec",
+        src,
+        0,
+        "12\n-5\n42\n-3\n-1\n13\n91\ncond_true\n",
+    );
+}
+
+#[test]
+fn parity_while_loop_break_continue() {
+    let src = r#"mod p_loop
+
+pub fn main() -> i64
+    uses [IO]
+{
+    let mut i: i64 = 0
+    let mut sum: i64 = 0
+    while i < 100 {
+        i = i + 1
+        if i % 2 == 0 {
+            continue
+        }
+        if i > 50 {
+            break
+        }
+        sum = sum + i
+    }
+    print_i64(sum)
+    return 0
+}
+"#;
+    // Sum of odd integers 1..=49 = 25^2 = 625
+    assert_parity("loop_bc", src, 0, "625\n");
+}
+
+#[test]
+fn parity_recursive_fib() {
+    let src = r#"mod p_fib
+
+fn fib(n: i64) -> i64 {
+    if n <= 1 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+pub fn main() -> i64
+    uses [IO]
+{
+    print_i64(fib(15))
+    return 0
+}
+"#;
+    assert_parity("rec_fib", src, 0, "610\n");
+}
+
+#[test]
+fn parity_trap_div_by_zero_exit_106() {
+    let src = r#"mod p_div0
+
+fn div_rt(a: i64, b: i64) -> i64 {
+    return a / b
+}
+
+pub fn main() -> i64
+    uses [IO]
+{
+    let c: i64 = div_rt(10, 0)
+    print_i64(c)
+    return 0
+}
+"#;
+    assert_parity("trap_div0", src, 106, "");
+}
+
+#[test]
+fn parity_trap_i64_overflow_exit_106() {
+    let src = r#"mod p_ovf
+
+pub fn main() -> i64
+    uses [IO]
+{
+    let a: i64 = 9223372036854775807
+    let b: i64 = 1
+    let c: i64 = a + b
+    print_i64(c)
+    return 0
+}
+"#;
+    assert_parity("trap_overflow", src, 106, "");
+}
+
+#[test]
+fn parity_auto_fallback_on_struct() {
+    let Some(cranelift_bin) = find_yant_cranelift() else {
+        eprintln!("SKIP fallback_struct: yant-cranelift binary not found");
+        return;
+    };
+
+    let src = r#"mod p_struct
+
+struct Point {
+    x: i64,
+    y: i64
+}
+
+pub fn main() -> i64
+    uses [IO]
+{
+    let p: Point = Point { x: 3, y: 4 }
+    print_i64(p.x + p.y)
+    return 0
+}
+"#;
+    let path = write_temp_yant("fallback_struct", src);
+    let (c99_out, _) = run_with_backend(&path, "c99", &cranelift_bin);
+    let (auto_out, _) = run_with_backend(&path, "auto", &cranelift_bin);
+    let (cl_out, _) = run_with_backend(&path, "cranelift", &cranelift_bin);
+    let _ = fs::remove_file(&path);
+    if let Some(dir) = path.parent() {
+        let _ = fs::remove_dir(dir);
+    }
+
+    assert_eq!(c99_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&c99_out.stdout), "7\n");
+
+    // Auto backend should transparently fall back to C99 and produce identical output.
+    assert_eq!(auto_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&auto_out.stdout), "7\n");
+    let auto_stderr = String::from_utf8_lossy(&auto_out.stderr);
+    assert!(
+        auto_stderr.contains("falling back to C99"),
+        "expected fallback message in auto stderr, got: {auto_stderr}"
+    );
+
+    // Explicit --backend cranelift must fail cleanly with exit 1 when unsupported.
+    assert_eq!(cl_out.status.code(), Some(1));
+    let cl_stderr = String::from_utf8_lossy(&cl_out.stderr);
+    assert!(
+        cl_stderr.contains("cranelift backend unavailable"),
+        "expected unavailable message in cranelift stderr, got: {cl_stderr}"
+    );
+}
