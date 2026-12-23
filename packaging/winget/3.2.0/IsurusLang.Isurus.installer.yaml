@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: IsurusLang.Isurus
+PackageVersion: 3.2.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: isurus.exe
+  PortableCommandAlias: isurus
+Commands:
+- isurus
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/benthica/isurus/releases/download/v3.2.0/isurus-windows-x86_64.zip
+  InstallerSha256: 66F3FB5B660673AB092754B2CA91274766612F7B3F5CA1C0C852ADCBB0406CF3
+ManifestType: installer
+ManifestVersion: 1.28.0
