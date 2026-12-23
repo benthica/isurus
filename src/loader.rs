@@ -130,9 +130,13 @@ pub fn load_module_dag_with_context(
     // without E201_UNKNOWN_SYMBOL or cross-module symbol collisions.
     let mut structs = Vec::new();
     let mut enums = Vec::new();
+    let mut traits = Vec::new();
+    let mut impls = Vec::new();
     let mut functions = Vec::new();
     let mut seen_structs: HashMap<String, ()> = HashMap::new();
     let mut seen_enums: HashMap<String, ()> = HashMap::new();
+    let mut seen_traits: HashMap<String, ()> = HashMap::new();
+    let mut seen_impls: HashMap<(String, String), ()> = HashMap::new();
     let mut seen_fns: HashMap<String, ()> = HashMap::new();
 
     for (dep_path, mut dep) in loaded {
@@ -147,6 +151,16 @@ pub fn load_module_dag_with_context(
                 enums.push(e);
             }
         }
+        for tr in dep.traits {
+            if seen_traits.insert(tr.name.clone(), ()).is_none() {
+                traits.push(tr);
+            }
+        }
+        for im in dep.impls {
+            if seen_impls.insert((im.trait_name.clone(), im.target_ty.c_mangled()), ()).is_none() {
+                impls.push(im);
+            }
+        }
         for f in dep.functions {
             if f.name != "main" && seen_fns.insert(f.name.clone(), ()).is_none() {
                 functions.push(f);
@@ -156,10 +170,14 @@ pub fn load_module_dag_with_context(
 
     structs.extend(merged.structs);
     enums.extend(merged.enums);
+    traits.extend(merged.traits);
+    impls.extend(merged.impls);
     functions.extend(merged.functions);
 
     merged.structs = structs;
     merged.enums = enums;
+    merged.traits = traits;
+    merged.impls = impls;
     merged.functions = functions;
 
     Ok(merged)

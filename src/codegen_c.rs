@@ -2931,7 +2931,7 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                         }
                     }
                     _ => {
-                        if let Some(mangled) = self.type_info.resolved_methods.get(&expr.span).cloned() {
+                        if let Some(mangled) = self.type_info.resolved_methods.get(&(f.name.clone(), expr.span)).cloned() {
                             let mut call_args = vec![rc];
                             for a in args {
                                 call_args.push(self.emit_expr(a, f, indent, prelude));

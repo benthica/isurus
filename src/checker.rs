@@ -182,7 +182,7 @@ pub struct TypeInfo {
     pub expr_types: HashMap<Span, Type>,
     pub let_types: HashMap<Span, Type>,
     pub for_elem_types: HashMap<Span, Type>,
-    pub resolved_methods: HashMap<Span, String>,
+    pub resolved_methods: HashMap<(String, Span), String>,
     pub closure_captures: HashMap<Span, Vec<CaptureInfo>>,
 }
 
@@ -1660,6 +1660,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             .unwrap_or(&[]);
         let mut checker = FnChecker {
             file,
+            current_fn: f.name.clone(),
             fns: &fns,
             fn_contracts: &fn_contracts,
             trait_methods: &trait_methods,
@@ -1737,6 +1738,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         for f in &im.methods {
             let mut fc = FnChecker {
                 file,
+                current_fn: f.name.clone(),
                 fns: &fns,
                 fn_contracts: &fn_contracts,
                 trait_methods: &trait_methods,
@@ -1877,6 +1879,7 @@ fn validate_type(
 
 struct FnChecker<'a> {
     file: &'a str,
+    current_fn: String,
     fns: &'a HashMap<String, FnSig>,
     fn_contracts: &'a HashMap<String, FnContract>,
     trait_methods: &'a HashMap<(String, String), (String, FnSig)>,
@@ -4678,7 +4681,7 @@ impl<'a> FnChecker<'a> {
                                     );
                                 }
                             }
-                            self.type_info.resolved_methods.insert(expr.span, mangled.clone());
+                            self.type_info.resolved_methods.insert((self.current_fn.clone(), expr.span), mangled.clone());
                             Some(sig.ret.clone())
                         } else if let (Type::Vec(elem), "at") = (&recv_ty, method.as_str()) {
                             self.err_patch(
