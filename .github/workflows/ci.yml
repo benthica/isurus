@@ -82,7 +82,7 @@ jobs:
             "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
             "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
           done
-          for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe; do
+          for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation; do
             if [ -f "packages/$pkg/isurus.toml" ]; then
               "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
               "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
@@ -98,6 +98,11 @@ jobs:
             "$ISURUS_BIN" check --manifest "examples/api_web_edge_kit/isurus.toml"
             "$ISURUS_BIN" audit --manifest "examples/api_web_edge_kit/isurus.toml"
             "$ISURUS_BIN" test "examples/api_web_edge_kit/test_api_web_edge_kit.isr"
+          fi
+          if [ -f "examples/http_conditional_kit/isurus.toml" ]; then
+            "$ISURUS_BIN" check --manifest "examples/http_conditional_kit/isurus.toml"
+            "$ISURUS_BIN" audit --manifest "examples/http_conditional_kit/isurus.toml"
+            "$ISURUS_BIN" test "examples/http_conditional_kit/test_http_conditional_kit.isr"
           fi
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
