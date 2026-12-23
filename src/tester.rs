@@ -111,10 +111,17 @@ static void isurus_test_contract_fail(const char* kind, const char* fn_name, con
 
     let mut runner = String::from("\nint main(void) {\n    isurus_assert_fail_hook = isurus_test_assert_fail;\n");
     for t in &tests {
-        runner.push_str(&format!(
-            "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        isurus_fn_{}();\n        printf(\"ISURUS_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
-            t.name, t.name, t.name
-        ));
+        if matches!(t.ret_ty, Type::Bool) {
+            runner.push_str(&format!(
+                "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        if (isurus_fn_{}()) {{\n            printf(\"ISURUS_TEST_PASS|{}\\n\");\n        }} else {{\n            printf(\"ISURUS_TEST_FAIL|{}|returned false\\n\");\n        }}\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
+                t.name, t.name, t.name, t.name
+            ));
+        } else {
+            runner.push_str(&format!(
+                "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        isurus_fn_{}();\n        printf(\"ISURUS_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
+                t.name, t.name, t.name
+            ));
+        }
     }
     runner.push_str("    return 0;\n}\n");
     base_c.push_str(&runner);
