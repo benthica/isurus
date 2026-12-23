@@ -2054,12 +2054,17 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     CheckResult { diags, type_info }
 }
 
-fn is_json_mvp_field_type(ty: &Type, structs: &HashMap<String, &StructDecl>) -> bool {
+fn is_json_field_type(ty: &Type, structs: &HashMap<String, &StructDecl>) -> bool {
     match ty {
         Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
         Type::Named(n) => structs
             .get(n)
             .is_some_and(|st| st.derives.iter().any(|d| d == "Json")),
+        // opt[opt[T]] is ambiguous in JSON (null cannot distinguish None from Some(None)).
+        Type::Opt(inner) => {
+            !matches!(inner.as_ref(), Type::Opt(_)) && is_json_field_type(inner, structs)
+        }
+        Type::Vec(inner) => is_json_field_type(inner, structs),
         _ => false,
     }
 }
@@ -2124,7 +2129,7 @@ fn check_and_register_derives(
             ));
         }
         for f in &s.fields {
-            if !is_json_mvp_field_type(&f.ty, structs) {
+            if !is_json_field_type(&f.ty, structs) {
                 valid = false;
                 let msg = if matches!(f.ty, Type::Secret(_)) {
                     format!(
@@ -2135,7 +2140,7 @@ fn check_and_register_derives(
                     )
                 } else {
                     format!(
-                        "#[derive(Json)] field '{}.{}' has unsupported type '{}' (MVP supports i64, f64, bool, str, and nested #[derive(Json)] structs)",
+                        "#[derive(Json)] field '{}.{}' has unsupported type '{}' (supported: i64, f64, bool, str, opt[T], vec[T], and nested #[derive(Json)] structs)",
                         s.name,
                         f.name,
                         f.ty.display()
@@ -6036,8 +6041,8 @@ struct Plain { x: i64 }
 #[derive(Json)]
 struct Bad {
     s: secret[i64],
-    v: vec[i64],
-    o: opt[i64],
+    m: map[i64, i64],
+    oo: opt[opt[i64]],
     p: Plain,
 }
 "#,

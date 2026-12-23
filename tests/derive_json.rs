@@ -310,18 +310,94 @@ fn checker_rejects_secret_field_derive() {
 }
 
 #[test]
-fn checker_rejects_vec_field_derive() {
-    let case = TempCase::new("check_vec");
+fn roundtrip_vec_opt_and_nested_collections() {
+    let case = TempCase::new("collections");
+    let src = r#"mod derive_collections
+#[derive(Json)]
+struct Inner {
+    tag: str,
+    n: i64,
+}
+
+#[derive(Json)]
+struct Payload {
+    ids: vec[i64],
+    names: vec[str],
+    maybe: opt[str],
+    missing: opt[i64],
+    inner: opt[Inner],
+    inners: vec[Inner],
+    nested: vec[vec[i64]],
+    opts: vec[opt[str]],
+}
+
+pub fn main() uses [IO] {
+    let ids: vec[i64] = [1, 2, 3]
+    let names: vec[str] = ["a", "b"]
+    let inners: vec[Inner] = [Inner { tag: "x", n: 1 }, Inner { tag: "y", n: 2 }]
+    let n1: vec[i64] = [4, 5]
+    let nested: vec[vec[i64]] = [n1]
+    let o1: opt[str] = Some("p")
+    let o2: opt[str] = None
+    let opts: vec[opt[str]] = [o1, o2]
+    let orig = Payload {
+        ids: ids, names: names, maybe: Some("hi"), missing: None,
+        inner: Some(Inner { tag: "solo", n: -9 }),
+        inners: inners, nested: nested, opts: opts,
+    }
+    let encoded = Payload_to_json(orig)
+    print(encoded)
+    match Payload_from_json(encoded) {
+        Ok(v) => {
+            let re = Payload_to_json(v)
+            print(re)
+            if str_eq(re, encoded) { print("roundtrip_ok") } else { print("roundtrip_mismatch") }
+        }
+        Err(e) => { print("err:") print(e) }
+    }
+    match Payload_from_json("{\"ids\":[],\"names\":[],\"maybe\":null,\"missing\":null,\"inner\":null,\"inners\":[],\"nested\":[],\"opts\":[]}") {
+        Ok(v) => {
+            let mut nulls_ok = true
+            match v.maybe { None => {} Some(_) => { nulls_ok = false } }
+            match v.missing { None => {} Some(_) => { nulls_ok = false } }
+            match v.inner { None => {} Some(_) => { nulls_ok = false } }
+            if nulls_ok { print("nulls_ok") } else { print("nulls_bad") }
+        }
+        Err(e) => { print("null_err:") print(e) }
+    }
+    match Payload_from_json("{\"ids\":[1,\"x\"],\"names\":[],\"maybe\":null,\"missing\":null,\"inner\":null,\"inners\":[],\"nested\":[],\"opts\":[]}") {
+        Ok(_) => print("unexpected_ok"),
+        Err(e) => { print("vec_err:") print(e) }
+    }
+    match Payload_from_json("{\"ids\":[],\"names\":[],\"missing\":null,\"inner\":null,\"inners\":[],\"nested\":[],\"opts\":[]}") {
+        Ok(_) => print("unexpected_ok_missing"),
+        Err(e) => { print("missing_err:") print(e) }
+    }
+}
+"#;
+    let file = case.write_file("collections.isr", src);
+    let out = case.run_isurus("run", &file);
+    assert!(out.status.success(), "stderr: {}", stderr_norm(&out));
+    let encoded = r#"{"ids":[1,2,3],"names":["a","b"],"maybe":"hi","missing":null,"inner":{"tag":"solo","n":-9},"inners":[{"tag":"x","n":1},{"tag":"y","n":2}],"nested":[[4,5]],"opts":["p",null]}"#;
+    let expected = format!(
+        "{encoded}\n{encoded}\nroundtrip_ok\nnulls_ok\nvec_err:\ninvalid type for field: ids\nmissing_err:\nmissing field: maybe\n"
+    );
+    assert_eq!(stdout_norm(&out), expected);
+}
+
+#[test]
+fn checker_rejects_map_field_derive() {
+    let case = TempCase::new("check_map");
     let file = case.write_file(
-        "check_vec.isr",
-        "mod derive_vec\n#[derive(Json)]\nstruct V { items: vec[i64] }\n",
+        "check_map.isr",
+        "mod derive_map\n#[derive(Json)]\nstruct V { items: map[i64, i64] }\n",
     );
     let out = case.run_isurus("check", &file);
-    assert!(!out.status.success(), "expected non-zero exit for vec[T] field derive");
+    assert!(!out.status.success(), "expected non-zero exit for map[K, V] field derive");
     let stderr = stderr_norm(&out);
     assert!(stderr.contains("E202_TYPE_MISMATCH"), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("#[derive(Json)] field 'V.items' has unsupported type 'vec[i64]' (MVP supports i64, f64, bool, str, and nested #[derive(Json)] structs)"),
+        stderr.contains("#[derive(Json)] field 'V.items' has unsupported type 'map[i64, i64]' (supported: i64, f64, bool, str, opt[T], vec[T], and nested #[derive(Json)] structs)"),
         "stderr:\n{stderr}"
     );
 }

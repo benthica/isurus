@@ -775,12 +775,26 @@ impl<'a> CGen<'a> {
         let Some(s) = self.structs.get(name) else {
             return false;
         };
-        s.fields.iter().any(|f| match &f.ty {
+        s.fields
+            .iter()
+            .any(|f| self.type_has_rc_inner(&f.ty, visited))
+    }
+
+    /// True when a value of `ty` owns heap/RC payload that must be dropped.
+    /// Unlike [`Self::is_managed_ty`] this looks through `opt[T]`.
+    fn type_has_rc_inner(&self, ty: &Type, visited: &mut HashSet<String>) -> bool {
+        match ty {
             Type::Str => true,
+            Type::Opt(inner) => self.type_has_rc_inner(inner, visited),
             t if t.is_rc() => true,
             Type::Named(n) => self.struct_has_rc_fields_inner(n, visited),
             _ => false,
-        })
+        }
+    }
+
+    fn ty_needs_rc(&self, ty: &Type) -> bool {
+        let mut visited = HashSet::new();
+        self.type_has_rc_inner(ty, &mut visited)
     }
 
     fn struct_has_rc_fields(&self, name: &str) -> bool {
@@ -813,14 +827,225 @@ impl<'a> CGen<'a> {
         if s.is_linear || !s.type_params.is_empty() || !s.derives.iter().any(|d| d == "Json") {
             return false;
         }
-        s.fields.iter().all(|f| match &f.ty {
+        s.fields
+            .iter()
+            .all(|f| self.json_field_supported(&f.ty, visited))
+    }
+
+    fn json_field_supported(&self, ty: &Type, visited: &mut HashSet<String>) -> bool {
+        match ty {
             Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
             Type::Named(n) => match self.structs.get(n) {
                 Some(sub) => self.is_json_derive_mvp_struct_inner(sub, visited),
                 None => false,
             },
+            Type::Opt(inner) => {
+                !matches!(inner.as_ref(), Type::Opt(_)) && self.json_field_supported(inner, visited)
+            }
+            Type::Vec(inner) => self.json_field_supported(inner, visited),
             _ => false,
-        })
+        }
+    }
+
+    fn emit_json_encode(&mut self, ty: &Type, expr: &str) {
+        match ty {
+            Type::I64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_i64(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::Str => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_json_str(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::Bool => {
+                self.out.push_str(&format!("    if ({expr}) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"true\", 4u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"false\", 5u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::F64 => {
+                self.out.push_str(&format!(
+                    "    if (isurus_json_isfinite({expr})) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.17g\", {expr});\n"
+                ));
+                self.out.push_str(
+                    "        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Named(sub) => self.out.push_str(&format!(
+                "    if (isurus_struct_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::Opt(inner) => {
+                self.out.push_str(&format!("    if (({expr}).is_some) {{\n"));
+                self.emit_json_encode(inner, &format!("({expr}).value"));
+                self.out.push_str(
+                    "    } else {\n        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("i");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"[\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \",\", 1u) != 0) return -1; }}\n"
+                ));
+                self.emit_json_encode(inner, &format!("({expr})->data[{idx}]"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"]\", 1u) != 0) return -1;\n",
+                );
+            }
+            _ => unreachable!("filtered by is_json_derive_mvp_struct"),
+        }
+    }
+
+    fn emit_json_decode(
+        &mut self,
+        ty: &Type,
+        target: &str,
+        label: &str,
+        vs: &str,
+        ve: &str,
+        depth: &str,
+        tmp: &str,
+    ) {
+        match ty {
+            Type::I64 => self.out.push_str(&format!(
+                "    if (!isurus_jx_range_i64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+            )),
+            Type::F64 => self.out.push_str(&format!(
+                "    if (!isurus_jx_range_f64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+            )),
+            Type::Bool => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!(
+                    "        size_t {tmp}_bn = (size_t)({ve} - {vs});\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({tmp}_bn == 4u && memcmp({vs}, \"true\", 4u) == 0) {target} = true;\n"
+                ));
+                self.out.push_str(&format!(
+                    "        else if ({tmp}_bn == 5u && memcmp({vs}, \"false\", 5u) == 0) {target} = false;\n"
+                ));
+                self.out.push_str(&format!(
+                    "        else {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str("    }\n");
+            }
+            Type::Str => {
+                self.out.push_str(&format!(
+                    "    if ({ve} < {vs} + 2 || *{vs} != '\"' || *({ve} - 1) != '\"') {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!(
+                    "    {target} = isurus_str_own(isurus_jx_decode_string({vs}, {ve}));\n"
+                ));
+            }
+            Type::Named(sub) => {
+                self.out.push_str(&format!(
+                    "    if ({vs} >= {ve} || *{vs} != '{{') {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!(
+                    "        size_t {tmp}_sub_len = (size_t)({ve} - {vs});\n"
+                ));
+                self.out.push_str(&format!(
+                    "        char* {tmp}_sub_buf = (char*)malloc({tmp}_sub_len + 1u);\n"
+                ));
+                self.out.push_str(&format!("        if (!{tmp}_sub_buf) isurus_oom();\n"));
+                self.out.push_str(&format!(
+                    "        memcpy({tmp}_sub_buf, {vs}, {tmp}_sub_len);\n"
+                ));
+                self.out.push_str(&format!(
+                    "        {tmp}_sub_buf[{tmp}_sub_len] = '\\0';\n"
+                ));
+                self.out.push_str(&format!(
+                    "        isurus_res_{sub}_str {tmp}_sub_res = isurus_struct_{sub}_from_json_depth({tmp}_sub_buf, {depth});\n"
+                ));
+                self.out.push_str(&format!("        free({tmp}_sub_buf);\n"));
+                self.out.push_str(&format!(
+                    "        if (!{tmp}_sub_res.is_ok) {{ err_msg = {tmp}_sub_res.data.err; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!(
+                    "        {target} = {tmp}_sub_res.data.ok;\n"
+                ));
+                self.out.push_str("    }\n");
+            }
+            Type::Opt(inner) => {
+                let oct = self.c_type(ty);
+                let ict = self.c_type(inner);
+                self.out.push_str(&format!(
+                    "    if (({ve} - {vs}) == 4 && memcmp({vs}, \"null\", 4u) == 0) {{\n"
+                ));
+                self.out.push_str(&format!("        {target} = {oct}_none();\n"));
+                self.out.push_str("    } else {\n");
+                self.out.push_str(&format!(
+                    "        {ict} {tmp}_v;\n        memset(&{tmp}_v, 0, sizeof({tmp}_v));\n"
+                ));
+                self.out.push_str(&format!(
+                    "        {target} = {oct}_some({tmp}_v);\n"
+                ));
+                self.emit_json_decode(
+                    inner,
+                    &format!("{target}.value"),
+                    label,
+                    vs,
+                    ve,
+                    depth,
+                    &format!("{tmp}_i"),
+                );
+                self.out.push_str("    }\n");
+            }
+            Type::Vec(inner) => {
+                let vct = self.c_type(ty);
+                let ict = self.c_type(inner);
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        isurus_jx_arr_cur {tmp}_arr;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_arr_begin({vs}, {ve}, &{tmp}_arr)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = {vct}_new();\n"));
+                self.out.push_str(&format!(
+                    "        const char* {tmp}_evs = NULL;\n        const char* {tmp}_eve = NULL;\n        int {tmp}_rc = 0;\n"
+                ));
+                self.out.push_str(&format!(
+                    "        while (({tmp}_rc = isurus_jx_arr_next(&{tmp}_arr, &{tmp}_evs, &{tmp}_eve)) == 1) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "            {ict} {tmp}_elem;\n            memset(&{tmp}_elem, 0, sizeof({tmp}_elem));\n"
+                ));
+                self.out.push_str(&format!(
+                    "            {target} = {vct}_push({target}, {tmp}_elem);\n"
+                ));
+                self.emit_json_decode(
+                    inner,
+                    &format!("{target}->data[{target}->len - 1]"),
+                    label,
+                    &format!("{tmp}_evs"),
+                    &format!("{tmp}_eve"),
+                    depth,
+                    &format!("{tmp}_e"),
+                );
+                self.out.push_str("        }\n");
+                self.out.push_str(&format!(
+                    "        if ({tmp}_rc != 0) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str("    }\n");
+            }
+            _ => unreachable!("filtered by is_json_derive_mvp_struct"),
+        }
     }
 
     fn emit_json_derives(&mut self) {
@@ -909,63 +1134,7 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "    if (isurus_strbuf_push(sb, \"{prefix}\", {prefix_len}u) != 0) return -1;\n"
                 ));
-                match &field.ty {
-                    Type::I64 => {
-                        self.out.push_str(&format!(
-                            "    if (isurus_strbuf_push_i64(sb, v.{}) != 0) return -1;\n",
-                            field.name
-                        ));
-                    }
-                    Type::Str => {
-                        self.out.push_str(&format!(
-                            "    if (isurus_strbuf_push_json_str(sb, v.{}) != 0) return -1;\n",
-                            field.name
-                        ));
-                    }
-                    Type::Bool => {
-                        self.out.push_str(&format!(
-                            "    if (v.{f}) {{\n",
-                            f = field.name
-                        ));
-                        self.out.push_str(
-                            "        if (isurus_strbuf_push(sb, \"true\", 4u) != 0) return -1;\n",
-                        );
-                        self.out.push_str("    } else {\n");
-                        self.out.push_str(
-                            "        if (isurus_strbuf_push(sb, \"false\", 5u) != 0) return -1;\n",
-                        );
-                        self.out.push_str("    }\n");
-                    }
-                    Type::F64 => {
-                        self.out.push_str(&format!(
-                            "    if (isurus_json_isfinite(v.{f})) {{\n",
-                            f = field.name
-                        ));
-                        self.out.push_str("        char fbuf[48];\n");
-                        self.out.push_str(&format!(
-                            "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.17g\", v.{f});\n",
-                            f = field.name
-                        ));
-                        self.out.push_str(
-                            "        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n",
-                        );
-                        self.out.push_str(
-                            "        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n",
-                        );
-                        self.out.push_str("    } else {\n");
-                        self.out.push_str(
-                            "        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n",
-                        );
-                        self.out.push_str("    }\n");
-                    }
-                    Type::Named(sub) => {
-                        self.out.push_str(&format!(
-                            "    if (isurus_struct_{sub}_write_json(sb, v.{f}) != 0) return -1;\n",
-                            f = field.name
-                        ));
-                    }
-                    _ => unreachable!("filtered by is_json_derive_mvp_struct"),
-                }
+                self.emit_json_encode(&field.ty, &format!("v.{}", field.name));
             }
             self.out.push_str(
                 "    return isurus_strbuf_push(sb, \"}\", 1u);\n}\n",
@@ -989,7 +1158,7 @@ impl<'a> CGen<'a> {
             self.out.push_str("}\n");
 
             // Depth-bounded decoder: isurus_struct_<S>_from_json_depth
-            let has_rc_cleanup = s.fields.iter().any(|f| self.is_managed_ty(&f.ty));
+            let has_rc_cleanup = s.fields.iter().any(|f| self.ty_needs_rc(&f.ty));
             self.out.push_str(&format!(
                 "static inline {res_ct} {ct}_from_json_depth(const char* raw, int depth) {{\n"
             ));
@@ -1015,70 +1184,22 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "    if (!isurus_jx_obj_find(raw, \"{fname}\", &vs, &ve)) {{ err_msg = \"missing field: {fname}\"; goto fail; }}\n"
                 ));
-                match &field.ty {
-                    Type::I64 => {
-                        self.out.push_str(&format!(
-                            "    if (!isurus_jx_range_i64(vs, ve, &out.{fname})) {{ err_msg = \"invalid type for field: {fname}\"; goto fail; }}\n"
-                        ));
-                    }
-                    Type::F64 => {
-                        self.out.push_str(&format!(
-                            "    if (!isurus_jx_range_f64(vs, ve, &out.{fname})) {{ err_msg = \"invalid type for field: {fname}\"; goto fail; }}\n"
-                        ));
-                    }
-                    Type::Bool => {
-                        self.out.push_str("    {\n");
-                        self.out.push_str("        size_t bn = (size_t)(ve - vs);\n");
-                        self.out.push_str(&format!(
-                            "        if (bn == 4u && memcmp(vs, \"true\", 4u) == 0) out.{fname} = true;\n"
-                        ));
-                        self.out.push_str(&format!(
-                            "        else if (bn == 5u && memcmp(vs, \"false\", 5u) == 0) out.{fname} = false;\n"
-                        ));
-                        self.out.push_str(&format!(
-                            "        else {{ err_msg = \"invalid type for field: {fname}\"; goto fail; }}\n"
-                        ));
-                        self.out.push_str("    }\n");
-                    }
-                    Type::Str => {
-                        self.out.push_str(&format!(
-                            "    if (ve < vs + 2 || *vs != '\"' || *(ve - 1) != '\"') {{ err_msg = \"invalid type for field: {fname}\"; goto fail; }}\n"
-                        ));
-                        self.out.push_str(&format!(
-                            "    out.{fname} = isurus_str_own(isurus_jx_decode_string(vs, ve));\n"
-                        ));
-                    }
-                    Type::Named(sub) => {
-                        self.out.push_str(&format!(
-                            "    if (vs >= ve || *vs != '{{') {{ err_msg = \"invalid type for field: {fname}\"; goto fail; }}\n"
-                        ));
-                        self.out.push_str("    {\n");
-                        self.out.push_str("        size_t sub_len = (size_t)(ve - vs);\n");
-                        self.out.push_str("        char* sub_buf = (char*)malloc(sub_len + 1u);\n");
-                        self.out.push_str("        if (!sub_buf) isurus_oom();\n");
-                        self.out.push_str("        memcpy(sub_buf, vs, sub_len);\n");
-                        self.out.push_str("        sub_buf[sub_len] = '\\0';\n");
-                        self.out.push_str(&format!(
-                            "        isurus_res_{sub}_str sub_res = isurus_struct_{sub}_from_json_depth(sub_buf, depth + 1);\n"
-                        ));
-                        self.out.push_str("        free(sub_buf);\n");
-                        self.out.push_str(
-                            "        if (!sub_res.is_ok) { err_msg = sub_res.data.err; goto fail; }\n",
-                        );
-                        self.out.push_str(&format!(
-                            "        out.{fname} = sub_res.data.ok;\n"
-                        ));
-                        self.out.push_str("    }\n");
-                    }
-                    _ => unreachable!("filtered by is_json_derive_mvp_struct"),
-                }
+                self.emit_json_decode(
+                    &field.ty,
+                    &format!("out.{fname}"),
+                    fname,
+                    "vs",
+                    "ve",
+                    "depth + 1",
+                    &format!("f{fname}"),
+                );
             }
             self.out.push_str(&format!("    return {res_ct}_ok(out);\n"));
             if !s.fields.is_empty() {
                 self.out.push_str("fail:\n");
                 if has_rc_cleanup {
                     for field in &s.fields {
-                        if self.is_managed_ty(&field.ty) {
+                        if self.ty_needs_rc(&field.ty) {
                             let fct = self.c_type(&field.ty);
                             self.out.push_str(&format!(
                                 "    {fct}_dec(out.{});\n",
@@ -1932,6 +2053,16 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out.push('\n');
         }
 
+        // 4b-1. Opt-in Perceus RC helper bodies for opt[T]/res[T, E] with managed
+        // payloads. Emitted before the struct RC helpers so a struct containing
+        // opt[T] can call opt[T]_inc/dec.
+        if !self.pending_opt_res_rc_defs.is_empty() {
+            for def in self.pending_opt_res_rc_defs.drain(..) {
+                self.out.push_str(&def);
+            }
+            self.out.push('\n');
+        }
+
         // 4b. Perceus RC helpers for structs containing str or RC fields
         let rc_structs: Vec<&StructDecl> = self
             .pqc_structs
@@ -1951,7 +2082,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out
                 .push_str(&format!("static inline {} {}_inc({} s) {{\n", ct, ct, ct));
             for field in &s.fields {
-                if self.is_managed_ty(&field.ty) {
+                if self.ty_needs_rc(&field.ty) {
                     let fct = self.c_type(&field.ty);
                     self.out
                         .push_str(&format!("    {}_inc(s.{});\n", fct, field.name));
@@ -1961,7 +2092,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out
                 .push_str(&format!("static inline void {}_dec({} s) {{\n", ct, ct));
             for field in &s.fields {
-                if self.is_managed_ty(&field.ty) {
+                if self.ty_needs_rc(&field.ty) {
                     let fct = self.c_type(&field.ty);
                     self.out
                         .push_str(&format!("    {}_dec(s.{});\n", fct, field.name));
@@ -1970,14 +2101,6 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out.push_str("}\n");
         }
         if !rc_structs.is_empty() {
-            self.out.push('\n');
-        }
-
-        // 4b-2. Opt-in Perceus RC helper bodies for opt[T]/res[T, E] with managed payloads
-        if !self.pending_opt_res_rc_defs.is_empty() {
-            for def in self.pending_opt_res_rc_defs.drain(..) {
-                self.out.push_str(&def);
-            }
             self.out.push('\n');
         }
 
