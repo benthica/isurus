@@ -4821,7 +4821,15 @@ static inline const char* yant_hwkey_provider_name(yant_hwkey_provider_t p) {
 }
 
 static inline char* yant_hwkey_err_buf(void) {
+#if defined(_MSC_VER)
+    static __declspec(thread) char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+    static _Thread_local char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#elif defined(__GNUC__) || defined(__clang__)
+    static __thread char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#else
     static char buf[256] = "E245_HWKEY_BACKEND_UNAVAILABLE: no hardware keystore backend enabled";
+#endif
     return buf;
 }
 
@@ -4956,6 +4964,7 @@ static inline void yant_hwkey_close(int64_t handle) {
     yant_hwkey_secret_tool_close(handle);
 #else
     (void)handle;
+    yant_hwkey_set_unavailable_error("hwkey_close");
 #endif
 }
 
