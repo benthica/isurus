@@ -11,6 +11,15 @@ description: ประวัติการพัฒนาและเวอร�
 
 ## ยังไม่ปล่อย (หลัง v2.7.0)
 
+### `02f0ad3` (`feat/mega-swarm-all`) — Hardening, ลายเซ็น PQC ลูกผสม, PoW/tarpit, RC elision และ YDIR validator
+- Compiler hardening (`1916daa`, `#15` `[~]`): flag `--hardened` แบบเลือกตาม target และ compiler ใน `src/cc.rs` — PIE (`-fPIE`/`-pie`), Full RELRO (`-Wl,-z,relro,-z,now`), NX stack (`-Wl,-z,noexecstack`), stack canary, `-U_FORTIFY_SOURCE` + `-D_FORTIFY_SOURCE=3` (fallback `=2`), CET `endbr64` (`-fcf-protection=full` บน x86_64; `-mbranch-protection=standard` บน aarch64 Linux), `-fzero-call-used-regs=used-gpr` และ Clang CFI แบบ opt-in (`YANT_ENABLE_CFI=1`) พร้อมคง `check_native_min_cc` (`E255`)
+- ลายเซ็น PQC ลูกผสม (`5ae6393`, `#12` `[~]`): `Ed25519 + ML-DSA-65` (`runtime/yant_hybrid_sig.h`, `runtime/yant_hybrid_sig_core.h`, `tests/hybrid_sig.rs`) ยืนยันตาม RFC 8032 — 5,619 keygen/s, 2,033 sign/s, 3,837 verify/s และ false accepts 0/1,000
+- Hardware keys (`5ae6393`, `#13` `[~]`): probe ผู้ให้บริการ `hwkey` บน Unix (`macos_keychain`, `tpm2_tss2`, `secret_tool`) พร้อมข้อความวินิจฉัยแบบ fail-closed `E245_HWKEY_BACKEND_UNAVAILABLE` เมื่อยังไม่ได้เปิดใช้ native backend binding
+- Deception runtime (`d698a47`, `#18` `[~]`): adaptive FIPS 180-4 SHA-256 PoW (`yant_deception_pow_difficulty`, `yant_deception_pow_issue`, `yant_deception_pow_verify_sha256`, 1.16M H/s) และตัวช่วย tarpit แบบมีขอบเขตและไม่บล็อก (non-blocking)
+- Perceus RC (`02f0ad3`, `#20` `[~]`): immortal static string RC elision (803M ops/s) และ empty-table atomic fast path (`yant_str_rc_live_fast` ใน `runtime/yant_rt.h`)
+- Cranelift companion (`77aad63` `[~]`): ตัวตรวจสอบ YDIR v1 แบบ standalone ที่ `tools/yant-cranelift/` (ไม่มี dependency เพิ่มใน root crate, ผ่าน 15/15 CLI cases, exit `75` เพื่อ fallback ไปยัง C99; ส่วน live JIT lowering ยังเป็นงานถัดไป)
+- Benchmark ของเครื่องมือ (debug): `yant check` — `1.54 ms` เล็ก / `2.63 ms` กลาง / `23.55 ms` ใหญ่; `yant mcp` `yant_check` (p50) — `0.35 ms` เล็ก / `1.52 ms` กลาง / `7.99 ms` ใหญ่
+
 ### `75e094b` — แพตช์เอนจินและเอกสารออกแบบ
 - Lexer: รองรับ hex escape แบบ ASCII `\xNN` (`0x01`..=`0x7f`) พร้อมปฏิเสธ NUL, non-ASCII, รูปแบบไม่ครบ และอักขระที่ไม่ใช่เลขฐานสิบหกด้วย `E101_LEX_ERROR`
 - Control flow: เพิ่ม `continue` และ `break` ในลูป `while`/`for` (`E252_CONTINUE_OUTSIDE_LOOP`, `E253_BREAK_OUTSIDE_LOOP`) พร้อมคืนทรัพยากร Perceus RC และ `zeroize` ข้ามสโคปที่ซ้อนกัน

@@ -107,21 +107,40 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
   - `X25519 + ML-KEM-768` uses X-Wing as specified in the pinned CFRG
     Internet-Draft `draft-connolly-cfrg-xwing-kem-11`, with its published
     known-answer vector.
-  - Remaining: ML-DSA (FIPS 204) and a standards-based `Ed25519 + ML-DSA` hybrid.
-- [~] **13. Non-exportable hardware-bound keys and raw-Env guard** (`Crypto.HardwareKey` cap + raw-Env `E222_RAW_ENV_SECRET` shipped)
+  - Shipped (`5ae6393`): hybrid `Ed25519 + ML-DSA-65` signatures
+    (`runtime/yant_hybrid_sig.h`, `runtime/yant_hybrid_sig_core.h`,
+    `tests/hybrid_sig.rs`), RFC 8032 verified — 5,619 keygen/s, 2,033 sign/s,
+    3,837 verify/s, 0/1,000 false accepts.
+  - Remaining: standardized IETF/CFRG hybrid signature draft alignment and
+    external HSM/provider bindings.
+- [~] **13. Non-exportable hardware-bound keys and raw-Env guard** (`Crypto.HardwareKey` cap + raw-Env `E222_RAW_ENV_SECRET` + Unix provider probes shipped)
   - `Crypto.HardwareKey` (TPM/DPAPI, Secure Enclave, Kernel Keyring, PKCS#11).
   - Reject raw `Env` reads flowing directly into key constructors.
   - Proposed code: `E222_RAW_ENV_SECRET`.
+  - Shipped (`5ae6393`): Unix `hwkey` provider probes (`macos_keychain`,
+    `tpm2_tss2`, `secret_tool`) with fail-closed `E245_HWKEY_BACKEND_UNAVAILABLE`
+    diagnostics when no backend is enabled.
+  - Remaining: native external library bindings (`YANT_HWKEY_ENABLE_KEYCHAIN`,
+    `YANT_HWKEY_ENABLE_TPM2`, `YANT_HWKEY_ENABLE_SECRET_TOOL`) and Windows
+    asymmetric provider support.
 - [x] **14. `untrusted[T]` taint tracking for AI/MCP inputs**
   - Network/CLI/file/tool inputs start as `untrusted[str]`/`untrusted[bytes]`;
     cannot reach `Proc` args, `FS.*` paths, `Net.*` URLs, or privileged sinks
     until validated by a function with a `post` contract.
   - Proposed code: `E223_UNTRUSTED_SINK`.
-- [~] **15. Side-channel barriers and `--hardened` builds** (`--hardened` zero-oracle + stack protector shipped)
+- [~] **15. Side-channel barriers and `--hardened` builds** (`--hardened` zero-oracle + compiler/target-aware flags shipped)
   - Compiler fences/register wipes around secret boundaries; `--hardened`:
     strip contract internals from error output (zero-oracle) and per-build
     randomization of struct field order, enum tags, and internal symbols
-    (Moving Target Defense) with PIE/stack-protector/CFI flags.
+    (Moving Target Defense).
+  - Shipped (`1916daa`): target- and compiler-aware `--hardened` flags in
+    `src/cc.rs` — PIE (`-fPIE`/`-pie`), Full RELRO (`-Wl,-z,relro,-z,now`),
+    NX stack (`-Wl,-z,noexecstack`), stack canary, `-U_FORTIFY_SOURCE` +
+    `-D_FORTIFY_SOURCE=3` (`=2` fallback), CET `endbr64`
+    (`-fcf-protection=full` on x86_64; `-mbranch-protection=standard` on
+    aarch64 Linux), `-fzero-call-used-regs=used-gpr`, and opt-in Clang CFI
+    (`YANT_ENABLE_CFI=1`), preserving `check_native_min_cc` (`E255`).
+  - Remaining: default-on CFI and full cross-target MTD parity.
 
 ## v1.8 — Use-once resources, input bounds, and AI deception
 
@@ -143,9 +162,15 @@ fixed-size byte arrays, and arithmetic that C compilers cannot optimize away.
 - [x] **17. Honey Encryption (`honey_encrypt` / `honey_decrypt`)** (shipped)
   - Wrong keys yield plausible fake plaintext with `canary[T]` material instead
     of a decryption oracle.
-- [~] **18. Adaptive PoW puzzles and low-memory tarpits** (`Deception.Tarpit` + `deception_pow_verify` shipped)
+- [~] **18. Adaptive PoW puzzles and low-memory tarpits** (`Deception.Tarpit` + SHA-256 `deception_pow_verify` + bounded tarpit shipped)
   - `Deception.Tarpit`: calibrated client puzzles for automated floods and
     non-blocking byte-drip tarpits.
+  - Shipped (`d698a47`): adaptive FIPS 180-4 SHA-256 PoW
+    (`yant_deception_pow_difficulty`, `yant_deception_pow_issue`,
+    `yant_deception_pow_verify_sha256`, 1.16M H/s) and bounded non-blocking
+    tarpit helper.
+  - Remaining: async reactor-integrated tarpit scheduling and HTTP middleware
+    hooks.
 - [x] **19. Capability-isolated multi-stage breadcrumb lures** (`E225_REAL_SECRET_IN_LURE` & `E226_FORBIDDEN_LURE_CAPABILITY` shipped)
   - Declarative stealth lures in `stdlib/deception` ending in a `canary[T]`.
   - Compiler-enforced golden rules: lure handlers cannot accept real `secret[T]`
@@ -160,7 +185,7 @@ memory management, abstraction mechanisms, stdlib breadth, debugging, FFI, and
 dependency tooling. (Low-level numeric/byte types and bitwise operators are
 already tracked under v1.4 item 2.)
 
-- [~] **20. Full memory management coverage** (`check_type_cycles` shipped; dynamic `str` Perceus RC remaining)
+- [~] **20. Full memory management coverage** (`check_type_cycles` + immortal static string RC elision shipped)
   - Extend Perceus RC and leak-free reclamation beyond `vec[T]` / `map[K, V]` to
     all heap-allocated values (including dynamically constructed `str` from
     concatenation, formatting, and file/network reads; `runtime/yant_rt.h` still
@@ -172,6 +197,9 @@ already tracked under v1.4 item 2.)
     before decrementing old), `yant_str_own` wrapping across 15 runtime helpers
     (24 return sites), `is_borrowed_alias` tracking for `.get`/`.at` and `?`, and
     temporary `_dec` cleanup for `map.set`/`vec.push` arguments.
+  - Shipped (`02f0ad3`): Perceus immortal static string RC elision (803M ops/s)
+    and empty-table atomic fast path (`yant_str_rc_live_fast` in
+    `runtime/yant_rt.h`).
 - [x] **21. First-class functions, closures, and interfaces (traits)** (shipped: `ExprKind::Closure` + `trait`/`impl` with `E229`–`E231`)
   - Shipped: closures (`ExprKind::Closure`) with capability, linear-capture, and
     `Send` spawn checks in `src/checker.rs`.
@@ -316,10 +344,15 @@ escalations rather than constant manual approvals.
 
 ## Later — tooling and execution
 
-- [ ] Cranelift fast dev backend (proposed spec in `75e094b`:
-  [`docs/superpowers/specs/2026-12-23-cranelift-backend-design.md`](docs/superpowers/specs/2026-12-23-cranelift-backend-design.md),
-  companion `tools/yant-cranelift/` binary, YDIR v1, `--backend <auto|cranelift|c99>`,
-  automatic C99 fallback for `--hardened`/`--release`/`--target`/`FFI`/`secret[T]`/`canary[T]`).
+- [~] Cranelift fast dev backend (spec:
+  [`docs/superpowers/specs/2026-12-23-cranelift-backend-design.md`](docs/superpowers/specs/2026-12-23-cranelift-backend-design.md)):
+  - Shipped (`77aad63`): standalone `tools/yant-cranelift/` YDIR v1 validator
+    (zero root crate deps, 15/15 CLI cases, exit `75` fallback to C99 backend).
+  - Remaining: enabling `cranelift-*` crates for live JIT lowering and
+    automatic `--backend <auto|cranelift|c99>` routing.
+- [x] Tooling latency baseline (verified on `feat/mega-swarm-all`):
+  - `yant check` (debug): `1.54 ms` small / `2.63 ms` medium / `23.55 ms` large.
+  - `yant mcp` `yant_check` (p50): `0.35 ms` small / `1.52 ms` medium / `7.99 ms` large.
 
 ---
 
