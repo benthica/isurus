@@ -1432,9 +1432,32 @@ fn cmd_doctor(args: &[String]) -> i32 {
     if ok { 0 } else { 1 }
 }
 
+fn load_caps_from_record(path_str: &str) -> Result<Vec<String>, String> {
+    let path = Path::new(path_str);
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read registry record '{}': {}", path_str, e))?;
+    let inferred_name = raw
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            trimmed.strip_prefix("name = \"").and_then(|rest| rest.strip_suffix('\"'))
+        })
+        .map(|s| s.to_string())
+        .or_else(|| {
+            path.parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+    let rec = registry::load_record_unsigned_yank(path, &inferred_name)?;
+    Ok(rec.capabilities.unwrap_or_default())
+}
+
 fn cmd_cap_diff(args: &[String]) -> i32 {
     let mut old_opt: Option<String> = None;
     let mut new_opt: Option<String> = None;
+    let mut old_rec_opt: Option<String> = None;
+    let mut new_rec_opt: Option<String> = None;
     let mut json_mode = false;
     let mut fail_on_escalation = false;
 
@@ -1449,23 +1472,49 @@ fn cmd_cap_diff(args: &[String]) -> i32 {
                 new_opt = Some(args[i + 1].clone());
                 i += 1;
             }
+            "--old-record" if i + 1 < args.len() => {
+                old_rec_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--new-record" if i + 1 < args.len() => {
+                new_rec_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
             "--json" => json_mode = true,
             "--fail-on-escalation" => fail_on_escalation = true,
             other => {
                 eprintln!("unknown argument '{}' for isurus cap-diff", other);
-                eprintln!("usage: isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
+                eprintln!("usage: isurus cap-diff (--old <caps> --new <caps> | --old-record <toml> --new-record <toml>) [--json] [--fail-on-escalation]");
                 return 1;
             }
         }
         i += 1;
     }
 
-    let (Some(old_csv), Some(new_csv)) = (old_opt, new_opt) else {
-        eprintln!("usage: isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
-        return 1;
+    let diff = match (old_rec_opt, new_rec_opt, old_opt, new_opt) {
+        (Some(old_path), Some(new_path), None, None) => {
+            let old_caps = match load_caps_from_record(&old_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{}", e);
+                    return 1;
+                }
+            };
+            let new_caps = match load_caps_from_record(&new_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("{}", e);
+                    return 1;
+                }
+            };
+            cap_diff::diff_caps(&old_caps, &new_caps)
+        }
+        (None, None, Some(old_csv), Some(new_csv)) => cap_diff::diff_caps_csv(&old_csv, &new_csv),
+        _ => {
+            eprintln!("usage: isurus cap-diff (--old <caps> --new <caps> | --old-record <toml> --new-record <toml>) [--json] [--fail-on-escalation]");
+            return 1;
+        }
     };
-
-    let diff = cap_diff::diff_caps_csv(&old_csv, &new_csv);
     if json_mode {
         print!("{}", diff.render_json());
     } else {

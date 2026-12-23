@@ -75,6 +75,7 @@ jobs:
           "$ISURUS_BIN" test packages/openapi/test_openapi.isr
           "$ISURUS_BIN" test packages/obs_log/test_obs_log.isr
           "$ISURUS_BIN" test packages/db_migrate/test_db_migrate.isr
+          "$ISURUS_BIN" test packages/http_client/test_http_client.isr
           "$ISURUS_BIN" test examples/api_service_kit/test_service.isr
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
@@ -125,3 +126,39 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_vec && /tmp/adv_vec
           cc -std=c99 -Wall -Wextra -Werror -pedantic-errors -DISURUS_SIMD_SCALAR -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_scalar && /tmp/adv_scalar
           cc -std=c99 -Wall -Wextra -Werror -O2 -g -march=native -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_native && /tmp/adv_native
+
+  db-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: isurus
+          POSTGRES_PASSWORD: isurus_ci_password
+          POSTGRES_DB: isurus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U isurus -d isurus_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install SQLite and PostgreSQL dev libraries
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev postgresql-client sqlite3
+      - name: Build isurus compiler
+        run: cargo build --release --locked
+      - name: Verify SQLite and PostgreSQL FFI packages & live DB connectivity
+        shell: bash
+        env:
+          PGPASSWORD: isurus_ci_password
+        run: |
+          set -eu
+          ISURUS_BIN="$(pwd)/target/release/isurus"
+          (cd packages/ffi_sqlite && sh verify.sh "$ISURUS_BIN")
+          (cd packages/ffi_postgres && sh verify.sh "$ISURUS_BIN")
+          sqlite3 /tmp/isurus_ci.db "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items;" | grep -qx "ok"
+          psql -h 127.0.0.1 -U isurus -d isurus_ci -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS items (id SERIAL PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items LIMIT 1;" | grep -q "ok"
