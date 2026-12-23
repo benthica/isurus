@@ -8,9 +8,17 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/yantna/yant/releases).
 
-## Unreleased (post-v2.7.0)
+## v2.8.0
 
-### `02f0ad3` (`feat/mega-swarm-all`) — Hardening, hybrid PQC signatures, PoW/tarpit, RC elision & YDIR validator
+### Wave 2 (`68204bb`, PR #111) — Hardening, encoders, backend routing, cache GC, target matrix & signed yank
+- Signed package revocation (`yant yank`): ML-DSA-65 signed immutable sibling `<version>.yank` records (`src/publish.rs`, `src/registry.rs`, `src/lockfile.rs`, `src/resolver.rs`), rejecting tampered `record_sha256` digests, unsigned schema-1 targets, wrong publisher keys, and overwrites
+- Yanked dependency audit warning: `W252_PKG_YANKED` diagnostic emitted by `yant audit` for locked yanked dependencies and formatted as `"level":"warning"` in SARIF output (`src/audit.rs`)
+- Cache garbage collection (`yant cache gc`): deterministic LRU eviction (`--max-mb`, `--max-age-days`, `--dry-run`, `--manifest`) with atomic `.gc.lock`, `.use-<pid>` lease markers, `.atime/` tracking, `*.yant_hash` sidecar protection, and stale marker reaping (`src/cache.rs`)
+- Backend routing (`yant run --backend <auto|cranelift|c99>`): automatic discovery of `yant-cranelift` with explicit C99 fallback/enforcement and guardrails for C99-only flags (`--hardened`, `--target`, `--record`) (`src/main.rs`, `tools/yant-cranelift/`)
+- Target matrix builds (`yant build --targets <a,b,c>`): multi-target build orchestration with atomic `SHA256SUMS` output (`src/main.rs`)
+- Stdlib & runtime hardening (`runtime/yant_rt.h`, `src/checker.rs`, `src/codegen_c.rs`): added `csv_encode_field`, `csv_encode_row`, `toml_encode_kv`, and `http_route_param`; tightened path traversal checks (`yant_path_has_parent_segment`, `yant_http_path_has_traversal`), strict UTF-8 decoding in HTTP route params, `YANT_HWKEY_STRICT_HW`, and `yant_str_format_i64` overflow guards
+
+### PR #109 (`493105b`, `feat/mega-swarm-all`) — Hardening, hybrid PQC signatures, PoW/tarpit, RC elision & YDIR validator
 - Compiler hardening (`1916daa`, `#15` `[~]`): target/compiler-aware `--hardened` flags in `src/cc.rs` — PIE (`-fPIE`/`-pie`), Full RELRO (`-Wl,-z,relro,-z,now`), NX stack (`-Wl,-z,noexecstack`), stack canary, `-U_FORTIFY_SOURCE` + `-D_FORTIFY_SOURCE=3` (`=2` fallback), CET `endbr64` (`-fcf-protection=full` on x86_64; `-mbranch-protection=standard` on aarch64 Linux), `-fzero-call-used-regs=used-gpr`, and opt-in Clang CFI (`YANT_ENABLE_CFI=1`), preserving `check_native_min_cc` (`E255`)
 - Hybrid PQC signatures (`5ae6393`, `#12` `[~]`): `Ed25519 + ML-DSA-65` (`runtime/yant_hybrid_sig.h`, `runtime/yant_hybrid_sig_core.h`, `tests/hybrid_sig.rs`), RFC 8032 verified — 5,619 keygen/s, 2,033 sign/s, 3,837 verify/s, 0/1,000 false accepts
 - Hardware keys (`5ae6393`, `#13` `[~]`): Unix `hwkey` provider probes (`macos_keychain`, `tpm2_tss2`, `secret_tool`) with fail-closed `E245_HWKEY_BACKEND_UNAVAILABLE` diagnostics when no native backend binding is enabled

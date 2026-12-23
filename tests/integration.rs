@@ -6511,4 +6511,453 @@ pub fn main() -> i64 {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn policy_allow_paths_segment_boundary() {
+    let dir = std::env::temp_dir().join(format!("yant_path_policy_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let c_path = dir.join("path_policy.c");
+    let exe = dir.join(format!("path_policy{}", std::env::consts::EXE_SUFFIX));
+    let runtime = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("runtime")
+        .display()
+        .to_string()
+        .replace('\\', "/");
 
+    let c_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_POLICY_ALLOW_PATHS "/tmp/safe"
+#include <stdio.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+    if (!yant_policy_path_allowed("/tmp/safe/a.txt")) return 1;
+    if (!yant_policy_path_allowed("/tmp/safe")) return 2;
+    if (yant_policy_path_allowed("/tmp/safe2/a.txt")) return 3;
+    if (!yant_policy_path_allowed("/tmp/safe/foo..bar")) return 4;
+    if (yant_policy_path_allowed("/tmp/safe/../secret")) return 5;
+    if (yant_policy_path_allowed("/tmp/safe/..")) return 6;
+    if (yant_policy_path_allowed("../secret")) return 7;
+    if (yant_policy_path_allowed("/tmp/safe\\..\\secret")) return 8;
+    if (!yant_policy_path_allowed("/tmp/safe\\a.txt")) return 9;
+    puts("path_policy_ok");
+    return 0;
+}}
+"#
+    );
+    std::fs::write(&c_path, c_src).unwrap();
+    let gcc = Command::new("gcc")
+        .args([
+            "-std=c99",
+            "-O2",
+            "-pthread",
+            c_path.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+            "-lm",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc failed:\n{}",
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+    let out = Command::new(&exe).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout_norm(&out), "path_policy_ok\n");
+}
+
+#[test]
+fn fs_list_dir_untrusted_sink_e223() {
+    let dir = std::env::temp_dir().join(format!("yant_fs_list_dir_taint_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("taint.yant");
+    std::fs::write(
+        &src,
+        "mod taint\npub fn main() uses [FS.Read] {\n    let u: untrusted[str] = untrusted(\"/tmp\")\n    let _r: res[str, str] = fs_list_dir(u)\n}\n",
+    )
+    .unwrap();
+    let out = Command::new(yant_bin())
+        .args(["check", "--ai", src.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!out.status.success());
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        combined.contains("E223_UNTRUSTED_SINK"),
+        "expected E223_UNTRUSTED_SINK, got:\n{combined}"
+    );
+    assert!(
+        combined.contains("privileged sink 'fs_list_dir'"),
+        "expected privileged sink message for fs_list_dir, got:\n{combined}"
+    );
+}
+
+#[test]
+fn http_route_param_and_ws_security_hardening() {
+    let oversized_key = "A".repeat(257);
+    let ping_126_hex = format!("897e007e{}", "00".repeat(126));
+    let src = format!(
+        r#"
+mod http_route_param_and_ws_security_hardening
+pub fn main() uses [IO] {{
+    // Route param extraction (with query and fragment stripping)
+    match http_route_param("/users/:id/posts/:slug", "/users/42/posts/hello-world?sort=asc", "id") {{
+        Some(v) => print(v),
+        None => print("bad_id"),
+    }}
+    match http_route_param("/users/:id/posts/:slug", "/users/42/posts/hello-world#top", "slug") {{
+        Some(v) => print(v),
+        None => print("bad_slug"),
+    }}
+    match http_route_param("/users/:id/posts", "/users/42/other", "id") {{
+        Some(_) => print("bad_partial"),
+        None => print("partial_none_ok"),
+    }}
+    match http_route_param("/users/:id", "/users/42", "missing") {{
+        Some(_) => print("bad_missing"),
+        None => print("missing_none_ok"),
+    }}
+
+    // Traversal rejection (http_route_match & http_route_param)
+    if http_route_match("/users/:id", "/users/..") {{ print("bad_dotdot") }} else {{ print("reject_dotdot_ok") }}
+    if http_route_match("/static/*", "/static/../secret") {{ print("bad_wild_dotdot") }} else {{ print("reject_wild_dotdot_ok") }}
+    if http_route_match("/users/:id", "/users/.") {{ print("bad_dot") }} else {{ print("reject_dot_ok") }}
+    if http_route_match("/users/:id", "/users/%2e%2e") {{ print("bad_pct_lower") }} else {{ print("reject_pct_lower_ok") }}
+    if http_route_match("/users/:id", "/users/%2E%2E") {{ print("bad_pct_upper") }} else {{ print("reject_pct_upper_ok") }}
+    if http_route_match("/users/:id", "/users/a\\b") {{ print("bad_backslash") }} else {{ print("reject_backslash_ok") }}
+    if http_route_match("/users/:id", "/users/a%2fb") {{ print("bad_pct2f") }} else {{ print("reject_pct2f_ok") }}
+    if http_route_match("/users/:id", "/users/a%5cb") {{ print("bad_pct5c") }} else {{ print("reject_pct5c_ok") }}
+    if http_route_match("/users/:id", "/users/a%00b") {{ print("bad_pct00") }} else {{ print("reject_pct00_ok") }}
+    match http_route_param("/users/:id", "/users/%2E%2E", "id") {{
+        Some(_) => print("bad_param_trav"),
+        None => print("param_trav_none_ok"),
+    }}
+
+    // ws_accept_key hardening
+    let k_valid = ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==")
+    print(k_valid)
+    if str_len(ws_accept_key("")) == 0 {{ print("ws_empty_ok") }} else {{ print("bad_ws_empty") }}
+    if str_len(ws_accept_key("{oversized_key}")) == 0 {{ print("ws_oversized_ok") }} else {{ print("bad_ws_oversized") }}
+    if str_len(ws_accept_key("abc\r\nX-Inject: 1")) == 0 {{ print("ws_crlf_ok") }} else {{ print("bad_ws_crlf") }}
+
+    // ws_decode_frame hardening
+    match ws_decode_frame("81026869") {{
+        Some(s) => print(s),
+        None => print("bad_hi"),
+    }}
+    match ws_decode_frame("{ping_126_hex}") {{
+        Some(_) => print("bad_ctrl_126"),
+        None => print("ctrl_126_reject_ok"),
+    }}
+    match ws_decode_frame("8102c0af") {{
+        Some(_) => print("bad_utf8"),
+        None => print("utf8_reject_ok"),
+    }}
+    match ws_decode_frame("8103610062") {{
+        Some(_) => print("bad_nul"),
+        None => print("nul_reject_ok"),
+    }}
+}}
+"#
+    );
+    let tmp = std::env::temp_dir().join(format!(
+        "yant_http_ws_hardening_{}.yant",
+        std::process::id()
+    ));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(yant_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+    let expected = [
+        "42",
+        "hello-world",
+        "partial_none_ok",
+        "missing_none_ok",
+        "reject_dotdot_ok",
+        "reject_wild_dotdot_ok",
+        "reject_dot_ok",
+        "reject_pct_lower_ok",
+        "reject_pct_upper_ok",
+        "reject_backslash_ok",
+        "reject_pct2f_ok",
+        "reject_pct5c_ok",
+        "reject_pct00_ok",
+        "param_trav_none_ok",
+        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+        "ws_empty_ok",
+        "ws_oversized_ok",
+        "ws_crlf_ok",
+        "hi",
+        "ctrl_126_reject_ok",
+        "utf8_reject_ok",
+        "nul_reject_ok",
+    ]
+    .join("\n");
+    assert_eq!(stdout.trim(), expected);
+}
+
+#[test]
+fn test_csv_toml_encoders_and_str_format_i64_asan() {
+    let dir = std::env::temp_dir().join(format!("yant_csv_toml_enc_fmt_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let p_ok = dir.join("ok.yt");
+    std::fs::write(
+        &p_ok,
+        r#"
+mod main
+
+fn run_checks() -> unit uses [IO] {
+    // 1. csv_encode_field: plain, comma, embedded quote, CRLF, empty
+    match csv_encode_field("plain") {
+        Some(v) => print(v),
+        None => print("ERR_PLAIN"),
+    }
+    match csv_encode_field("a,b") {
+        Some(v) => {
+            print(v)
+            match csv_parse_field(v, 0) {
+                Some(rt) => print(rt),
+                None => print("ERR_RT_COMMA"),
+            }
+        },
+        None => print("ERR_COMMA"),
+    }
+    match csv_encode_field("say \"hi\"") {
+        Some(v) => {
+            print(v)
+            match csv_parse_field(v, 0) {
+                Some(rt) => print(rt),
+                None => print("ERR_RT_QUOTE"),
+            }
+        },
+        None => print("ERR_QUOTE"),
+    }
+    match csv_encode_field("line1\r\nline2") {
+        Some(v) => {
+            if str_eq(v, "\"line1\r\nline2\"") {
+                print("crlf_quoted_ok")
+            } else {
+                print("ERR_CRLF_VAL")
+            }
+            match csv_parse_field(v, 0) {
+                Some(rt) => {
+                    if str_eq(rt, "line1\r\nline2") {
+                        print("crlf_rt_ok")
+                    } else {
+                        print("ERR_CRLF_RT")
+                    }
+                },
+                None => print("ERR_RT_CRLF"),
+            }
+        },
+        None => print("ERR_CRLF"),
+    }
+    match csv_encode_field("") {
+        Some(v) => {
+            if str_len(v) == 0 {
+                print("empty_field_ok")
+            } else {
+                print("ERR_EMPTY_LEN")
+            }
+        },
+        None => print("ERR_EMPTY"),
+    }
+
+    // 2. csv_encode_row: empty vec and mixed fields with round-trip
+    let empty_row: vec[str] = vec[str]()
+    match csv_encode_row(empty_row) {
+        Some(v) => {
+            if str_len(v) == 0 {
+                print("empty_row_ok")
+            } else {
+                print("ERR_EMPTY_ROW_LEN")
+            }
+        },
+        None => print("ERR_EMPTY_ROW"),
+    }
+
+    let mut fields: vec[str] = vec[str]()
+    fields.push("alpha")
+    fields.push("")
+    fields.push("b,c")
+    fields.push("x\"y")
+    match csv_encode_row(fields) {
+        Some(row) => {
+            print(row)
+            match csv_parse_field(row, 0) {
+                Some(c0) => print(c0),
+                None => print("ERR_C0"),
+            }
+            match csv_parse_field(row, 1) {
+                Some(c1) => {
+                    if str_len(c1) == 0 {
+                        print("c1_empty_ok")
+                    } else {
+                        print("ERR_C1_LEN")
+                    }
+                },
+                None => print("ERR_C1"),
+            }
+            match csv_parse_field(row, 2) {
+                Some(c2) => print(c2),
+                None => print("ERR_C2"),
+            }
+            match csv_parse_field(row, 3) {
+                Some(c3) => print(c3),
+                None => print("ERR_C3"),
+            }
+        },
+        None => print("ERR_ROW"),
+    }
+
+    // 3. toml_encode_kv: valid bare key + escaping + invalid keys rejected
+    match toml_encode_kv("app_name-1", "hi \"yant\"\\ok\n") {
+        Some(kv) => {
+            print(kv)
+            match toml_get(kv, "", "app_name-1") {
+                Some(rv) => print(rv),
+                None => print("ERR_TOML_RT"),
+            }
+        },
+        None => print("ERR_TOML_VALID"),
+    }
+    match toml_encode_kv("", "v") {
+        Some(_) => print("ERR_BAD_EMPTY"),
+        None => print("bad_key_empty_none"),
+    }
+    match toml_encode_kv("a.b", "v") {
+        Some(_) => print("ERR_BAD_DOT"),
+        None => print("bad_key_dot_none"),
+    }
+    match toml_encode_kv("bad key", "v") {
+        Some(_) => print("ERR_BAD_SPACE"),
+        None => print("bad_key_space_none"),
+    }
+    match toml_encode_kv("k=v", "v") {
+        Some(_) => print("ERR_BAD_EQ"),
+        None => print("bad_key_eq_none"),
+    }
+
+    // 4. str_format_i64
+    let f1: str = str_format_i64("id=", 42, ";")
+    print(f1)
+    let f2: str = str_format_i64("", -9876543210, "ms")
+    print(f2)
+    let f3: str = str_format_i64("[", 0, "]")
+    print(f3)
+}
+
+pub fn main() -> unit uses [IO] {
+    run_checks()
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#,
+    )
+    .unwrap();
+
+    let expected = [
+        "plain",
+        "\"a,b\"",
+        "a,b",
+        "\"say \"\"hi\"\"\"",
+        "say \"hi\"",
+        "crlf_quoted_ok",
+        "crlf_rt_ok",
+        "empty_field_ok",
+        "empty_row_ok",
+        "alpha,,\"b,c\",\"x\"\"y\"",
+        "alpha",
+        "c1_empty_ok",
+        "b,c",
+        "x\"y",
+        "app_name-1 = \"hi \\\"yant\\\"\\\\ok\\n\"",
+        "hi \\\"yant\\\"\\\\ok\\n",
+        "bad_key_empty_none",
+        "bad_key_dot_none",
+        "bad_key_space_none",
+        "bad_key_eq_none",
+        "id=42;",
+        "-9876543210ms",
+        "[0]",
+        "0",
+        "0",
+    ]
+    .join("\n");
+
+    let run = Command::new(yant_bin())
+        .args(["run", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "yant run stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(stdout_norm(&run).trim(), expected);
+
+    let c_path = dir.join("ok.c");
+    let bin_path = dir.join("ok_asan");
+    let emit = Command::new(yant_bin())
+        .args(["emit-c", p_ok.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "emit-c stderr:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    std::fs::write(&c_path, &emit.stdout).unwrap();
+    let mut gcc_cmd = Command::new("gcc");
+    gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Werror"]);
+    if cfg!(unix) {
+        gcc_cmd.arg("-fsanitize=address,undefined");
+    }
+    let gcc = gcc_cmd
+        .args([
+            "-pthread",
+            c_path.to_str().unwrap(),
+            "-o",
+            bin_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        gcc.status.success(),
+        "gcc stderr:\n{}",
+        String::from_utf8_lossy(&gcc.stderr)
+    );
+    let run_asan = Command::new(&bin_path).output().unwrap();
+    assert!(
+        run_asan.status.success(),
+        "asan stderr:\n{}",
+        String::from_utf8_lossy(&run_asan.stderr)
+    );
+    assert_eq!(stdout_norm(&run_asan).trim(), expected);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

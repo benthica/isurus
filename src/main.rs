@@ -7,6 +7,7 @@ mod checker;
 mod codegen_c;
 mod codegen_ydir;
 mod diag;
+mod doc;
 mod fmt;
 mod fuzz;
 mod lexer;
@@ -40,12 +41,14 @@ fn print_usage() {
     eprintln!("  yant init [dir]");
     eprintln!("  yant keygen [--out <file>] [--force]");
     eprintln!("  yant publish [--manifest <yant.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
+    eprintln!("  yant yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
     eprintln!("  yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
     eprintln!("  yant mcp");
     eprintln!("  yant lsp");
     eprintln!("  yant lock [--ai] [--manifest <yant.toml>] [--check]");
     eprintln!("  yant fetch [--ai] [--manifest <yant.toml>]");
     eprintln!("  yant fmt [--check | --stdout] <file.yant>");
+    eprintln!("  yant doc <file.yant> [--out <path>]");
     eprintln!("  yant check [--ai] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant audit [--manifest <yant.toml>] [--sarif] [<file.yant>]");
     eprintln!("  yant audit --diff [--ai | --autonomy-gate] <old.yant> <new.yant>");
@@ -54,9 +57,10 @@ fn print_usage() {
     eprintln!("  yant fuzz [--ai] [--manifest <yant.toml>] [--iters N] [<file.yant>]");
     eprintln!("  yant prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <yant.toml>] <file.yant>");
     eprintln!("  yant emit-c [--debug] [--hardened] <file.yant>");
-    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple>] [--no-cache] [<file.yant>] [-o <out>]");
-    eprintln!("  yant run [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
+    eprintln!("  yant build [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.yant>] [-o <out>]");
+    eprintln!("  yant run [--backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <yant.toml>] [--allow <caps>] [--deny <caps>] [<file.yant>]");
     eprintln!("  yant replay <trace.ytrace> [--manifest <yant.toml>] [<file.yant>]");
+    eprintln!("  yant cache gc [--manifest <yant.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -253,16 +257,82 @@ fn compile_to_bin(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Auto,
+    Cranelift,
+    C99,
+}
+
+fn parse_backend(s: &str) -> Result<Backend, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "auto" => Ok(Backend::Auto),
+        "cranelift" => Ok(Backend::Cranelift),
+        "c99" => Ok(Backend::C99),
+        other => Err(format!(
+            "invalid backend '{}' (expected auto, cranelift, or c99)",
+            other
+        )),
+    }
+}
+
+fn resolve_backend(parsed: &ParsedArgs) -> Result<Backend, String> {
+    if let Some(b) = parsed.backend_opt {
+        return Ok(b);
+    }
+    if let Ok(val) = env::var("YANT_BACKEND") {
+        if !val.trim().is_empty() {
+            return parse_backend(&val);
+        }
+    }
+    Ok(Backend::Auto)
+}
+
+fn find_yant_cranelift() -> Option<PathBuf> {
+    if let Ok(val) = env::var("YANT_CRANELIFT") {
+        if !val.trim().is_empty() {
+            let p = PathBuf::from(val.trim());
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let bin_name = if cfg!(windows) {
+        "yant-cranelift.exe"
+    } else {
+        "yant-cranelift"
+    };
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join(bin_name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 struct ParsedArgs {
     allow: Option<String>,
     deny: Option<String>,
     manifest_opt: Option<String>,
+    backend_opt: Option<Backend>,
     ai_mode: bool,
     release: bool,
     hardened: bool,
     debug: bool,
     out_opt: Option<String>,
     target_opt: Option<String>,
+    targets_opt: Option<String>,
     iters_opt: Option<usize>,
     no_cache: bool,
     positional: Vec<String>,
@@ -276,16 +346,77 @@ fn is_unknown_flag(arg: &str) -> bool {
             && arg.chars().nth(1).map(|c| c.is_ascii_alphabetic()).unwrap_or(false))
 }
 
+fn parse_target_matrix(raw: &str) -> Result<Vec<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("invalid --targets value: target list cannot be empty".to_string());
+    }
+    let mut targets: Vec<String> = Vec::new();
+    for part in trimmed.split(',') {
+        let t = part.trim();
+        if t.is_empty() {
+            return Err(format!(
+                "invalid --targets value '{}': target list contains an empty element",
+                raw
+            ));
+        }
+        cc::validate_target_triple(t)?;
+        targets.push(t.to_string());
+    }
+    targets.sort();
+    targets.dedup();
+    Ok(targets)
+}
+
+fn format_sha256sums(entries: &[(String, String)]) -> String {
+    let mut sorted: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|(rel_path, hex)| (rel_path.as_str(), hex.as_str()))
+        .collect();
+    sorted.sort_by(|a, b| a.0.cmp(b.0));
+    let mut out = String::new();
+    for (rel_path, hex) in sorted {
+        out.push_str(hex);
+        out.push_str("  ");
+        out.push_str(rel_path);
+        out.push('\n');
+    }
+    out
+}
+
+fn write_sha256sums_atomic(out_dir: &Path, content: &str) -> Result<PathBuf, String> {
+    let sums_path = out_dir.join("SHA256SUMS");
+    let tmp_path = out_dir.join(format!(".SHA256SUMS.tmp.{}", std::process::id()));
+    fs::write(&tmp_path, content.as_bytes()).map_err(|e| {
+        format!(
+            "failed to write temporary checksum file '{}': {}",
+            tmp_path.display(),
+            e
+        )
+    })?;
+    if let Err(e) = fs::rename(&tmp_path, &sums_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!(
+            "failed to move checksum file to '{}': {}",
+            sums_path.display(),
+            e
+        ));
+    }
+    Ok(sums_path)
+}
+
 fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut allow: Option<String> = None;
     let mut deny: Option<String> = None;
     let mut manifest_opt: Option<String> = None;
+    let mut backend_opt: Option<Backend> = None;
     let mut ai_mode = false;
     let mut release = false;
     let mut hardened = false;
     let mut debug = false;
     let mut out_opt: Option<String> = None;
     let mut target_opt: Option<String> = None;
+    let mut targets_opt: Option<String> = None;
     let mut iters_opt: Option<usize> = None;
     let mut no_cache = false;
     let mut positional = Vec::new();
@@ -314,12 +445,44 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
                 manifest_opt = Some(args[i + 1].clone());
                 i += 1;
             }
+            "--backend" if i + 1 < args.len() => {
+                match parse_backend(&args[i + 1]) {
+                    Ok(b) => backend_opt = Some(b),
+                    Err(msg) => {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new("E001_IO_ERROR", "cli", 0, 0, msg).format_human()
+                        );
+                        exit(1);
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--backend=") => {
+                match parse_backend(&s["--backend=".len()..]) {
+                    Ok(b) => backend_opt = Some(b),
+                    Err(msg) => {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new("E001_IO_ERROR", "cli", 0, 0, msg).format_human()
+                        );
+                        exit(1);
+                    }
+                }
+            }
             "--target" if i + 1 < args.len() => {
                 target_opt = Some(args[i + 1].clone());
                 i += 1;
             }
             s if s.starts_with("--target=") => {
                 target_opt = Some(s["--target=".len()..].to_string());
+            }
+            "--targets" if i + 1 < args.len() => {
+                targets_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            s if s.starts_with("--targets=") => {
+                targets_opt = Some(s["--targets=".len()..].to_string());
             }
             "--iters" if i + 1 < args.len() => {
                 iters_opt = args[i + 1].parse().ok();
@@ -347,16 +510,32 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         }
         i += 1;
     }
+    if target_opt.is_some() && targets_opt.is_some() {
+        eprintln!(
+            "{}",
+            diag::Diagnostic::new(
+                "E001_IO_ERROR",
+                "cli",
+                0,
+                0,
+                "cannot combine --target and --targets; pass one or the other",
+            )
+            .format_human()
+        );
+        exit(1);
+    }
     ParsedArgs {
         allow,
         deny,
         manifest_opt,
+        backend_opt,
         ai_mode,
         release,
         hardened,
         debug,
         out_opt,
         target_opt,
+        targets_opt,
         iters_opt,
         no_cache,
         positional,
@@ -710,6 +889,137 @@ fn cmd_publish(args: &[String]) -> i32 {
     }
 }
 
+fn cmd_yank(args: &[String]) -> i32 {
+    let mut positional: Vec<String> = Vec::new();
+    let mut registry_opt: Option<String> = None;
+    let mut key_opt: Option<String> = None;
+    let mut reason_opt: Option<String> = None;
+    let mut yanked_at_opt: Option<String> = None;
+    let mut dry_run = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--registry" if i + 1 < args.len() => {
+                registry_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--key" if i + 1 < args.len() => {
+                key_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--reason" if i + 1 < args.len() => {
+                reason_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--yanked-at" if i + 1 < args.len() => {
+                yanked_at_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--dry-run" => dry_run = true,
+            other if other.starts_with('-') => {
+                eprintln!("unknown argument '{}' for yant yank", other);
+                return 2;
+            }
+            other => positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+    if positional.len() != 2 {
+        eprintln!("usage: yant yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
+        return 2;
+    }
+    let name = positional[0].clone();
+    let version = positional[1].clone();
+    if !registry::is_valid_package_name(&name) {
+        eprintln!("invalid package name '{}'", name);
+        return 1;
+    }
+    if let Err(e) = version.parse::<semver::Version>() {
+        eprintln!("invalid version '{}': {}", version, e);
+        return 1;
+    }
+
+    let key_path = key_opt
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("YANT_SIGNING_KEY").map(PathBuf::from))
+        .or_else(|| publish::default_key_path().ok());
+    let Some(key_path) = key_path else {
+        eprintln!("could not determine a signing key path; pass --key <file>");
+        return 1;
+    };
+    let key = match publish::load_key(&key_path) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("{}", e);
+            eprintln!("run `yant keygen` to create a signing key");
+            return 1;
+        }
+    };
+
+    let registry_url = registry_opt.unwrap_or_else(|| registry::effective_registry_url(None));
+    let registry_root = if Path::new(&registry_url).is_dir() {
+        PathBuf::from(&registry_url)
+    } else {
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        match registry::RegistryIndex::open(&cwd, &cwd, &registry_url) {
+            Ok(index) => index.root,
+            Err(e) => {
+                eprintln!("failed to open registry '{}': {}", registry_url, e);
+                return 1;
+            }
+        }
+    };
+
+    let record_sha256 =
+        match publish::verify_yank_target_and_hash(&registry_root, &name, &version, &key.public_key)
+        {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("{}", e);
+                return 1;
+            }
+        };
+    let input = publish::YankInput {
+        name,
+        version,
+        record_sha256,
+        reason: reason_opt,
+        yanked_at: yanked_at_opt,
+    };
+    let (yank_record, _sig) = match publish::build_signed_yank_record(&input, &key) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("failed to sign yank record: {}", e);
+            return 1;
+        }
+    };
+    if dry_run {
+        print!("{}", yank_record);
+        return 0;
+    }
+    match publish::write_yank_record(&registry_root, &input, &yank_record) {
+        Ok(path) => {
+            println!(
+                "yanked {} {} -> {}",
+                input.name,
+                input.version,
+                path.display()
+            );
+            println!("record_sha256: {}", input.record_sha256);
+            println!(
+                "signature: ML-DSA-65 ({})",
+                publish::key_fingerprint(&key.public_key)
+            );
+            println!("next: commit the .yank file in the registry checkout and open a pull request");
+            0
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            1
+        }
+    }
+}
+
 fn cmd_registry(args: &[String]) -> i32 {
     if args.first().map(|s| s.as_str()) != Some("verify") {
         eprintln!("usage: yant registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
@@ -981,6 +1291,9 @@ fn main() {
         "publish" => {
             exit(cmd_publish(&args[2..]));
         }
+        "yank" => {
+            exit(cmd_yank(&args[2..]));
+        }
         "registry" => {
             exit(cmd_registry(&args[2..]));
         }
@@ -1015,6 +1328,55 @@ fn main() {
                         exit(1);
                     } else {
                         println!("formatted: {}", path);
+                    }
+                }
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    exit(1);
+                }
+            }
+        }
+        "doc" => {
+            let mut file: Option<&str> = None;
+            let mut out_path: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                let arg = args[i].as_str();
+                if arg == "--out" || arg == "-o" {
+                    if i + 1 >= args.len() {
+                        eprintln!("missing path after {}", arg);
+                        exit(1);
+                    }
+                    out_path = Some(args[i + 1].clone());
+                    i += 2;
+                } else if let Some(val) = arg.strip_prefix("--out=") {
+                    out_path = Some(val.to_string());
+                    i += 1;
+                } else if arg.starts_with('-') {
+                    eprintln!("unknown flag for yant doc: {}", arg);
+                    exit(1);
+                } else {
+                    file = Some(arg);
+                    i += 1;
+                }
+            }
+            let Some(path) = file else {
+                print_usage();
+                exit(1);
+            };
+            match load_and_parse(path) {
+                Ok((src, module)) => {
+                    let markdown = doc::generate_markdown(&module, &src);
+                    if let Some(out) = out_path {
+                        if let Err(e) = fs::write(&out, &markdown) {
+                            eprintln!("failed to write {}: {}", out, e);
+                            exit(1);
+                        }
+                        println!("wrote docs: {}", out);
+                    } else {
+                        print!("{}", markdown);
                     }
                 }
                 Err(diags) => {
@@ -1143,12 +1505,17 @@ fn main() {
                         }
                     }
                 }
+                let yank_warns = match resolve_manifest_path(&parsed) {
+                    Some(mp) => audit::yanked_lock_warnings(&mp),
+                    None => Vec::new(),
+                };
                 if sarif_mode {
                     match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                         Ok((m, _)) => {
-                            println!("{}", audit::render_sarif(&path, &m, &[]));
+                            println!("{}", audit::render_sarif(&path, &m, &yank_warns));
                         }
-                        Err(all_diags) => {
+                        Err(mut all_diags) => {
+                            all_diags.extend(yank_warns);
                             let m = load_and_parse(&path)
                                 .map(|(_, m)| m)
                                 .unwrap_or_else(|_| ast::Module {
@@ -1166,10 +1533,18 @@ fn main() {
                     }
                 } else {
                     match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
-                        Ok((m, _)) => print!("{}", audit::render_audit(&m)),
+                        Ok((m, _)) => {
+                            print!("{}", audit::render_audit(&m));
+                            for w in &yank_warns {
+                                eprintln!("{}", w.format_human());
+                            }
+                        }
                         Err(diags) => {
                             for d in &diags {
                                 eprintln!("{}", d.format_human());
+                            }
+                            for w in &yank_warns {
+                                eprintln!("{}", w.format_human());
                             }
                             exit(1);
                         }
@@ -1375,21 +1750,93 @@ fn main() {
                     }
                 }
             }
-            let out = parsed.out_opt.map(PathBuf::from).unwrap_or_else(|| {
-                if let Some(ref m) = manifest_opt {
-                    PathBuf::from(&m.name)
-                } else {
-                    PathBuf::from(
-                        Path::new(&path)
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("a.out"),
-                    )
-                }
-            });
             let manifest_ctx = manifest_path
                 .as_deref()
                 .zip(manifest_opt.as_ref());
+            let bin_name = if let Some(ref m) = manifest_opt {
+                m.name.clone()
+            } else {
+                Path::new(&path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("a.out")
+                    .to_string()
+            };
+            if let Some(ref raw_targets) = parsed.targets_opt {
+                let targets = match parse_target_matrix(raw_targets) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        exit(1);
+                    }
+                };
+                let (compiler, kind) = cc::detect_compiler();
+                if kind == cc::CompilerKind::Tcc {
+                    eprintln!(
+                        "error: --targets cross-compilation is not supported with tcc ('{}'); install clang, gcc, or zig",
+                        compiler
+                    );
+                    exit(1);
+                }
+                let out_dir = parsed
+                    .out_opt
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("dist"));
+                let mut checksums: Vec<(String, String)> = Vec::with_capacity(targets.len());
+                for triple in &targets {
+                    let triple_dir = out_dir.join(triple);
+                    if let Err(e) = fs::create_dir_all(&triple_dir) {
+                        eprintln!(
+                            "failed to create output directory '{}': {}",
+                            triple_dir.display(),
+                            e
+                        );
+                        exit(1);
+                    }
+                    let base_out = triple_dir.join(&bin_name);
+                    let code = compile_to_bin(
+                        &path,
+                        &base_out,
+                        &pol,
+                        parsed.release,
+                        parsed.hardened,
+                        parsed.debug,
+                        Some(triple.as_str()),
+                        !parsed.no_cache,
+                        manifest_ctx,
+                        Some(&load_ctx),
+                    );
+                    if code != 0 {
+                        exit(code);
+                    }
+                    let exe_name = cc::target_exe_path(Path::new(&bin_name), Some(triple.as_str()));
+                    let final_out = triple_dir.join(&exe_name);
+                    let bytes = match fs::read(&final_out) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            eprintln!(
+                                "failed to read built artifact '{}' for checksumming: {}",
+                                final_out.display(),
+                                e
+                            );
+                            exit(1);
+                        }
+                    };
+                    let rel_posix = format!(
+                        "{}/{}",
+                        triple,
+                        exe_name.to_string_lossy().replace('\\', "/")
+                    );
+                    checksums.push((rel_posix, sha256::sha256_hex(&bytes)));
+                }
+                let sums_content = format_sha256sums(&checksums);
+                if let Err(e) = write_sha256sums_atomic(&out_dir, &sums_content) {
+                    eprintln!("{}", e);
+                    exit(1);
+                }
+                exit(0);
+            }
+            let out = parsed.out_opt.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(&bin_name));
             let code = compile_to_bin(
                 &path,
                 &out,
@@ -1418,6 +1865,16 @@ fn main() {
                 }
             }
             let parsed = parse_common_args(&filtered_args);
+            let backend = match resolve_backend(&parsed) {
+                Ok(b) => b,
+                Err(msg) => {
+                    eprintln!(
+                        "{}",
+                        diag::Diagnostic::new("E001_IO_ERROR", "cli", 0, 0, msg).format_human()
+                    );
+                    exit(1);
+                }
+            };
             let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
@@ -1435,6 +1892,91 @@ fn main() {
                     }
                 }
             }
+
+            if backend != Backend::C99 {
+                let fallback_reason: Option<String> = if parsed.hardened {
+                    Some("--hardened requires C99 backend".to_string())
+                } else if parsed.target_opt.is_some() {
+                    Some("--target requires C99 backend".to_string())
+                } else if record_trace.is_some() {
+                    Some("--record requires C99 backend".to_string())
+                } else {
+                    match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
+                        Ok((module, type_info)) => {
+                            if let Some(reason) = codegen_ydir::needs_c99_fallback(&module) {
+                                Some(reason)
+                            } else {
+                                match codegen_ydir::emit_ydir_json(&module, &type_info) {
+                                    Ok(ydir_json) => match find_yant_cranelift() {
+                                        Some(helper) => {
+                                            use std::io::Write;
+                                            use std::process::Stdio;
+                                            match Command::new(&helper)
+                                                .args(["--run", "--entry", "main", "-"])
+                                                .stdin(Stdio::piped())
+                                                .stdout(Stdio::inherit())
+                                                .stderr(Stdio::inherit())
+                                                .spawn()
+                                            {
+                                                Ok(mut child) => {
+                                                    if let Some(mut stdin) = child.stdin.take() {
+                                                        let _ = stdin.write_all(ydir_json.as_bytes());
+                                                    }
+                                                    match child.wait() {
+                                                        Ok(status) => {
+                                                            match status.code() {
+                                                                Some(c)
+                                                                    if c == codegen_ydir::UNSUPPORTED_EXIT_CODE =>
+                                                                {
+                                                                    Some(format!(
+                                                                        "yant-cranelift returned exit {} (unsupported construct)",
+                                                                        codegen_ydir::UNSUPPORTED_EXIT_CODE
+                                                                    ))
+                                                                }
+                                                                Some(code) => exit(code),
+                                                                None => exit(1),
+                                                            }
+                                                        }
+                                                        Err(e) => {
+                                                            eprintln!("failed to wait on yant-cranelift: {}", e);
+                                                            exit(1);
+                                                        }
+                                                    }
+                                                }
+                                                Err(e) => Some(format!(
+                                                    "failed to spawn {}: {}",
+                                                    helper.display(),
+                                                    e
+                                                )),
+                                            }
+                                        }
+                                        None => Some("yant-cranelift binary not found".to_string()),
+                                    },
+                                    Err(err) => Some(err.to_string()),
+                                }
+                            }
+                        }
+                        Err(diags) => {
+                            print_diags(&diags, parsed.ai_mode);
+                            exit(1);
+                        }
+                    }
+                };
+
+                if let Some(reason) = fallback_reason {
+                    match backend {
+                        Backend::Auto => {
+                            eprintln!("yant: falling back to C99 ({})", reason);
+                        }
+                        Backend::Cranelift => {
+                            eprintln!("yant: error: cranelift backend unavailable: {}", reason);
+                            exit(1);
+                        }
+                        Backend::C99 => unreachable!(),
+                    }
+                }
+            }
+
             let out = cc::exe_path(&env::temp_dir().join(format!("yant_run_{}", std::process::id())));
             let code = compile_to_bin(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, None, false, None, Some(&load_ctx));
             if code != 0 {
@@ -1500,6 +2042,97 @@ fn main() {
                 }
             }
         }
+        "cache" => {
+            if args.get(2).map(String::as_str) != Some("gc") {
+                print_usage();
+                exit(1);
+            }
+            let mut manifest_opt: Option<String> = None;
+            let mut max_mb: Option<u64> = None;
+            let mut max_age_days: Option<u64> = None;
+            let mut dry_run = false;
+            let mut i = 3;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--manifest" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("yant cache gc: --manifest requires a path");
+                            exit(1);
+                        }
+                        manifest_opt = Some(args[i].clone());
+                    }
+                    "--max-mb" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("yant cache gc: --max-mb requires a number");
+                            exit(1);
+                        }
+                        match args[i].parse::<u64>() {
+                            Ok(n) => max_mb = Some(n),
+                            Err(_) => {
+                                eprintln!("yant cache gc: invalid --max-mb value '{}'", args[i]);
+                                exit(1);
+                            }
+                        }
+                    }
+                    "--max-age-days" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("yant cache gc: --max-age-days requires a number");
+                            exit(1);
+                        }
+                        match args[i].parse::<u64>() {
+                            Ok(d) => max_age_days = Some(d),
+                            Err(_) => {
+                                eprintln!(
+                                    "yant cache gc: invalid --max-age-days value '{}'",
+                                    args[i]
+                                );
+                                exit(1);
+                            }
+                        }
+                    }
+                    "--dry-run" => dry_run = true,
+                    other => {
+                        eprintln!("yant cache gc: unknown argument '{}'", other);
+                        exit(1);
+                    }
+                }
+                i += 1;
+            }
+            let project_root = if let Some(mp) = manifest_opt {
+                Path::new(&mp)
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."))
+            } else {
+                PathBuf::from(".")
+            };
+            match cache::gc(&project_root, max_mb, max_age_days, dry_run) {
+                Ok(r) => {
+                    let prefix = if r.dry_run { " (dry-run)" } else { "" };
+                    println!(
+                        "yant cache gc{}: kept={} evicted_age={} evicted_size={} freed_bytes={} reaped_stale={} cleaned_atime={} skipped_protected={} skipped_leased={} remaining_bytes={}",
+                        prefix,
+                        r.kept,
+                        r.evicted_age,
+                        r.evicted_size,
+                        r.freed_bytes,
+                        r.reaped_stale,
+                        r.cleaned_atime,
+                        r.skipped_protected,
+                        r.skipped_leased,
+                        r.remaining_bytes,
+                    );
+                }
+                Err(e) => {
+                    eprintln!("yant cache gc: {}", e);
+                    exit(1);
+                }
+            }
+        }
         other if is_unknown_flag(other) => {
             eprintln!(
                 "{}",
@@ -1520,3 +2153,84 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_target_matrix_valid_dedupe_and_sort() {
+        let parsed = parse_target_matrix(
+            " x86_64-unknown-linux-gnu , aarch64-apple-darwin, x86_64-unknown-linux-gnu , wasm32-unknown-unknown ",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                "aarch64-apple-darwin".to_string(),
+                "wasm32-unknown-unknown".to_string(),
+                "x86_64-unknown-linux-gnu".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_target_matrix_rejects_empty_and_empty_element() {
+        assert!(parse_target_matrix("").is_err());
+        assert!(parse_target_matrix("   ").is_err());
+        assert!(parse_target_matrix("x86_64-unknown-linux-gnu,,aarch64-unknown-linux-gnu").is_err());
+        assert!(parse_target_matrix(",x86_64-unknown-linux-gnu").is_err());
+        assert!(parse_target_matrix("x86_64-unknown-linux-gnu,").is_err());
+        assert!(parse_target_matrix("x86_64-unknown-linux-gnu, ,aarch64-unknown-linux-gnu").is_err());
+    }
+
+    #[test]
+    fn parse_target_matrix_rejects_invalid_triple() {
+        assert!(parse_target_matrix("-x86_64-linux-gnu").is_err());
+        assert!(parse_target_matrix("x86_64-linux-gnu,bad/triple").is_err());
+        assert!(parse_target_matrix("x86_64-linux-gnu,bad triple").is_err());
+    }
+
+    #[test]
+    fn format_sha256sums_gnu_sorted_lf() {
+        let entries = vec![
+            (
+                "x86_64-unknown-linux-gnu/app".to_string(),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+            ),
+            (
+                "aarch64-apple-darwin/app".to_string(),
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+            ),
+            (
+                "x86_64-pc-windows-gnu/app.exe".to_string(),
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_string(),
+            ),
+        ];
+        let rendered = format_sha256sums(&entries);
+        let expected = concat!(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  aarch64-apple-darwin/app\n",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  x86_64-pc-windows-gnu/app.exe\n",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  x86_64-unknown-linux-gnu/app\n",
+        );
+        assert_eq!(rendered, expected);
+    }
+
+    #[test]
+    fn write_sha256sums_atomic_creates_file_without_tmp() {
+        let dir = env::temp_dir().join(format!("yant_sums_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let content = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  target/app\n";
+        let path = write_sha256sums_atomic(&dir, content).unwrap();
+        assert_eq!(path, dir.join("SHA256SUMS"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        let tmp_exists = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().starts_with(".SHA256SUMS.tmp."));
+        assert!(!tmp_exists);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+

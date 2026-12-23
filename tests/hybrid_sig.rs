@@ -309,7 +309,9 @@ fn hwkey_unix_dispatch_fail_closed_diagnostics() {
 
     let c_src = format!(
         r#"
+#if !defined(__APPLE__) && !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
+#endif
 #define YANT_HWKEY_REQUIRE_HARDWARE 1
 #include <stdio.h>
 #include <string.h>
@@ -355,5 +357,226 @@ int main(void) {{
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
         "hwkey_dispatch_ok\n"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hwkey_require_hardware_zero_vs_one() {
+    let dir = std::env::temp_dir().join(format!("yant_hwkey_zero_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("runtime")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+
+    // YANT_HWKEY_REQUIRE_HARDWARE=0 must NOT activate strict hardware mode
+    let c0_path = dir.join("hwkey_zero.c");
+    let exe0 = cc::exe_path(&dir.join("hwkey_zero"));
+    let c0_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_HWKEY_REQUIRE_HARDWARE 0
+#include <stdio.h>
+#include <string.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+    if (YANT_HWKEY_STRICT_HW != 0) return 1;
+#if !defined(_WIN32)
+    char* sealed = yant_raw_hwkey_seal("roundtrip-secret");
+    if (!sealed) return 2;
+    char* unsealed = yant_raw_hwkey_unseal(sealed);
+    if (!unsealed) return 3;
+    if (strcmp(unsealed, "roundtrip-secret") != 0) return 4;
+#endif
+    puts("hwkey_zero_ok");
+    return 0;
+}}
+"#
+    );
+    fs::write(&c0_path, c0_src).unwrap();
+    cc::compile_c(&c0_path, &exe0, cc::OptLevel::Release).unwrap();
+    let out0 = Command::new(&exe0).output().unwrap();
+    assert!(
+        out0.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out0.status.code(),
+        String::from_utf8_lossy(&out0.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out0.stdout).replace("\r\n", "\n"),
+        "hwkey_zero_ok\n"
+    );
+
+    // YANT_HWKEY_REQUIRE_HARDWARE=1 MUST activate strict hardware mode
+    let c1_path = dir.join("hwkey_one.c");
+    let exe1 = cc::exe_path(&dir.join("hwkey_one"));
+    let c1_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_HWKEY_REQUIRE_HARDWARE 1
+#include <stdio.h>
+#include <string.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+    if (YANT_HWKEY_STRICT_HW != 1) return 1;
+#if !defined(_WIN32)
+    if (yant_raw_hwkey_seal("secret") != NULL) return 2;
+    if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 3;
+    if (yant_raw_hwkey_unseal("deadbeef") != NULL) return 4;
+    if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 5;
+#endif
+    puts("hwkey_one_ok");
+    return 0;
+}}
+"#
+    );
+    fs::write(&c1_path, c1_src).unwrap();
+    cc::compile_c(&c1_path, &exe1, cc::OptLevel::Release).unwrap();
+    let out1 = Command::new(&exe1).output().unwrap();
+    assert!(
+        out1.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out1.status.code(),
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out1.stdout).replace("\r\n", "\n"),
+        "hwkey_one_ok\n"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hwkey_linux_probe_and_backend_info() {
+    let dir = std::env::temp_dir().join(format!("yant_hwkey_linux_probe_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("runtime")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+
+    let c_path = dir.join("hwkey_linux_probe.c");
+    let exe = cc::exe_path(&dir.join("hwkey_linux_probe"));
+    let c_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_HWKEY_REQUIRE_HARDWARE 1
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+#if !defined(_WIN32)
+    /* 1. Unset DBUS_SESSION_BUS_ADDRESS */
+    unsetenv("DBUS_SESSION_BUS_ADDRESS");
+    yant_hwkey_linux_probe_t p0 = yant_hwkey_probe_linux();
+    if (p0.tpmrm0_exists != 0 && p0.tpmrm0_exists != 1) return 1;
+    if (p0.tpmrm0_accessible != 0 && p0.tpmrm0_accessible != 1) return 2;
+    if (p0.tpmrm0_accessible && !p0.tpmrm0_exists) return 3;
+    if (p0.tpm0_exists != 0 && p0.tpm0_exists != 1) return 4;
+    if (p0.tpm0_accessible != 0 && p0.tpm0_accessible != 1) return 5;
+    if (p0.tpm0_accessible && !p0.tpm0_exists) return 6;
+    if (p0.secret_tool_exists != 0 && p0.secret_tool_exists != 1) return 7;
+    if (p0.dbus_session_available != 0) return 8;
+    if (!p0.tpmrm0_exists && !p0.tpm0_exists &&
+        p0.recommended_provider != YANT_HWKEY_PROVIDER_NONE) return 9;
+
+    /* 2. Empty DBUS_SESSION_BUS_ADDRESS must be treated as unavailable */
+    setenv("DBUS_SESSION_BUS_ADDRESS", "", 1);
+    yant_hwkey_linux_probe_t p1 = yant_hwkey_probe_linux();
+    if (p1.dbus_session_available != 0) return 10;
+
+    /* 3. Non-empty DBUS_SESSION_BUS_ADDRESS sets dbus_session_available = 1 */
+    setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/fake-dbus", 1);
+    yant_hwkey_linux_probe_t p2 = yant_hwkey_probe_linux();
+    if (p2.dbus_session_available != 1) return 11;
+    if (!p2.tpmrm0_exists && !p2.tpm0_exists) {{
+        yant_hwkey_provider_t expected = p2.secret_tool_exists
+            ? YANT_HWKEY_PROVIDER_SECRET_TOOL
+            : YANT_HWKEY_PROVIDER_NONE;
+        if (p2.recommended_provider != expected) return 12;
+    }}
+
+    /* 4. Diagnostic info string in strict hardware mode */
+    const char* info = yant_hwkey_backend_info();
+    if (!info || info[0] == '\0') return 13;
+    if (strstr(info, "provider=none_strict_hw") == NULL) return 14;
+    if (strstr(info, "strict_hw=1") == NULL) return 15;
+    if (strstr(info, "detected=") == NULL) return 16;
+    if (strstr(info, "tpmrm0=") == NULL) return 17;
+    if (strstr(info, "tpm0=") == NULL) return 18;
+    if (strstr(info, "secret_tool=") == NULL) return 19;
+    if (strstr(info, "dbus=1") == NULL) return 20;
+
+    /* 5. Strict mode still fails closed */
+    if (yant_raw_hwkey_seal("secret") != NULL) return 21;
+    if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 22;
+    if (yant_raw_hwkey_unseal("deadbeef") != NULL) return 23;
+    if (strstr(yant_hwkey_last_error(), "E245_HWKEY_BACKEND_UNAVAILABLE") == NULL) return 24;
+#endif
+    puts("hwkey_linux_probe_ok");
+    return 0;
+}}
+"#
+    );
+    fs::write(&c_path, c_src).unwrap();
+    cc::compile_c(&c_path, &exe, cc::OptLevel::Release).unwrap();
+    let out = Command::new(&exe).output().unwrap();
+    assert!(
+        out.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        "hwkey_linux_probe_ok\n"
+    );
+
+    // Also verify backend info reports software_aead_fallback when strict mode is off
+    let c0_path = dir.join("hwkey_backend_info_zero.c");
+    let exe0 = cc::exe_path(&dir.join("hwkey_backend_info_zero"));
+    let c0_src = format!(
+        r#"
+#define _POSIX_C_SOURCE 200809L
+#define YANT_HWKEY_REQUIRE_HARDWARE 0
+#include <stdio.h>
+#include <string.h>
+#include "{runtime}/yant_rt.h"
+
+int main(void) {{
+    const char* info = yant_hwkey_backend_info();
+    if (!info || info[0] == '\0') return 1;
+#if !defined(_WIN32)
+    if (strstr(info, "provider=software_aead_fallback") == NULL) return 2;
+    if (strstr(info, "strict_hw=0") == NULL) return 3;
+#endif
+    puts("hwkey_info_zero_ok");
+    return 0;
+}}
+"#
+    );
+    fs::write(&c0_path, c0_src).unwrap();
+    cc::compile_c(&c0_path, &exe0, cc::OptLevel::Release).unwrap();
+    let out0 = Command::new(&exe0).output().unwrap();
+    assert!(
+        out0.status.success(),
+        "exit: {:?}\nstderr: {}",
+        out0.status.code(),
+        String::from_utf8_lossy(&out0.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out0.stdout).replace("\r\n", "\n"),
+        "hwkey_info_zero_ok\n"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }

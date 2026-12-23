@@ -29,6 +29,15 @@ pub struct PublishInput {
     pub dependencies: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct YankInput {
+    pub name: String,
+    pub version: String,
+    pub record_sha256: String,
+    pub reason: Option<String>,
+    pub yanked_at: Option<String>,
+}
+
 pub fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -199,6 +208,84 @@ pub fn build_signed_record(
     Ok((record, signature))
 }
 
+/// Renders the canonical LF-terminated unsigned yank record body ending with a
+/// blank line so `[signature]` can be appended after signing.
+pub fn render_yank_body(input: &YankInput) -> String {
+    let mut out = String::new();
+    out.push_str("schema = 1\n");
+    out.push_str("kind = \"yank\"\n");
+    out.push_str(&format!("name = \"{}\"\n", toml_escape(&input.name)));
+    out.push_str(&format!("version = \"{}\"\n", toml_escape(&input.version)));
+    out.push_str(&format!(
+        "record_sha256 = \"{}\"\n",
+        toml_escape(&input.record_sha256)
+    ));
+    if let Some(reason) = &input.reason {
+        out.push_str(&format!("reason = \"{}\"\n", toml_escape(reason)));
+    }
+    if let Some(yanked_at) = &input.yanked_at {
+        out.push_str(&format!("yanked_at = \"{}\"\n", toml_escape(yanked_at)));
+    }
+    out.push('\n');
+    out
+}
+
+/// Builds a signed `.yank` revocation record. Returns `(record_text, signature)`.
+pub fn build_signed_yank_record(
+    input: &YankInput,
+    key: &SigningKey,
+) -> Result<(String, Vec<u8>), String> {
+    let body = render_yank_body(input);
+    let signature = mldsa_host::sign(&key.secret_key, body.as_bytes())?;
+    if !mldsa_host::verify(&key.public_key, body.as_bytes(), &signature)? {
+        return Err(
+            "internal error: freshly created ML-DSA-65 yank signature did not verify".to_string(),
+        );
+    }
+    let record = format!("{}{}", body, render_signature(&key.public_key, &signature));
+    Ok((record, signature))
+}
+
+/// Validates that `packages/<name>/<version>.toml` exists, is schema >= 2, and
+/// was signed by `signer_public_key`. Returns the LF-normalized `record_sha256`.
+pub fn verify_yank_target_and_hash(
+    registry_root: &Path,
+    name: &str,
+    version: &str,
+    signer_public_key: &[u8],
+) -> Result<String, String> {
+    let rec_path = registry_root
+        .join("packages")
+        .join(name)
+        .join(format!("{}.toml", version));
+    let rec_text = fs::read_to_string(&rec_path).map_err(|e| {
+        format!(
+            "registry record '{}' not found or unreadable: {}",
+            rec_path.display(),
+            e
+        )
+    })?;
+    let record = registry::load_record_unsigned_yank(&rec_path, name)?;
+    let sig = record.signature.as_ref().ok_or_else(|| {
+        format!(
+            "registry record '{}' is unsigned (schema 1); signed yank requires schema >= 2",
+            rec_path.display()
+        )
+    })?;
+    let signer_pk_hex = hex_encode(signer_public_key);
+    if sig.public_key != signer_pk_hex {
+        return Err(format!(
+            "signing key ({}) does not match publisher key ({}) of '{}'",
+            key_fingerprint(signer_public_key),
+            hex_decode(&sig.public_key)
+                .map(|pk| key_fingerprint(&pk))
+                .unwrap_or_else(|_| sig.public_key[..16.min(sig.public_key.len())].to_string()),
+            rec_path.display()
+        ));
+    }
+    Ok(registry::record_file_sha256(&rec_text))
+}
+
 /// Short human-readable fingerprint of an ML-DSA-65 public key.
 pub fn key_fingerprint(public_key: &[u8]) -> String {
     let digest = sha256_hex(public_key);
@@ -337,6 +424,33 @@ pub fn write_record(registry_root: &Path, input: &PublishInput, record: &str) ->
     Ok(path)
 }
 
+/// Writes an immutable sibling revocation record at `packages/<name>/<version>.yank`,
+/// refusing to overwrite an existing `.yank` file and requiring the target `.toml` to exist.
+pub fn write_yank_record(
+    registry_root: &Path,
+    input: &YankInput,
+    record: &str,
+) -> Result<PathBuf, String> {
+    let dir = registry_root.join("packages").join(&input.name);
+    let target = dir.join(format!("{}.toml", input.version));
+    if !target.is_file() {
+        return Err(format!(
+            "cannot write yank record: target registry record '{}' does not exist",
+            target.display()
+        ));
+    }
+    let path = dir.join(format!("{}.yank", input.version));
+    if path.exists() {
+        return Err(format!(
+            "yank record '{}' already exists; revocation records are immutable",
+            path.display()
+        ));
+    }
+    fs::write(&path, record)
+        .map_err(|e| format!("failed to write '{}': {}", path.display(), e))?;
+    Ok(path)
+}
+
 /// Verifies every signed record under `registry_root`.
 /// Returns `(checked, signed, failures)`.
 pub fn verify_registry(
@@ -442,6 +556,25 @@ pub fn verify_registry(
                 check_record_source(&file, &record, &mut failures);
             }
         }
+        let mut yank_files: Vec<PathBuf> = fs::read_dir(&dir)
+            .map_err(|e| format!("failed to read '{}': {}", dir.display(), e))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yank"))
+            .collect();
+        yank_files.sort();
+        for yank_file in yank_files {
+            checked += 1;
+            let stem = yank_file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let rec_path = dir.join(format!("{}.toml", stem));
+            match registry::verify_yank_against_record(&yank_file, &rec_path, &name) {
+                Ok(_) => signed += 1,
+                Err(e) => failures.push(e),
+            }
+        }
     }
     Ok((checked, signed, failures))
 }
@@ -512,5 +645,121 @@ mod tests {
             normalize_git_url("https://github.com/yantna/kala.git"),
             "https://github.com/yantna/kala.git"
         );
+    }
+
+    fn make_test_key() -> SigningKey {
+        let (pk, sk) = mldsa_host::keygen().expect("keygen");
+        SigningKey {
+            public_key: pk,
+            secret_key: sk,
+        }
+    }
+
+    fn sample_publish_input(name: &str, version: &str) -> PublishInput {
+        PublishInput {
+            name: name.into(),
+            version: version.into(),
+            git: "https://example.com/demo.git".into(),
+            rev: "0".repeat(40),
+            entry: "src/main.yant".into(),
+            checksum: format!("sha256:{}", "a".repeat(64)),
+            dependencies: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn test_yank_sign_verify_and_refuse_overwrite() {
+        let tmp = TempDir::new("yank-ok").unwrap();
+        let key = make_test_key();
+        let pub_in = sample_publish_input("demo", "0.1.0");
+        let (rec_text, _) = build_signed_record(&pub_in, &key).unwrap();
+        let rec_path = write_record(tmp.path(), &pub_in, &rec_text).unwrap();
+
+        let record_sha256 =
+            verify_yank_target_and_hash(tmp.path(), "demo", "0.1.0", &key.public_key).unwrap();
+        let yank_in = YankInput {
+            name: "demo".into(),
+            version: "0.1.0".into(),
+            record_sha256,
+            reason: Some("critical bug".into()),
+            yanked_at: Some("2026-12-23T00:00:00Z".into()),
+        };
+        let (yank_text, _) = build_signed_yank_record(&yank_in, &key).unwrap();
+        let yank_path = write_yank_record(tmp.path(), &yank_in, &yank_text).unwrap();
+        assert!(yank_path.is_file());
+        assert!(write_yank_record(tmp.path(), &yank_in, &yank_text).is_err());
+
+        let (checked, signed, failures) = verify_registry(tmp.path(), true, false).unwrap();
+        assert_eq!(checked, 2);
+        assert_eq!(signed, 2);
+        assert!(failures.is_empty(), "{:?}", failures);
+
+        let loaded = registry::load_record(&rec_path, "demo").unwrap();
+        assert!(loaded.yanked);
+        assert_eq!(loaded.yank_reason.as_deref(), Some("critical bug"));
+    }
+
+    #[test]
+    fn test_yank_rejects_tampered_record_sha256() {
+        let tmp = TempDir::new("yank-sha").unwrap();
+        let key = make_test_key();
+        let pub_in = sample_publish_input("demo", "0.1.0");
+        let (rec_text, _) = build_signed_record(&pub_in, &key).unwrap();
+        let rec_path = write_record(tmp.path(), &pub_in, &rec_text).unwrap();
+
+        let yank_in = YankInput {
+            name: "demo".into(),
+            version: "0.1.0".into(),
+            record_sha256: format!("sha256:{}", "f".repeat(64)),
+            reason: None,
+            yanked_at: None,
+        };
+        let (yank_text, _) = build_signed_yank_record(&yank_in, &key).unwrap();
+        write_yank_record(tmp.path(), &yank_in, &yank_text).unwrap();
+
+        let (_, _, failures) = verify_registry(tmp.path(), true, false).unwrap();
+        assert_eq!(failures.len(), 1, "{:?}", failures);
+        assert!(failures[0].contains("record_sha256 mismatch"), "{}", failures[0]);
+
+        let loaded = registry::load_record(&rec_path, "demo").unwrap();
+        assert!(!loaded.yanked);
+    }
+
+    #[test]
+    fn test_yank_rejects_wrong_publisher_key() {
+        let tmp = TempDir::new("yank-key").unwrap();
+        let pub_key = make_test_key();
+        let attacker_key = make_test_key();
+        let pub_in = sample_publish_input("demo", "0.1.0");
+        let (rec_text, _) = build_signed_record(&pub_in, &pub_key).unwrap();
+        let rec_path = write_record(tmp.path(), &pub_in, &rec_text).unwrap();
+
+        let err =
+            verify_yank_target_and_hash(tmp.path(), "demo", "0.1.0", &attacker_key.public_key)
+                .unwrap_err();
+        assert!(err.contains("does not match publisher key"), "{}", err);
+
+        // Even if written directly with attacker's valid signature over the right hash,
+        // verify_registry and load_record must both reject it.
+        let yank_in = YankInput {
+            name: "demo".into(),
+            version: "0.1.0".into(),
+            record_sha256: registry::record_file_sha256(&rec_text),
+            reason: Some("spoofed".into()),
+            yanked_at: None,
+        };
+        let (yank_text, _) = build_signed_yank_record(&yank_in, &attacker_key).unwrap();
+        write_yank_record(tmp.path(), &yank_in, &yank_text).unwrap();
+
+        let (_, _, failures) = verify_registry(tmp.path(), true, false).unwrap();
+        assert_eq!(failures.len(), 1, "{:?}", failures);
+        assert!(
+            failures[0].contains("does not match original publisher public_key"),
+            "{}",
+            failures[0]
+        );
+
+        let loaded = registry::load_record(&rec_path, "demo").unwrap();
+        assert!(!loaded.yanked);
     }
 }

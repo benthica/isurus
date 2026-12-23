@@ -7,27 +7,33 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
 fn read_lsp_message<R: BufRead>(reader: &mut R) -> io::Result<Option<String>> {
-    let mut content_len: Option<usize> = None;
     loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            return Ok(None);
+        let mut content_len: Option<usize> = None;
+        let mut saw_any_header = false;
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                break;
+            }
+            saw_any_header = true;
+            if trimmed.len() >= 15 && trimmed[..15].eq_ignore_ascii_case("content-length:") {
+                content_len = trimmed[15..].trim().parse::<usize>().ok();
+            }
         }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            break;
+        if let Some(len) = content_len {
+            let mut buf = vec![0u8; len];
+            reader.read_exact(&mut buf)?;
+            return Ok(Some(String::from_utf8_lossy(&buf).to_string()));
         }
-        if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
-            content_len = rest.trim().parse::<usize>().ok();
+        if !saw_any_header {
+            continue;
         }
     }
-    let Some(len) = content_len else {
-        return Ok(None);
-    };
-    let mut buf = vec![0u8; len];
-    reader.read_exact(&mut buf)?;
-    Ok(Some(String::from_utf8_lossy(&buf).to_string()))
 }
 
 fn write_lsp_message<W: Write>(writer: &mut W, body: &str) -> io::Result<()> {
@@ -55,8 +61,24 @@ fn extract_json_str(json: &str, key: &str) -> Option<String> {
                     'n' => out.push('\n'),
                     'r' => out.push('\r'),
                     't' => out.push('\t'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000C}'),
                     '"' => out.push('"'),
                     '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'u' => {
+                        let mut hex = String::with_capacity(4);
+                        for _ in 0..4 {
+                            if let Some(h) = chars.next() {
+                                hex.push(h);
+                            }
+                        }
+                        if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            }
+                        }
+                    }
                     other => out.push(other),
                 }
             }
@@ -68,25 +90,65 @@ fn extract_json_str(json: &str, key: &str) -> Option<String> {
 }
 
 fn extract_json_id(json: &str) -> Option<String> {
-    let pat = "\"id\"";
-    let idx = json.find(pat)?;
-    let rest = &json[idx + pat.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
-    if after.starts_with('"') {
-        let end = after[1..].find('"')?;
-        Some(format!("\"{}\"", &after[1..1 + end]))
-    } else {
-        let num: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '-')
-            .collect();
-        if num.is_empty() {
-            None
-        } else {
-            Some(num)
+    let bytes = json.as_bytes();
+    let mut i = 0;
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
         }
+        match b {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b'"' => {
+                if depth == 1 && json[i..].starts_with("\"id\"") {
+                    let rest = &json[i + 4..];
+                    let trimmed = rest.trim_start();
+                    if let Some(after_colon) = trimmed.strip_prefix(':') {
+                        let after = after_colon.trim_start();
+                        if after.starts_with('"') {
+                            let mut out = String::from("\"");
+                            let mut esc = false;
+                            for c in after[1..].chars() {
+                                out.push(c);
+                                if esc {
+                                    esc = false;
+                                } else if c == '\\' {
+                                    esc = true;
+                                } else if c == '"' {
+                                    return Some(out);
+                                }
+                            }
+                            return None;
+                        } else if after.starts_with("null") {
+                            return Some("null".to_string());
+                        } else {
+                            let num: String = after
+                                .chars()
+                                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                                .collect();
+                            return if num.is_empty() { None } else { Some(num) };
+                        }
+                    }
+                }
+                in_str = true;
+            }
+            _ => {}
+        }
+        i += 1;
     }
+    None
 }
 
 fn extract_json_u64(json: &str, key: &str) -> Option<u64> {
@@ -99,7 +161,7 @@ fn extract_json_u64(json: &str, key: &str) -> Option<u64> {
     num.parse().ok()
 }
 
-fn publish_diagnostics<W: Write>(writer: &mut W, uri: &str, text: &str) -> io::Result<()> {
+fn diagnostics_notification(uri: &str, text: &str) -> String {
     let mut lsp_diags = Vec::new();
     match lexer::tokenize(uri, text).and_then(|t| parser::parse_module(uri, &t)) {
         Ok(m) => {
@@ -135,32 +197,86 @@ fn publish_diagnostics<W: Write>(writer: &mut W, uri: &str, text: &str) -> io::R
         }
     }
 
-    let notif = format!(
+    format!(
         "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":\"{}\",\"diagnostics\":[{}]}}}}",
         json_escape(uri),
         lsp_diags.join(",")
-    );
-    write_lsp_message(writer, &notif)
+    )
 }
 
-fn hover_info(uri: &str, text: &str, line_zero: usize) -> Option<String> {
+fn format_fn_hover(f: &crate::ast::FnDecl) -> String {
+    let caps = if f.uses.is_empty() {
+        "pure".to_string()
+    } else {
+        format!("uses [{}]", f.uses.join(", "))
+    };
+    let params: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, p.ty.display()))
+        .collect();
+    if params.is_empty() {
+        format!(
+            "fn {} ({}) — {} pre, {} post\n\n`fn {}() -> {}`",
+            f.name,
+            caps,
+            f.pre.len(),
+            f.post.len(),
+            f.name,
+            f.ret_ty.display()
+        )
+    } else {
+        format!(
+            "fn {} ({}) — {} pre, {} post\n\n`fn {}({}) -> {}`",
+            f.name,
+            caps,
+            f.pre.len(),
+            f.post.len(),
+            f.name,
+            params.join(", "),
+            f.ret_ty.display()
+        )
+    }
+}
+
+fn hover_info(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Option<String> {
     let tokens = lexer::tokenize(uri, text).ok()?;
     let module = parser::parse_module(uri, &tokens).ok()?;
+    if let Some(ident) = word_at(text, line_zero, char_zero) {
+        for f in &module.functions {
+            if f.name == ident {
+                return Some(format_fn_hover(f));
+            }
+        }
+        for s in &module.structs {
+            if s.name == ident {
+                let kind = if s.is_linear { "linear struct" } else { "struct" };
+                let fields: Vec<String> = s
+                    .fields
+                    .iter()
+                    .map(|fd| format!("{}: {}", fd.name, fd.ty.display()))
+                    .collect();
+                return Some(format!("{} {} {{ {} }}", kind, s.name, fields.join(", ")));
+            }
+        }
+        for e in &module.enums {
+            if e.name == ident {
+                let vars: Vec<String> = e.variants.iter().map(|v| v.name.clone()).collect();
+                return Some(format!("enum {} {{ {} }}", e.name, vars.join(", ")));
+            }
+        }
+        for t in &module.traits {
+            if t.name == ident {
+                return Some(format!("trait {} ({} methods)", t.name, t.methods.len()));
+            }
+        }
+    }
     let target_line = line_zero + 1;
     for f in &module.functions {
-        if f.span.line == target_line || (target_line >= f.span.line && target_line <= f.span.line + 2) {
-            let caps = if f.uses.is_empty() {
-                "pure".to_string()
-            } else {
-                format!("uses [{}]", f.uses.join(", "))
-            };
-            return Some(format!(
-                "fn {} ({}) — {} pre, {} post",
-                f.name,
-                caps,
-                f.pre.len(),
-                f.post.len()
-            ));
+        if f.span.line == target_line
+            || (target_line >= f.span.line && target_line <= f.span.line + 2)
+        {
+            return Some(format_fn_hover(f));
         }
     }
     None
@@ -172,10 +288,14 @@ fn word_at(text: &str, line_zero: usize, char_zero: usize) -> Option<String> {
     if bytes.is_empty() {
         return None;
     }
-    let idx = char_zero.min(bytes.len().saturating_sub(1));
     let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut idx = char_zero.min(bytes.len().saturating_sub(1));
     if !is_id(bytes[idx]) {
-        return None;
+        if char_zero > 0 && char_zero <= bytes.len() && is_id(bytes[char_zero - 1]) {
+            idx = char_zero - 1;
+        } else {
+            return None;
+        }
     }
     let mut start = idx;
     while start > 0 && is_id(bytes[start - 1]) {
@@ -188,26 +308,303 @@ fn word_at(text: &str, line_zero: usize, char_zero: usize) -> Option<String> {
     Some(line[start..end].to_string())
 }
 
-fn definition_line_col(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Option<(usize, usize)> {
+fn definition_line_col(
+    uri: &str,
+    text: &str,
+    line_zero: usize,
+    char_zero: usize,
+) -> Option<(usize, usize, usize)> {
     let ident = word_at(text, line_zero, char_zero)?;
     let tokens = lexer::tokenize(uri, text).ok()?;
     let module = parser::parse_module(uri, &tokens).ok()?;
     for f in &module.functions {
         if f.name == ident {
-            return Some((f.span.line.saturating_sub(1), f.span.col.saturating_sub(1)));
+            return Some((
+                f.span.line.saturating_sub(1),
+                f.span.col.saturating_sub(1),
+                ident.len(),
+            ));
         }
     }
     for s in &module.structs {
         if s.name == ident {
-            return Some((s.span.line.saturating_sub(1), s.span.col.saturating_sub(1)));
+            return Some((
+                s.span.line.saturating_sub(1),
+                s.span.col.saturating_sub(1),
+                ident.len(),
+            ));
         }
     }
     for e in &module.enums {
         if e.name == ident {
-            return Some((e.span.line.saturating_sub(1), e.span.col.saturating_sub(1)));
+            return Some((
+                e.span.line.saturating_sub(1),
+                e.span.col.saturating_sub(1),
+                ident.len(),
+            ));
+        }
+    }
+    for t in &module.traits {
+        if t.name == ident {
+            return Some((
+                t.span.line.saturating_sub(1),
+                t.span.col.saturating_sub(1),
+                ident.len(),
+            ));
         }
     }
     None
+}
+
+fn document_symbols_json(uri: &str, text: &str) -> String {
+    let Ok(tokens) = lexer::tokenize(uri, text) else {
+        return "[]".to_string();
+    };
+    let Ok(module) = parser::parse_module(uri, &tokens) else {
+        return "[]".to_string();
+    };
+    let mut items = Vec::new();
+    let push_sym = |items: &mut Vec<String>, name: &str, kind: u8, span: crate::ast::Span| {
+        let line = span.line.saturating_sub(1);
+        let col = span.col.saturating_sub(1);
+        let end_col = col + name.len().max(1);
+        items.push(format!(
+            "{{\"name\":\"{}\",\"kind\":{},\"location\":{{\"uri\":\"{}\",\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}}}}}",
+            json_escape(name),
+            kind,
+            json_escape(uri),
+            line,
+            col,
+            line,
+            end_col
+        ));
+    };
+    for s in &module.structs {
+        push_sym(&mut items, &s.name, 23, s.span);
+    }
+    for e in &module.enums {
+        push_sym(&mut items, &e.name, 10, e.span);
+    }
+    for t in &module.traits {
+        push_sym(&mut items, &t.name, 11, t.span);
+    }
+    for f in &module.functions {
+        push_sym(&mut items, &f.name, 12, f.span);
+    }
+    format!("[{}]", items.join(","))
+}
+
+const YANT_KEYWORDS: &[&str] = &[
+    "mod", "import", "pub", "struct", "enum", "fn", "uses", "pre", "post", "let", "mut", "if",
+    "else", "while", "for", "in", "match", "scope", "spawn", "return", "continue", "break", "true",
+    "false", "Some", "None", "Ok", "Err",
+];
+
+const YANT_TYPES: &[&str] = &[
+    "i64", "u8", "u32", "u64", "f32", "f64", "bool", "str", "unit", "bytes", "tensor", "secret",
+    "untrusted", "canary", "uncertain", "opt", "res", "vec", "map",
+];
+
+fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> String {
+    let prefix = word_at(text, line_zero, char_zero).unwrap_or_default();
+    let matches_prefix = |label: &str| prefix.is_empty() || label.starts_with(&prefix);
+    let mut items = Vec::new();
+    for kw in YANT_KEYWORDS {
+        if matches_prefix(kw) {
+            items.push(format!(
+                "{{\"label\":\"{}\",\"kind\":14}}",
+                json_escape(kw)
+            ));
+        }
+    }
+    for ty in YANT_TYPES {
+        if matches_prefix(ty) {
+            items.push(format!(
+                "{{\"label\":\"{}\",\"kind\":25}}",
+                json_escape(ty)
+            ));
+        }
+    }
+    if let Ok(module) = lexer::tokenize(uri, text).and_then(|t| parser::parse_module(uri, &t)) {
+        for f in &module.functions {
+            if matches_prefix(&f.name) {
+                let detail = format!("fn({}) -> {}", f.params.len(), f.ret_ty.display());
+                items.push(format!(
+                    "{{\"label\":\"{}\",\"kind\":3,\"detail\":\"{}\"}}",
+                    json_escape(&f.name),
+                    json_escape(&detail)
+                ));
+            }
+        }
+        for s in &module.structs {
+            if matches_prefix(&s.name) {
+                items.push(format!(
+                    "{{\"label\":\"{}\",\"kind\":22}}",
+                    json_escape(&s.name)
+                ));
+            }
+        }
+        for e in &module.enums {
+            if matches_prefix(&e.name) {
+                items.push(format!(
+                    "{{\"label\":\"{}\",\"kind\":13}}",
+                    json_escape(&e.name)
+                ));
+            }
+        }
+        for t in &module.traits {
+            if matches_prefix(&t.name) {
+                items.push(format!(
+                    "{{\"label\":\"{}\",\"kind\":8}}",
+                    json_escape(&t.name)
+                ));
+            }
+        }
+    }
+    format!("[{}]", items.join(","))
+}
+
+fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let method = extract_json_str(msg, "method").unwrap_or_default();
+    let id = extract_json_id(msg);
+
+    match method.as_str() {
+        "initialize" => {
+            if let Some(id_str) = id {
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"yant-lsp\",\"version\":\"{}\"}}}}}}",
+                    id_str,
+                    env!("CARGO_PKG_VERSION")
+                ));
+            }
+        }
+        "textDocument/didOpen" | "textDocument/didChange" => {
+            if let (Some(uri), Some(text)) =
+                (extract_json_str(msg, "uri"), extract_json_str(msg, "text"))
+            {
+                docs.insert(uri.clone(), text.clone());
+                out.push(diagnostics_notification(&uri, &text));
+            }
+        }
+        "textDocument/didClose" => {
+            if let Some(uri) = extract_json_str(msg, "uri") {
+                docs.remove(&uri);
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":\"{}\",\"diagnostics\":[]}}}}",
+                    json_escape(&uri)
+                ));
+            }
+        }
+        "textDocument/hover" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let line = extract_json_u64(msg, "line").unwrap_or(0) as usize;
+                let character = extract_json_u64(msg, "character").unwrap_or(0) as usize;
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let resp = if let Some(info) = hover_info(&uri, &text, line, character) {
+                    format!(
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"contents\":{{\"kind\":\"markdown\",\"value\":\"{}\"}}}}}}",
+                        id_str,
+                        json_escape(&info)
+                    )
+                } else {
+                    format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str)
+                };
+                out.push(resp);
+            }
+        }
+        "textDocument/definition" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let line = extract_json_u64(msg, "line").unwrap_or(0) as usize;
+                let character = extract_json_u64(msg, "character").unwrap_or(0) as usize;
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let resp = if let Some((dl, dc, len)) =
+                    definition_line_col(&uri, &text, line, character)
+                {
+                    format!(
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"uri\":\"{}\",\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}}}}}",
+                        id_str,
+                        json_escape(&uri),
+                        dl,
+                        dc,
+                        dl,
+                        dc + len.max(1)
+                    )
+                } else {
+                    format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str)
+                };
+                out.push(resp);
+            }
+        }
+        "textDocument/documentSymbol" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let syms = document_symbols_json(&uri, &text);
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
+                    id_str, syms
+                ));
+            }
+        }
+        "textDocument/completion" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let line = extract_json_u64(msg, "line").unwrap_or(0) as usize;
+                let character = extract_json_u64(msg, "character").unwrap_or(0) as usize;
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let items = completion_items_json(&uri, &text, line, character);
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
+                    id_str, items
+                ));
+            }
+        }
+        "textDocument/formatting" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let formatted = lexer::tokenize(&uri, &text)
+                    .ok()
+                    .and_then(|toks| parser::parse_module(&uri, &toks).ok())
+                    .map(|m| fmt::format_module(&m));
+                let resp = if let Some(new_text) = formatted {
+                    let end_line = text.lines().count();
+                    format!(
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[{{\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":{},\"character\":0}}}},\"newText\":\"{}\"}}]}}",
+                        id_str,
+                        end_line,
+                        json_escape(&new_text)
+                    )
+                } else {
+                    format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[]}}", id_str)
+                };
+                out.push(resp);
+            }
+        }
+        "shutdown" => {
+            if let Some(id_str) = id {
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}",
+                    id_str
+                ));
+            }
+        }
+        "exit" => return (out, true),
+        _ => {
+            if let Some(id_str) = id {
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"error\":{{\"code\":-32601,\"message\":\"Method not found: {}\"}}}}",
+                    id_str,
+                    json_escape(&method)
+                ));
+            }
+        }
+    }
+
+    (out, false)
 }
 
 pub fn run_lsp_server() {
@@ -218,97 +615,171 @@ pub fn run_lsp_server() {
     let mut docs: HashMap<String, String> = HashMap::new();
 
     while let Ok(Some(msg)) = read_lsp_message(&mut reader) {
-        let method = extract_json_str(&msg, "method").unwrap_or_default();
-        let id = extract_json_id(&msg);
-
-        match method.as_str() {
-            "initialize" => {
-                if let Some(id_str) = id {
-                    let resp = format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true}},\"serverInfo\":{{\"name\":\"yant-lsp\",\"version\":\"{}\"}}}}}}",
-                        id_str,
-                        env!("CARGO_PKG_VERSION")
-                    );
-                    let _ = write_lsp_message(&mut writer, &resp);
-                }
-            }
-            "textDocument/didOpen" | "textDocument/didChange" => {
-                if let (Some(uri), Some(text)) =
-                    (extract_json_str(&msg, "uri"), extract_json_str(&msg, "text"))
-                {
-                    docs.insert(uri.clone(), text.clone());
-                    let _ = publish_diagnostics(&mut writer, &uri, &text);
-                }
-            }
-            "textDocument/hover" => {
-                if let Some(id_str) = id {
-                    let uri = extract_json_str(&msg, "uri").unwrap_or_default();
-                    let line = extract_json_u64(&msg, "line").unwrap_or(0) as usize;
-                    let text = docs.get(&uri).cloned().unwrap_or_default();
-                    let resp = if let Some(info) = hover_info(&uri, &text, line) {
-                        format!(
-                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"contents\":{{\"kind\":\"markdown\",\"value\":\"{}\"}}}}}}",
-                            id_str,
-                            json_escape(&info)
-                        )
-                    } else {
-                        format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str)
-                    };
-                    let _ = write_lsp_message(&mut writer, &resp);
-                }
-            }
-            "textDocument/definition" => {
-                if let Some(id_str) = id {
-                    let uri = extract_json_str(&msg, "uri").unwrap_or_default();
-                    let line = extract_json_u64(&msg, "line").unwrap_or(0) as usize;
-                    let character = extract_json_u64(&msg, "character").unwrap_or(0) as usize;
-                    let text = docs.get(&uri).cloned().unwrap_or_default();
-                    let resp = if let Some((dl, dc)) = definition_line_col(&uri, &text, line, character) {
-                        format!(
-                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"uri\":\"{}\",\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}}}}}}",
-                            id_str,
-                            json_escape(&uri),
-                            dl,
-                            dc,
-                            dl,
-                            dc + 1
-                        )
-                    } else {
-                        format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str)
-                    };
-                    let _ = write_lsp_message(&mut writer, &resp);
-                }
-            }
-            "textDocument/formatting" => {
-                if let Some(id_str) = id {
-                    let uri = extract_json_str(&msg, "uri").unwrap_or_default();
-                    let text = docs.get(&uri).cloned().unwrap_or_default();
-                    let formatted = lexer::tokenize(&uri, &text)
-                        .ok()
-                        .and_then(|toks| parser::parse_module(&uri, &toks).ok())
-                        .map(|m| fmt::format_module(&m));
-                    let resp = if let Some(new_text) = formatted {
-                        let end_line = text.lines().count();
-                        format!(
-                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[{{\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":{},\"character\":0}}}},\"newText\":\"{}\"}}]}}",
-                            id_str,
-                            end_line,
-                            json_escape(&new_text)
-                        )
-                    } else {
-                        format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":[]}}", id_str)
-                    };
-                    let _ = write_lsp_message(&mut writer, &resp);
-                }
-            }
-            "shutdown" => {
-                if let Some(id_str) = id {
-                    let resp = format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":null}}", id_str);
-                    let _ = write_lsp_message(&mut writer, &resp);
-                }
-            }
-            "exit" => break,
-            _ => {}
+        let (responses, should_exit) = handle_lsp_message(&msg, &mut docs);
+        for resp in responses {
+            let _ = write_lsp_message(&mut writer, &resp);
         }
+        if should_exit {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_lsp_message_handles_case_insensitive_header_and_skips_missing_length() {
+        let raw = "X-Bad: 1\r\n\r\ncontent-length: 11\r\n\r\n{\"id\":1}\r\n!";
+        let mut cursor = Cursor::new(raw.as_bytes());
+        let msg = read_lsp_message(&mut cursor).unwrap().unwrap();
+        assert_eq!(msg, "{\"id\":1}\r\n!");
+        assert!(read_lsp_message(&mut cursor).unwrap().is_none());
+    }
+
+    #[test]
+    fn extract_json_str_decodes_unicode_and_slash_escapes() {
+        let json = r#"{"text":"hi\/there\u0041\n"}"#;
+        assert_eq!(extract_json_str(json, "text").as_deref(), Some("hi/thereA\n"));
+    }
+
+    #[test]
+    fn extract_json_id_handles_num_string_escaped_and_null() {
+        assert_eq!(extract_json_id(r#"{"id":42}"#).as_deref(), Some("42"));
+        assert_eq!(extract_json_id(r#"{"id":"abc"}"#).as_deref(), Some("\"abc\""));
+        assert_eq!(
+            extract_json_id(r#"{"id":"a\"b"}"#).as_deref(),
+            Some("\"a\\\"b\"")
+        );
+        assert_eq!(extract_json_id(r#"{"id":null}"#).as_deref(), Some("null"));
+        assert_eq!(extract_json_id(r#"{"method":"exit"}"#), None);
+    }
+
+    #[test]
+    fn initialize_advertises_symbols_and_completion() {
+        let mut docs = HashMap::new();
+        let (resps, exit) = handle_lsp_message(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            &mut docs,
+        );
+        assert!(!exit);
+        assert_eq!(resps.len(), 1);
+        assert!(resps[0].contains("\"documentSymbolProvider\":true"));
+        assert!(resps[0].contains("\"completionProvider\":"));
+        assert!(resps[0].contains("\"hoverProvider\":true"));
+        assert!(resps[0].contains("\"definitionProvider\":true"));
+        assert!(resps[0].contains("\"documentFormattingProvider\":true"));
+    }
+
+    #[test]
+    fn did_close_removes_doc_and_clears_diagnostics() {
+        let mut docs = HashMap::new();
+        let uri = "file:///test.yant";
+        let (open_resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","text":"fn main() -> i64 {{ return 1; }}"}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert_eq!(open_resps.len(), 1);
+        assert!(docs.contains_key(uri));
+
+        let (close_resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","method":"textDocument/didClose","params":{{"textDocument":{{"uri":"{}"}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(!docs.contains_key(uri));
+        assert_eq!(close_resps.len(), 1);
+        assert!(close_resps[0].contains("\"diagnostics\":[]"));
+    }
+
+    #[test]
+    fn hover_resolves_call_site_struct_and_header() {
+        let mut docs = HashMap::new();
+        let uri = "file:///hover.yant";
+        let src = "mod h\npub struct Point {\n    x: i64,\n    y: i64,\n}\n\npub fn add(a: i64, b: i64) -> i64 {\n    return a + b\n}\n\npub fn main() -> i64 {\n    return add(1, 2)\n}\n";
+        docs.insert(uri.to_string(), src.to_string());
+
+        // Hover on `add` at call site on line 11, char 11
+        let (resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":11,"character":11}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(resps[0].contains("fn add (pure) — 0 pre, 0 post"), "{}", resps[0]);
+        assert!(resps[0].contains("fn add(a: i64, b: i64) -> i64"), "{}", resps[0]);
+
+        // Hover on `Point` struct decl on line 1, char 12
+        let (sresps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":1,"character":12}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(sresps[0].contains("struct Point { x: i64, y: i64 }"), "{}", sresps[0]);
+    }
+
+    #[test]
+    fn document_symbols_lists_structs_enums_and_functions() {
+        let mut docs = HashMap::new();
+        let uri = "file:///sym.yant";
+        let src = "mod s\npub struct S {\n    x: i64,\n}\npub enum E {\n    A,\n    B,\n}\npub fn helper() -> i64 {\n    return 0\n}\n";
+        docs.insert(uri.to_string(), src.to_string());
+
+        let (resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":4,"method":"textDocument/documentSymbol","params":{{"textDocument":{{"uri":"{}"}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(resps[0].contains(r#""name":"S","kind":23"#), "{}", resps[0]);
+        assert!(resps[0].contains(r#""name":"E","kind":10"#), "{}", resps[0]);
+        assert!(resps[0].contains(r#""name":"helper","kind":12"#), "{}", resps[0]);
+    }
+
+    #[test]
+    fn completion_filters_by_prefix_and_includes_local_symbols() {
+        let mut docs = HashMap::new();
+        let uri = "file:///comp.yant";
+        let src = "mod c\npub fn compute_sum(x: i64) -> i64 {\n    return x\n}\npub fn main() -> i64 {\n    return com\n}\n";
+        docs.insert(uri.to_string(), src.to_string());
+
+        let (resps, _) = handle_lsp_message(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":5,"method":"textDocument/completion","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":5,"character":14}}}}}}"#,
+                uri
+            ),
+            &mut docs,
+        );
+        assert!(resps[0].contains(r#""label":"compute_sum","kind":3"#), "{}", resps[0]);
+        assert!(!resps[0].contains(r#""label":"struct""#), "{}", resps[0]);
+    }
+
+    #[test]
+    fn unknown_request_returns_method_not_found_and_notification_is_silent() {
+        let mut docs = HashMap::new();
+        let (req_resps, _) = handle_lsp_message(
+            r#"{"jsonrpc":"2.0","id":99,"method":"textDocument/nonExistent"}"#,
+            &mut docs,
+        );
+        assert_eq!(req_resps.len(), 1);
+        assert!(req_resps[0].contains("-32601"));
+        assert!(req_resps[0].contains("\"id\":99"));
+
+        let (notif_resps, _) = handle_lsp_message(
+            r#"{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":99}}"#,
+            &mut docs,
+        );
+        assert!(notif_resps.is_empty());
     }
 }

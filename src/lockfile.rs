@@ -231,6 +231,7 @@ impl<'a> PackageProvider for RegistryProvider<'a> {
                 name: r.name,
                 version: r.version,
                 dependencies: r.dependencies,
+                yanked: r.yanked,
             })
             .collect())
     }
@@ -2042,6 +2043,8 @@ pub fn fetch_locked(
                 checksum,
                 dependencies: entry.dependencies.clone(),
                 signature: None,
+                yanked: false,
+                yank_reason: None,
             };
             if let Err(d) = registry::ensure_package_source(base_dir, &record) {
                 diags.push(d);

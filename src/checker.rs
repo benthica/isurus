@@ -531,6 +531,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "csv_encode_field".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "csv_encode_row".to_string(),
+        FnSig {
+            params: vec![Type::Vec(Box::new(Type::Str))],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "toml_encode_kv".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "str_format_i64".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "time_format_tz".to_string(),
         FnSig {
             params: vec![Type::I64, Type::I64],
@@ -543,6 +575,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::Str, Type::Str],
             ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_route_param".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Type::Opt(Box::new(Type::Str)),
             uses: vec![],
         },
     );
@@ -3647,6 +3687,7 @@ impl<'a> FnChecker<'a> {
                                         | "fs_rename"
                                         | "fs_sync"
                                         | "fs_write_atomic"
+                                        | "fs_list_dir"
                                         | "http_get"
                                         | "http_post"
                                 );
@@ -3719,6 +3760,7 @@ impl<'a> FnChecker<'a> {
                             | "fs_rename"
                             | "fs_sync"
                             | "fs_write_atomic"
+                            | "fs_list_dir"
                             | "proc_run"
                             | "proc_status"
                             | "env_get"

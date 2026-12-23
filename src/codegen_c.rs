@@ -423,12 +423,15 @@ impl<'a> CGen<'a> {
                     self.out.push_str("static inline yant_opt_str yant_stdlib_json_get(yant_str json, yant_str key) { yant_str v = yant_raw_json_get(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_json_obj_get(yant_str json, yant_str key) { yant_str v = yant_raw_json_obj_get(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_csv_parse_field(yant_str row, int64_t col) { yant_str v = yant_raw_csv_parse_field(row, col); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_csv_encode_field(yant_str s) { yant_str v = yant_raw_csv_encode_field(s); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_toml_get(yant_str doc, yant_str section, yant_str key) { yant_str v = yant_raw_toml_get(doc, section, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_toml_encode_kv(yant_str key, yant_str val) { yant_str v = yant_raw_toml_encode_kv(key, val); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_stdin_read_line(void) { char* v = yant_raw_stdin_read_line(); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_cli_flag(yant_str name) { yant_str v = yant_raw_cli_flag(name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_json_get_str(yant_str json, yant_str key) { yant_str v = yant_raw_json_get_str(json, key); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_json_array_at(yant_str json, int64_t idx) { yant_str v = yant_raw_json_array_at(json, idx); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str("static inline yant_opt_str yant_stdlib_ws_decode_frame(yant_str frame_hex) { yant_str v = yant_raw_ws_decode_frame(frame_hex); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_http_route_param(yant_str pattern, yant_str path, yant_str name) { yant_str v = yant_raw_http_route_param(pattern, path, name); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                 }
                 if name == "yant_opt_i64" {
                     self.out.push_str("static inline yant_opt_i64 yant_stdlib_json_get_i64(yant_str json, yant_str key) { int64_t v = 0; return yant_raw_json_get_i64(json, key, &v) ? yant_opt_i64_some(v) : yant_opt_i64_none(); }\n");
@@ -482,6 +485,7 @@ impl<'a> CGen<'a> {
                 ));
                 if name == "yant_vec_str" {
                     self.out.push_str("static inline yant_str yant_stdlib_json_array_build(yant_vec_str items) { return yant_raw_json_array_build((const char* const*)(items ? items->data : NULL), items ? items->len : 0); }\n");
+                    self.out.push_str("static inline yant_opt_str yant_stdlib_csv_encode_row(yant_vec_str items) { yant_str v = yant_raw_csv_encode_row((const char* const*)(items ? items->data : NULL), items ? items->len : 0); return v ? yant_opt_str_some(v) : yant_opt_str_none(); }\n");
                     self.out.push_str(
 r#"static inline yant_vec_str yant_stdlib_str_split(yant_str s, yant_str sep) {
     yant_vec_str out = yant_vec_str_new();
@@ -1502,6 +1506,14 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     self.out.push_str(&format!("{}    }}\n", pad));
                 }
                 self.emit_dec_top_scope(indent + 1);
+                if matches!(&scrut_ty, Type::Opt(inner) if **inner == Type::Str)
+                    && !Self::is_borrowed_alias(&scrutinee.kind)
+                {
+                    self.out.push_str(&format!(
+                        "{}    if ({}.is_some) yant_str_dec({}.value);\n",
+                        pad, stmp, stmp
+                    ));
+                }
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Scope { body, .. } => {
@@ -2529,10 +2541,15 @@ static inline yant_str yant_stdlib_str_join(yant_vec_str parts, yant_str sep) {
                     "clock_now_ns" => "yant_clock_now_ns".to_string(),
                     "csv_parse_field" => "yant_stdlib_csv_parse_field".to_string(),
                     "csv_escape_field" => "yant_csv_escape_field".to_string(),
+                    "csv_encode_field" => "yant_stdlib_csv_encode_field".to_string(),
+                    "csv_encode_row" => "yant_stdlib_csv_encode_row".to_string(),
                     "toml_get" => "yant_stdlib_toml_get".to_string(),
                     "toml_encode_str" => "yant_toml_encode_str".to_string(),
+                    "toml_encode_kv" => "yant_stdlib_toml_encode_kv".to_string(),
+                    "str_format_i64" => "yant_str_format_i64".to_string(),
                     "time_format_tz" => "yant_time_format_tz".to_string(),
                     "http_route_match" => "yant_http_route_match".to_string(),
+                    "http_route_param" => "yant_stdlib_http_route_param".to_string(),
                     "ws_accept_key" => "yant_ws_accept_key".to_string(),
                     "ws_encode_text_frame" => "yant_ws_encode_text_frame".to_string(),
                     "ws_decode_frame" => "yant_stdlib_ws_decode_frame".to_string(),
