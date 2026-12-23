@@ -21,10 +21,10 @@ jobs:
         include:
           - os: ubuntu-latest
             timeout: 12
-          # macos-latest maps to ARM64; fallback to macos-14 or macos-15-intel
-          # if runner queues stall or image availability shifts.
-          - os: macos-latest
-            timeout: 15
+          # macos-15-intel avoids stalled macos-latest ARM64 runner queues while
+          # keeping full macOS SDK / C99 / integration test coverage.
+          - os: macos-15-intel
+            timeout: 20
           - os: windows-latest
             timeout: 18
     runs-on: ${{ matrix.os }}
