@@ -1915,7 +1915,7 @@ fn validate_type(
     diags: &mut Vec<Diagnostic>,
 ) {
     match ty {
-        Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit => {}
+        Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr => {}
         Type::GenericInst(name, args) => {
             for a in args {
                 validate_type(file, a, span, structs, enums, diags);
@@ -3127,6 +3127,7 @@ impl<'a> FnChecker<'a> {
     fn is_send_type(&self, ty: &Type) -> bool {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
+            Type::Ptr => false,
             Type::Tensor(elem, _) => self.is_send_type(elem),
             Type::Vec(_) | Type::Map(_, _) => false,
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),

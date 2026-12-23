@@ -1,6 +1,6 @@
 use crate::ast::*;
 use crate::diag::json_escape;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -15,6 +15,7 @@ pub struct ProveResult {
 fn smt_sort(ty: &Type) -> Option<&'static str> {
     match ty {
         Type::I64 | Type::U8 | Type::U32 | Type::U64 => Some("Int"),
+        Type::F64 => Some("Real"),
         Type::Bool => Some("Bool"),
         _ => None,
     }
@@ -35,134 +36,478 @@ fn smt_range_axiom(name: &str, ty: &Type) -> Option<String> {
     }
 }
 
-fn expr_to_smt(expr: &Expr, env: &HashMap<String, String>) -> Result<String, String> {
-    match &expr.kind {
-        ExprKind::Int(n) => {
-            if *n < 0 {
-                Ok(format!("(- {})", (*n as i128).abs()))
+/// Formats an Isurus float literal as a valid SMT-LIB2 Real numeral/decimal.
+fn format_smt_real(raw: &str) -> Result<String, String> {
+    let s = raw.trim().replace('_', "");
+    if s.is_empty() {
+        return Err("empty float literal in SMT mode".to_string());
+    }
+    let (neg, body) = if let Some(rest) = s.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = s.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, s.as_str())
+    };
+
+    let real_str = if let Some(pos) = body.find(['e', 'E']) {
+        let mantissa = &body[..pos];
+        let exp: i32 = body[pos + 1..]
+            .parse()
+            .map_err(|_| format!("invalid float exponent in '{}'", raw))?;
+        let (int_part, frac_part) = match mantissa.split_once('.') {
+            Some((a, b)) => (a, b),
+            None => (mantissa, ""),
+        };
+        let digits = format!("{}{}", int_part, frac_part);
+        let shift = exp - frac_part.len() as i32;
+        if shift >= 0 {
+            let zeros = "0".repeat(shift as usize);
+            format!("{}{}.0", digits.trim_start_matches('0').max("0"), zeros)
+        } else {
+            let frac_len = (-shift) as usize;
+            if digits.len() > frac_len {
+                let split = digits.len() - frac_len;
+                let left = digits[..split].trim_start_matches('0');
+                let left = if left.is_empty() { "0" } else { left };
+                format!("{}.{}", left, &digits[split..])
             } else {
-                Ok(format!("{}", n))
+                let lead_zeros = "0".repeat(frac_len - digits.len());
+                format!("0.{}{}", lead_zeros, digits)
             }
         }
-        ExprKind::UInt(n) => Ok(format!("{}", n)),
-        ExprKind::Bool(b) => Ok(if *b { "true" } else { "false" }.to_string()),
-        ExprKind::Ident(name) => Ok(env
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| format!("v_{}", name))),
-        ExprKind::Unary { op, expr } => {
-            let inner = expr_to_smt(expr, env)?;
-            match op {
-                UnaryOp::Neg => Ok(format!("(- {})", inner)),
-                UnaryOp::Not => Ok(format!("(not {})", inner)),
-                UnaryOp::BitNot => Err("bitwise ~ is not supported in Int SMT mode".to_string()),
-            }
-        }
-        ExprKind::Binary { op, left, right } => {
-            let l = expr_to_smt(left, env)?;
-            let r = expr_to_smt(right, env)?;
-            let s = match op {
-                BinOp::Add => format!("(+ {} {})", l, r),
-                BinOp::Sub => format!("(- {} {})", l, r),
-                BinOp::Mul => format!("(* {} {})", l, r),
-                BinOp::Div => format!("(div {} {})", l, r),
-                BinOp::Mod => format!("(mod {} {})", l, r),
-                BinOp::Eq => format!("(= {} {})", l, r),
-                BinOp::Ne => format!("(not (= {} {}))", l, r),
-                BinOp::Lt => format!("(< {} {})", l, r),
-                BinOp::Le => format!("(<= {} {})", l, r),
-                BinOp::Gt => format!("(> {} {})", l, r),
-                BinOp::Ge => format!("(>= {} {})", l, r),
-                BinOp::And => format!("(and {} {})", l, r),
-                BinOp::Or => format!("(or {} {})", l, r),
-                _ => return Err(format!("operator '{}' is not supported in SMT mode", op.symbol())),
-            };
-            Ok(s)
-        }
-        _ => Err("unsupported expression in SMT proof model".to_string()),
+    } else if body.ends_with('.') {
+        format!("{}0", body)
+    } else if body.starts_with('.') {
+        format!("0{}", body)
+    } else if body.contains('.') {
+        body.to_string()
+    } else {
+        format!("{}.0", body)
+    };
+
+    if neg {
+        Ok(format!("(- {})", real_str))
+    } else {
+        Ok(real_str)
     }
 }
 
-/// Symbolically evaluates a pure straight-line / branching function body into an SMT return expression.
-fn eval_block_return(
-    stmts: &[Stmt],
-    env: &mut HashMap<String, String>,
-) -> Result<Option<String>, String> {
-    for (idx, stmt) in stmts.iter().enumerate() {
-        match stmt {
-            Stmt::Let { name, value, .. } => {
-                let v = expr_to_smt(value, env)?;
-                env.insert(name.clone(), v);
+struct SmtCtx<'a> {
+    module: Option<&'a Module>,
+    real_vars: HashSet<String>,
+    has_real: bool,
+    has_int: bool,
+    has_uf: bool,
+    decls: Vec<String>,
+    declared_fns: HashSet<String>,
+    fresh_id: usize,
+}
+
+impl<'a> SmtCtx<'a> {
+    fn new(module: Option<&'a Module>) -> Self {
+        Self {
+            module,
+            real_vars: HashSet::new(),
+            has_real: false,
+            has_int: false,
+            has_uf: false,
+            decls: Vec::new(),
+            declared_fns: HashSet::new(),
+            fresh_id: 0,
+        }
+    }
+
+    fn next_fresh(&mut self, prefix: &str, name: &str) -> String {
+        self.fresh_id += 1;
+        format!("__{}_{}_{}", prefix, name, self.fresh_id)
+    }
+
+    fn find_fn(&self, name: &str) -> Option<&'a FnDecl> {
+        self.module
+            .and_then(|m| m.functions.iter().find(|f| f.name == name))
+    }
+
+    fn is_real_expr(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Float(_) => true,
+            ExprKind::Ident(name) => self.real_vars.contains(name),
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+            } => self.is_real_expr(inner),
+            ExprKind::Binary { op, left, right } => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                    self.is_real_expr(left) || self.is_real_expr(right)
+                }
+                _ => false,
+            },
+            ExprKind::Call { callee, .. } => self
+                .find_fn(callee)
+                .map(|f| matches!(f.ret_ty, Type::F64))
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    fn ensure_callee_declared(&mut self, callee: &str) -> Result<String, String> {
+        let fn_decl = self
+            .find_fn(callee)
+            .ok_or_else(|| format!("unsupported expression in SMT proof model (unknown call '{}')", callee))?;
+        let ret_sort = smt_sort(&fn_decl.ret_ty).ok_or_else(|| {
+            format!(
+                "call '{}' return type '{}' not supported in SMT mode",
+                callee,
+                fn_decl.ret_ty.display()
+            )
+        })?;
+        let sym = format!("fn_{}", callee);
+        if !self.declared_fns.insert(callee.to_string()) {
+            return Ok(sym);
+        }
+        self.has_uf = true;
+        if ret_sort == "Real" {
+            self.has_real = true;
+        } else if ret_sort == "Int" {
+            self.has_int = true;
+        }
+        let mut arg_sorts = Vec::new();
+        for p in &fn_decl.params {
+            let s = smt_sort(&p.ty).ok_or_else(|| {
+                format!(
+                    "call '{}' param '{}' type '{}' not supported in SMT mode",
+                    callee,
+                    p.name,
+                    p.ty.display()
+                )
+            })?;
+            if s == "Real" {
+                self.has_real = true;
+            } else if s == "Int" {
+                self.has_int = true;
             }
-            Stmt::Assign { name, value, .. } => {
-                let v = expr_to_smt(value, env)?;
-                env.insert(name.clone(), v);
-            }
-            Stmt::FieldAssign { .. } => {
-                return Err("struct field mutation not supported in prover".to_string());
-            }
-            Stmt::Return { value: Some(e), .. } => {
-                return Ok(Some(expr_to_smt(e, env)?));
-            }
-            Stmt::If {
-                cond,
-                then_body,
-                else_body,
-                ..
-            } => {
-                let c = expr_to_smt(cond, env)?;
-                let mut then_env = env.clone();
-                let mut else_env = env.clone();
-                let then_ret = eval_block_return(then_body, &mut then_env)?;
-                let else_ret = if else_body.is_empty() {
-                    eval_block_return(&stmts[idx + 1..], &mut else_env)?
+            arg_sorts.push(s);
+        }
+        self.decls.push(format!(
+            "(declare-fun {} ({}) {})",
+            sym,
+            arg_sorts.join(" "),
+            ret_sort
+        ));
+
+        // Emit modular contract axiom for pure callees with post-contracts.
+        if fn_decl.uses.is_empty() && !fn_decl.post.is_empty() && !fn_decl.params.is_empty() {
+            let mut binders = Vec::new();
+            let mut call_args = Vec::new();
+            let mut c_env = HashMap::new();
+            let saved_real = self.real_vars.clone();
+            for p in &fn_decl.params {
+                let s = smt_sort(&p.ty).unwrap();
+                let psym = format!("p_{}", p.name);
+                binders.push(format!("({} {})", psym, s));
+                call_args.push(psym.clone());
+                c_env.insert(p.name.clone(), psym);
+                if matches!(p.ty, Type::F64) {
+                    self.real_vars.insert(p.name.clone());
                 } else {
-                    let r = eval_block_return(else_body, &mut else_env)?;
-                    if r.is_some() {
-                        r
+                    self.real_vars.remove(&p.name);
+                }
+            }
+            let mut pre_clauses = Vec::new();
+            for pre in &fn_decl.pre {
+                if let Ok(p_smt) = self.expr_to_smt(&pre.expr, &c_env) {
+                    pre_clauses.push(p_smt);
+                }
+            }
+            let mut post_clauses = Vec::new();
+            for post in &fn_decl.post {
+                let mut penv = c_env.clone();
+                penv.insert(post.result_name.clone(), "__res".to_string());
+                if matches!(fn_decl.ret_ty, Type::F64) {
+                    self.real_vars.insert(post.result_name.clone());
+                } else {
+                    self.real_vars.remove(&post.result_name);
+                }
+                if let Ok(po_smt) = self.expr_to_smt(&post.expr, &penv) {
+                    post_clauses.push(po_smt);
+                }
+            }
+            self.real_vars = saved_real;
+
+            if !post_clauses.is_empty() {
+                let post_body = if post_clauses.len() == 1 {
+                    post_clauses[0].clone()
+                } else {
+                    format!("(and {})", post_clauses.join(" "))
+                };
+                let let_body = format!(
+                    "(let ((__res ({} {}))) {})",
+                    sym,
+                    call_args.join(" "),
+                    post_body
+                );
+                let body = if pre_clauses.is_empty() {
+                    let_body
+                } else {
+                    let pre_body = if pre_clauses.len() == 1 {
+                        pre_clauses[0].clone()
                     } else {
-                        eval_block_return(&stmts[idx + 1..], &mut else_env)?
+                        format!("(and {})", pre_clauses.join(" "))
+                    };
+                    format!("(=> {} {})", pre_body, let_body)
+                };
+                self.decls
+                    .push(format!("; contract axiom for fn {}", callee));
+                self.decls
+                    .push(format!("(assert (forall ({}) {}))", binders.join(" "), body));
+            }
+        }
+        Ok(sym)
+    }
+
+    fn expr_to_smt(&mut self, expr: &Expr, env: &HashMap<String, String>) -> Result<String, String> {
+        match &expr.kind {
+            ExprKind::Int(n) => {
+                if *n < 0 {
+                    Ok(format!("(- {})", (*n as i128).abs()))
+                } else {
+                    Ok(format!("{}", n))
+                }
+            }
+            ExprKind::UInt(n) => Ok(format!("{}", n)),
+            ExprKind::Float(raw) => {
+                self.has_real = true;
+                format_smt_real(raw)
+            }
+            ExprKind::Bool(b) => Ok(if *b { "true" } else { "false" }.to_string()),
+            ExprKind::Ident(name) => Ok(env
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| format!("v_{}", name))),
+            ExprKind::Unary { op, expr } => {
+                let inner = self.expr_to_smt(expr, env)?;
+                match op {
+                    UnaryOp::Neg => Ok(format!("(- {})", inner)),
+                    UnaryOp::Not => Ok(format!("(not {})", inner)),
+                    UnaryOp::BitNot => {
+                        Err("bitwise ~ is not supported in Int SMT mode".to_string())
+                    }
+                }
+            }
+            ExprKind::Binary { op, left, right } => {
+                let is_real = self.is_real_expr(left) || self.is_real_expr(right);
+                let l = self.expr_to_smt(left, env)?;
+                let r = self.expr_to_smt(right, env)?;
+                let s = match op {
+                    BinOp::Add => format!("(+ {} {})", l, r),
+                    BinOp::Sub => format!("(- {} {})", l, r),
+                    BinOp::Mul => format!("(* {} {})", l, r),
+                    BinOp::Div => {
+                        if is_real {
+                            format!("(/ {} {})", l, r)
+                        } else {
+                            format!("(div {} {})", l, r)
+                        }
+                    }
+                    BinOp::Mod => {
+                        if is_real {
+                            return Err("modulo '%' is not supported for f64/Real in SMT mode"
+                                .to_string());
+                        }
+                        format!("(mod {} {})", l, r)
+                    }
+                    BinOp::Eq => format!("(= {} {})", l, r),
+                    BinOp::Ne => format!("(not (= {} {}))", l, r),
+                    BinOp::Lt => format!("(< {} {})", l, r),
+                    BinOp::Le => format!("(<= {} {})", l, r),
+                    BinOp::Gt => format!("(> {} {})", l, r),
+                    BinOp::Ge => format!("(>= {} {})", l, r),
+                    BinOp::And => format!("(and {} {})", l, r),
+                    BinOp::Or => format!("(or {} {})", l, r),
+                    _ => {
+                        return Err(format!(
+                            "operator '{}' is not supported in SMT mode",
+                            op.symbol()
+                        ))
                     }
                 };
-                match (then_ret, else_ret) {
-                    (Some(t), Some(e)) => return Ok(Some(format!("(ite {} {} {})", c, t, e))),
-                    (Some(t), None) => {
-                        let rest = eval_block_return(&stmts[idx + 1..], &mut else_env)?;
-                        if let Some(e) = rest {
-                            return Ok(Some(format!("(ite {} {} {})", c, t, e)));
-                        }
-                        return Err("if branch missing return on fallback path".to_string());
+                Ok(s)
+            }
+            ExprKind::Call { callee, args } => {
+                let sym = self.ensure_callee_declared(callee)?;
+                let mut smt_args = Vec::with_capacity(args.len());
+                for a in args {
+                    smt_args.push(self.expr_to_smt(a, env)?);
+                }
+                if smt_args.is_empty() {
+                    Ok(sym)
+                } else {
+                    Ok(format!("({} {})", sym, smt_args.join(" ")))
+                }
+            }
+            _ => Err("unsupported expression in SMT proof model".to_string()),
+        }
+    }
+
+    fn collect_assigned_vars(stmts: &[Stmt], out: &mut Vec<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Assign { name, .. } => {
+                    if !out.contains(name) {
+                        out.push(name.clone());
                     }
-                    (None, Some(e)) => {
-                        let rest = eval_block_return(&stmts[idx + 1..], &mut then_env)?;
-                        if let Some(t) = rest {
-                            return Ok(Some(format!("(ite {} {} {})", c, t, e)));
-                        }
-                        return Err("else branch missing return on fallback path".to_string());
+                }
+                Stmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    Self::collect_assigned_vars(then_body, out);
+                    Self::collect_assigned_vars(else_body, out);
+                }
+                Stmt::While { body, .. } | Stmt::For { body, .. } => {
+                    Self::collect_assigned_vars(body, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Symbolically evaluates a pure straight-line / branching function body into an SMT return expression.
+    fn eval_block_return(
+        &mut self,
+        stmts: &[Stmt],
+        env: &mut HashMap<String, String>,
+        top_level: bool,
+    ) -> Result<Option<String>, String> {
+        for (idx, stmt) in stmts.iter().enumerate() {
+            match stmt {
+                Stmt::Let { name, ty, value, .. } => {
+                    let is_real = matches!(ty, Some(Type::F64)) || self.is_real_expr(value);
+                    let v = self.expr_to_smt(value, env)?;
+                    if is_real {
+                        self.real_vars.insert(name.clone());
+                        self.has_real = true;
                     }
-                    (None, None) => {
-                        // Merge mutated variables with ite and continue
-                        let keys: Vec<String> = env.keys().cloned().collect();
-                        for k in keys {
-                            let tv = then_env.get(&k).cloned().unwrap_or_else(|| format!("v_{}", k));
-                            let ev = else_env.get(&k).cloned().unwrap_or_else(|| format!("v_{}", k));
-                            if tv != ev {
-                                env.insert(k, format!("(ite {} {} {})", c, tv, ev));
+                    if top_level && is_real {
+                        let sym = self.next_fresh("let", name);
+                        self.decls.push(format!("(declare-const {} Real)", sym));
+                        self.decls.push(format!("(assert (= {} {}))", sym, v));
+                        env.insert(name.clone(), sym);
+                    } else {
+                        env.insert(name.clone(), v);
+                    }
+                }
+                Stmt::Assign { name, value, .. } => {
+                    let is_real = self.real_vars.contains(name) || self.is_real_expr(value);
+                    let v = self.expr_to_smt(value, env)?;
+                    if is_real {
+                        self.real_vars.insert(name.clone());
+                        self.has_real = true;
+                    }
+                    if top_level && is_real {
+                        let sym = self.next_fresh("assign", name);
+                        self.decls.push(format!("(declare-const {} Real)", sym));
+                        self.decls.push(format!("(assert (= {} {}))", sym, v));
+                        env.insert(name.clone(), sym);
+                    } else {
+                        env.insert(name.clone(), v);
+                    }
+                }
+                Stmt::FieldAssign { .. } => {
+                    return Err("struct field mutation not supported in prover".to_string());
+                }
+                Stmt::Return { value: Some(e), .. } => {
+                    return Ok(Some(self.expr_to_smt(e, env)?));
+                }
+                Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    let c = self.expr_to_smt(cond, env)?;
+                    let mut then_env = env.clone();
+                    let mut else_env = env.clone();
+                    let then_ret = self.eval_block_return(then_body, &mut then_env, false)?;
+                    let else_ret = if else_body.is_empty() {
+                        self.eval_block_return(&stmts[idx + 1..], &mut else_env, false)?
+                    } else {
+                        let r = self.eval_block_return(else_body, &mut else_env, false)?;
+                        if r.is_some() {
+                            r
+                        } else {
+                            self.eval_block_return(&stmts[idx + 1..], &mut else_env, false)?
+                        }
+                    };
+                    match (then_ret, else_ret) {
+                        (Some(t), Some(e)) => return Ok(Some(format!("(ite {} {} {})", c, t, e))),
+                        (Some(t), None) => {
+                            let rest =
+                                self.eval_block_return(&stmts[idx + 1..], &mut else_env, false)?;
+                            if let Some(e) = rest {
+                                return Ok(Some(format!("(ite {} {} {})", c, t, e)));
+                            }
+                            return Err("if branch missing return on fallback path".to_string());
+                        }
+                        (None, Some(e)) => {
+                            let rest =
+                                self.eval_block_return(&stmts[idx + 1..], &mut then_env, false)?;
+                            if let Some(t) = rest {
+                                return Ok(Some(format!("(ite {} {} {})", c, t, e)));
+                            }
+                            return Err("else branch missing return on fallback path".to_string());
+                        }
+                        (None, None) => {
+                            // Merge mutated variables with ite and continue
+                            let keys: Vec<String> = env.keys().cloned().collect();
+                            for k in keys {
+                                let tv = then_env
+                                    .get(&k)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("v_{}", k));
+                                let ev = else_env
+                                    .get(&k)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("v_{}", k));
+                                if tv != ev {
+                                    env.insert(k, format!("(ite {} {} {})", c, tv, ev));
+                                }
                             }
                         }
                     }
                 }
+                Stmt::While { body, .. } | Stmt::For { body, .. } => {
+                    // Sound over-approximation (havoc) for loops without invariant annotations.
+                    let mut mutated = Vec::new();
+                    Self::collect_assigned_vars(body, &mut mutated);
+                    if !mutated.is_empty() {
+                        self.decls.push(format!(
+                            "; loop over-approximated (havoc of mutated vars: {})",
+                            mutated.join(", ")
+                        ));
+                    }
+                    for name in mutated {
+                        let is_real = self.real_vars.contains(&name);
+                        let sort = if is_real { "Real" } else { "Int" };
+                        let sym = self.next_fresh("loop", &name);
+                        self.decls.push(format!("(declare-const {} {})", sym, sort));
+                        env.insert(name, sym);
+                    }
+                }
+                _ => {}
             }
-            Stmt::While { .. } | Stmt::For { .. } => {
-                return Err("loops require invariant annotations (not yet supported in SMT mode)".to_string());
-            }
-            _ => {}
         }
+        Ok(None)
     }
-    Ok(None)
 }
 
+#[allow(dead_code)]
 pub fn emit_fn_smt2(f: &FnDecl) -> Result<String, String> {
+    emit_fn_smt2_ctx(f, None)
+}
+
+fn emit_fn_smt2_ctx(f: &FnDecl, module: Option<&Module>) -> Result<String, String> {
     if !f.uses.is_empty() {
         return Err("only pure functions (uses []) can be formally proved".to_string());
     }
@@ -172,42 +517,87 @@ pub fn emit_fn_smt2(f: &FnDecl) -> Result<String, String> {
     let ret_sort = smt_sort(&f.ret_ty)
         .ok_or_else(|| format!("return type '{}' not supported in SMT mode", f.ret_ty.display()))?;
 
-    let mut out = String::new();
-    out.push_str(&format!("; Isurus SMT-LIB2 proof obligation for fn {}\n", f.name));
-    out.push_str("(set-logic ALL)\n");
+    let mut ctx = SmtCtx::new(module);
+    if ret_sort == "Real" {
+        ctx.has_real = true;
+    } else if ret_sort == "Int" {
+        ctx.has_int = true;
+    }
 
     let mut env = HashMap::new();
     for p in &f.params {
-        let sort = smt_sort(&p.ty)
-            .ok_or_else(|| format!("param '{}' type '{}' not supported in SMT mode", p.name, p.ty.display()))?;
+        let sort = smt_sort(&p.ty).ok_or_else(|| {
+            format!(
+                "param '{}' type '{}' not supported in SMT mode",
+                p.name,
+                p.ty.display()
+            )
+        })?;
+        if sort == "Real" {
+            ctx.has_real = true;
+            ctx.real_vars.insert(p.name.clone());
+        } else if sort == "Int" {
+            ctx.has_int = true;
+        }
         let sym = format!("v_{}", p.name);
-        out.push_str(&format!("(declare-const {} {})\n", sym, sort));
+        ctx.decls.push(format!("(declare-const {} {})", sym, sort));
         if let Some(ax) = smt_range_axiom(&sym, &p.ty) {
-            out.push_str(&ax);
-            out.push('\n');
+            ctx.decls.push(ax);
         }
         env.insert(p.name.clone(), sym);
     }
 
+    let mut pre_lines = Vec::new();
     for pre in &f.pre {
-        let pre_smt = expr_to_smt(&pre.expr, &env)?;
-        out.push_str(&format!("; pre: {}\n(assert {})\n", pre.raw, pre_smt));
+        let pre_smt = ctx.expr_to_smt(&pre.expr, &env)?;
+        pre_lines.push(format!("; pre: {}\n(assert {})\n", pre.raw, pre_smt));
     }
 
-    let ret_expr = eval_block_return(&f.body, &mut env)?
+    let ret_expr = ctx
+        .eval_block_return(&f.body, &mut env, true)?
         .ok_or_else(|| "could not derive symbolic return expression".to_string())?;
-    out.push_str(&format!("(declare-const __isurus_result {})\n", ret_sort));
-    out.push_str(&format!("(assert (= __isurus_result {}))\n", ret_expr));
 
     let mut post_clauses = Vec::new();
+    let mut post_comments = Vec::new();
     for post in &f.post {
         let mut penv = env.clone();
         penv.insert(post.result_name.clone(), "__isurus_result".to_string());
-        let p_smt = expr_to_smt(&post.expr, &penv)?;
-        out.push_str(&format!("; post ({}) => {}\n", post.result_name, post.raw));
+        if ret_sort == "Real" {
+            ctx.real_vars.insert(post.result_name.clone());
+        } else {
+            ctx.real_vars.remove(&post.result_name);
+        }
+        let p_smt = ctx.expr_to_smt(&post.expr, &penv)?;
+        post_comments.push(format!("; post ({}) => {}\n", post.result_name, post.raw));
         post_clauses.push(p_smt);
     }
 
+    let logic = if ctx.has_real && (ctx.has_int || ctx.has_uf) {
+        "AUFNIRA"
+    } else if ctx.has_real {
+        "QF_NRA"
+    } else {
+        "ALL"
+    };
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "; Isurus SMT-LIB2 proof obligation for fn {}\n",
+        f.name
+    ));
+    out.push_str(&format!("(set-logic {})\n", logic));
+    for line in &ctx.decls {
+        out.push_str(line);
+        out.push('\n');
+    }
+    for line in &pre_lines {
+        out.push_str(line);
+    }
+    out.push_str(&format!("(declare-const __isurus_result {})\n", ret_sort));
+    out.push_str(&format!("(assert (= __isurus_result {}))\n", ret_expr));
+    for line in &post_comments {
+        out.push_str(line);
+    }
     let combined = if post_clauses.len() == 1 {
         post_clauses[0].clone()
     } else {
@@ -917,7 +1307,7 @@ pub fn prove_module(module: &Module, target_fn: Option<&str>, emit_only: bool) -
                 continue;
             }
         }
-        match emit_fn_smt2(f) {
+        match emit_fn_smt2_ctx(f, Some(module)) {
             Ok(smt2) => {
                 if emit_only {
                     results.push(ProveResult {
@@ -981,4 +1371,196 @@ pub fn render_prove_json(results: &[ProveResult]) -> String {
         })
         .collect();
     format!("{{\"ok\":{},\"results\":[{}]}}", all_ok, items.join(","))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_src(src: &str) -> Module {
+        let tokens = crate::lexer::tokenize("test.isr", src).unwrap();
+        crate::parser::parse_module("test.isr", &tokens).unwrap()
+    }
+
+    fn parens_balanced(s: &str) -> bool {
+        let mut depth: i32 = 0;
+        for line in s.lines() {
+            let code = line.split(';').next().unwrap_or("");
+            for ch in code.chars() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth < 0 {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        depth == 0
+    }
+
+    #[test]
+    fn format_smt_real_handles_decimals_and_scientific() {
+        assert_eq!(format_smt_real("0.0").unwrap(), "0.0");
+        assert_eq!(format_smt_real("1.5").unwrap(), "1.5");
+        assert_eq!(format_smt_real("-3.25").unwrap(), "(- 3.25)");
+        assert_eq!(format_smt_real("1.").unwrap(), "1.0");
+        assert_eq!(format_smt_real(".5").unwrap(), "0.5");
+        assert_eq!(format_smt_real("1e-6").unwrap(), "0.000001");
+        assert_eq!(format_smt_real("2.5e3").unwrap(), "2500.0");
+        assert_eq!(format_smt_real("1_000.5").unwrap(), "1000.5");
+    }
+
+    #[test]
+    fn emit_f64_pure_uses_qf_nra_and_real_division() {
+        let src = r#"
+mod t
+pub fn half_pos(x: f64) -> f64
+    uses []
+    pre x >= 0.0
+    post (out) => out >= 0.0
+{
+    let mut b: f64 = x / 2.0
+    b = b * b
+    return b
+}
+"#;
+        let m = parse_src(src);
+        let res = prove_module(&m, None, true);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic QF_NRA)"), "{}", smt);
+        assert!(smt.contains("(declare-const v_x Real)"), "{}", smt);
+        assert!(smt.contains("(declare-const __isurus_result Real)"), "{}", smt);
+        assert!(smt.contains("(/ v_x 2.0)"), "{}", smt);
+        assert!(!smt.contains("(div "), "{}", smt);
+        assert!(smt.contains("(declare-const __let_b_1 Real)"), "{}", smt);
+        assert!(smt.contains("(declare-const __assign_b_2 Real)"), "{}", smt);
+    }
+
+    #[test]
+    fn emit_f64_branch_relu_produces_ite() {
+        let src = r#"
+mod t
+pub fn relu_f64(x: f64) -> f64
+    uses []
+    post (out) => out >= 0.0 && out >= x
+{
+    if x > 0.0 {
+        return x
+    }
+    return 0.0
+}
+"#;
+        let m = parse_src(src);
+        let res = prove_module(&m, None, true);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic QF_NRA)"), "{}", smt);
+        assert!(smt.contains("(ite (> v_x 0.0) v_x 0.0)"), "{}", smt);
+    }
+
+    #[test]
+    fn emit_f64_with_int_and_while_uses_aufnira_and_havoc() {
+        let src = r#"
+mod t
+pub fn det_sqrt_f64(x: f64, iters: i64) -> f64
+    uses []
+    pre x >= 0.0 && iters >= 1
+    post (out) => out >= 0.0
+{
+    if x == 0.0 {
+        return 0.0
+    }
+    let mut g: f64 = x
+    if g < 1.0 {
+        g = 1.0
+    }
+    let mut i: i64 = 0
+    while i < iters {
+        g = 0.5 * (g + x / g)
+        i = i + 1
+    }
+    return g
+}
+"#;
+        let m = parse_src(src);
+        let res = prove_module(&m, None, true);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic AUFNIRA)"), "{}", smt);
+        assert!(smt.contains("(declare-const v_x Real)"), "{}", smt);
+        assert!(smt.contains("(declare-const v_iters Int)"), "{}", smt);
+        assert!(smt.contains("loop over-approximated"), "{}", smt);
+        assert!(smt.contains("Real)"), "{}", smt);
+    }
+
+    #[test]
+    fn emit_f64_callee_emits_contract_axiom() {
+        let src = r#"
+mod t
+pub fn unit_exp(z: f64) -> f64
+    uses []
+    pre z <= 0.0
+    post (out) => out > 0.0 && out <= 1.0
+{
+    let u: f64 = -z
+    let mut b: f64 = 1.0 + u / 64.0
+    b = b * b
+    return 1.0 / b
+}
+
+pub fn sum_two(x0: f64, x1: f64, m: f64) -> f64
+    uses []
+    pre m >= x0 && m >= x1
+    post (out) => out > 0.0 && out <= 2.0
+{
+    let e0: f64 = unit_exp(x0 - m)
+    let e1: f64 = unit_exp(x1 - m)
+    return e0 + e1
+}
+"#;
+        let m = parse_src(src);
+        let res = prove_module(&m, Some("sum_two"), true);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic AUFNIRA)"), "{}", smt);
+        assert!(smt.contains("(declare-fun fn_unit_exp (Real) Real)"), "{}", smt);
+        assert!(smt.contains("; contract axiom for fn unit_exp"), "{}", smt);
+        assert!(smt.contains("(forall ((p_z Real))"), "{}", smt);
+        assert!(smt.contains("(fn_unit_exp (- v_x0 v_m))"), "{}", smt);
+    }
+
+    #[test]
+    fn emit_int_keeps_all_logic_and_int_div() {
+        let src = r#"
+mod t
+pub fn tile_count(n: i64, tile: i64) -> i64
+    uses []
+    pre n >= 1 && tile >= 1
+    post (out) => out >= 1
+{
+    return (n + tile - 1) / tile
+}
+"#;
+        let m = parse_src(src);
+        let res = prove_module(&m, None, true);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].status, "smt2");
+        let smt = &res[0].smt2;
+        assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        assert!(smt.contains("(set-logic ALL)"), "{}", smt);
+        assert!(smt.contains("(div "), "{}", smt);
+    }
 }

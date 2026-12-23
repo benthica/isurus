@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 pub const C99_MAX_LINE: usize = 2_147_483_647;
 
 /// 1-based line and column coordinate inside a source file.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LineCol {
     /// 1-based line number (`>= 1`).
@@ -20,6 +21,7 @@ pub struct LineCol {
     pub col: usize,
 }
 
+#[allow(dead_code)]
 impl LineCol {
     #[inline]
     pub const fn new(line: usize, col: usize) -> Self {
@@ -28,6 +30,7 @@ impl LineCol {
 }
 
 /// Half-open byte span `[start, end)` within a registered file.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ByteSpan {
     pub file_id: u32,
@@ -35,6 +38,7 @@ pub struct ByteSpan {
     pub end: usize,
 }
 
+#[allow(dead_code)]
 impl ByteSpan {
     #[inline]
     pub const fn new(file_id: u32, start: usize, end: usize) -> Self {
@@ -51,6 +55,7 @@ pub struct FileLineMap {
     line_starts: Vec<usize>,
 }
 
+#[allow(dead_code)]
 impl FileLineMap {
     /// Build a line index from source text.
     ///
@@ -167,6 +172,7 @@ pub struct SourceMap {
     next_id: u32,
 }
 
+#[allow(dead_code)]
 impl SourceMap {
     pub fn new() -> Self {
         Self::default()
@@ -325,11 +331,13 @@ impl LineEmitter {
         }
     }
 
+    #[allow(dead_code)]
     #[inline]
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    #[allow(dead_code)]
     #[inline]
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
@@ -376,6 +384,7 @@ impl LineEmitter {
     }
 
     /// Emit a `#line` directive by resolving a byte offset via `SourceMap`.
+    #[allow(dead_code)]
     pub fn emit_offset(
         &mut self,
         source_map: &SourceMap,
@@ -388,6 +397,7 @@ impl LineEmitter {
     }
 
     /// Emit a `#line` directive for the start of a `ByteSpan`.
+    #[allow(dead_code)]
     pub fn emit_byte_span(
         &mut self,
         source_map: &SourceMap,
@@ -397,6 +407,7 @@ impl LineEmitter {
     }
 
     /// Push a `#line` directive into an output C buffer if needed.
+    #[allow(dead_code)]
     pub fn push_file_line(&mut self, out: &mut String, file_id: u32, line: usize, filename: &str) {
         if let Some(dir) = self.emit_file_line(file_id, line, filename) {
             out.push_str(&dir);
