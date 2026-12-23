@@ -249,7 +249,15 @@ static inline void isurus_print_stacktrace(void) {
 }
 #endif
 
-static inline void isurus_arith_fail(const char* op) {
+#if defined(__GNUC__) || defined(__clang__)
+#define ISURUS_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define ISURUS_COLD_NORETURN __attribute__((noreturn, cold, noinline))
+#else
+#define ISURUS_UNLIKELY(x) (x)
+#define ISURUS_COLD_NORETURN
+#endif
+
+static ISURUS_COLD_NORETURN void isurus_arith_fail(const char* op) {
     fprintf(stderr, "ISURUS ARITHMETIC FAILURE: i64 overflow or division by zero in '%s'\n", op);
     isurus_print_stacktrace();
     exit(106);
@@ -258,10 +266,10 @@ static inline void isurus_arith_fail(const char* op) {
 static inline int64_t isurus_i64_add(int64_t a, int64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
     int64_t r;
-    if (__builtin_add_overflow(a, b, &r)) isurus_arith_fail("+");
+    if (ISURUS_UNLIKELY(__builtin_add_overflow(a, b, &r))) isurus_arith_fail("+");
     return r;
 #else
-    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) isurus_arith_fail("+");
+    if (ISURUS_UNLIKELY((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b))) isurus_arith_fail("+");
     return a + b;
 #endif
 }
@@ -269,10 +277,10 @@ static inline int64_t isurus_i64_add(int64_t a, int64_t b) {
 static inline int64_t isurus_i64_sub(int64_t a, int64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
     int64_t r;
-    if (__builtin_sub_overflow(a, b, &r)) isurus_arith_fail("-");
+    if (ISURUS_UNLIKELY(__builtin_sub_overflow(a, b, &r))) isurus_arith_fail("-");
     return r;
 #else
-    if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) isurus_arith_fail("-");
+    if (ISURUS_UNLIKELY((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b))) isurus_arith_fail("-");
     return a - b;
 #endif
 }
@@ -280,21 +288,21 @@ static inline int64_t isurus_i64_sub(int64_t a, int64_t b) {
 static inline int64_t isurus_i64_mul(int64_t a, int64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
     int64_t r;
-    if (__builtin_mul_overflow(a, b, &r)) isurus_arith_fail("*");
+    if (ISURUS_UNLIKELY(__builtin_mul_overflow(a, b, &r))) isurus_arith_fail("*");
     return r;
 #else
     if (a != 0) {
         if (a > 0) {
             if (b > 0) {
-                if (a > INT64_MAX / b) isurus_arith_fail("*");
+                if (ISURUS_UNLIKELY(a > INT64_MAX / b)) isurus_arith_fail("*");
             } else {
-                if (b < INT64_MIN / a) isurus_arith_fail("*");
+                if (ISURUS_UNLIKELY(b < INT64_MIN / a)) isurus_arith_fail("*");
             }
         } else {
             if (b > 0) {
-                if (a < INT64_MIN / b) isurus_arith_fail("*");
+                if (ISURUS_UNLIKELY(a < INT64_MIN / b)) isurus_arith_fail("*");
             } else {
-                if (b < INT64_MAX / a) isurus_arith_fail("*");
+                if (ISURUS_UNLIKELY(b < INT64_MAX / a)) isurus_arith_fail("*");
             }
         }
     }
@@ -303,19 +311,19 @@ static inline int64_t isurus_i64_mul(int64_t a, int64_t b) {
 }
 
 static inline int64_t isurus_i64_div(int64_t a, int64_t b) {
-    if (b == 0) isurus_arith_fail("/");
-    if (a == INT64_MIN && b == -1) isurus_arith_fail("/");
+    if (ISURUS_UNLIKELY(b == 0)) isurus_arith_fail("/");
+    if (ISURUS_UNLIKELY(a == INT64_MIN && b == -1)) isurus_arith_fail("/");
     return a / b;
 }
 
 static inline int64_t isurus_i64_mod(int64_t a, int64_t b) {
-    if (b == 0) isurus_arith_fail("%");
-    if (a == INT64_MIN && b == -1) isurus_arith_fail("%");
+    if (ISURUS_UNLIKELY(b == 0)) isurus_arith_fail("%");
+    if (ISURUS_UNLIKELY(a == INT64_MIN && b == -1)) isurus_arith_fail("%");
     return a % b;
 }
 
 static inline int64_t isurus_i64_neg(int64_t a) {
-    if (a == INT64_MIN) isurus_arith_fail("-");
+    if (ISURUS_UNLIKELY(a == INT64_MIN)) isurus_arith_fail("-");
     return -a;
 }
 
@@ -741,34 +749,40 @@ static inline int64_t isurus_str_rc_live(void) {
 #else
 #define ISURUS_STR_LEN_TLS __thread
 #endif
+/* Single-cache-line SoA TLS cache: shared generation checked once per call. */
 typedef struct {
-    uintptr_t ptr;
-    int64_t len;
+    uintptr_t ptr[4];
+    int64_t len[4];
     uint64_t gen;
-} isurus_str_len_cache_slot;
-static ISURUS_STR_LEN_TLS isurus_str_len_cache_slot isurus_str_len_tls[4];
-static ISURUS_STR_LEN_TLS uint32_t isurus_str_len_tls_next = 0U;
+    uint32_t next;
+} isurus_str_len_tls_cache;
+static ISURUS_STR_LEN_TLS isurus_str_len_tls_cache isurus_str_len_tls;
+#define ISURUS_STR_LEN_LIKELY(x) __builtin_expect(!!(x), 1)
+#define ISURUS_STR_LEN_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define ISURUS_STR_LEN_NOINLINE __attribute__((noinline, unused))
+#else
+#define ISURUS_STR_LEN_LIKELY(x) (x)
+#define ISURUS_STR_LEN_UNLIKELY(x) (x)
+#define ISURUS_STR_LEN_NOINLINE
 #endif
 
-static inline int64_t isurus_str_len(isurus_str s) {
-    if (!s) return 0;
+static ISURUS_STR_LEN_NOINLINE int64_t isurus_str_len_slow(isurus_str s, uintptr_t key, uint64_t gen) {
 #if defined(ISURUS_STR_LEN_TLS)
-    uintptr_t key = (uintptr_t)s;
-    uint64_t gen = isurus_str_rc_len_gen_fast();
-    for (size_t i = 0U; i < 4U; i++) {
-        if (isurus_str_len_tls[i].gen == gen && isurus_str_len_tls[i].ptr == key) {
-            return isurus_str_len_tls[i].len;
-        }
+    if (isurus_str_len_tls.gen != gen) {
+        isurus_str_len_tls.ptr[0] = 0U;
+        isurus_str_len_tls.ptr[1] = 0U;
+        isurus_str_len_tls.ptr[2] = 0U;
+        isurus_str_len_tls.ptr[3] = 0U;
+        isurus_str_len_tls.gen = gen;
     }
 #endif
     if (isurus_str_rc_live_fast() > 0) {
         isurus_str_rc_lock();
         if (isurus_str_rc_cap > 0U) {
             size_t mask = isurus_str_rc_cap - 1U;
-            uintptr_t tab_key = (uintptr_t)s;
-            size_t idx = isurus_str_rc_hash(tab_key) & mask;
+            size_t idx = isurus_str_rc_hash(key) & mask;
             while (isurus_str_rc_tab[idx].state != 0U) {
-                if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == tab_key) {
+                if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
                     if (isurus_str_rc_tab[idx].cap > 0U) {
                         int64_t cached = (int64_t)isurus_str_rc_tab[idx].len;
 #if defined(ISURUS_STR_LEN_TLS)
@@ -776,10 +790,16 @@ static inline int64_t isurus_str_len(isurus_str s) {
 #endif
                         isurus_str_rc_unlock();
 #if defined(ISURUS_STR_LEN_TLS)
-                        size_t slot = (size_t)(isurus_str_len_tls_next++ & 3U);
-                        isurus_str_len_tls[slot].ptr = tab_key;
-                        isurus_str_len_tls[slot].len = cached;
-                        isurus_str_len_tls[slot].gen = cur_gen;
+                        if (isurus_str_len_tls.gen != cur_gen) {
+                            isurus_str_len_tls.ptr[0] = 0U;
+                            isurus_str_len_tls.ptr[1] = 0U;
+                            isurus_str_len_tls.ptr[2] = 0U;
+                            isurus_str_len_tls.ptr[3] = 0U;
+                            isurus_str_len_tls.gen = cur_gen;
+                        }
+                        size_t slot = (size_t)(isurus_str_len_tls.next++ & 3U);
+                        isurus_str_len_tls.ptr[slot] = key;
+                        isurus_str_len_tls.len[slot] = cached;
 #endif
                         return cached;
                     }
@@ -792,12 +812,27 @@ static inline int64_t isurus_str_len(isurus_str s) {
     }
     int64_t res = (int64_t)strlen(s);
 #if defined(ISURUS_STR_LEN_TLS)
-    size_t slot = (size_t)(isurus_str_len_tls_next++ & 3U);
-    isurus_str_len_tls[slot].ptr = key;
-    isurus_str_len_tls[slot].len = res;
-    isurus_str_len_tls[slot].gen = gen;
+    size_t slot = (size_t)(isurus_str_len_tls.next++ & 3U);
+    isurus_str_len_tls.ptr[slot] = key;
+    isurus_str_len_tls.len[slot] = res;
 #endif
+    (void)gen;
     return res;
+}
+
+static inline int64_t isurus_str_len(isurus_str s) {
+    if (ISURUS_STR_LEN_UNLIKELY(!s)) return 0;
+    uintptr_t key = (uintptr_t)s;
+    uint64_t gen = isurus_str_rc_len_gen_fast();
+#if defined(ISURUS_STR_LEN_TLS)
+    if (ISURUS_STR_LEN_LIKELY(isurus_str_len_tls.gen == gen)) {
+        if (isurus_str_len_tls.ptr[0] == key) return isurus_str_len_tls.len[0];
+        if (isurus_str_len_tls.ptr[1] == key) return isurus_str_len_tls.len[1];
+        if (isurus_str_len_tls.ptr[2] == key) return isurus_str_len_tls.len[2];
+        if (isurus_str_len_tls.ptr[3] == key) return isurus_str_len_tls.len[3];
+    }
+#endif
+    return isurus_str_len_slow(s, key, gen);
 }
 
 /* === Deterministic Capability-Boundary Record & Replay Engine (v2.5) === */

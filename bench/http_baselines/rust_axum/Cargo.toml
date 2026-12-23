@@ -1,0 +1,20 @@
+[package]
+name = "rust-axum-bench"
+version = "0.1.0"
+edition = "2021"
+description = "Axum + Tokio HTTP/JSON benchmark server template matching A02 (CI-only; requires crates.io access)"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "rust-axum-bench"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "net"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

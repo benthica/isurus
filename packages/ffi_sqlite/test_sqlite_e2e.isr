@@ -1,0 +1,225 @@
+mod test_sqlite_e2e
+
+// Live .isr -> SQLite 3 FFI E2E test (Phase A Item 3, Part 1).
+//
+// Exercises the exact 11 `extern fn isurus_sqlite3_*` FFI bindings declared in
+// packages/ffi_sqlite/lib.isr:
+//   1. Check sqlite3_version_number() > 0
+//   2. Open in-memory DB (":memory:") and verify handle != 0
+//   3. CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL)
+//   4. INSERT 3 parameterized rows using '?' placeholders + bind_int64 / bind_text
+//      and verify bind == SQLITE_OK (0), step == SQLITE_DONE (101),
+//      changes == 1, last_insert_rowid == expected id, finalize == SQLITE_OK (0)
+//   5. Query back with parameterized SELECT statements and verify SQLITE_ROW (100)
+//      row counts (all 3 rows, filtered score >= 20 -> 2 rows, score >= 999 -> 0 rows)
+//   6. Verify errcode == SQLITE_OK (0)
+//   7. Close cleanly with isurus_sqlite3_close(conn) and verify SQLITE_OK (0)
+//
+// Returns 0 on success, or a unique non-zero exit code on any failure.
+//
+// Design note:
+//   packages/ffi_sqlite/lib.isr wraps handles in `linear struct SqliteConn` /
+//   `linear struct SqliteStmt`, but Isurus's linear move checker treats reading
+//   `conn.handle` or `stmt.handle` as a move (E219_USE_AFTER_MOVE), preventing
+//   callers from both using `.handle` and later calling `sqlite_close(conn)` /
+//   `sqlite_finalize(stmt)`. Therefore this test invokes the exact same
+//   `extern fn isurus_sqlite3_*` symbols directly with `i64` handles.
+//   See notes.md for the full list of missing helpers/bindings and CI commands.
+
+extern fn isurus_sqlite3_open(path: str) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_close(conn: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_prepare(conn: i64, sql: str) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_finalize(stmt: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_bind_int64(stmt: i64, index: i64, value: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_bind_text(stmt: i64, index: i64, value: str) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_step(stmt: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_changes(conn: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_last_insert_rowid(conn: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_errcode(conn: i64) -> i64 uses [FFI("sqlite3")]
+extern fn isurus_sqlite3_version_number() -> i64 uses [FFI("sqlite3")]
+
+fn exec_ddl(conn: i64, sql: str) -> i64
+    uses [FFI("sqlite3")]
+    pre conn != 0
+{
+    let stmt: i64 = isurus_sqlite3_prepare(conn, sql)
+    if stmt == 0 {
+        return 1
+    }
+    let step_rc: i64 = isurus_sqlite3_step(stmt)
+    let fin_rc: i64 = isurus_sqlite3_finalize(stmt)
+    if step_rc != 101 {
+        return 2
+    }
+    if fin_rc != 0 {
+        return 3
+    }
+    return 0
+}
+
+fn insert_row(conn: i64, id: i64, name: str, score: i64) -> i64
+    uses [FFI("sqlite3")]
+    pre conn != 0
+{
+    let stmt: i64 = isurus_sqlite3_prepare(conn, "INSERT INTO items (id, name, score) VALUES (?, ?, ?)")
+    if stmt == 0 {
+        return 10
+    }
+    let r1: i64 = isurus_sqlite3_bind_int64(stmt, 1, id)
+    let r2: i64 = isurus_sqlite3_bind_text(stmt, 2, name)
+    let r3: i64 = isurus_sqlite3_bind_int64(stmt, 3, score)
+    if r1 != 0 {
+        let _fin_b1: i64 = isurus_sqlite3_finalize(stmt)
+        return 11
+    }
+    if r2 != 0 {
+        let _fin_b2: i64 = isurus_sqlite3_finalize(stmt)
+        return 12
+    }
+    if r3 != 0 {
+        let _fin_b3: i64 = isurus_sqlite3_finalize(stmt)
+        return 13
+    }
+    let step_rc: i64 = isurus_sqlite3_step(stmt)
+    let fin_rc: i64 = isurus_sqlite3_finalize(stmt)
+    if step_rc != 101 {
+        return 14
+    }
+    if fin_rc != 0 {
+        return 15
+    }
+    let changed: i64 = isurus_sqlite3_changes(conn)
+    if changed != 1 {
+        return 16
+    }
+    let rowid: i64 = isurus_sqlite3_last_insert_rowid(conn)
+    if rowid != id {
+        return 17
+    }
+    return 0
+}
+
+fn count_rows_at_least_score(conn: i64, min_score: i64) -> i64
+    uses [FFI("sqlite3")]
+    pre conn != 0
+{
+    let stmt: i64 = isurus_sqlite3_prepare(conn, "SELECT id FROM items WHERE score >= ? ORDER BY id")
+    if stmt == 0 {
+        return -1
+    }
+    let br: i64 = isurus_sqlite3_bind_int64(stmt, 1, min_score)
+    if br != 0 {
+        let _fin_b: i64 = isurus_sqlite3_finalize(stmt)
+        return -2
+    }
+    let mut rows: i64 = 0
+    let mut step_rc: i64 = isurus_sqlite3_step(stmt)
+    while step_rc == 100 {
+        rows = rows + 1
+        step_rc = isurus_sqlite3_step(stmt)
+    }
+    let fin_rc: i64 = isurus_sqlite3_finalize(stmt)
+    if step_rc != 101 {
+        return -3
+    }
+    if fin_rc != 0 {
+        return -4
+    }
+    return rows
+}
+
+fn count_all_rows(conn: i64) -> i64
+    uses [FFI("sqlite3")]
+    pre conn != 0
+{
+    let stmt: i64 = isurus_sqlite3_prepare(conn, "SELECT id FROM items ORDER BY id")
+    if stmt == 0 {
+        return -1
+    }
+    let mut rows: i64 = 0
+    let mut step_rc: i64 = isurus_sqlite3_step(stmt)
+    while step_rc == 100 {
+        rows = rows + 1
+        step_rc = isurus_sqlite3_step(stmt)
+    }
+    let fin_rc: i64 = isurus_sqlite3_finalize(stmt)
+    if step_rc != 101 {
+        return -2
+    }
+    if fin_rc != 0 {
+        return -3
+    }
+    return rows
+}
+
+fn run_e2e() -> i64
+    uses [FFI("sqlite3"), FS.Read, FS.Write]
+{
+    let ver: i64 = isurus_sqlite3_version_number()
+    if ver <= 0 {
+        return 100
+    }
+
+    let conn: i64 = isurus_sqlite3_open(":memory:")
+    if conn == 0 {
+        return 101
+    }
+
+    let ddl_rc: i64 = exec_ddl(conn, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL)")
+    if ddl_rc != 0 {
+        let _c_ddl: i64 = isurus_sqlite3_close(conn)
+        return ddl_rc
+    }
+
+    let ins1: i64 = insert_row(conn, 1, "alpha", 10)
+    if ins1 != 0 {
+        let _c_i1: i64 = isurus_sqlite3_close(conn)
+        return ins1
+    }
+
+    let ins2: i64 = insert_row(conn, 2, "beta", 20)
+    if ins2 != 0 {
+        let _c_i2: i64 = isurus_sqlite3_close(conn)
+        return ins2
+    }
+
+    let ins3: i64 = insert_row(conn, 3, "gamma", 30)
+    if ins3 != 0 {
+        let _c_i3: i64 = isurus_sqlite3_close(conn)
+        return ins3
+    }
+
+    let total: i64 = count_all_rows(conn)
+    if total != 3 {
+        let _c_t: i64 = isurus_sqlite3_close(conn)
+        return 20
+    }
+
+    let filtered: i64 = count_rows_at_least_score(conn, 20)
+    if filtered != 2 {
+        let _c_f: i64 = isurus_sqlite3_close(conn)
+        return 21
+    }
+
+    let none_match: i64 = count_rows_at_least_score(conn, 999)
+    if none_match != 0 {
+        let _c_n: i64 = isurus_sqlite3_close(conn)
+        return 22
+    }
+
+    let err: i64 = isurus_sqlite3_errcode(conn)
+    let close_rc: i64 = isurus_sqlite3_close(conn)
+    if err != 0 {
+        return 23
+    }
+    if close_rc != 0 {
+        return 24
+    }
+    return 0
+}
+
+fn main() -> i64
+    uses [FFI("sqlite3"), FS.Read, FS.Write]
+{
+    return run_e2e()
+}

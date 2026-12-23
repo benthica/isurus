@@ -1,0 +1,33 @@
+# Local Docker Compose for Isurus live DB E2E tests (Phase A Item 3).
+# Postgres 16 image, credentials, database name, and healthcheck match
+# `.github/workflows/ci.yml` (`db-integration` job).
+# Redis 7 is included for local E2E parity (not yet declared in ci.yml).
+#
+# All ports are bound strictly to 127.0.0.1 (localhost-only).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: isurus
+      POSTGRES_PASSWORD: isurus_ci_password
+      POSTGRES_DB: isurus_ci
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isurus -d isurus_ci"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

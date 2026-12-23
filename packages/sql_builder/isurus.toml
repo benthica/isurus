@@ -1,0 +1,7 @@
+[package]
+name = "sql_builder"
+version = "0.1.0"
+entry = "sql_builder.isr"
+
+[policy]
+allow = []

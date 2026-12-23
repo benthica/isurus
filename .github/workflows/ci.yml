@@ -77,6 +77,11 @@ jobs:
           "$ISURUS_BIN" test packages/db_migrate/test_db_migrate.isr
           "$ISURUS_BIN" test packages/http_client/test_http_client.isr
           "$ISURUS_BIN" test examples/api_service_kit/test_service.isr
+          for pkg in db_pool db_async db_tx redis_client redis_resp3 redis_cache sql_builder db_health db_retry; do
+            "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
+            "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
+            "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
+          done
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
           (cd packages/ffi_sqlite && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
@@ -126,6 +131,10 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_vec && /tmp/adv_vec
           cc -std=c99 -Wall -Wextra -Werror -pedantic-errors -DISURUS_SIMD_SCALAR -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_scalar && /tmp/adv_scalar
           cc -std=c99 -Wall -Wextra -Werror -O2 -g -march=native -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_native && /tmp/adv_native
+      - name: Verify runtime safety and str_len safety tests
+        run: |
+          cc -std=c99 -O2 -Wall -Wextra -Werror -Iruntime tests/test_rt_safety.c -o /tmp/test_rt_safety && /tmp/test_rt_safety
+          cc -std=c99 -O2 -Wall -Wextra -Werror -pthread -Iruntime tests/test_str_len_safety.c -o /tmp/test_str_len_safety && /tmp/test_str_len_safety
 
   db-integration:
     runs-on: ubuntu-latest
@@ -162,3 +171,24 @@ jobs:
           (cd packages/ffi_postgres && sh verify.sh "$ISURUS_BIN")
           sqlite3 /tmp/isurus_ci.db "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items;" | grep -qx "ok"
           psql -h 127.0.0.1 -U isurus -d isurus_ci -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS items (id SERIAL PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items LIMIT 1;" | grep -q "ok"
+      - name: Compile and smoke-test SQLite and PostgreSQL C shims & E2E tests
+        shell: bash
+        env:
+          DATABASE_URL: "postgresql://isurus:isurus_ci_password@127.0.0.1:5432/isurus_ci?sslmode=disable"
+          PGPASSWORD: isurus_ci_password
+        run: |
+          set -eu
+          ISURUS_BIN="$(pwd)/target/release/isurus"
+          # SQLite C shim compile/link
+          cc -std=c99 -O2 -fPIC -shared -Wall -Wextra -Wpedantic -Werror -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_DQS=0 packages/ffi_sqlite/isurus_sqlite3_shim.c -lsqlite3 -o /tmp/libisurus_sqlite3_shim.so
+          # PostgreSQL C shim compile/link against libpq
+          cc -std=c99 -O2 -fPIC -shared -Wall -Wextra -Wpedantic -Werror -DISURUS_PG_SSLMODE_VERIFY_DEFAULT=1 -I/usr/include/postgresql packages/ffi_postgres/isurus_pq_shim.c -lpq -o /tmp/libisurus_pq_shim.so
+          # Static check, audit, and live E2E smoke tests
+          "$ISURUS_BIN" check --no-manifest packages/ffi_sqlite/test_sqlite_e2e.isr
+          "$ISURUS_BIN" audit --no-manifest packages/ffi_sqlite/test_sqlite_e2e.isr
+          "$ISURUS_BIN" build --manifest packages/ffi_sqlite/isurus.toml packages/ffi_sqlite/test_sqlite_e2e.isr -o /tmp/test_sqlite_e2e
+          /tmp/test_sqlite_e2e
+          "$ISURUS_BIN" check --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
+          "$ISURUS_BIN" audit --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
+          "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
+          /tmp/test_postgres_e2e

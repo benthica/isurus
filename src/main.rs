@@ -2090,9 +2090,10 @@ fn main() {
                     exit(1);
                 }
             };
+            let manifest_path = resolve_manifest_path(&parsed);
             let mut load_ctx = loader::LoadContext::default();
-            if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
-                match verify_lock_preflight(&mp, m) {
+            if let (Some(mp), Some(m)) = (manifest_path.as_ref(), manifest_opt.as_ref()) {
+                match verify_lock_preflight(mp, m) {
                     Ok(ctx) => load_ctx = ctx,
                     Err(diags) => {
                         print_diags(&diags, parsed.ai_mode);
@@ -2100,33 +2101,74 @@ fn main() {
                     }
                 }
             }
-            match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
-                Ok((m, ti)) => match tester::run_tests(&m, &ti) {
-                    Ok(report) => {
-                        if parsed.ai_mode {
-                            println!("{}", report.to_json());
-                        } else {
-                            print!("{}", report.format_human());
+            let mut targets = vec![path.clone()];
+            if parsed.positional.is_empty() {
+                if let Some(mp) = manifest_path.as_ref() {
+                    let base = mp
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."));
+                    let entry_norm = normalize_path_lexical(Path::new(&path));
+                    let mut extra: Vec<PathBuf> = Vec::new();
+                    if let Ok(entries) = fs::read_dir(base) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if !p.is_file() {
+                                continue;
+                            }
+                            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                                continue;
+                            };
+                            if name.starts_with("test_") && name.ends_with(".isr") {
+                                if normalize_path_lexical(&p) != entry_norm {
+                                    extra.push(p);
+                                }
+                            }
                         }
-                        if !report.ok {
+                    }
+                    extra.sort();
+                    targets.extend(extra.into_iter().map(|p| p.to_string_lossy().to_string()));
+                }
+            }
+            let mut agg = tester::TestReport {
+                ok: true,
+                passed: 0,
+                failed: 0,
+                cases: Vec::new(),
+            };
+            for target in &targets {
+                match load_and_check_with_policy_ctx(target, &pol, Some(&load_ctx)) {
+                    Ok((m, ti)) => match tester::run_tests(&m, &ti) {
+                        Ok(report) => {
+                            agg.ok &= report.ok;
+                            agg.passed += report.passed;
+                            agg.failed += report.failed;
+                            agg.cases.extend(report.cases);
+                        }
+                        Err(e) => {
+                            eprintln!("{}", e);
                             exit(1);
                         }
-                    }
-                    Err(e) => {
-                        eprintln!("{}", e);
+                    },
+                    Err(diags) => {
+                        if parsed.ai_mode {
+                            println!("{}", diag::format_json_report(&diags));
+                        } else {
+                            for d in &diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                        }
                         exit(1);
                     }
-                },
-                Err(diags) => {
-                    if parsed.ai_mode {
-                        println!("{}", diag::format_json_report(&diags));
-                    } else {
-                        for d in &diags {
-                            eprintln!("{}", d.format_human());
-                        }
-                    }
-                    exit(1);
                 }
+            }
+            if parsed.ai_mode {
+                println!("{}", agg.to_json());
+            } else {
+                print!("{}", agg.format_human());
+            }
+            if !agg.ok {
+                exit(1);
             }
         }
         "fuzz" => {

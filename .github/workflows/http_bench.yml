@@ -1,0 +1,201 @@
+# Ready-to-use GitHub Actions workflow snippet for manual HTTP load benchmarks.
+# Copy to .github/workflows/http_bench.yml once bench/http_load_bench.py and
+# the matching server templates under bench/http/ are committed.
+#
+# Conventions aligned with .github/workflows/ci.yml:
+#   - permissions: contents: read
+#   - concurrency cancel-in-progress
+#   - actions/checkout@v4, dtolnay/rust-toolchain@stable, actions/cache@v4
+#   - cargo build --release --locked
+
+name: HTTP Load Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      concurrency_levels:
+        description: "Comma-separated concurrency levels to test (e.g. 1,16,64)"
+        required: false
+        default: "1,16,64"
+        type: string
+      requests:
+        description: "Number of timed requests per (target, mode, concurrency) cell"
+        required: false
+        default: "2000"
+        type: string
+      warmup:
+        description: "Number of unrecorded warmup requests per cell"
+        required: false
+        default: "200"
+        type: string
+      connection_mode:
+        description: "HTTP connection mode"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - keep-alive
+          - close
+      include_axum:
+        description: "Include optional Rust Axum template target (if present)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  http-load-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BENCH_OUT_DIR: bench-artifacts
+      BENCH_BIN_DIR: /tmp/isurus_http_bench_bin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Setup Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+
+      - name: Install build dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev
+
+      - name: Record host and toolchain metadata
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$BENCH_OUT_DIR" "$BENCH_BIN_DIR"
+          {
+            echo "utc_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "uname=$(uname -a)"
+            echo "nproc=$(nproc)"
+            echo "cc=$(cc --version | head -n1)"
+            echo "rustc=$(rustc --version)"
+            echo "cargo=$(cargo --version)"
+            echo "go=$(go version)"
+            echo "python3=$(python3 --version)"
+            if [ -r /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]; then
+              echo "governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
+            else
+              echo "governor=unavailable"
+            fi
+          } | tee "$BENCH_OUT_DIR/host_meta.txt"
+
+      - name: Build Isurus compiler
+        run: cargo build --release --locked
+
+      - name: Build HTTP benchmark servers (Isurus, C99, Rust std, Go)
+        shell: bash
+        run: |
+          set -eu
+          ISURUS_BIN="./target/release/isurus"
+          mkdir -p "$BENCH_BIN_DIR"
+
+          echo "=== Building Isurus HTTP server ==="
+          if [ -f "bench/http/server.isr" ]; then
+            "$ISURUS_BIN" build --no-manifest --no-cache bench/http/server.isr -o "$BENCH_BIN_DIR/server_isurus"
+          else
+            echo "WARN: bench/http/server.isr not found; target will be reported as N/A"
+          fi
+
+          echo "=== Building C99 HTTP server ==="
+          if [ -f "bench/http/server.c" ]; then
+            cc -std=c99 -O2 -Wall -Wextra bench/http/server.c -o "$BENCH_BIN_DIR/server_c99"
+          else
+            echo "WARN: bench/http/server.c not found; target will be reported as N/A"
+          fi
+
+          echo "=== Building Rust (std::net) HTTP server ==="
+          if [ -f "bench/http/server.rs" ]; then
+            rustc -O bench/http/server.rs -o "$BENCH_BIN_DIR/server_rust_std"
+          else
+            echo "WARN: bench/http/server.rs not found; target will be reported as N/A"
+          fi
+
+          echo "=== Building Go (net/http) HTTP server ==="
+          if [ -f "bench/http/server.go" ]; then
+            go build -o "$BENCH_BIN_DIR/server_go_nethttp" bench/http/server.go
+          else
+            echo "WARN: bench/http/server.go not found; target will be reported as N/A"
+          fi
+
+          if [ "${{ inputs.include_axum }}" = "true" ]; then
+            echo "=== Building optional Rust Axum HTTP server ==="
+            if [ -f "bench/http/rust_axum/Cargo.toml" ]; then
+              cargo build --release --manifest-path bench/http/rust_axum/Cargo.toml
+              cp bench/http/rust_axum/target/release/server_axum "$BENCH_BIN_DIR/server_rust_axum"
+            else
+              echo "WARN: bench/http/rust_axum/Cargo.toml not found; optional rust-axum skipped (N/A)"
+            fi
+          fi
+
+      - name: Run HTTP load benchmark harness
+        shell: bash
+        run: |
+          set -eu
+          EXTRA_ARGS=()
+          if [ "${{ inputs.include_axum }}" = "true" ]; then
+            EXTRA_ARGS+=(--include-axum)
+          fi
+
+          python3 bench/http_load_bench.py \
+            --isurus ./target/release/isurus \
+            --cc cc \
+            --rustc rustc \
+            --go go \
+            --bin-dir "$BENCH_BIN_DIR" \
+            --concurrency "${{ inputs.concurrency_levels }}" \
+            --requests "${{ inputs.requests }}" \
+            --warmup "${{ inputs.warmup }}" \
+            --mode "${{ inputs.connection_mode }}" \
+            --json "$BENCH_OUT_DIR/http_load_results.json" \
+            --md "$BENCH_OUT_DIR/HTTP_BENCH_RESULTS.md" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Publish Markdown summary to job step summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$BENCH_OUT_DIR/HTTP_BENCH_RESULTS.md" ]; then
+            cat "$BENCH_OUT_DIR/HTTP_BENCH_RESULTS.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "HTTP benchmark Markdown report not generated (see step logs)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload benchmark JSON and Markdown artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: http-load-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.BENCH_OUT_DIR }}/http_load_results.json
+            ${{ env.BENCH_OUT_DIR }}/HTTP_BENCH_RESULTS.md
+            ${{ env.BENCH_OUT_DIR }}/host_meta.txt
+          retention-days: 30
+          if-no-files-found: warn

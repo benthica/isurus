@@ -30,24 +30,27 @@ fn fetch_user_email(conninfo: str, username: str) -> str
     uses [FFI("pq")]
 {
     let conn: PgConn = pg_connect(conninfo)
-    let status: i64 = pg_status(conn.handle)
+    // Extract the raw i64 handle once; reading conn.handle moves the linear struct.
+    let ch: i64 = conn.handle
+    let status: i64 = pg_status(ch)
     if status != 0 {
-        let err: str = pg_error_message(conn.handle)
-        let _rc: i64 = pg_finish(conn)
+        let err: str = pg_error_message(ch)
+        let _rc: i64 = pg_finish(PgConn { handle: ch })
         return err
     }
     let res: PgResult = pg_exec_params_1_text(
-        conn.handle,
+        ch,
         "SELECT email FROM users WHERE username = $1",
         username,
     )
-    let rows: i64 = pg_ntuples(res.handle)
+    let rh: i64 = res.handle
+    let rows: i64 = pg_ntuples(rh)
     let mut out: str = ""
     if rows > 0 {
-        out = pg_getvalue(res.handle, 0, 0)
+        out = pg_getvalue(rh, 0, 0)
     }
-    let _clr: i64 = pg_clear(res)
-    let _fin: i64 = pg_finish(conn)
+    let _clr: i64 = pg_clear(PgResult { handle: rh })
+    let _fin: i64 = pg_finish(PgConn { handle: ch })
     return out
 }
 ```
@@ -56,7 +59,7 @@ fn fetch_user_email(conninfo: str, username: str) -> str
 
 - **No raw SQL string interpolation**: Always pass constant SQL templates with `$1`, `$2`, ... placeholders to `pg_exec_params_*` (`PQexecParams`-style bindings). This keeps SQL syntax strictly separated from parameter data and prevents SQL injection. No raw unparameterized `PQexec` wrapper is exposed.
 - **Hardening defines** (in `isurus.toml`): `ISURUS_PG_SSLMODE_VERIFY_DEFAULT=1` signals the native shim to default to TLS certificate verification (`sslmode=verify-full`) when not overridden.
-- **Linear handles**: `PgConn` and `PgResult` are `linear struct` types and must be explicitly consumed via `pg_finish` and `pg_clear`. Note that `pg_is_connected(conn: PgConn)` takes `PgConn` by value.
+- **Linear handles (`E219_USE_AFTER_MOVE`)**: `PgConn` and `PgResult` are `linear struct` types. In the current Isurus checker, any field access (including `conn.handle` or `res.handle`) consumes the linear binding, so reusing `conn` or `res` afterward fails with `E219_USE_AFTER_MOVE`. Extract the raw `i64` handle once (`let ch: i64 = conn.handle`), pass `ch` to intermediate helpers, and explicitly re-wrap it when calling `pg_clear(PgResult { handle: rh })` / `pg_finish(PgConn { handle: ch })`. Avoid calling `pg_is_connected(conn)` before finishing, since it also consumes `conn` by value (check `ch != 0` instead).
 - **Preconditions & error helpers**: `pg_exec_params_*` require `pre conn != 0`; `pg_result_status`, `pg_result_error_message`, `pg_ntuples`, `pg_nfields`, and `pg_getvalue` require `pre res != 0` (and `pre row >= 0`, `pre col >= 0` for `pg_getvalue`). `pg_status` and `pg_error_message` omit `pre conn != 0` so callers can inspect `CONNECTION_BAD` and diagnostic text even after a failed connection attempt. Always check `ConnStatusType` (`CONNECTION_OK = 0`) and `ExecStatusType` (`PGRES_COMMAND_OK = 1`, `PGRES_TUPLES_OK = 2`).
 
 ## Verification

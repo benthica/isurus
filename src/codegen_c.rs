@@ -69,6 +69,7 @@ pub fn emit_with_hook_options(
         trampolines: String::new(),
         fn_locals: HashSet::new(),
         fn_wrappers: HashSet::new(),
+        fn_has_frame: true,
         pqc_structs: &pqc_structs,
         emits_mlkem: false,
         emits_xwing: false,
@@ -381,6 +382,7 @@ struct CGen<'a> {
     trampolines: String,
     fn_locals: HashSet<String>,
     fn_wrappers: HashSet<String>,
+    fn_has_frame: bool,
     pqc_structs: &'a [StructDecl],
     emits_mlkem: bool,
     emits_xwing: bool,
@@ -394,6 +396,132 @@ struct CGen<'a> {
 }
 
 impl<'a> CGen<'a> {
+    fn fn_needs_frame(&self, f: &FnDecl) -> bool {
+        if f.name == "main" || !f.pre.is_empty() || !f.post.is_empty() {
+            return true;
+        }
+        !f.body.iter().all(|s| self.stmt_is_pure_leaf(s))
+    }
+
+    fn stmt_is_pure_leaf(&self, stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::Assign { value, .. }
+            | Stmt::FieldAssign { value, .. } => self.expr_is_pure_leaf(value),
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                self.expr_is_pure_leaf(cond)
+                    && then_body.iter().all(|s| self.stmt_is_pure_leaf(s))
+                    && else_body.iter().all(|s| self.stmt_is_pure_leaf(s))
+            }
+            Stmt::While {
+                cond,
+                invariant,
+                body,
+                ..
+            } => {
+                invariant.is_none()
+                    && self.expr_is_pure_leaf(cond)
+                    && body.iter().all(|s| self.stmt_is_pure_leaf(s))
+            }
+            Stmt::For {
+                iter,
+                invariant,
+                body,
+                ..
+            } => {
+                invariant.is_none()
+                    && self.expr_is_pure_leaf(iter)
+                    && body.iter().all(|s| self.stmt_is_pure_leaf(s))
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expr_is_pure_leaf(scrutinee)
+                    && arms
+                        .iter()
+                        .all(|a| a.body.iter().all(|s| self.stmt_is_pure_leaf(s)))
+            }
+            Stmt::Scope { body, .. } => body.iter().all(|s| self.stmt_is_pure_leaf(s)),
+            Stmt::Spawn { .. } => false,
+            Stmt::Return { value, .. } => value.as_ref().map_or(true, |e| self.expr_is_pure_leaf(e)),
+            Stmt::Continue { .. } | Stmt::Break { .. } => true,
+            Stmt::Expr { expr, .. } => self.expr_is_pure_leaf(expr),
+        }
+    }
+
+    fn expr_is_pure_leaf(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Int(_)
+            | ExprKind::UInt(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Ident(_)
+            | ExprKind::OptNone => true,
+            ExprKind::Unary { op, expr: inner } => {
+                if *op == UnaryOp::Neg
+                    && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
+                {
+                    return false;
+                }
+                self.expr_is_pure_leaf(inner)
+            }
+            ExprKind::Binary { op, left, right } => {
+                let int_tag = self
+                    .type_info
+                    .expr_types
+                    .get(&left.span)
+                    .and_then(|lty| match lty {
+                        Type::I64 => Some("i64"),
+                        Type::U8 => Some("u8"),
+                        Type::U32 => Some("u32"),
+                        Type::U64 => Some("u64"),
+                        _ => None,
+                    });
+                if let Some(tag) = int_tag {
+                    if matches!(
+                        op,
+                        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+                    ) {
+                        let elided = tag == "i64" && self.range_plan.can_elide_overflow(expr.span);
+                        if !elided {
+                            return false;
+                        }
+                    } else if matches!(op, BinOp::Shl | BinOp::Shr) {
+                        return false;
+                    }
+                }
+                self.expr_is_pure_leaf(left) && self.expr_is_pure_leaf(right)
+            }
+            ExprKind::Call { .. }
+            | ExprKind::MethodCall { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::VecLit { .. }
+            | ExprKind::MapLit { .. }
+            | ExprKind::Try(_)
+            | ExprKind::Closure { .. } => false,
+            ExprKind::StructLit { fields, .. } => {
+                fields.iter().all(|(_, e)| self.expr_is_pure_leaf(e))
+            }
+            ExprKind::EnumLit { payload, .. } => {
+                payload.as_ref().map_or(true, |e| self.expr_is_pure_leaf(e))
+            }
+            ExprKind::FieldAccess { object, .. } => self.expr_is_pure_leaf(object),
+            ExprKind::OptSome(inner) | ExprKind::ResOk(inner) | ExprKind::ResErr(inner) => {
+                self.expr_is_pure_leaf(inner)
+            }
+            ExprKind::MatchExpr { scrutinee, arms } => {
+                self.expr_is_pure_leaf(scrutinee)
+                    && arms.iter().all(|a| self.expr_is_pure_leaf(&a.expr))
+            }
+        }
+    }
+
     fn stmt_span(stmt: &Stmt) -> Span {
         match stmt {
             Stmt::Let { span, .. }
@@ -1011,61 +1139,167 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
             self.out
                 .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
         }
+        // Collect user structs (deferring structs with Fn fields referencing user types until 3c)
+        // and user tagged enums, then emit them in deterministic topological order so both
+        // struct-with-enum-field and enum-with-struct-payload (and nested struct/enum deps)
+        // compile cleanly in C99.
+        enum TypeDeclItem<'a> {
+            Struct(&'a StructDecl),
+            Enum(&'a EnumDecl),
+        }
+
+        fn collect_direct_user_deps(ty: &Type, out: &mut Vec<String>) {
+            match ty {
+                Type::Named(n) => out.push(n.clone()),
+                Type::GenericInst(_, _) => out.push(ty.c_mangled()),
+                Type::Secret(inner)
+                | Type::Untrusted(inner)
+                | Type::Canary(inner)
+                | Type::Uncertain(inner) => collect_direct_user_deps(inner, out),
+                _ => {}
+            }
+        }
+
         let mut deferred_structs = Vec::new();
+        let mut type_items: Vec<TypeDeclItem<'_>> = Vec::new();
+        let mut type_name_to_idx: HashMap<String, usize> = HashMap::new();
         for s in &self.module.structs {
-            if s.fields.iter().any(|f| matches!(f.ty, Type::Fn(_, _, _)) && Self::uses_user_type(&f.ty)) {
+            if s.fields
+                .iter()
+                .any(|f| matches!(f.ty, Type::Fn(_, _, _)) && Self::uses_user_type(&f.ty))
+            {
                 deferred_structs.push(s);
                 continue;
             }
-            self.out.push_str("typedef struct {\n");
-            let order = if self.hardened {
-                mtd_shuffled_indices(s.fields.len(), self.mtd_seed, &s.name)
-            } else {
-                (0..s.fields.len()).collect()
-            };
-            for &idx in &order {
-                let f = &s.fields[idx];
-                self.out
-                    .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
-            }
-            self.out
-                .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
+            let idx = type_items.len();
+            type_name_to_idx.entry(s.name.clone()).or_insert(idx);
+            type_items.push(TypeDeclItem::Struct(s));
+        }
+        for e in &self.module.enums {
+            let idx = type_items.len();
+            type_name_to_idx.entry(e.name.clone()).or_insert(idx);
+            type_items.push(TypeDeclItem::Enum(e));
         }
 
-        // 3. User tagged enums
-        for e in &self.module.enums {
-            let mut has_payload = false;
-            let tag_order = if self.hardened {
-                mtd_shuffled_indices(e.variants.len(), self.mtd_seed, &e.name)
-            } else {
-                (0..e.variants.len()).collect()
-            };
-            for (tag_num, &idx) in tag_order.iter().enumerate() {
-                let v = &e.variants[idx];
-                self.out.push_str(&format!(
-                    "#define ISURUS_TAG_{}_{} {}\n",
-                    e.name, v.name, tag_num
-                ));
-                if v.payload.is_some() {
-                    has_payload = true;
-                }
-            }
-            self.out.push_str("typedef struct {\n    int tag;\n");
-            if has_payload {
-                self.out.push_str("    union {\n");
-                for &idx in &tag_order {
-                    let v = &e.variants[idx];
-                    if let Some(pty) = &v.payload {
-                        self.out.push_str(&format!(
-                            "        {} {};\n",
-                            self.c_type(pty),
-                            v.name
-                        ));
+        let deps: Vec<Vec<usize>> = type_items
+            .iter()
+            .map(|item| {
+                let mut raw = Vec::new();
+                match item {
+                    TypeDeclItem::Struct(s) => {
+                        for f in &s.fields {
+                            collect_direct_user_deps(&f.ty, &mut raw);
+                        }
+                    }
+                    TypeDeclItem::Enum(e) => {
+                        for v in &e.variants {
+                            if let Some(pty) = &v.payload {
+                                collect_direct_user_deps(pty, &mut raw);
+                            }
+                        }
                     }
                 }
-                self.out.push_str("    } data;\n");
+                let mut indices = Vec::new();
+                for name in raw {
+                    if let Some(&dep_idx) = type_name_to_idx.get(&name) {
+                        if !indices.contains(&dep_idx) {
+                            indices.push(dep_idx);
+                        }
+                    }
+                }
+                indices
+            })
+            .collect();
+
+        // Deterministic 3-color DFS post-order topological sort (preserves declaration order
+        // when acyclic and breaks cycles gracefully with a diagnostic comment).
+        fn toposort_visit(
+            u: usize,
+            deps: &[Vec<usize>],
+            state: &mut [u8],
+            order: &mut Vec<usize>,
+            cycles: &mut Vec<(usize, usize)>,
+        ) {
+            state[u] = 1; // visiting
+            for &v in &deps[u] {
+                if state[v] == 0 {
+                    toposort_visit(v, deps, state, order, cycles);
+                } else if state[v] == 1 {
+                    // Mutual recursion by value cannot be represented in C99 without indirection.
+                    cycles.push((u, v));
+                }
             }
-            self.out.push_str(&format!("}} isurus_enum_{};\n\n", e.name));
+            state[u] = 2; // visited
+            order.push(u);
+        }
+
+        let mut state = vec![0u8; type_items.len()];
+        let mut emit_order = Vec::with_capacity(type_items.len());
+        let mut cycles = Vec::new();
+        for i in 0..type_items.len() {
+            if state[i] == 0 {
+                toposort_visit(i, &deps, &mut state, &mut emit_order, &mut cycles);
+            }
+        }
+        if !cycles.is_empty() {
+            self.out.push_str(
+                "/* warning: cyclic by-value type dependency detected; C99 requires indirection */\n",
+            );
+        }
+
+        // 3. User structs and tagged enums in topological dependency order
+        for idx in emit_order {
+            match type_items[idx] {
+                TypeDeclItem::Struct(s) => {
+                    self.out.push_str("typedef struct {\n");
+                    let order = if self.hardened {
+                        mtd_shuffled_indices(s.fields.len(), self.mtd_seed, &s.name)
+                    } else {
+                        (0..s.fields.len()).collect()
+                    };
+                    for &fidx in &order {
+                        let f = &s.fields[fidx];
+                        self.out
+                            .push_str(&format!("    {} {};\n", self.c_type(&f.ty), f.name));
+                    }
+                    self.out
+                        .push_str(&format!("}} isurus_struct_{};\n\n", s.name));
+                }
+                TypeDeclItem::Enum(e) => {
+                    let mut has_payload = false;
+                    let tag_order = if self.hardened {
+                        mtd_shuffled_indices(e.variants.len(), self.mtd_seed, &e.name)
+                    } else {
+                        (0..e.variants.len()).collect()
+                    };
+                    for (tag_num, &vidx) in tag_order.iter().enumerate() {
+                        let v = &e.variants[vidx];
+                        self.out.push_str(&format!(
+                            "#define ISURUS_TAG_{}_{} {}\n",
+                            e.name, v.name, tag_num
+                        ));
+                        if v.payload.is_some() {
+                            has_payload = true;
+                        }
+                    }
+                    self.out.push_str("typedef struct {\n    int tag;\n");
+                    if has_payload {
+                        self.out.push_str("    union {\n");
+                        for &vidx in &tag_order {
+                            let v = &e.variants[vidx];
+                            if let Some(pty) = &v.payload {
+                                self.out.push_str(&format!(
+                                    "        {} {};\n",
+                                    self.c_type(pty),
+                                    v.name
+                                ));
+                            }
+                        }
+                        self.out.push_str("    } data;\n");
+                    }
+                    self.out.push_str(&format!("}} isurus_enum_{};\n\n", e.name));
+                }
+            }
         }
 
         // 3b. Compound Type::Fn typedefs (referencing user structs/enums)
@@ -1186,13 +1420,18 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 let mut fclone = f.clone();
                 fclone.name = format!("__trait_{}_{}_{}", im.trait_name, tm, f.name);
                 let sig = self.fn_sig_c(&fclone).replace(&format!("isurus_fn___trait_{}_{}_{}", im.trait_name, tm, f.name), &cname);
+                self.fn_has_frame = self.fn_needs_frame(f);
                 self.out.push_str(&sig);
-                self.out.push_str(&format!(
-                    " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
-                    c_escape(&cname),
-                    c_escape(&self.module.name),
-                    f.span.line
-                ));
+                if self.fn_has_frame {
+                    self.out.push_str(&format!(
+                        " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
+                        c_escape(&cname),
+                        c_escape(&self.module.name),
+                        f.span.line
+                    ));
+                } else {
+                    self.out.push_str(" {\n");
+                }
                 for s in &f.body {
                     self.emit_stmt(s, f, 1);
                 }
@@ -1210,10 +1449,13 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                     }
                     self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
                 }
+                if self.fn_has_frame {
+                    self.out.push_str("    isurus_frame_pop();\n");
+                }
                 if matches!(f.ret_ty, Type::Unit) {
-                    self.out.push_str("    isurus_frame_pop();\n}\n\n");
+                    self.out.push_str("}\n\n");
                 } else {
-                    self.out.push_str("    isurus_frame_pop();\n    return 0;\n}\n\n");
+                    self.out.push_str("    return 0;\n}\n\n");
                 }
             }
         }
@@ -1239,20 +1481,26 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 self.line_emitter.emit_file_line(f.span.file_id, f.span.line, filename);
             }
             if f.name == "main" {
+                self.fn_has_frame = true;
                 self.out.push_str(&format!(
                     "int main(int argc, char** argv) {{\n  isurus_init_args(argc, argv);\n  isurus_frame_push(\"main\", \"{}.isr\", {});\n",
                     c_escape(&self.module.name),
                     f.span.line
                 ));
             } else {
+                self.fn_has_frame = self.fn_needs_frame(f);
                 let sig = self.fn_sig_c(f);
                 self.out.push_str(&sig);
-                self.out.push_str(&format!(
-                    " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
-                    c_escape(&f.name),
-                    c_escape(&self.module.name),
-                    f.span.line
-                ));
+                if self.fn_has_frame {
+                    self.out.push_str(&format!(
+                        " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
+                        c_escape(&f.name),
+                        c_escape(&self.module.name),
+                        f.span.line
+                    ));
+                } else {
+                    self.out.push_str(" {\n");
+                }
             }
 
             // Pre-contract assertions
@@ -1290,7 +1538,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                 self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
             }
 
-            self.out.push_str("    isurus_frame_pop();\n");
+            if self.fn_has_frame {
+                self.out.push_str("    isurus_frame_pop();\n");
+            }
             if f.name == "main" && f.ret_ty == Type::Unit {
                 self.out.push_str("    return 0;\n");
             }
@@ -2167,7 +2417,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                         self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent + 1, &moved_vars);
-                    self.out.push_str(&format!("{}    isurus_frame_pop();\n", pad));
+                    if self.fn_has_frame {
+                        self.out.push_str(&format!("{}    isurus_frame_pop();\n", pad));
+                    }
                     self.out.push_str(&format!("{}    return __isurus_ret;\n", pad));
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
@@ -2176,7 +2428,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                         self.out.push_str(&format!("{}isurus_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent, &[]);
-                    self.out.push_str(&format!("{}isurus_frame_pop();\n", pad));
+                    if self.fn_has_frame {
+                        self.out.push_str(&format!("{}isurus_frame_pop();\n", pad));
+                    }
                     if f.name == "main" {
                         self.out.push_str(&format!("{}return 0;\n", pad));
                     } else {
@@ -3661,7 +3915,9 @@ static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_str
                         dec_lines.push_str(&format!("{}    isurus_str_dec({});\n", pad, tmp));
                     }
                 }
-                dec_lines.push_str(&format!("{}    isurus_frame_pop();\n", pad));
+                if self.fn_has_frame {
+                    dec_lines.push_str(&format!("{}    isurus_frame_pop();\n", pad));
+                }
 
                 match inner_ty {
                     Type::Opt(_) => {

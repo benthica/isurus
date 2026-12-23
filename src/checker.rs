@@ -93,6 +93,20 @@ fn is_integer_type(ty: &Type) -> bool {
     matches!(ty, Type::I64 | Type::U8 | Type::U32 | Type::U64)
 }
 
+fn is_copy_type(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Unit
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Interval {
     min: i128,
@@ -4308,6 +4322,40 @@ impl<'a> FnChecker<'a> {
                 Some(Type::Named(enum_name.clone()))
             }
             ExprKind::FieldAccess { object, field } => {
+                // Allow non-consuming reads of Copy/primitive fields on live linear bindings
+                // (e.g., `conn.handle` where `handle: i64`), while still rejecting reads after
+                // the binding has been moved and still consuming the binding on non-Copy fields.
+                if let ExprKind::Ident(name) = &object.kind {
+                    if let Some(info) = self.lookup_var(name) {
+                        if self.is_linear_type(&info.ty) {
+                            if let Type::Named(sname) = &info.ty {
+                                let copy_field_ty = self
+                                    .structs
+                                    .get(sname)
+                                    .copied()
+                                    .and_then(|sdecl| sdecl.fields.iter().find(|f| f.name == *field))
+                                    .filter(|fdecl| is_copy_type(&fdecl.ty))
+                                    .map(|fdecl| fdecl.ty.clone());
+                                if let Some(field_ty) = copy_field_ty {
+                                    self.type_info
+                                        .expr_types
+                                        .insert(object.span, info.ty.clone());
+                                    if info.moved {
+                                        self.err(
+                                            object.span,
+                                            "E219_USE_AFTER_MOVE",
+                                            format!(
+                                                "linear value '{}' was already consumed (use-once violation)",
+                                                name
+                                            ),
+                                        );
+                                    }
+                                    return Some(field_ty);
+                                }
+                            }
+                        }
+                    }
+                }
                 let obj_ty = self.check_expr(object, None)?;
                 let Type::Named(sname) = obj_ty else {
                     self.err(
