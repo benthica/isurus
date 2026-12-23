@@ -3,7 +3,7 @@
   "displayName": "Isurus Language",
   "description": "Isurus syntax highlighting, snippets, diagnostics, definitions, hover and formatting using isurus lsp.",
   "publisher": "Bitx",
-  "version": "2.8.0",
+  "version": "3.2.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.82.0"
