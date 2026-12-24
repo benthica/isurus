@@ -1,5 +1,35 @@
 use crate::ast::*;
-use crate::parser::{expr_to_string, pattern_to_string};
+use crate::lexer;
+use crate::parser::{self, expr_to_string, pattern_to_string};
+
+/// Formats `src`, or explains why the result would lose part of the program.
+/// Callers must not replace the source when this fails.
+pub fn format_source(src: &str, module: &Module) -> Result<String, String> {
+    if lexer::has_comment(src) {
+        return Err("the formatter can't keep comments yet".to_string());
+    }
+    let formatted = format_module(module);
+    let reparsed = lexer::tokenize("<formatted>", &formatted)
+        .and_then(|tokens| parser::parse_module("<formatted>", &tokens));
+    match reparsed {
+        Ok(again) if without_spans(&again) == without_spans(module) => Ok(formatted),
+        _ => Err("the formatter doesn't support some syntax in this file yet".to_string()),
+    }
+}
+
+/// Debug text of a module with source positions removed.
+fn without_spans(module: &Module) -> String {
+    let text = format!("{:?}", module);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("Span { file_id: ") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        rest = tail.find('}').map_or("", |end| &tail[end + 1..]);
+    }
+    out.push_str(rest);
+    out
+}
 
 pub fn format_module(module: &Module) -> String {
     let mut out = String::new();
@@ -249,5 +279,59 @@ fn fmt_stmt(stmt: &Stmt, indent: usize, out: &mut String) {
         Stmt::Expr { expr, .. } => {
             out.push_str(&format!("{}{}\n", pad, expr_to_string(expr)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn format(src: &str) -> Result<String, String> {
+        let tokens = lexer::tokenize("t.isr", src).expect("lex");
+        let module = parser::parse_module("t.isr", &tokens).expect("parse");
+        format_source(src, &module)
+    }
+
+    fn format_expr(expr: &str) -> String {
+        let src = format!("mod t\n\nfn f() -> bool {{\n    return {}\n}}\n", expr);
+        let out = format(&src).expect("format");
+        let line = out.lines().find(|l| l.contains("return")).expect("return");
+        line.trim().trim_start_matches("return ").to_string()
+    }
+
+    #[test]
+    fn keeps_parentheses_that_change_meaning() {
+        for expr in [
+            "a && (b || c)",
+            "(a || b) && c",
+            "!(a && b)",
+            "x - (y - z)",
+            "x - (y + z)",
+            "(x + y) * z",
+            "x / (y * z)",
+            "-(x + y)",
+            "(x + y).abs()",
+            "(-x).abs()",
+            "(x & y) == z",
+            "x << (y << z)",
+        ] {
+            assert_eq!(format_expr(expr), expr);
+        }
+    }
+
+    #[test]
+    fn drops_redundant_parentheses() {
+        assert_eq!(format_expr("(a && b) || (x == (y + z))"), "a && b || x == y + z");
+        assert_eq!(format_expr("((x - y) - z) > 0"), "x - y - z > 0");
+    }
+
+    #[test]
+    fn refuses_to_lose_code() {
+        let comment = format("mod t\n\n// why\nfn f() {\n}\n");
+        assert!(comment.unwrap_err().contains("comments"));
+        let url = format("mod t\n\nfn f() -> str {\n    return \"http://h \\\" // x\"\n}\n");
+        assert!(url.is_ok());
+        let closure = format("mod t\n\nfn f() {\n    let g = fn(x: i64) -> i64 { return x + 1 }\n}\n");
+        assert!(closure.unwrap_err().contains("syntax"));
     }
 }

@@ -94,6 +94,23 @@ fn hash_file_id(file: &str) -> u32 {
     h
 }
 
+/// Reports whether `src` has a `//` comment outside a string literal.
+pub fn has_comment(src: &str) -> bool {
+    let mut chars = src.chars().peekable();
+    let mut in_string = false;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if in_string => {
+                chars.next();
+            }
+            '"' => in_string = !in_string,
+            '/' if !in_string && chars.peek() == Some(&'/') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
     let file_id = hash_file_id(file);
     let chars: Vec<char> = src.chars().collect();

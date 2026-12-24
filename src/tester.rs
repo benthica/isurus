@@ -174,6 +174,23 @@ static void isurus_test_contract_fail(const char* kind, const char* fn_name, con
         }
     }
 
+    // A trap or crash ends the process before the running test can report.
+    if let Some(stopped) = tests.get(cases.len()) {
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        let reason = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("no message");
+        failed += 1;
+        cases.push(TestCaseResult {
+            name: stopped.name.clone(),
+            passed: false,
+            error: Some(format!(
+                "test process stopped ({}): {}; {} later test(s) did not run",
+                run.status,
+                reason.trim(),
+                tests.len() - cases.len() - 1
+            )),
+        });
+    }
+
     Ok(TestReport {
         ok: failed == 0 && run.status.success(),
         passed,

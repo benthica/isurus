@@ -602,7 +602,7 @@ fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<Str
                 let formatted = lexer::tokenize(&uri, &text)
                     .ok()
                     .and_then(|toks| parser::parse_module(&uri, &toks).ok())
-                    .map(|m| fmt::format_module(&m));
+                    .and_then(|m| fmt::format_source(&text, &m).ok());
                 let resp = if let Some(new_text) = formatted {
                     let end_line = text.lines().count();
                     format!(
