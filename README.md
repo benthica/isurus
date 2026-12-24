@@ -60,10 +60,10 @@ It prints `hello from my_app`.
 
 - **Prebuilt binaries:** [GitHub Releases](https://github.com/benthica/isurus/releases/latest) has Linux and macOS builds for x86-64 and arm64, and Windows for x86-64.
 - **From source, with Cargo:** `cargo install --locked --git https://github.com/benthica/isurus --tag v3.2.0 isurus`
-- **GitHub Actions:** [`benthica/setup-isurus@v1`](https://github.com/benthica/setup-isurus)
+- **GitHub Actions:** `uses: benthica/setup-isurus@2e74ff0d5298aa0c33d4b4d3bab0555cb6389bef`. The [action's](https://github.com/benthica/setup-isurus) `v1` tag is out of date and can't install Isurus 3.2.0.
 - **VS Code:** download the `.vsix` from [Releases](https://github.com/benthica/isurus/releases/latest). See the [extension guide](editors/vscode/README.md).
 
-The Homebrew tap and Scoop bucket still install 2.7.0, so use the scripts above for the current version.
+The Homebrew tap and Scoop bucket don't work at the moment: they point to release files that don't exist.
 
 </details>
 
