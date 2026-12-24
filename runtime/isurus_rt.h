@@ -65,6 +65,19 @@ typedef size_t isurus_io_len_t;
 static inline void isurus_net_init(void) {}
 #endif
 
+/* The runtime is a header of static inline helpers and most translation units
+ * use only a fraction of them. Suppress unused-function warnings for this
+ * header only (pushed here, popped at the end of the file) so strict
+ * -Wall -Wextra -Werror builds stay clean without hiding warnings in the
+ * generated program code that follows the header. */
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+
 typedef const char* isurus_str;
 
 /* Overridable parser resource limits (ROADMAP #10) */
@@ -566,6 +579,7 @@ static size_t isurus_str_rc_used = 0U;
 static int64_t isurus_str_rc_live_allocs = 0;
 static uint64_t isurus_str_rc_len_gen = 1U;
 
+static int isurus_str_rc_mt = 0;
 #ifdef _WIN32
 static volatile LONG isurus_str_rc_lock_flag = 0;
 static inline void isurus_str_rc_lock(void) {
@@ -577,7 +591,6 @@ static inline void isurus_str_rc_unlock(void) {
     InterlockedExchange(&isurus_str_rc_lock_flag, 0);
 }
 #else
-static int isurus_str_rc_mt = 0;
 static pthread_mutex_t isurus_str_rc_mu = PTHREAD_MUTEX_INITIALIZER;
 static inline void isurus_str_rc_lock(void) {
     if (isurus_str_rc_mt) pthread_mutex_lock(&isurus_str_rc_mu);
@@ -2078,6 +2091,7 @@ static inline void isurus_scope_spawn(isurus_scope* s, void* (*fn)(void*), void*
     if (!ta) isurus_oom();
     ta->fn = fn;
     ta->arg = arg;
+    isurus_str_rc_mt = 1;
     uintptr_t h = _beginthreadex(NULL, 0, isurus_win_thread_trampoline, ta, 0, NULL);
     if (h == 0) {
         free(ta);
@@ -4558,7 +4572,13 @@ static inline void isurus_arena_reset(uint64_t mark) {
         freed = 1;
     }
     if (freed) {
+#if defined(_WIN32)
+        InterlockedIncrement64((volatile LONG64*)&isurus_str_rc_len_gen);
+#elif defined(__GNUC__) || defined(__clang__)
         __atomic_fetch_add(&isurus_str_rc_len_gen, 1U, __ATOMIC_RELEASE);
+#else
+        isurus_str_rc_len_gen++;
+#endif
     }
 }
 
@@ -9138,4 +9158,10 @@ static inline void isurus_strbuf_free(isurus_strbuf* sb) {
 
 #endif /* ISURUS_RT_NEED_STRBUF */
 /* === ISURUS_RT_SEC:STRBUF_END === */
+
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
