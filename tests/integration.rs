@@ -7710,3 +7710,200 @@ pub fn main() uses [IO] {
         assert!(c.contains(retained), "missing `{retained}` in:\n{c}");
     }
 }
+
+// opt/res values own their payload like str and vec do. The sanitizer job runs
+// this under ASan and LSan, which report a stale read, a double free or a leak.
+#[test]
+fn opt_res_locals_own_and_release_their_payload() {
+    let path = std::env::temp_dir().join(format!("isurus_opt_res_locals_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod owned
+
+struct Rec { name: opt[str], out: res[str, str] }
+
+enum Msg { Text(str), Empty }
+
+fn via_let(t: str) -> opt[str] {
+    let parts = str_split(t, ".")
+    let r = Some(parts[1])
+    return r
+}
+
+fn via_let_res(t: str, bad: bool) -> res[str, str] {
+    let parts = str_split(t, ".")
+    let mut r: res[str, str] = Ok(parts[0])
+    if bad {
+        r = Err(parts[1])
+    }
+    return r
+}
+
+fn owned_local(t: str) -> opt[str] {
+    let p = str_concat(t, "+")
+    let r = Some(p)
+    let q = r
+    return q
+}
+
+fn unused(t: str) -> i64 {
+    let p = str_concat(t, "+")
+    let a = Some(p)
+    let b = via_let(t)
+    let c = via_let_res(t, true)
+    return 1
+}
+
+fn from_get(t: str) -> opt[str] {
+    let parts = str_split(t, ".")
+    return parts.get(1)
+}
+
+fn from_get_let(t: str) -> opt[str] {
+    let mut m: map[str, str] = map[str, str]()
+    m.set("k", str_concat(t, "=v"))
+    let hit = m.get("k")
+    return hit
+}
+
+fn rec(t: str) -> Rec {
+    let parts = str_split(t, ".")
+    let o = Some(parts[0])
+    return Rec { name: o, out: Err(parts[1]) }
+}
+
+fn list(t: str) -> vec[opt[str]] {
+    let parts = str_split(t, ".")
+    let mut xs = [Some(parts[0]), None]
+    xs.push(Some(parts[1]))
+    return xs
+}
+
+fn msg(t: str) -> Msg {
+    let parts = str_split(t, ".")
+    return Msg.Text(parts[1])
+}
+
+fn try_err(t: str) -> res[str, str] {
+    let r = via_let_res(t, true)
+    let v = r?
+    return Ok(v)
+}
+
+fn try_ok(t: str) -> res[str, str] {
+    let r = via_let_res(t, false)
+    let v = r?
+    return Ok(v)
+}
+
+fn early(t: str) -> str {
+    for p in str_split(t, ".") {
+        match via_let(t) {
+            Some(x) => { if str_len(p) > 0 { return x } }
+            None => {}
+        }
+    }
+    return "none"
+}
+
+fn arg(o: opt[str]) -> str {
+    match o {
+        Some(x) => return x,
+        None => return "none",
+    }
+}
+
+fn pass(o: opt[str]) -> opt[str] {
+    return o
+}
+
+fn churn(t: str) -> i64 {
+    let a = str_concat(t, "#")
+    let b = str_split(a, ".")
+    let c = str_concat(b[1], "!")
+    return str_len(c)
+}
+
+fn show(got: opt[str], t: str) uses [IO] {
+    let n = churn(t)
+    match got {
+        Some(v) => print(v),
+        None => print_i64(n),
+    }
+}
+
+fn show_res(got: res[str, str], t: str) uses [IO] {
+    let n = churn(t)
+    match got {
+        Ok(v) => print(str_concat("ok ", v)),
+        Err(e) => print(str_concat("err ", e)),
+    }
+}
+
+fn body() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    show(via_let(t), t)
+    show_res(via_let_res(t, false), t)
+    show_res(via_let_res(t, true), t)
+    show(owned_local(t), t)
+    print_i64(unused(t))
+    show(from_get(t), t)
+    show(from_get_let(t), t)
+    let r = rec(t)
+    show(r.name, t)
+    show_res(r.out, t)
+    let xs = list(t)
+    show(xs[0], t)
+    show(xs[2], t)
+    show_res(try_err(t), t)
+    show_res(try_ok(t), t)
+    print(early(t))
+    print(arg(Some(str_concat(t, "-arg"))))
+    show(pass(Some(t)), t)
+    let mut o = Some(t)
+    let mut i = 0
+    while i < 3 {
+        o = Some(str_concat(t, "-loop"))
+        i = i + 1
+    }
+    show(o, t)
+    match msg(t) {
+        Msg.Text(x) => print(x),
+        Msg.Empty => print("empty"),
+    }
+}
+
+pub fn main() uses [IO] {
+    body()
+}
+"##,
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let expected = [
+        "tail-segment-0123456789",
+        "ok head-segment-0123456789",
+        "err tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789+",
+        "1",
+        "tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789=v",
+        "head-segment-0123456789",
+        "err tail-segment-0123456789",
+        "head-segment-0123456789",
+        "tail-segment-0123456789",
+        "err tail-segment-0123456789",
+        "ok head-segment-0123456789",
+        "tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789-arg",
+        "head-segment-0123456789.tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789-loop",
+        "tail-segment-0123456789",
+    ];
+    assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
+}
