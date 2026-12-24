@@ -26,7 +26,7 @@ fn ed25519_rfc8032_test_vectors() {
 #include "{runtime}/vendor/monocypher.h"
 #include "{runtime}/vendor/monocypher.c"
 #include "{runtime}/vendor/mldsa_native.h"
-#include "{runtime}/isurus_hybrid_sig_core.h"
+#include "{runtime}/isurus_ed25519.h"
 
 static int hex_val(char c) {{
     if (c >= '0' && c <= '9') return c - '0';
@@ -129,6 +129,7 @@ fn hybrid_sig_c99_domain_separation_and_fail_closed() {
 #include "{runtime}/vendor/monocypher.h"
 #include "{runtime}/vendor/monocypher.c"
 #include "{runtime}/vendor/mldsa_native.h"
+#include "{runtime}/isurus_ed25519.h"
 #include "{runtime}/isurus_hybrid_sig_core.h"
 
 int main(void) {{

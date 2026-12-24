@@ -3615,6 +3615,17 @@ static inline int isurus_base64url_decode(const char* src, size_t src_len,
     return 0;
 }
 
+/* Owning base64url encoder used by .isr builtins (Phase B #7): caller owns the result. */
+static inline char* isurus_base64url_bytes(const uint8_t* src, size_t len) {
+    size_t cap = ((len + 2U) / 3U) * 4U + 1U;
+    char* out = (char*)malloc(cap);
+    if (!out) isurus_oom();
+    size_t n = isurus_base64url_encode(src, len, out, cap);
+    if (n == (size_t)-1) { free(out); return NULL; }
+    out[n] = '\0';
+    return out;
+}
+
 #if !defined(ISURUS_RT_SLIM) || (defined(ISURUS_RT_NEED_CRYPTO) && defined(ISURUS_RT_NEED_DECEPTION))
 /* Standalone strict C99 JWT HS256 verifier (Phase B #7). */
 static inline void isurus_jwt_ws_skip(const char* s, size_t len, size_t* pos) {
@@ -7083,6 +7094,63 @@ static inline char* isurus_jx_decode_string(const char* start, const char* end) 
     }
     out[j] = '\0';
     return out;
+}
+
+/* Iterate the elements of a validated JSON array range [s, e).
+ * Usage: init with isurus_jx_arr_begin, then call isurus_jx_arr_next until it
+ * returns 0 (end) or -1 (malformed). Each 1 fills the element token range. */
+typedef struct {
+    const char* p;
+    const char* e;
+    int started;
+    int done;
+} isurus_jx_arr_cur;
+
+static inline int isurus_jx_arr_begin(const char* s, const char* e, isurus_jx_arr_cur* c) {
+    if (!s || !e || !c || s >= e) return 0;
+    c->p = s;
+    c->e = e;
+    c->started = 0;
+    c->done = 0;
+    return 1;
+}
+
+static inline int isurus_jx_arr_next(isurus_jx_arr_cur* c, const char** vs, const char** ve) {
+    isurus_jx_cur cur;
+    if (!c || !vs || !ve || c->p > c->e) return -1;
+    if (c->done) return 0;
+    cur.p = c->p;
+    cur.depth = 0;
+    cur.err = 0;
+    isurus_jx_skip_ws(&cur);
+    if (!c->started) {
+        if (cur.p >= c->e || *cur.p != '[') return -1;
+        cur.p++;
+        c->started = 1;
+        isurus_jx_skip_ws(&cur);
+        if (cur.p < c->e && *cur.p == ']') {
+            c->p = cur.p + 1;
+            c->done = 1;
+            return 0;
+        }
+    } else {
+        if (cur.p < c->e && *cur.p == ',') {
+            cur.p++;
+            isurus_jx_skip_ws(&cur);
+        } else if (cur.p < c->e && *cur.p == ']') {
+            c->p = cur.p + 1;
+            c->done = 1;
+            return 0;
+        } else {
+            return -1;
+        }
+    }
+    if (cur.p >= c->e) return -1;
+    *vs = cur.p;
+    if (!isurus_jx_value(&cur)) return -1;
+    *ve = cur.p;
+    c->p = cur.p;
+    return 1;
 }
 
 /* Find a top-level object member. Assumes valid JSON; returns value token range. */

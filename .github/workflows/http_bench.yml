@@ -118,40 +118,40 @@ jobs:
           mkdir -p "$BENCH_BIN_DIR"
 
           echo "=== Building Isurus HTTP server ==="
-          if [ -f "bench/http/server.isr" ]; then
-            "$ISURUS_BIN" build --no-manifest --no-cache bench/http/server.isr -o "$BENCH_BIN_DIR/server_isurus"
+          if [ -f "bench/http_baselines/isurus_server_reactor_v2.isr" ]; then
+            "$ISURUS_BIN" build --no-manifest --no-cache bench/http_baselines/isurus_server_reactor_v2.isr -o "$BENCH_BIN_DIR/server_isurus"
           else
-            echo "WARN: bench/http/server.isr not found; target will be reported as N/A"
+            echo "WARN: bench/http_baselines/isurus_server_reactor_v2.isr not found; target will be reported as N/A"
           fi
 
           echo "=== Building C99 HTTP server ==="
-          if [ -f "bench/http/server.c" ]; then
-            cc -std=c99 -O2 -Wall -Wextra bench/http/server.c -o "$BENCH_BIN_DIR/server_c99"
+          if [ -f "bench/http_baselines/c99_server.c" ]; then
+            cc -std=c99 -O2 -Wall -Wextra bench/http_baselines/c99_server.c -o "$BENCH_BIN_DIR/server_c99"
           else
-            echo "WARN: bench/http/server.c not found; target will be reported as N/A"
+            echo "WARN: bench/http_baselines/c99_server.c not found; target will be reported as N/A"
           fi
 
           echo "=== Building Rust (std::net) HTTP server ==="
-          if [ -f "bench/http/server.rs" ]; then
-            rustc -O bench/http/server.rs -o "$BENCH_BIN_DIR/server_rust_std"
+          if [ -f "bench/http_baselines/rust_server.rs" ]; then
+            rustc -O bench/http_baselines/rust_server.rs -o "$BENCH_BIN_DIR/server_rust_std"
           else
-            echo "WARN: bench/http/server.rs not found; target will be reported as N/A"
+            echo "WARN: bench/http_baselines/rust_server.rs not found; target will be reported as N/A"
           fi
 
           echo "=== Building Go (net/http) HTTP server ==="
-          if [ -f "bench/http/server.go" ]; then
-            go build -o "$BENCH_BIN_DIR/server_go_nethttp" bench/http/server.go
+          if [ -f "bench/http_baselines/go_server.go" ]; then
+            go build -o "$BENCH_BIN_DIR/server_go_nethttp" bench/http_baselines/go_server.go
           else
-            echo "WARN: bench/http/server.go not found; target will be reported as N/A"
+            echo "WARN: bench/http_baselines/go_server.go not found; target will be reported as N/A"
           fi
 
           if [ "${{ inputs.include_axum }}" = "true" ]; then
             echo "=== Building optional Rust Axum HTTP server ==="
-            if [ -f "bench/http/rust_axum/Cargo.toml" ]; then
-              cargo build --release --manifest-path bench/http/rust_axum/Cargo.toml
-              cp bench/http/rust_axum/target/release/server_axum "$BENCH_BIN_DIR/server_rust_axum"
+            if [ -f "bench/http_baselines/rust_axum/Cargo.toml" ]; then
+              cargo build --release --manifest-path bench/http_baselines/rust_axum/Cargo.toml
+              cp bench/http_baselines/rust_axum/target/release/rust-axum-bench "$BENCH_BIN_DIR/server_rust_axum"
             else
-              echo "WARN: bench/http/rust_axum/Cargo.toml not found; optional rust-axum skipped (N/A)"
+              echo "WARN: bench/http_baselines/rust_axum/Cargo.toml not found; optional rust-axum skipped (N/A)"
             fi
           fi
 

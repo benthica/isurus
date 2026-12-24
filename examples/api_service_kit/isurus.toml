@@ -1,0 +1,14 @@
+[package]
+name = "api_service_kit"
+version = "0.1.0"
+entry = "service.isr"
+
+[dependencies]
+http_router = "../../packages/http_router/lib.isr"
+http_guard = "../../packages/http_guard/lib.isr"
+obs_log = "../../packages/obs_log/lib.isr"
+openapi = "../../packages/openapi/lib.isr"
+env_config = "../../packages/env_config/lib.isr"
+
+[policy]
+allow = ["IO", "Net.Listen", "Deception.Tarpit"]

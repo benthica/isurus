@@ -1137,6 +1137,96 @@ fn main() -> i64 uses [IO] {
 }
 
 #[test]
+fn v32_hmac_sha256_and_base64url_builtins() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!(
+        "isurus_v32_hmac_b64_{}.isr",
+        std::process::id()
+    ));
+    fs::write(
+        &tmp,
+        r#"mod hmac_b64
+fn main() -> i64 uses [IO] {
+    let mac = hmac_sha256(secret("Jefe"), "what do ya want for nothing?")
+    print(crypto_bytes_to_hex(mac))
+    print(hmac_sha256_b64url(secret("Jefe"), "what do ya want for nothing?"))
+    print(base64url_encode("hello"))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(isurus_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .expect("run v32 hmac/base64url");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // RFC 4231 test case 2 (key "Jefe"), plus a base64url round-trip check.
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\nW9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM\naGVsbG8"
+    );
+}
+
+#[test]
+fn v32_base64url_decode_and_jwt_signature_verify() {
+    use std::fs;
+    let tmp = std::env::temp_dir().join(format!(
+        "isurus_v32_b64d_verify_{}.isr",
+        std::process::id()
+    ));
+    fs::write(
+        &tmp,
+        r#"mod b64d_verify
+fn main() -> i64 uses [IO] {
+    match base64url_decode("aGVsbG8") {
+        Some(s) => print(s),
+        None => print("decode-failed"),
+    }
+    match base64url_decode("aGVsbG8=") {
+        Some(_) => print("bad-accepted"),
+        None => print("pad-rejected"),
+    }
+    match base64url_decode("a") {
+        Some(_) => print("bad-accepted"),
+        None => print("len1-rejected"),
+    }
+    let key = secret("0123456789abcdef0123456789abcdef")
+    let msg = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0"
+    let sig = hmac_sha256_b64url(key, msg)
+    print_bool(hmac_sha256_verify_b64url(key, msg, sig))
+    print_bool(hmac_sha256_verify_b64url(key, "tampered", sig))
+    let pk = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+    let esig = "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc-bRr0lv18FlbviRlUUFDjnoQCw"
+    print_bool(ed25519_verify_b64url(pk, "", esig))
+    print_bool(ed25519_verify_b64url(pk, "x", esig))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(isurus_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .expect("run v32 base64url/jwt verify");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&out).trim(),
+        "hello\npad-rejected\nlen1-rejected\ntrue\nfalse\ntrue\nfalse"
+    );
+}
+
+#[test]
 fn v14_i64_overflow_and_division_traps() {
     use std::fs;
     let cases = [
@@ -7455,4 +7545,488 @@ fn unused_type_helpers_compile_under_strict_warnings() {
     let helper = c.rfind("ISURUS_DEFINE_VEC(").expect("vec helper");
     let pop = c.rfind("#pragma clang diagnostic pop").expect("helper pragma pop");
     assert!(push < helper && helper < pop, "generated helpers must sit inside the pragma scope");
+}
+
+// The caller releases the payload of a returned opt/res, so a payload borrowed
+// from a local container, a field or a parameter needs its own reference.
+#[test]
+fn returned_opt_res_payloads_own_their_reference() {
+    let path = std::env::temp_dir().join(format!("isurus_escaping_payload_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod escaping
+
+struct Pair { left: str, right: str }
+
+fn some_index(t: str) -> opt[str] {
+    let parts = str_split(t, ".")
+    return Some(parts[1])
+}
+
+fn ok_index(t: str) -> res[str, str] {
+    let parts = str_split(t, ".")
+    return Ok(parts[1])
+}
+
+fn err_index(t: str) -> res[str, str] {
+    let parts = str_split(t, ".")
+    return Err(parts[1])
+}
+
+fn some_field(t: str) -> opt[str] {
+    let pair = Pair { left: str_concat(t, "-l"), right: str_concat(t, "-r") }
+    return Some(pair.right)
+}
+
+fn some_param(t: str) -> opt[str] {
+    return Some(t)
+}
+
+fn some_binding(t: str) -> opt[str] {
+    match some_index(t) {
+        Some(part) => return Some(part),
+        None => return None,
+    }
+}
+
+fn some_arm(t: str) -> opt[str] {
+    return match some_index(t) {
+        Some(part) => Some(part),
+        None => None,
+    }
+}
+
+fn shadowed(t: str, use_loop: bool) -> opt[str] {
+    let part = str_concat(t, "-outer")
+    if use_loop {
+        for part in str_split(t, ".") {
+            return Some(part)
+        }
+    }
+    match some_index(t) {
+        Some(part) => return Some(part),
+        None => return Some(part),
+    }
+}
+
+fn shadowed_plain(t: str) -> str {
+    let part = str_concat(t, "-outer")
+    let parts = str_split(t, ".")
+    for part in parts {
+        return part
+    }
+    return part
+}
+
+fn from_closure(t: str) -> opt[str] {
+    match some_index(t) {
+        Some(part) => {
+            let again = fn() -> opt[str] { return Some(part) }
+            match again() {
+                Some(first) => { if str_len(first) == 0 { return None } }
+                None => { return None }
+            }
+            return again()
+        }
+        None => return None,
+    }
+}
+
+// Reuses freed blocks of the same size, so a dangling payload changes.
+fn churn(t: str) -> i64 {
+    let a = str_concat(t, "#")
+    let b = str_split(a, ".")
+    let c = str_concat(b[1], "!")
+    return str_len(c)
+}
+
+fn show(got: opt[str], t: str) uses [IO] {
+    let n = churn(t)
+    match got {
+        Some(v) => print(v),
+        None => print_i64(n),
+    }
+}
+
+pub fn main() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    show(some_index(t), t)
+    show(some_field("pair"), t)
+    show(some_binding(t), t)
+    show(some_arm(t), t)
+    show(shadowed(t, true), t)
+    show(shadowed(t, false), t)
+    show(from_closure(t), t)
+    let plain = shadowed_plain(t)
+    print_i64(churn(t))
+    print(plain)
+    match ok_index(t) {
+        Ok(v) => { print_i64(churn(t)) print(v) }
+        Err(e) => print(e),
+    }
+    match err_index(t) {
+        Ok(v) => print(v),
+        Err(e) => { print_i64(churn(t)) print(e) }
+    }
+    match some_param(t) {
+        Some(v) => print(v),
+        None => print("none"),
+    }
+    // Still valid after the match above released its own reference.
+    print_i64(churn(t))
+    print(t)
+}
+"##,
+    )
+    .unwrap();
+    let emitted = Command::new(isurus_bin())
+        .args(["emit-c", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let tail = "tail-segment-0123456789";
+    let head = "head-segment-0123456789";
+    let whole = format!("{head}.{tail}");
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        format!("{tail}\npair-r\n{tail}\n{tail}\n{head}\n{tail}\n{tail}\n25\n{head}\n25\n{tail}\n25\n{tail}\n{whole}\n25\n{whole}")
+    );
+
+    // Reading freed memory can still print the right text, so check the C too.
+    let c = stdout_norm(&emitted);
+    for retained in [
+        "isurus_opt_str_some(isurus_str_inc(isurus_vec_str_at(",
+        "isurus_res_str_str_ok(isurus_str_inc(isurus_vec_str_at(",
+        "isurus_res_str_str_err(isurus_str_inc(isurus_vec_str_at(",
+        "isurus_opt_str_some(isurus_str_inc((pair).right))",
+        "isurus_opt_str_some(isurus_str_inc(t))",
+        " = isurus_opt_str_some(isurus_str_inc(part));",
+    ] {
+        assert!(c.contains(retained), "missing `{retained}` in:\n{c}");
+    }
+}
+
+// opt/res values own their payload like str and vec do. The sanitizer job runs
+// this under ASan and LSan, which report a stale read, a double free or a leak.
+#[test]
+fn opt_res_locals_own_and_release_their_payload() {
+    let path = std::env::temp_dir().join(format!("isurus_opt_res_locals_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod owned
+
+struct Rec { name: opt[str], out: res[str, str] }
+
+enum Msg { Text(str), Empty }
+
+fn via_let(t: str) -> opt[str] {
+    let parts = str_split(t, ".")
+    let r = Some(parts[1])
+    return r
+}
+
+fn via_let_res(t: str, bad: bool) -> res[str, str] {
+    let parts = str_split(t, ".")
+    let mut r: res[str, str] = Ok(parts[0])
+    if bad {
+        r = Err(parts[1])
+    }
+    return r
+}
+
+fn owned_local(t: str) -> opt[str] {
+    let p = str_concat(t, "+")
+    let r = Some(p)
+    let q = r
+    return q
+}
+
+fn unused(t: str) -> i64 {
+    let p = str_concat(t, "+")
+    let a = Some(p)
+    let b = via_let(t)
+    let c = via_let_res(t, true)
+    return 1
+}
+
+fn from_get(t: str) -> opt[str] {
+    let parts = str_split(t, ".")
+    return parts.get(1)
+}
+
+fn from_get_let(t: str) -> opt[str] {
+    let mut m: map[str, str] = map[str, str]()
+    m.set("k", str_concat(t, "=v"))
+    let hit = m.get("k")
+    return hit
+}
+
+fn rec(t: str) -> Rec {
+    let parts = str_split(t, ".")
+    let o = Some(parts[0])
+    return Rec { name: o, out: Err(parts[1]) }
+}
+
+fn list(t: str) -> vec[opt[str]] {
+    let parts = str_split(t, ".")
+    let mut xs = [Some(parts[0]), None]
+    xs.push(Some(parts[1]))
+    return xs
+}
+
+fn msg(t: str) -> Msg {
+    let parts = str_split(t, ".")
+    return Msg.Text(parts[1])
+}
+
+fn try_err(t: str) -> res[str, str] {
+    let r = via_let_res(t, true)
+    let v = r?
+    return Ok(v)
+}
+
+fn try_ok(t: str) -> res[str, str] {
+    let r = via_let_res(t, false)
+    let v = r?
+    return Ok(v)
+}
+
+fn early(t: str) -> str {
+    for p in str_split(t, ".") {
+        match via_let(t) {
+            Some(x) => { if str_len(p) > 0 { return x } }
+            None => {}
+        }
+    }
+    return "none"
+}
+
+fn arg(o: opt[str]) -> str {
+    match o {
+        Some(x) => return x,
+        None => return "none",
+    }
+}
+
+fn pass(o: opt[str]) -> opt[str] {
+    return o
+}
+
+fn churn(t: str) -> i64 {
+    let a = str_concat(t, "#")
+    let b = str_split(a, ".")
+    let c = str_concat(b[1], "!")
+    return str_len(c)
+}
+
+fn show(got: opt[str], t: str) uses [IO] {
+    let n = churn(t)
+    match got {
+        Some(v) => print(v),
+        None => print_i64(n),
+    }
+}
+
+fn show_res(got: res[str, str], t: str) uses [IO] {
+    print_i64(churn(t))
+    match got {
+        Ok(v) => print(str_concat("ok ", v)),
+        Err(e) => print(str_concat("err ", e)),
+    }
+}
+
+fn body() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    show(via_let(t), t)
+    show_res(via_let_res(t, false), t)
+    show_res(via_let_res(t, true), t)
+    show(owned_local(t), t)
+    print_i64(unused(t))
+    show(from_get(t), t)
+    show(from_get_let(t), t)
+    let r = rec(t)
+    show(r.name, t)
+    show_res(r.out, t)
+    let xs = list(t)
+    show(xs[0], t)
+    show(xs[2], t)
+    show_res(try_err(t), t)
+    show_res(try_ok(t), t)
+    print(early(t))
+    print(arg(Some(str_concat(t, "-arg"))))
+    show(pass(Some(t)), t)
+    let mut o = Some(t)
+    let mut i = 0
+    while i < 3 {
+        o = Some(str_concat(t, "-loop"))
+        i = i + 1
+    }
+    show(o, t)
+    match msg(t) {
+        Msg.Text(x) => print(x),
+        Msg.Empty => print("empty"),
+    }
+}
+
+pub fn main() uses [IO] {
+    body()
+}
+"##,
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let expected = [
+        "tail-segment-0123456789",
+        "25",
+        "ok head-segment-0123456789",
+        "25",
+        "err tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789+",
+        "1",
+        "tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789=v",
+        "head-segment-0123456789",
+        "25",
+        "err tail-segment-0123456789",
+        "head-segment-0123456789",
+        "tail-segment-0123456789",
+        "25",
+        "err tail-segment-0123456789",
+        "25",
+        "ok head-segment-0123456789",
+        "tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789-arg",
+        "head-segment-0123456789.tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789-loop",
+        "tail-segment-0123456789",
+    ];
+    assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
+}
+
+// Covers enum payloads, reassigning a variable while it is being matched, and
+// locals shared with threads. Also runs in the sanitizer job.
+#[test]
+fn enum_match_and_spawn_values_own_their_payload() {
+    let path = std::env::temp_dir().join(format!("isurus_enum_owner_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod en
+
+enum Msg { Text(str), Many(vec[str]), Empty }
+
+struct Env { msg: Msg, id: i64 }
+
+fn make(t: str, many: bool) -> Msg {
+    let parts = str_split(t, ".")
+    let m = Msg.Text(parts[1])
+    if many {
+        return Msg.Many(parts)
+    }
+    return m
+}
+
+fn swap(t: str) uses [IO] {
+    let mut m = make(t, false)
+    match m {
+        Msg.Text(x) => {
+            m = Msg.Text(str_concat(t, "-new"))
+            print_i64(str_len(str_concat(t, "#")))
+            print(x)
+        }
+        Msg.Many(xs) => print_i64(xs.len()),
+        Msg.Empty => print("empty"),
+    }
+    let mut o = Some(str_concat(t, "-first"))
+    match o {
+        Some(x) => {
+            o = None
+            print_i64(str_len(str_concat(t, "-fresh")))
+            print(x)
+        }
+        None => print("none"),
+    }
+}
+
+fn work(o: opt[str], s: str) {
+    match o {
+        Some(x) => { if !str_eq(x, s) { exit_bad() } }
+        None => exit_bad(),
+    }
+}
+
+fn exit_bad() -> i64 {
+    let xs: vec[i64] = [1]
+    return xs[5]
+}
+
+fn threads(t: str) {
+    let mut i = 0
+    while i < 20 {
+        scope {
+            let s = str_concat(t, "-thread")
+            let mut o = Some(s)
+            spawn work(o, s)
+            o = Some(str_concat(t, "-other"))
+            spawn work(Some(str_concat(t, "-x")), str_concat(t, "-x"))
+            if i == 15 { break }
+        }
+        i = i + 1
+    }
+}
+
+fn show(m: Msg) uses [IO] {
+    match m {
+        Msg.Text(x) => print(x),
+        Msg.Many(xs) => print(xs[0]),
+        Msg.Empty => print("empty"),
+    }
+}
+
+fn body() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    show(make(t, false))
+    show(make(t, true))
+    let e = Env { msg: make(t, true), id: 7 }
+    show(e.msg)
+    let ms = [make(t, false), Msg.Empty]
+    show(ms[0])
+    show(ms[1])
+    swap(t)
+    threads(t)
+}
+
+pub fn main() uses [IO] {
+    body()
+}
+"##,
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let expected = [
+        "tail-segment-0123456789",
+        "head-segment-0123456789",
+        "head-segment-0123456789",
+        "tail-segment-0123456789",
+        "empty",
+        "48",
+        "tail-segment-0123456789",
+        "53",
+        "head-segment-0123456789.tail-segment-0123456789-first",
+    ];
+    assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
 }

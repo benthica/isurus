@@ -12,11 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Replace with your release download or source build step as needed.
 COPY --from=ghcr.io/isurus-lang/isurus:3.2.0 /usr/local/bin/isurus /usr/local/bin/isurus
 
-WORKDIR /app
-COPY service.isr ./
+# Build context is the repository root so the path dependencies under
+# packages/ resolve from examples/api_service_kit/isurus.toml.
+WORKDIR /src
+COPY packages ./packages
+COPY examples/api_service_kit ./examples/api_service_kit
 
-RUN isurus check --no-manifest service.isr \
-    && isurus build --no-manifest service.isr -o /app/api_service
+RUN isurus check --manifest examples/api_service_kit/isurus.toml \
+    && isurus build --manifest examples/api_service_kit/isurus.toml -o /app/api_service
 
 # Stage 2: minimal runtime image
 FROM debian:bookworm-slim AS runtime
