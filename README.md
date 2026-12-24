@@ -211,7 +211,23 @@ Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect t
 | `isurus emit-c` | Print the generated C |
 | `isurus mcp`, `isurus lsp` | Start the MCP server or the language server |
 
-Run `isurus --help` for all commands and options. The [`packages/`](packages/) folder has libraries for HTTP, JSON, databases and security policies; the [registry guide](registry/README.md) covers publishing.
+Run `isurus --help` for all commands and options.
+
+## Libraries
+
+The [`packages/`](packages/) folder has more than 70 libraries. Most need no capabilities: they parse, check or build values, and your program does the I/O.
+
+| Area | Packages |
+|---|---|
+| HTTP | [`http_router`](packages/http_router/), [`http_client`](packages/http_client/), [`http_guard`](packages/http_guard/), [`http_problem`](packages/http_problem/), [`content_negotiation`](packages/content_negotiation/), [`cookie_policy`](packages/cookie_policy/), [`url_query`](packages/url_query/), [`openapi`](packages/openapi/) |
+| Databases | [`ffi_sqlite`](packages/ffi_sqlite/), [`ffi_postgres`](packages/ffi_postgres/), [`sql_builder`](packages/sql_builder/), [`db_pool`](packages/db_pool/), [`db_tx`](packages/db_tx/), [`db_migrate`](packages/db_migrate/), [`redis_client`](packages/redis_client/), [`redis_cache`](packages/redis_cache/) |
+| Data and configuration | [`json_codec`](packages/json_codec/), [`json_snapshot`](packages/json_snapshot/), [`env_config`](packages/env_config/), [`pagination`](packages/pagination/), [`feature_flags`](packages/feature_flags/) |
+| Sign-in and access | [`jwt_policy`](packages/jwt_policy/), [`auth_claims`](packages/auth_claims/), [`oauth_scope`](packages/oauth_scope/), [`api_key_policy`](packages/api_key_policy/), [`password_policy`](packages/password_policy/), [`csrf_policy`](packages/csrf_policy/), [`tenant_isolation`](packages/tenant_isolation/) |
+| Safety checks | [`url_ssrf_guard`](packages/url_ssrf_guard/), [`path_traversal_guard`](packages/path_traversal_guard/), [`sql_guard`](packages/sql_guard/), [`graphql_guard`](packages/graphql_guard/), [`cors_policy`](packages/cors_policy/), [`csp_headers`](packages/csp_headers/), [`log_redaction`](packages/log_redaction/) |
+| Reliability | [`rate_limit`](packages/rate_limit/), [`circuit_breaker`](packages/circuit_breaker/), [`retry_budget`](packages/retry_budget/), [`idempotency_store`](packages/idempotency_store/), [`health_probe`](packages/health_probe/) |
+| Logs and tracing | [`structured_log`](packages/structured_log/), [`obs_log`](packages/obs_log/), [`audit_event`](packages/audit_event/), [`otel_trace`](packages/otel_trace/) |
+
+The SQLite and PostgreSQL packages call the native C libraries. To publish your own package, see the [registry guide](registry/README.md).
 
 ## Known limits
 
