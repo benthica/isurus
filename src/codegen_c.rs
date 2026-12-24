@@ -95,8 +95,26 @@ pub fn emit_with_hook_options(
     }
     gen.generate();
     let rt = filter_runtime_header(include_str!("../runtime/isurus_rt.h"), &gen.out, hook);
-    format!("{}\n{}\n{}", rt, hook, gen.out)
+    format!(
+        "{}\n{}\n{}\n{}\n{}",
+        rt, UNUSED_HELPERS_PUSH, hook, gen.out, UNUSED_HELPERS_POP
+    )
 }
+
+/// Codegen emits a full set of `static inline` helpers per instantiated type
+/// (`isurus_vec_*`, `isurus_opt_*`, `isurus_bytes_*`, ...), and most programs
+/// call only some of them. Clang, unlike GCC, reports each unused one, which
+/// breaks strict `-Wall -Wextra -Werror` builds.
+const UNUSED_HELPERS_PUSH: &str = "\
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored \"-Wunused-function\"
+#endif";
+const UNUSED_HELPERS_POP: &str = "\
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+";
 
 fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
     let any = |needles: &[&str]| {
@@ -2203,7 +2221,8 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             params.join(", ")
         };
         if f.is_extern {
-            format!("{} {}({})", self.c_type(&f.ret_ty), f.name, pstr)
+            let link_name = crate::loader::extern_link_name(&f.name);
+            format!("{} {}({})", self.c_type(&f.ret_ty), link_name, pstr)
         } else {
             format!("{} isurus_fn_{}({})", self.c_type(&f.ret_ty), f.name, pstr)
         }
@@ -3414,7 +3433,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                             call_args.push(format!("__a{}", i));
                         }
                         let real_callee = if target_fn.is_extern {
-                            s.clone()
+                            crate::loader::extern_link_name(s).to_string()
                         } else {
                             format!("isurus_fn_{s}")
                         };
@@ -4832,7 +4851,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         {
             format!("isurus_stdlib_{name}")
         } else if self.module.functions.iter().any(|fun| fun.name == name && fun.is_extern) {
-            name.to_string()
+            crate::loader::extern_link_name(name).to_string()
         } else {
             format!("isurus_fn_{name}")
         }
