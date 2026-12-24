@@ -7495,3 +7495,54 @@ pub fn main() -> i64 {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn imported_private_extern_fn_links_to_its_c_symbol() {
+    let dir = std::env::temp_dir().join(format!("isurus_extern_import_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("cmath.isr"),
+        "mod cmath\nextern fn fabs(x: f64) -> f64 uses [FFI]\npub fn magnitude(x: f64) -> f64 uses [FFI] { return fabs(x) }\n",
+    )
+    .unwrap();
+    let main = dir.join("main.isr");
+    std::fs::write(
+        &main,
+        "mod main\nimport cmath\npub fn main() uses [IO, FFI] { print_f64(magnitude(-2.5)) }\n",
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin()).args(["run", main.to_str().unwrap()]).output().unwrap();
+
+    std::fs::write(
+        &main,
+        "mod main\nimport cmath\npub fn main() uses [IO, FFI] { print_f64(fabs(-2.5)) }\n",
+    )
+    .unwrap();
+    let private = Command::new(isurus_bin()).args(["check", main.to_str().unwrap()]).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    assert!(stdout_norm(&run).starts_with("2.5"), "{}", stdout_norm(&run));
+    assert!(!private.status.success(), "private extern fn must stay private to its module");
+}
+
+#[test]
+fn unused_type_helpers_compile_under_strict_warnings() {
+    let path = std::env::temp_dir().join(format!("isurus_strict_helpers_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        "mod strict\npub fn main() uses [IO] {\n    let xs: vec[i64] = [1, 2]\n    print_i64(xs.len())\n}\n",
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["emit-c", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let c = stdout_norm(&run);
+    let push = c.rfind("#pragma clang diagnostic push").expect("helper pragma push");
+    let helper = c.rfind("ISURUS_DEFINE_VEC(").expect("vec helper");
+    let pop = c.rfind("#pragma clang diagnostic pop").expect("helper pragma pop");
+    assert!(push < helper && helper < pop, "generated helpers must sit inside the pragma scope");
+}

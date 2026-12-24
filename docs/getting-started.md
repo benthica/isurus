@@ -6,10 +6,10 @@ title: Quick start
 
 # Quick start
 
-[Download Isurus](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands.
+[Download Isurus](./download) and put the executable on your PATH. To compile the compiler from source, install Rust and a C compiler and run the following commands. They build the 3.2.0 release.
 
 ```bash
-git clone https://github.com/benthica/isurus.git
+git clone --branch v3.2.0 https://github.com/benthica/isurus.git
 cd isurus
 cargo test --locked --release
 cargo install --locked --path .

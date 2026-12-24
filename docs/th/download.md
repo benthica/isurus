@@ -2,7 +2,7 @@
 title: ดาวน์โหลด
 lang: th
 alt_url: /download
-description: ดาวน์โหลด Isurus สำหรับ Windows, macOS และ Linux หรือติดตั้งผ่าน Cargo
+description: ดาวน์โหลด Isurus สำหรับ Windows, macOS และ Linux หรือคอมไพล์จากซอร์สด้วย Cargo
 ---
 
 # ดาวน์โหลด Isurus
@@ -29,57 +29,54 @@ isurus run hello.isr
 
 **การคอมไพล์เป็น Native Binary** ต้องมี C compiler ติดตั้งในเครื่อง — เช่น GCC หรือ Clang บน Linux, Xcode Command Line Tools บน macOS และ Clang, GCC, MSVC หรือ Zig (`zig cc`) บน Windows สามารถกำหนดตัวแปร `CC` เพื่อเลือกคอมไพเลอร์ได้ โดย C runtime (`isurus_rt.h`) ฝังมากับตัว `isurus` เรียบร้อยแล้ว
 
-## ติดตั้งจาก crates.io ด้วย Cargo
+## ตัวติดตั้งบรรทัดเดียว
 
-เมื่อติดตั้ง Rust แล้ว ให้ติดตั้ง [isurus](https://crates.io/crates/isurus) ด้วยคำสั่งนี้
+สคริปต์จาก [`benthica/setup-isurus`](https://github.com/benthica/setup-isurus) จะติดตั้งรีลีสล่าสุด (ขณะที่เขียนคือ 3.2.0) และตรวจไฟล์ที่ดาวน์โหลดกับค่าแฮช SHA-256 ที่เผยแพร่ไว้
 
-```sh
-cargo install --locked isurus
-```
-
-## ตัวติดตั้งบรรทัดเดียวและ GitHub Action
-
-ใช้ [`benthica/setup-isurus`](https://github.com/benthica/setup-isurus) พร้อมตรวจสอบค่าแฮช SHA-256 อัตโนมัติ:
+macOS และ Linux (ติดตั้งลง `~/.local/bin` หากยังไม่อยู่ใน PATH ให้เพิ่มเอง):
 
 ```sh
-# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/benthica/setup-isurus/main/install.sh | sh
 ```
 
+Windows x64 รันใน PowerShell (ติดตั้งลง `%LOCALAPPDATA%\Programs\isurus` และเพิ่มลงใน PATH ของผู้ใช้):
+
 ```powershell
-# Windows (PowerShell)
 irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex
 ```
 
-ใน GitHub Actions ใช้ `uses: benthica/setup-isurus@v1`
+## คอมไพล์จากซอร์สด้วย Cargo
 
-## Homebrew สำหรับ macOS และ Linux
+Isurus ยังไม่ได้เผยแพร่บน crates.io เมื่อติดตั้ง Rust และ Git แล้ว ให้คอมไพล์แท็ก 3.2.0 จาก GitHub:
 
 ```sh
-brew install benthica/tap/isurus
-isurus --version
+cargo install --locked --git https://github.com/benthica/isurus --tag v3.2.0 isurus
 ```
 
-[Homebrew tap ของ Isurus](https://github.com/benthica/homebrew-tap) รองรับทั้ง Intel และ ARM64
+## GitHub Actions
 
-## Scoop สำหรับ Windows
+ให้ปักหมุด action ไว้ที่คอมมิตนี้ เพราะแท็ก `v1` เป็นรุ่นเก่าและติดตั้ง 3.2.0 ไม่ได้
 
-```powershell
-scoop bucket add isurus https://github.com/benthica/scoop-bucket
-scoop install isurus/isurus
-isurus --version
+```yaml
+- uses: benthica/setup-isurus@2e74ff0d5298aa0c33d4b4d3bab0555cb6389bef
+  with:
+    version: v3.2.0
 ```
+
+## Homebrew และ Scoop
+
+[Homebrew tap](https://github.com/benthica/homebrew-tap) และ [Scoop bucket](https://github.com/benthica/scoop-bucket) ยังไม่ได้อัปเดตเป็น 3.2.0 ทั้งสองยังชี้ไปที่ไฟล์ของ 2.7.0 ซึ่งดาวน์โหลดไม่ได้แล้ว โปรดใช้วิธีด้านบนแทน
 
 ## WinGet สำหรับ Windows x64
 
-ไฟล์ manifest สำหรับ `2.7.0` อยู่ที่ `packaging/winget/2.7.0/` และผ่านการทดสอบใน CI แล้ว เมื่อเข้าสู่แค็ตตาล็อกแล้วสามารถติดตั้งด้วย `winget install --id IsurusLang.Isurus --exact`
+Isurus ยังไม่อยู่ในแค็ตตาล็อกของ WinGet คำสั่ง `winget install` จึงยังหาไม่พบ ไฟล์ manifest สำหรับ `3.2.0` อยู่ที่ `packaging/winget/3.2.0/` และผ่านการตรวจสอบใน CI แล้ว
 
 ## Visual Studio Code
 
-ดาวน์โหลด [ส่วนขยาย Isurus](https://github.com/benthica/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/benthica/isurus/releases/download/v1.3.1/isurus-1.3.1.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
+ดาวน์โหลด [ส่วนขยาย Isurus](https://github.com/benthica/isurus/releases/download/v3.2.0/isurus-lang-3.2.0.vsix) และตรวจสอบกับ [ค่า SHA-256 ของ VSIX](https://github.com/benthica/isurus/releases/download/v3.2.0/isurus-lang-3.2.0.vsix.sha256) จากนั้นเปิดโฟลเดอร์ดาวน์โหลดแล้วรันคำสั่งนี้ หรือเลือก **Extensions → Install from VSIX** ใน VS Code
 
 ```sh
-code --install-extension isurus-1.3.1.vsix
+code --install-extension isurus-lang-3.2.0.vsix
 ```
 
 เปิดไฟล์ `.isr` เพื่อใช้การเน้นสีและโค้ดตัวอย่าง หากต้องการตรวจข้อผิดพลาด ดูข้อมูลเมื่อวางเมาส์ กด F12 หรือจัดรูปแบบ ให้ติดตั้งคอมไพเลอร์แยกด้วย ในพื้นที่ทำงานที่เชื่อถือได้ หาก Isurus อยู่นอก PATH ให้ตั้ง `isurus.executablePath` เป็นพาธเต็มไปยังไฟล์โปรแกรม แล้วเลือก **Isurus: Restart Language Server** จากนั้นลอง **Isurus: Check Current File** หรือ **Isurus: Audit Current File**

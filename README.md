@@ -1,235 +1,257 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="Isurus — AI-Native Systems Language" width="100%">
-</p>
-
-# Isurus (`v3.2.0`)
-
-**Isurus** is an **AI-native (90/10) systems programming language** with compiler-enforced capability security, audited C99 cryptography, active AI deception, and bounded autonomy — written in **zero-dependency Pure Rust** and compiling to **strict ISO C99** across **Linux, macOS, and Windows**.
-
-**[▶ Run Isurus in your browser](https://benthica.github.io/isurus/playground) · [ทดลองรัน Isurus (ภาษาไทย)](https://benthica.github.io/isurus/th/playground)**
-
-Change `7` to `12` and press **Run** to see the square change from `49` to `144`. Try **Missing IO permission** to see the compiler catch a capability error. The playground checks code locally and interprets a single-file subset in WebAssembly. No installation required.
-
-> **Docs (EN):** https://benthica.github.io/isurus/ · **คู่มือภาษาไทย (TH):** https://benthica.github.io/isurus/th/ · **中文文档 (ZH):** https://benthica.github.io/isurus/zh/
-> [Download v3.2.0](https://github.com/benthica/isurus/releases/latest) · [Quick Start](https://benthica.github.io/isurus/getting-started) · [Language Spec](SPEC.md) · [Stability](STABILITY.md) · [Roadmap](ROADMAP.md) · [AI Agent Skill](.agents/skills/isurus/SKILL.md)
-
----
-
-## Architecture & 4-Layer Security
-
-<p align="center">
-  <img src="assets/diagrams/architecture_pipeline.svg" alt="Isurus v2.8.0 Compiler & Dual-Backend Architecture" width="100%">
+  <img src="assets/banner.jpg" alt="Isurus" width="100%">
 </p>
 
 <p align="center">
-  <img src="assets/diagrams/security_stack.svg" alt="Isurus Four-Layer Provable Security Stack" width="100%">
+  <b>A systems language where every function declares what it can touch.</b>
 </p>
 
----
+<p align="center">
+  <a href="https://benthica.github.io/isurus/playground">Try it in your browser</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="https://benthica.github.io/isurus/">Docs</a> ·
+  <a href="https://benthica.github.io/isurus/th/">ภาษาไทย</a> ·
+  <a href="https://benthica.github.io/isurus/zh/">中文</a>
+</p>
 
-## At a Glance
+> [!WARNING]
+> **Isurus's cryptography has not been independently audited.** Read [Known limits](#known-limits) before you use it for anything sensitive.
 
-### 1. Scoped Capabilities & Runtime Contracts
-```isurus
-mod api
+Isurus is built for code that AI agents write and people review. It compiles to C99 and runs on Linux, macOS and Windows. The compiler is written in Rust with no external crates.
 
-pub fn fetch_status() -> res[str, str]
-    uses [Net.Https("api.service.internal")]
-{
-    // Any other host is rejected at compile time (E221_CAPABILITY_SCOPE_EXCEEDED)
-    return http_get("https://api.service.internal/v1/health")
-}
+- **Visible side effects.** A function that reads files, uses the network or starts a process must say so in its signature. The compiler rejects it otherwise.
+- **Tainted AI output.** Model replies have the type `untrusted[str]`. They can't reach a shell command or a file path until your code explicitly trusts them.
+- **Contracts that find bugs.** Write `pre` and `post` conditions, and `isurus fuzz` searches for inputs that break them.
+- **Short reviews.** `isurus audit --diff` lists the permissions a change adds, and can stop CI until a person approves them.
+- **Made for agents.** Errors are available as JSON with a suggested fix, and an MCP server is built in.
 
-pub fn clamp_port(port: i64) -> i64
-    pre port >= 0
-    post (out) => out >= 1 && out <= 65535
-{
-    if port < 1 { return 1 }
-    if port > 65535 { return 65535 }
-    return port
-}
-```
+## Get started
 
-### 2. Secret Hygiene, Audited C99 Crypto & Honey Encryption
+**1. Install Isurus.**
 
-Isurus also includes [ML-KEM-768](SPEC.md#v16-crypto-capabilities) key encapsulation
-with OS entropy, secret-typed private keys and shared secrets, and NIST
-known-answer tests. The [X-Wing hybrid KEM](SPEC.md#v16-crypto-capabilities)
-combines X25519 and ML-KEM-768 using the pinned IETF draft revision `-11`.
-Both portable backends are embedded in the compiler.
-```isurus
-mod vault
-
-pub fn seal_token(password: secret[str], token: str) -> str
-    uses [Crypto.Rng]
-{
-    let salt: bytes[16] = csprng_bytes()
-    let nonce: bytes[24] = csprng_bytes()
-    let key: secret[bytes[32]] = crypto_kdf(password, salt, 32)
-    // XChaCha20-Poly1305 AEAD; wrong keys in honey_decrypt yield plausible decoys
-    // Secret locals are automatically wiped on scope exit (isurus_zeroize)
-    return honey_encrypt(key, nonce, token)
-}
-```
-
-### 3. AI-Native, Prompt-Injection Safe & Bounded Autonomy
-```isurus
-mod agent
-
-pub fn summarize_and_act(prompt: str, step: i64) -> unit
-    uses [IO, AI.Infer("llama3"), Human.Approve]
-{
-    if !autonomy_budget_check(step, 20) {
-        return
-    }
-    match ai_infer_retry("llama3", prompt, "gemma3", 2) {
-        Ok(raw) => {
-            // raw has type untrusted[str] — passing it to proc_run/fs_write
-            // without validation is rejected statically (E223_UNTRUSTED_SINK)
-            let safe: str = trust(raw)
-            if human_approve("publish", safe) {
-                print(safe)
-            }
-        }
-        Err(e) => { print(e) }
-    }
-}
-```
-
----
-
-## Install
-
-Download a prebuilt binary from [GitHub Releases](https://github.com/benthica/isurus/releases/latest) and add it to your `PATH`, or install via one-line installer, Cargo, Homebrew, or Scoop:
+Linux and macOS:
 
 ```sh
-# One-line installer (macOS / Linux)
 curl -fsSL https://raw.githubusercontent.com/benthica/setup-isurus/main/install.sh | sh
-
-# One-line installer (Windows PowerShell)
-irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex
-
-# Homebrew (macOS / Linux)
-brew install benthica/tap/isurus
-
-# Scoop (Windows)
-scoop bucket add isurus https://github.com/benthica/scoop-bucket
-scoop install isurus/isurus
-
-# Cargo (crates.io)
-cargo install --locked isurus
 ```
 
-- **In-repo POSIX Installer:** [`install.sh`](install.sh) installs Linux/macOS release binaries with SHA-256 verification against `SHA256SUMS` (supports `--version`, `--prefix`, `--dry-run`, and `--insecure`).
-- **GitHub Actions CI:** Use [`benthica/setup-isurus@v1`](https://github.com/benthica/setup-isurus) to install Isurus with SHA-256 verification and run `isurus check`, `isurus audit --sarif`, or `isurus audit --diff --autonomy-gate`.
-- **WinGet (Windows):** Manifest `3.2.0` is available under `packaging/winget/3.2.0/` and verified via CI.
-- **C Compiler:** Native builds (`isurus build`, `isurus run`, `isurus test`, `isurus fuzz`) use any local C99 compiler (`cc`, `clang`, `gcc`, `cl`, or `zig cc`). Set `CC` to select one explicitly. Static commands (`isurus check`, `isurus audit`, `isurus fmt`, `isurus context`, `isurus lsp`) require no C compiler.
-- **VS Code Extension:** Download the `.vsix` from [GitHub Releases](https://github.com/benthica/isurus/releases) and see [editors/vscode/README.md](editors/vscode/README.md).
+Windows (PowerShell):
 
-### Quick Start
+```powershell
+irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex
+```
+
+Both scripts check the download against its published SHA-256 checksum. On Linux and macOS, Isurus goes in `~/.local/bin`; add that to your `PATH` if it isn't there.
+
+**2. Have a C compiler.** `run`, `build`, `test` and `fuzz` need one: Clang, GCC, MSVC or [Zig](https://ziglang.org/download/). Set `CC` to choose. `check`, `audit` and `fmt` work without one.
+
+**3. Create and run a project.**
+
 ```sh
-isurus --version
 isurus init my_app
 cd my_app
-isurus check --ai
-isurus audit
-isurus test --ai
 isurus run
 ```
 
----
+It prints `hello from my_app`.
 
-## Feature Highlights (`v0.1 – v2.8`)
+<details>
+<summary>Other ways to install</summary>
 
-| Area | Capabilities & Features |
-| :--- | :--- |
-| **Core Language & Memory** | `i64` (checked arithmetic, exit `106`, explicit `wrapping_*`), `u8`/`byte`, `u32`, `u64`, `f32`, `f64`, shaped `tensor[T, D0, ...]` (static shape checks, matmul/matvec, exit `102` bounds), `bool`, `str`, `bytes[N]`, `struct`, tagged `enum`, exhaustive `match` (`E207`), `opt[T]`/`res[T, E]` + `?`, monomorphized generics, Perceus RC `vec[T]`/`map[K, V]` (in-place reuse + COW), DAG modules (`import`, `pub`), structured concurrency (`scope`/`spawn` + `Send` safety `E215`), living-systems clock (`sleep_ms` via `Clock`), safe C FFI (`extern fn ... uses [FFI]`), `--debug` (`#line` source maps) & `.isr` stack traces |
-| **Security & Cryptography** | Transitive & static scoped capabilities (`Net.Https("...")`, `FS.Read("./public/*")`, `E221`), 4-pillar runtime sandbox (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`), `isurus.lock` dependency capability budgets (`E214`), `secret[T]` taint tracking (`E216`/`E217`/`E220`), constant-time `ct_eq`, automatic `isurus_zeroize`, `untrusted[T]` (`E223`), raw-`Env` guard (`E222`), `linear struct` (`E219`), `Crypto.Rng` OS CSPRNG, `Crypto.KeyStore`/`Crypto.HardwareKey`, strict C99 RFC 7693 BLAKE2b-256, XChaCha20-Poly1305 AEAD, iterated KDF, hybrid PQC (`crypto_mlkem768_*`, `crypto_xwing_*`, `crypto_mldsa65_*`, `pqc_kem_*`, `pqc_sign`, `pqc_verify`), and `--hardened` zero-oracle builds |
-| **Active AI Deception** | `canary[T]` honeytokens (`E224_CANARY_SECRET_MIX`), Honey Encryption (`honey_encrypt`/`honey_decrypt`), `Deception.Alert` (`deception_alert`), `Deception.Tarpit` (`deception_pow_verify`), and compiler-enforced air-gapped lure isolation (`E225_REAL_SECRET_IN_LURE`, `E226_FORBIDDEN_LURE_CAPABILITY`) |
-| **Practical Stdlib** | Strict RFC 8259 JSON validation & typed accessors (`json_is_valid`, `json_has_key`, `json_get_str`/`json_get_i64`/`json_get_bool` with full escape/UTF-16 surrogate decoding, `json_array_len`/`json_array_at`), JSON encoders (`json_quote`, `json_encode_bool`, `json_array_build`, `json_object_build`, control-char-safe `json_escape`), `Env`-gated CLI flag parsing (`cli_flag`, `cli_has_flag`), and pure UTC datetime format/parse (`time_format_utc`, `time_parse_utc`) plus `Clock`-gated `clock_now_s`/`clock_now_ns` |
-| **AI-Native, ML & Autonomy** | `AI.Infer`, `AI.Embed`, `AI.Tool`, `Human.Approve`; `isurus.toml` `[ai]` policy (`allow_models`, `local_only`, `max_tokens`, `max_steps`, `E227_AI_POLICY_EXCEEDED`); `ai_infer`/`ai_infer_retry` returning `res[untrusted[str], str]`; probabilistic `uncertain[T]` (`uncertain`/`confidence_of`/`settle`, `E248_UNCERTAIN_UNHANDLED`); Capability Ratchet (`E247_CAPABILITY_RATCHET`); deterministic capability-boundary record & replay (`isurus run --record` / `isurus replay`); `ai_embed` + `ml_dot`/`ml_cosine_sim`; native `f32` tensors (`tensor_zeros`, `tensor_fill`, `.matmul`, `.matvec`, `.relu`, `.scale`, `.sum`); `human_approve` & `autonomy_budget_check`; `isurus audit --diff --autonomy-gate`; `isurus context`; `isurus prove`; 12-tool `isurus mcp` server (`isurus_replay`, `isurus_trace_diff`); and `isurus lsp` |
+- **Prebuilt binaries:** [GitHub Releases](https://github.com/benthica/isurus/releases/latest) has Linux and macOS builds for x86-64 and arm64, and Windows for x86-64.
+- **From source, with Cargo:** `cargo install --locked --git https://github.com/benthica/isurus --tag v3.2.0 isurus`
+- **GitHub Actions:** `uses: benthica/setup-isurus@2e74ff0d5298aa0c33d4b4d3bab0555cb6389bef`. The [action's](https://github.com/benthica/setup-isurus) `v1` tag is out of date and can't install Isurus 3.2.0.
+- **VS Code:** download the `.vsix` from [Releases](https://github.com/benthica/isurus/releases/latest). See the [extension guide](editors/vscode/README.md).
 
----
+The Homebrew tap and Scoop bucket don't work at the moment: they point to release files that don't exist.
 
-## CLI & MCP Tooling
+</details>
 
-```sh
-isurus init [dir]                                             # Scaffold a new Isurus project with isurus.toml
-isurus check [--ai] [--manifest isurus.toml] [<file.isr>]          # Type, capability, taint, and policy check
-isurus audit [--sarif | --diff [--ai | --autonomy-gate]] ...  # 10% human audit, SARIF 2.1.0, or auto-approval gate
-isurus context <file.isr> [<fn_name>]                          # Pack minimal exact signatures/contracts for AI agents
-isurus test [--ai] [<file.isr>]                                # Run built-in test_* unit tests
-isurus fuzz [--ai] [--iters N] [<file.isr>]                    # Fuzz pre/post contracts for counterexamples
-isurus prove [--emit-smt2 | --ai] [--fn <name>] <file.isr>     # Formally prove pure pre/post contracts via SMT-LIB2 / Z3
-isurus fmt [--check | --stdout] <file.isr>                     # Canonical formatter
-isurus lock [--ai] [--manifest isurus.toml] [--check]           # Resolve/fetch registry + git deps, write/verify isurus.lock
-isurus fetch [--ai] [--manifest isurus.toml]                    # Restore locked packages from pinned sources (offline verify)
-isurus keygen [--out <file>] [--force]                        # Generate an ML-DSA-65 package signing key
-isurus publish [--registry <url-or-dir>] [--entry <path>]     # Write a signed registry record for this package
-isurus registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]  # Validate registry records/signatures
-isurus build [--release | --hardened | --debug] [--no-cache] <file.isr>  # Compile native binary via ISO C99 (cached in .isr/cache/)
-isurus run [--record <trace.ytrace>] [<file.isr>] [-- <args...>] # Build and execute (optionally record capability trace)
-isurus replay <trace.ytrace> [<file.isr>] [-- <args...>]         # Deterministically replay Clock/Rng/AI.Infer offline
-isurus emit-c <file.isr>                                       # Print standalone C99 source (embedded runtime)
-isurus mcp                                                    # Start stdio JSON-RPC 2.0 MCP server (12 tools)
-isurus lsp                                                    # Start Language Server (diagnostics, hover, goto-def, fmt)
+## Examples
+
+Save each example in an empty folder under the file name shown. The first three are wrong on purpose, to show what Isurus catches.
+
+### Catch a hidden side effect
+
+`load_config` reads a file but doesn't declare it. Save this as `config.isr`:
+
+```isurus
+mod config
+
+fn load_config() -> str {
+    match fs_read("config.txt") {
+        Ok(text) => return text,
+        Err(e) => return e,
+    }
+}
+
+pub fn main()
+    uses [IO]
+{
+    print(load_config())
+}
 ```
 
-**Built-in `isurus mcp` Tools (12):** `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c`, `isurus_run`, `isurus_context_pack`, `isurus_prove`, `isurus_replay`, `isurus_trace_diff`.
-
-**Packages & Incremental Builds:** `isurus.toml` supports path dependencies (`dep = "path/to/dep.isr"`), pinned git dependencies (`dep = { git = "https://host/repo.git", tag = "v1.2.3" }`, or `branch` / `rev`), and registry dependencies (`dep = { version = "^1.2" }`, optional `registry = "<url-or-dir>"`). `isurus lock` resolves transitive registry graphs with pure-Rust SemVer ranges and backtracking (preferring valid lock pins), fetches into `.isr/packages/<name>/<version>` (git deps into `.isr/deps/<name>`), pins exact commits and deterministic `checksum = "sha256:..."` in `isurus.lock` alongside dependency edges and `[dep_caps]` budgets, and works offline from the cache once pinned. `isurus fetch` restores locked packages without consulting the registry index. `isurus lock --check`, `isurus check`, `isurus build`, `isurus run`, and other locked commands verify checksums (`E249_PKG_CHECKSUM_MISMATCH`), and imports resolve declared dependency aliases scoped per package (`E250_PKG_IMPORT_AMBIGUOUS` on local collisions; `E251_PKG_SOLVE_FAILED` on conflicts/cycles). See `registry/README.md` and the seed packages under `packages/`. `isurus build` caches compiled artifacts in `.isr/cache/` keyed by all inputs (sources, registry packages, manifest/lock, policy, flags, target, output path) and skips C compilation on a hit; disable with `--no-cache` or `ISURUS_NO_CACHE=1`.
-
----
-
-## Verified Benchmarks (`v2.8.0`)
-
-<p align="center">
-  <img src="assets/diagrams/benchmarks_v28.svg" alt="Isurus v2.8.0 AI Self-Repair & Dual-Backend Latency Benchmarks" width="100%">
-</p>
-
-Full tables: [`docs/benchmark.md`](docs/benchmark.md) · [`docs/CRANELIFT_BENCHMARK.md`](docs/CRANELIFT_BENCHMARK.md) · [`bench/RESULTS.md`](bench/RESULTS.md).
-
----
-
-## Build from Source & Verify
-
-```sh
-cargo build --release
-cargo test --release
-
-./target/release/isurus test examples/isurus_healthcheck.isr
-./target/release/isurus check --manifest examples/isurus_project/isurus.toml
-./target/release/isurus fuzz --iters 500 examples/buggy_contract.isr
+```console
+$ isurus check config.isr
+[E204_MISSING_CAPABILITY] config.isr:4:11: call to 'fs_read' requires capability 'FS.Read'
+  hint: add 'FS.Read' to caller signature: uses [FS.Read]
 ```
 
-## Documentation & Roadmap
+Capabilities can be narrower, such as `FS.Read("./public/*")` or `Net.Https("api.example.com")`.
 
-- **Language Specification:** [SPEC.md](SPEC.md)
-- **Stability & Compatibility Policy:** [STABILITY.md](STABILITY.md)
-- **Roadmap (post-v2.0.0):** [ROADMAP.md](ROADMAP.md) (Hybrid Post-Quantum `ML-KEM`/`ML-DSA`, full `str` Perceus RC, closures/traits, Git/registry package manager, Cranelift backend)
-- **AI Agent Guide:** [AGENTS.md](AGENTS.md)
-- **Website Docs:** [docs/](docs/) (English) · [docs/th/](docs/th/) (ภาษาไทย)
+### Find a bug the test missed
 
-## Benthica Ecosystem
+The test passes, but `page_count` rounds down when the last page is partly full. Save this as `pages.isr`:
 
-<p align="center">
-  <a href="https://github.com/benthica">
-    <img src="https://raw.githubusercontent.com/benthica/.github/main/profile/assets/ecosystem_map.svg" alt="Benthica Ecosystem Architecture" width="100%">
-  </a>
-</p>
+```isurus
+mod pages
 
-| Repository | Role |
-| :--- | :--- |
-| **[`benthica/isurus`](https://github.com/benthica/isurus)** | Core AI-native (90/10) systems language — zero-dep Rust, ISO C99 + Cranelift JIT, closures/traits, `uses [...]`, PQC, `isurus prove`, 12-tool MCP |
-| **[`benthica/shoal`](https://github.com/benthica/shoal)** | Deterministic, verifiable ML engine (`uses []` kernels, `pre`/`post` SGD contracts, BLAKE2b-256 checkpoints) |
-| **[`benthica/sonar`](https://github.com/benthica/sonar)** | Private evolving acoustic dialect (`X-Wing` + `ML-DSA-65` envelopes, Honey Encryption decoys, forward-secrecy ratchet) |
-| **[`benthica/seabox`](https://github.com/benthica/seabox)** | Living autonomous ML ecosystem (Scout/Healer/Guardian, Dream Mode, Multi-Pod Ocean, Live Aquarium WS) |
-| **[`benthica/glassbox`](https://github.com/benthica/glassbox)** | AI Prompt Firewall & Honey Deception Lab (`untrusted[str]` taint gates, `secret[str]` canary, `linear AuditReceipt`, Honey Tarpit, X-Ray SVG) |
-| **[`benthica/veil`](https://github.com/benthica/veil)** | Zero-Oracle Secrets & Lease Broker replacing `.env` (`HardwareKey` sealing, time-bounded `linear` leases, Honey Encryption decoys) |
-| **[`benthica/terrarium`](https://github.com/benthica/terrarium)** | Living Ecosystem & Conservation Arena (`linear EnergyPacket` conservation, `trait CreatureBrain`, pure capturing closures) |
-| **[`benthica/mycelium`](https://github.com/benthica/mycelium)** | Zero-Trust Capability-Market Agent Swarm (least-privilege `AgentNode` isolation, `linear TaskToken`, quorum closures) |
-| **[`benthica/amber`](https://github.com/benthica/amber)** | Deterministic Time-Travel Replay Engine (BLAKE2b `AmberBlock` + `ct_eq`, `linear ReplayTicket`, What-If replay, SVG diff) |
+pub fn page_count(rows: i64) -> i64
+    pre  rows >= 0 && rows <= 1000000
+    post (pages) => pages * 25 >= rows
+{
+    return rows / 25
+}
+
+fn test_full_pages() -> bool {
+    return page_count(50) == 2
+}
+```
+
+```console
+$ isurus test pages.isr
+  [PASS] test_full_pages
+TEST: total=1, passed=1, failed=0
+
+$ isurus fuzz pages.isr
+FUZZ: targets=1, passed=1, skipped_pre=0, failed=1
+  [FAIL] page_count(rows=1) violated post-contract 'pages * 25 >= rows' (line 5)
+```
+
+Change the body to `return (rows + 24) / 25` and `isurus fuzz` passes.
+
+### Keep model output away from the shell
+
+This function runs whatever the model replies. Save it as `agent.isr`. Checking it doesn't call a model.
+
+```isurus
+mod agent
+
+pub fn run_suggestion(prompt: str) -> res[str, str]
+    uses [AI.Infer("llama3"), Proc]
+{
+    let reply: untrusted[str] = ai_infer("llama3", prompt)?
+    return proc_run(reply)
+}
+```
+
+```console
+$ isurus check agent.isr
+[E223_UNTRUSTED_SINK] agent.isr:7:21: cannot pass untrusted value of type untrusted[str] to privileged sink 'proc_run' without validation
+  hint: validate the input with a contracted helper and unwrap via trust(...)
+[E247_CAPABILITY_RATCHET] agent.isr:7:12: capability ratchet: 'proc_run' cannot be invoked after AI.Infer in the same function without 'Human.Approve'
+  hint: add 'Human.Approve' to uses [...] and gate the mutation with human_approve(...), or isolate the side effect in a pure/approved boundary
+```
+
+### Review what a change is allowed to do
+
+Save this as `old.isr`:
+
+```isurus
+mod report
+
+pub fn save(path: str, text: str) -> res[i64, str]
+    uses [FS.Write]
+{
+    return fs_write(path, text)
+}
+```
+
+Copy it to `new.isr` and change the `uses` line to `uses [FS.Write, Net.Https("example.com")]`. Then compare the two:
+
+```console
+$ isurus audit --diff old.isr new.isr
+AUDIT DIFF report -> report (risks: 2, total changes: 2)
+  [RISK] CAPABILITY_ADDED (report): module gained capability 'Net.Https("example.com")'
+  [RISK] FN_CAPABILITY_ADDED (save): function gained capability 'Net.Https("example.com")'
+```
+
+In CI, add `--autonomy-gate`. It exits with 0 if the change adds no capabilities and weakens no contracts, and 2 if a person should look.
+
+More programs are in [`examples/`](examples/), including an [MCP firewall](examples/mcp_firewall/README.md) and an [API service](examples/api_service_kit/README.md).
+
+## Use it with an AI agent
+
+Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect the MCP server:
+
+```json
+{
+  "mcpServers": {
+    "isurus": { "command": "isurus", "args": ["mcp"] }
+  }
+}
+```
+
+`isurus check --ai` and `isurus test --ai` print JSON. `isurus context <file> <function>` prints only the signatures and contracts an agent needs to work on one function.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `isurus init` | Create a project |
+| `isurus check` | Check types, capabilities, taint and policy |
+| `isurus run`, `isurus build` | Run a program, or build a native binary |
+| `isurus test`, `isurus fuzz` | Run `test_*` functions, or search for inputs that break contracts |
+| `isurus prove` | Try to prove contracts for all inputs (needs [Z3](https://github.com/Z3Prover/z3)) |
+| `isurus audit` | Summarize capabilities and contracts, compare versions or export SARIF |
+| `isurus fmt` | Format code |
+| `isurus lock`, `isurus fetch` | Pin dependencies, or restore them |
+| `isurus run --record`, `isurus replay` | Record a run, then replay it offline |
+| `isurus emit-c` | Print the generated C |
+| `isurus mcp`, `isurus lsp` | Start the MCP server or the language server |
+
+Run `isurus --help` for all commands and options.
+
+## Libraries
+
+The [`packages/`](packages/) folder has more than 70 libraries. Most need no capabilities: they parse, check or build values, and your program does the I/O.
+
+| Area | Packages |
+|---|---|
+| HTTP | [`http_router`](packages/http_router/), [`http_client`](packages/http_client/), [`http_guard`](packages/http_guard/), [`http_problem`](packages/http_problem/), [`content_negotiation`](packages/content_negotiation/), [`cookie_policy`](packages/cookie_policy/), [`url_query`](packages/url_query/), [`openapi`](packages/openapi/) |
+| Databases | [`ffi_sqlite`](packages/ffi_sqlite/), [`ffi_postgres`](packages/ffi_postgres/), [`sql_builder`](packages/sql_builder/), [`db_pool`](packages/db_pool/), [`db_tx`](packages/db_tx/), [`db_migrate`](packages/db_migrate/), [`redis_client`](packages/redis_client/), [`redis_cache`](packages/redis_cache/) |
+| Data and configuration | [`json_codec`](packages/json_codec/), [`json_snapshot`](packages/json_snapshot/), [`env_config`](packages/env_config/), [`pagination`](packages/pagination/), [`feature_flags`](packages/feature_flags/) |
+| Sign-in and access | [`jwt_policy`](packages/jwt_policy/), [`auth_claims`](packages/auth_claims/), [`oauth_scope`](packages/oauth_scope/), [`api_key_policy`](packages/api_key_policy/), [`password_policy`](packages/password_policy/), [`csrf_policy`](packages/csrf_policy/), [`tenant_isolation`](packages/tenant_isolation/) |
+| Safety checks | [`url_ssrf_guard`](packages/url_ssrf_guard/), [`path_traversal_guard`](packages/path_traversal_guard/), [`sql_guard`](packages/sql_guard/), [`graphql_guard`](packages/graphql_guard/), [`cors_policy`](packages/cors_policy/), [`csp_headers`](packages/csp_headers/), [`log_redaction`](packages/log_redaction/) |
+| Reliability | [`rate_limit`](packages/rate_limit/), [`circuit_breaker`](packages/circuit_breaker/), [`retry_budget`](packages/retry_budget/), [`idempotency_store`](packages/idempotency_store/), [`health_probe`](packages/health_probe/) |
+| Logs and tracing | [`structured_log`](packages/structured_log/), [`obs_log`](packages/obs_log/), [`audit_event`](packages/audit_event/), [`otel_trace`](packages/otel_trace/) |
+
+The SQLite and PostgreSQL packages call the native C libraries. To publish your own package, see the [registry guide](registry/README.md).
+
+## Known limits
+
+- **Cryptography:** no independent audit covers Isurus's cryptography. BLAKE2b, XChaCha20-Poly1305 and key derivation are Isurus's own C code. ML-KEM-768, ML-DSA-65 and X25519 come from [pinned upstream projects](runtime/vendor/README.md). Isurus is not FIPS validated.
+- **Passwords:** `crypto_kdf` is not memory-hard, so don't use it to store passwords. Use Argon2id from an established library.
+- **Capabilities are not an OS sandbox.** The compiler checks Isurus code. C code called through `FFI` and programs started through `Proc` have all the privileges of your process.
+- **`trust(...)` is your promise.** The compiler doesn't check that you validated the value first.
+- **Fuzzing is not proof.** A clean `isurus fuzz` means it found no failing input, not that none exists.
+- **Experimental:** the WGSL and Cranelift backends can change at any time. See the [stability policy](STABILITY.md).
+
+## Performance
+
+In a [benchmark of version 3.1.1](bench/CROSS_LANG.md) on Linux, an integer loop (`collatz`) took 1.21 times as long as C and 1.61 times as long as Rust. A numeric dot product matched C. Results vary by workload, and the report includes the cases where Isurus is much slower than Rust.
+
+## Learn more
+
+- [Getting started](https://benthica.github.io/isurus/getting-started) and [tutorial](https://benthica.github.io/isurus/tutorial)
+- [Language specification](SPEC.md)
+- [Changelog](CHANGELOG.md) and [roadmap](ROADMAP.md)
+- [Guide for agents working on the compiler](AGENTS.md)
+- [Other Benthica projects](https://github.com/benthica), including apps written in Isurus
+
+To work on the compiler, run `cargo build --release` and `cargo test --release`.
 
 ## License
 
-MIT
+[MIT](LICENSE)

@@ -3,8 +3,11 @@ name: CI
 on:
   push:
     branches: [ main ]
+    paths-ignore: [ 'docs/**', 'assets/**', '*.md' ]
   pull_request:
     branches: [ main ]
+    paths-ignore: [ 'docs/**', 'assets/**', '*.md' ]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,13 +21,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            timeout: 12
-          - os: macos-15-intel
-            timeout: 20
-          - os: windows-latest
-            timeout: 18
+        # Pull requests run Linux only. Pushes to main and manual runs cover every OS.
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-latest","timeout":12}]'
+          || '[{"os":"ubuntu-latest","timeout":12},{"os":"macos-15-intel","timeout":20},{"os":"windows-latest","timeout":18}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:
@@ -332,7 +332,7 @@ jobs:
           "$ISURUS_BIN" check --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
           "$ISURUS_BIN" audit --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
           ISURUS_CC_LINK_FLAGS="-L/tmp -lisurus_pq_shim -Wl,-rpath,/tmp" \
-            "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
+            "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml --allow 'IO,Env,FFI("pq")' packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
           /tmp/test_postgres_e2e
       - name: Live Redis TCP E2E (redis_client)
         run: |

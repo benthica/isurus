@@ -114,7 +114,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 - Added capabilities `Crypto.Rng` and `Crypto.KeyStore` to `VALID_CAPS`.
 - `csprng_u64() -> u64` and `csprng_bytes() -> bytes[N]` (requires `bytes[N]` type context) backed by OS CSPRNG (`BCryptGenRandom` on Windows, `arc4random_buf` on macOS/BSD, `getrandom` with `/dev/urandom` fallback on Linux). Strictly gated by `uses [Crypto.Rng]`.
-- **High-Level Audited C99 Crypto & Honey Encryption**:
+- **High-Level C99 Crypto & Honey Encryption** (not independently audited):
   - `crypto_blake2b(data: str) -> bytes[32]` (RFC 7693 BLAKE2b-256) and `crypto_blake2b_keyed(key: secret[bytes[32]], data: str) -> bytes[32]`
   - `crypto_bytes_to_hex(b: bytes[32]) -> str`
   - `crypto_kdf(password: secret[str], salt: bytes[16], rounds: u32) -> secret[bytes[32]]`
