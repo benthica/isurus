@@ -68,6 +68,9 @@ rm -f /tmp/isurus_strict.c /tmp/isurus_strict
 
 ## Git & Pull Request Workflow
 
-- Never push directly to `main`. Always work on a feature/docs branch (`feat/...`, `fix/...`, `docs/...`), open a Pull Request against `main`, and ensure the multi-OS CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`) passes before squash-merging.
+- Never push directly to `main`. Always work on a feature/docs branch (`feat/...`, `fix/...`, `docs/...`), open a Pull Request against `main`, and squash-merge it.
+- Small changes don't have to wait for CI. Run the tests that cover the change locally, then merge when the user asks. Wait for the PR's CI on changes to `runtime/`, `src/codegen_c.rs`, `src/cc.rs`, or capability, taint and crypto checks.
+- PRs run Linux, sanitizer and database jobs only; docs-only changes skip CI. The full OS matrix (Linux, macOS, Windows) runs on `main`. To run it on a branch: `gh workflow run ci.yml --ref <branch>`.
+- If CI on `main` turns red, fix it before merging more features. Never release from a commit whose full matrix hasn't passed; `release.yml` doesn't run the tests.
 - Keep `SPEC.md`, `ROADMAP.md`, `README.md`, and `docs/` in sync whenever language syntax, stdlib builtins, CLI flags, or diagnostic codes change.
 - For releases, resolve the full 40-character commit SHA on `main` (`git rev-parse <ref>`) and pass it to `gh release create vX.Y.Z --target <full-sha>` so `.github/workflows/release.yml` builds and attaches binaries cleanly across Linux, macOS, and Windows.
