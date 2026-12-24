@@ -329,7 +329,10 @@ fn secret_string_is_cleared_when_a_plain_reference_drops_last() {
     let runtime = concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/isurus_rt.h").replace('\\', "/");
     let c_path = dir.join("wipe.c");
     let exe = cc::exe_path(&dir.join("wipe"));
-    let program = r#"#include <stdlib.h>
+    let program = r#"/* Match the runtime's feature macros: it is not the first include here. */
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
 static void check_free(void* p);
 #define free check_free
 #include "isurus_rt.h"
