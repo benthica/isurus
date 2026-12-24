@@ -323,5 +323,5 @@ jobs:
           "$ISURUS_BIN" check --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
           "$ISURUS_BIN" audit --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
           ISURUS_CC_LINK_FLAGS="-L/tmp -lisurus_pq_shim -Wl,-rpath,/tmp" \
-            "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
+            "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml --allow 'IO,Env,FFI("pq")' packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
           /tmp/test_postgres_e2e
