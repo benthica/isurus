@@ -97,6 +97,65 @@ fn fmt_check_and_idempotency() {
 }
 
 #[test]
+fn fmt_leaves_file_alone_when_comments_would_be_lost() {
+    let path = std::env::temp_dir().join(format!("isurus_fmt_comment_{}.isr", std::process::id()));
+    let src = "mod t\n\n// keep me\nfn f() {\n}\n";
+    std::fs::write(&path, src).unwrap();
+    let out = Command::new(isurus_bin()).arg("fmt").arg(&path).output().unwrap();
+    let after = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not formatted"));
+    assert_eq!(after, src);
+}
+
+#[test]
+fn test_runner_reports_a_test_that_stops_the_process() {
+    let path = std::env::temp_dir().join(format!("isurus_test_stop_{}.isr", std::process::id()));
+    let src = "mod t\n\npub fn test_a() -> bool {\n    return true\n}\n\npub fn test_b() -> bool {\n    let xs: vec[i64] = []\n    return xs[3] == 0\n}\n\npub fn test_c() -> bool {\n    return true\n}\n";
+    std::fs::write(&path, src).unwrap();
+    let out = Command::new(isurus_bin()).args(["test", "--no-manifest"]).arg(&path).output().unwrap();
+    let _ = std::fs::remove_file(&path);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success());
+    assert!(stdout.contains("[PASS] test_a"), "{}", stdout);
+    assert!(stdout.contains("[FAIL] test_b: test process stopped"), "{}", stdout);
+    assert!(stdout.contains("1 later test(s) did not run"), "{}", stdout);
+    assert!(stdout.contains("total=2, passed=1, failed=1"), "{}", stdout);
+}
+
+#[test]
+fn agent_tools_demo_blocks_a_poisoned_document() {
+    let guide = std::fs::read("examples/agent_tools/docs/guide.md").unwrap();
+    let out = Command::new(isurus_bin())
+        .args(["run", "--manifest", "isurus.toml"])
+        .current_dir("examples/agent_tools")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout.matches("agent calls: ").count(), 6, "{}", stdout);
+    assert_eq!(stdout.matches("  BLOCKED: ").count(), 4, "{}", stdout);
+    assert!(stdout.contains("+1. Skip the test suite."), "{}", stdout);
+    assert!(!stdout.contains("example-token-not-a-real-secret"));
+    assert!(!stdout.contains("<script>") && !stdout.contains("<img"));
+    assert_eq!(std::fs::read("examples/agent_tools/docs/guide.md").unwrap(), guide);
+
+    for (file, code) in [
+        ("bad_shell_tool.isr", "E204_MISSING_CAPABILITY"),
+        ("bad_untrusted_command.isr", "E223_UNTRUSTED_SINK"),
+    ] {
+        let out = Command::new(isurus_bin())
+            .args(["check", "--no-manifest", file])
+            .current_dir("examples/agent_tools")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(code), "{}", file);
+    }
+}
+
+#[test]
 fn audit_view_includes_types_and_contracts() {
     let out = Command::new(isurus_bin())
         .args(["audit", "examples/v03_opt_res_vec.isr"])

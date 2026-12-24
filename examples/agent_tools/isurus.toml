@@ -1,0 +1,18 @@
+[package]
+name = "agent_tools"
+version = "0.1.0"
+entry = "main.isr"
+
+[dependencies]
+jsonrpc = "../../packages/jsonrpc/lib.isr"
+yaml = "../../packages/yaml/lib.isr"
+md = "../../packages/md/lib.isr"
+diff = "../../packages/diff/lib.isr"
+
+[policy]
+allow = ["IO", "CLI", "FS.Read"]
+deny = ["FS.Write", "Proc", "Net.Http", "Net.Https", "Net.Listen", "Env", "FFI"]
+allow_paths = ["docs"]
+allow_cmds = []
+allow_env = []
+allow_hosts = []
