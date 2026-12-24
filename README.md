@@ -221,7 +221,6 @@ Run `isurus --help` for all commands and options. The [`packages/`](packages/) f
 - **`trust(...)` is your promise.** The compiler doesn't check that you validated the value first.
 - **Fuzzing is not proof.** A clean `isurus fuzz` means it found no failing input, not that none exists.
 - **Experimental:** the WGSL and Cranelift backends can change at any time. See the [stability policy](STABILITY.md).
-- **Windows, from source:** programs built with the current `main` branch don't compile on Windows. Version 3.2.0 isn't affected. The fix is in [#168](https://github.com/benthica/isurus/pull/168).
 
 ## Performance
 
