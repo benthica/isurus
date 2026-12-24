@@ -65,8 +65,9 @@ pub fn emit_with_hook_options(
         zeroize_scopes: Vec::new(),
         loop_rc_depths: Vec::new(),
         temp_str_drops: Vec::new(),
-        escaping_payloads: HashSet::new(),
-        match_bindings: Vec::new(),
+        escaping_payloads: HashMap::new(),
+        moved_locals: HashSet::new(),
+        borrowed_bindings: Vec::new(),
         scope_stack: Vec::new(),
         trampolines: String::new(),
         fn_locals: HashSet::new(),
@@ -455,11 +456,15 @@ struct CGen<'a> {
     loop_rc_depths: Vec<usize>,
     temp_str_drops: Vec<Vec<String>>,
     /// Payload expressions of `Some`/`Ok`/`Err` values that outlive the scope
-    /// they are built in, so the new value must hold its own reference.
-    escaping_payloads: HashSet<Span>,
-    /// Match bindings in scope, innermost last. `true` means the binding is the
-    /// only owner of its value: returning it early moves it out of the match.
-    match_bindings: Vec<(String, bool)>,
+    /// they are built in, so the new value must hold its own reference. `true`
+    /// marks a returned value, which takes over the references of owned locals.
+    escaping_payloads: HashMap<Span, bool>,
+    /// Owned locals already moved into the value being returned. Each one has a
+    /// single reference to give away.
+    moved_locals: HashSet<String>,
+    /// `match` and `for` bindings in scope, which never own their value, with
+    /// the number of `rc_scopes` open when each was declared.
+    borrowed_bindings: Vec<(String, usize)>,
     scope_stack: Vec<String>,
     trampolines: String,
     fn_locals: HashSet<String>,
@@ -2517,12 +2522,12 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
     /// Whether `Some`/`Ok`/`Err` must take its own reference to `payload`.
     /// Whoever matches on the resulting value releases one.
-    fn payload_needs_retain(&self, payload: &Expr, ty: &Type) -> bool {
+    fn payload_needs_retain(&mut self, payload: &Expr, ty: &Type) -> bool {
         if !self.is_managed_ty(ty) {
             return false;
         }
-        if self.escaping_payloads.contains(&payload.span) {
-            return self.escaping_value_is_borrowed(&payload.kind);
+        if let Some(&returned) = self.escaping_payloads.get(&payload.span) {
+            return self.escaping_value_needs_retain(&payload.kind, returned);
         }
         let in_rc_scope = |v: &str| {
             self.rc_scopes
@@ -2537,9 +2542,12 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
     }
 
-    fn escaping_value_is_borrowed(&self, kind: &ExprKind) -> bool {
+    fn escaping_value_needs_retain(&mut self, kind: &ExprKind, returned: bool) -> bool {
         match kind {
             ExprKind::Ident(name) => {
+                if self.is_borrowed_binding(name) {
+                    return true;
+                }
                 let tag = self
                     .rc_scopes
                     .iter()
@@ -2549,44 +2557,57 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     .map(|(_, tag)| tag.as_str());
                 match tag {
                     Some(Self::ISURUS_STR_IMMORTAL) => false,
-                    Some(tag) => tag == Self::ISURUS_RC_BORROWED,
-                    None => !self
-                        .match_bindings
-                        .iter()
-                        .rev()
-                        .find(|(binding, _)| binding == name)
-                        .is_some_and(|(_, sole_owner)| *sole_owner),
+                    Some(Self::ISURUS_RC_BORROWED) | None => true,
+                    Some(_) => !returned || !self.moved_locals.insert(name.clone()),
                 }
             }
             ExprKind::Call { callee, args }
                 if matches!(callee.as_str(), "trust" | "declassify" | "settle") =>
             {
-                args.first()
-                    .is_some_and(|arg| self.escaping_value_is_borrowed(&arg.kind))
+                match args.first() {
+                    Some(arg) => self.escaping_value_needs_retain(&arg.kind, returned),
+                    None => false,
+                }
             }
             _ => Self::is_borrowed_alias(kind),
         }
     }
 
+    /// Whether `name` resolves to a `match` or `for` binding rather than to a
+    /// local of the same name in `rc_scopes`.
+    fn is_borrowed_binding(&self, name: &str) -> bool {
+        let Some((_, depth)) = self.borrowed_bindings.iter().rev().find(|(n, _)| n == name) else {
+            return false;
+        };
+        !self.rc_scopes[(*depth).min(self.rc_scopes.len())..]
+            .iter()
+            .any(|sc| sc.iter().any(|(vn, _)| vn == name))
+    }
+
     /// Mirrors `collect_returned_vars`: marks every `Some`/`Ok`/`Err` payload
     /// that leaves the function as part of `expr`.
-    fn mark_escaping_payloads(&mut self, expr: &Expr) {
+    fn mark_escaping_payloads(&mut self, expr: &Expr, returned: bool) {
         match &expr.kind {
             ExprKind::OptSome(inner) | ExprKind::ResOk(inner) | ExprKind::ResErr(inner) => {
-                self.escaping_payloads.insert(inner.span);
-                self.mark_escaping_payloads(inner);
+                self.escaping_payloads.entry(inner.span).or_insert(returned);
+                self.mark_escaping_payloads(inner, returned);
             }
             ExprKind::StructLit { fields, .. } => {
                 for (_, value) in fields {
-                    self.mark_escaping_payloads(value);
+                    self.mark_escaping_payloads(value, returned);
                 }
             }
             ExprKind::EnumLit {
                 payload: Some(p), ..
-            } => self.mark_escaping_payloads(p),
+            } => self.mark_escaping_payloads(p, returned),
             ExprKind::VecLit { elems, .. } => {
                 for elem in elems {
-                    self.mark_escaping_payloads(elem);
+                    self.mark_escaping_payloads(elem, returned);
+                }
+            }
+            ExprKind::MatchExpr { arms, .. } => {
+                for arm in arms {
+                    self.mark_escaping_payloads(&arm.expr, returned);
                 }
             }
             _ => {}
@@ -3025,12 +3046,15 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     pad, elem_c, var, vec_c, vtmp, idx_tmp
                 ));
                 self.loop_rc_depths.push(self.rc_scopes.len());
+                self.borrowed_bindings
+                    .push((var.clone(), self.rc_scopes.len()));
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 2);
                 }
                 self.emit_dec_top_scope(indent + 2);
+                self.borrowed_bindings.pop();
                 self.loop_rc_depths.pop();
                 self.out.push_str(&format!("{}    }}\n", pad));
                 if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&vec_ty) {
@@ -3077,23 +3101,27 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     if let Some(bs) = bind_stmt {
                         self.out.push_str(&format!("{}        {}\n", pad, bs));
                     }
+                    let bindings = self.borrowed_bindings.len();
+                    if let Some(name) = pattern_binding(&arm.pattern) {
+                        self.borrowed_bindings
+                            .push((name.to_owned(), self.rc_scopes.len()));
+                    }
                     self.rc_scopes.push(Vec::new());
                     self.zeroize_scopes.push(Vec::new());
                     if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
                         self.zeroize_scopes.last_mut().unwrap().push(name.to_owned());
                     }
-                    let bindings = self.match_bindings.len();
-                    if let Some(name) = pattern_binding(&arm.pattern) {
-                        let sole_owner = matches!(scrut_ty, Type::Opt(_) | Type::Res(_, _))
-                            && !Self::is_borrowed_alias(&scrutinee.kind);
-                        self.match_bindings.push((name.to_owned(), sole_owner));
-                    }
                     for s in &arm.body {
                         self.emit_stmt(s, f, indent + 2);
                     }
-                    self.match_bindings.truncate(bindings);
+                    self.borrowed_bindings.truncate(bindings);
                     self.emit_dec_top_scope(indent + 2);
                     self.out.push_str(&format!("{}    }}\n", pad));
+                }
+                // The checker guarantees exhaustiveness (E207), but the C compiler
+                // cannot see that a match whose arms all return never falls through.
+                if !arms.iter().any(|arm| matches!(arm.pattern, Pattern::Wildcard)) {
+                    self.out.push_str(&format!("{pad}    else {{ abort(); }}\n"));
                 }
                 self.emit_dec_top_scope(indent + 1);
                 let inner_pad = format!("{}    ", pad);
@@ -3228,8 +3256,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 Some(expr) => {
                     let mut prelude = String::new();
                     self.begin_temp_drops();
-                    self.mark_escaping_payloads(expr);
+                    self.mark_escaping_payloads(expr, true);
+                    let outer_moved = std::mem::take(&mut self.moved_locals);
                     let raw_val_c = self.emit_expr(expr, f, indent, &mut prelude);
+                    self.moved_locals = outer_moved;
                     self.out.push_str(&prelude);
                     let mut moved_vars = Vec::new();
                     Self::collect_returned_vars(expr, &mut moved_vars);
@@ -3240,7 +3270,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     };
                     let ret_is_managed = self.is_managed_ty(&f.ret_ty);
                     let val_c = match &expr.kind {
-                        ExprKind::Ident(v) if ret_is_managed && !in_rc_scope(v) => {
+                        ExprKind::Ident(v)
+                            if ret_is_managed && (!in_rc_scope(v) || self.is_borrowed_binding(v)) =>
+                        {
                             let ct = self.c_type(&f.ret_ty);
                             format!("{}_inc({})", ct, raw_val_c)
                         }
@@ -4955,6 +4987,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
                 let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
                 let saved_fn_locals = std::mem::take(&mut self.fn_locals);
+                let saved_bindings = std::mem::take(&mut self.borrowed_bindings);
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 self.out.push_str(&format!(
@@ -5019,6 +5052,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.zeroize_scopes = saved_z;
                 self.loop_rc_depths = saved_loop_rc;
                 self.fn_locals = saved_fn_locals;
+                self.borrowed_bindings = saved_bindings;
                 self.trampolines.push_str(&env_defs);
                 self.trampolines.push_str(&fn_def);
 
@@ -5078,15 +5112,14 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     }
                     let mut arm_pre = String::new();
                     self.begin_temp_drops();
-                    // The scrutinee is released right after the arms, so a binding
-                    // used in the result is never the sole owner here.
-                    let bindings = self.match_bindings.len();
+                    let bindings = self.borrowed_bindings.len();
                     if let Some(name) = pattern_binding(&arm.pattern) {
-                        self.match_bindings.push((name.to_owned(), false));
+                        self.borrowed_bindings
+                            .push((name.to_owned(), self.rc_scopes.len()));
                     }
-                    self.mark_escaping_payloads(&arm.expr);
+                    self.mark_escaping_payloads(&arm.expr, false);
                     let arm_val = self.emit_expr(&arm.expr, f, indent + 1, &mut arm_pre);
-                    self.match_bindings.truncate(bindings);
+                    self.borrowed_bindings.truncate(bindings);
                     prelude.push_str(&arm_pre);
                     let skip_immortal =
                         res_ty == Type::Str && self.is_immortal_str_expr(&arm.expr.kind);

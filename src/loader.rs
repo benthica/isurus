@@ -488,6 +488,9 @@ const MOD_TAG_PREFIX: &str = "__m_";
 /// C symbol for an `extern fn`. Private declarations in imported modules are
 /// mangled like any other private function so importers cannot call them, but
 /// the symbol to link against is the one written in the source.
+///
+/// The parser rejects extern names containing the marker, so a declaration
+/// always links to the name an auditor reads.
 pub fn extern_link_name(name: &str) -> &str {
     name.rfind(&format!("__{MOD_TAG_PREFIX}"))
         .map_or(name, |i| &name[..i])

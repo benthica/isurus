@@ -7596,6 +7596,42 @@ fn some_arm(t: str) -> opt[str] {
     }
 }
 
+fn shadowed(t: str, use_loop: bool) -> opt[str] {
+    let part = str_concat(t, "-outer")
+    if use_loop {
+        for part in str_split(t, ".") {
+            return Some(part)
+        }
+    }
+    match some_index(t) {
+        Some(part) => return Some(part),
+        None => return Some(part),
+    }
+}
+
+fn shadowed_plain(t: str) -> str {
+    let part = str_concat(t, "-outer")
+    let parts = str_split(t, ".")
+    for part in parts {
+        return part
+    }
+    return part
+}
+
+fn from_closure(t: str) -> opt[str] {
+    match some_index(t) {
+        Some(part) => {
+            let again = fn() -> opt[str] { return Some(part) }
+            match again() {
+                Some(first) => { if str_len(first) == 0 { return None } }
+                None => { return None }
+            }
+            return again()
+        }
+        None => return None,
+    }
+}
+
 // Reuses freed blocks of the same size, so a dangling payload changes.
 fn churn(t: str) -> i64 {
     let a = str_concat(t, "#")
@@ -7618,6 +7654,12 @@ pub fn main() uses [IO] {
     show(some_field("pair"), t)
     show(some_binding(t), t)
     show(some_arm(t), t)
+    show(shadowed(t, true), t)
+    show(shadowed(t, false), t)
+    show(from_closure(t), t)
+    let plain = shadowed_plain(t)
+    print_i64(churn(t))
+    print(plain)
     match ok_index(t) {
         Ok(v) => { print_i64(churn(t)) print(v) }
         Err(e) => print(e),
@@ -7648,10 +7690,11 @@ pub fn main() uses [IO] {
     let _ = std::fs::remove_file(&path);
     assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
     let tail = "tail-segment-0123456789";
-    let whole = format!("head-segment-0123456789.{tail}");
+    let head = "head-segment-0123456789";
+    let whole = format!("{head}.{tail}");
     assert_eq!(
         stdout_norm(&run).trim(),
-        format!("{tail}\npair-r\n{tail}\n{tail}\n25\n{tail}\n25\n{tail}\n{whole}\n25\n{whole}")
+        format!("{tail}\npair-r\n{tail}\n{tail}\n{head}\n{tail}\n{tail}\n25\n{head}\n25\n{tail}\n25\n{tail}\n{whole}\n25\n{whole}")
     );
 
     // Reading freed memory can still print the right text, so check the C too.
@@ -7662,7 +7705,6 @@ pub fn main() uses [IO] {
         "isurus_res_str_str_err(isurus_str_inc(isurus_vec_str_at(",
         "isurus_opt_str_some(isurus_str_inc((pair).right))",
         "isurus_opt_str_some(isurus_str_inc(t))",
-        "__isurus_ret = isurus_opt_str_some(part);",
         " = isurus_opt_str_some(isurus_str_inc(part));",
     ] {
         assert!(c.contains(retained), "missing `{retained}` in:\n{c}");

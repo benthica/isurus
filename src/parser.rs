@@ -701,7 +701,13 @@ impl<'a> Parser<'a> {
         if !self.expect(TokenKind::Fn, "'fn'") {
             return None;
         }
-        let (name, _) = self.expect_ident("function name")?;
+        let (name, name_span) = self.expect_ident("function name")?;
+        if is_extern && crate::loader::extern_link_name(&name) != name {
+            self.err(
+                name_span,
+                format!("extern function name '{name}' contains a sequence reserved for module mangling"),
+            );
+        }
         let mut type_params = Vec::new();
         let mut type_param_bounds: Vec<(String, Vec<String>)> = Vec::new();
         if self.peek().kind == TokenKind::LBracket {
