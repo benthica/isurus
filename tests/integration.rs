@@ -7833,7 +7833,7 @@ fn show(got: opt[str], t: str) uses [IO] {
 }
 
 fn show_res(got: res[str, str], t: str) uses [IO] {
-    let n = churn(t)
+    print_i64(churn(t))
     match got {
         Ok(v) => print(str_concat("ok ", v)),
         Err(e) => print(str_concat("err ", e)),
@@ -7887,23 +7887,146 @@ pub fn main() uses [IO] {
     assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
     let expected = [
         "tail-segment-0123456789",
+        "25",
         "ok head-segment-0123456789",
+        "25",
         "err tail-segment-0123456789",
         "head-segment-0123456789.tail-segment-0123456789+",
         "1",
         "tail-segment-0123456789",
         "head-segment-0123456789.tail-segment-0123456789=v",
         "head-segment-0123456789",
+        "25",
         "err tail-segment-0123456789",
         "head-segment-0123456789",
         "tail-segment-0123456789",
+        "25",
         "err tail-segment-0123456789",
+        "25",
         "ok head-segment-0123456789",
         "tail-segment-0123456789",
         "head-segment-0123456789.tail-segment-0123456789-arg",
         "head-segment-0123456789.tail-segment-0123456789",
         "head-segment-0123456789.tail-segment-0123456789-loop",
         "tail-segment-0123456789",
+    ];
+    assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
+}
+
+// Covers enum payloads, reassigning a variable while it is being matched, and
+// locals shared with threads. Also runs in the sanitizer job.
+#[test]
+fn enum_match_and_spawn_values_own_their_payload() {
+    let path = std::env::temp_dir().join(format!("isurus_enum_owner_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod en
+
+enum Msg { Text(str), Many(vec[str]), Empty }
+
+struct Env { msg: Msg, id: i64 }
+
+fn make(t: str, many: bool) -> Msg {
+    let parts = str_split(t, ".")
+    let m = Msg.Text(parts[1])
+    if many {
+        return Msg.Many(parts)
+    }
+    return m
+}
+
+fn swap(t: str) uses [IO] {
+    let mut m = make(t, false)
+    match m {
+        Msg.Text(x) => {
+            m = Msg.Text(str_concat(t, "-new"))
+            print_i64(str_len(str_concat(t, "#")))
+            print(x)
+        }
+        Msg.Many(xs) => print_i64(xs.len()),
+        Msg.Empty => print("empty"),
+    }
+    let mut o = Some(str_concat(t, "-first"))
+    match o {
+        Some(x) => {
+            o = None
+            print_i64(str_len(str_concat(t, "-fresh")))
+            print(x)
+        }
+        None => print("none"),
+    }
+}
+
+fn work(o: opt[str], s: str) {
+    match o {
+        Some(x) => { if !str_eq(x, s) { exit_bad() } }
+        None => exit_bad(),
+    }
+}
+
+fn exit_bad() -> i64 {
+    let xs: vec[i64] = [1]
+    return xs[5]
+}
+
+fn threads(t: str) {
+    let mut i = 0
+    while i < 20 {
+        scope {
+            let s = str_concat(t, "-thread")
+            let mut o = Some(s)
+            spawn work(o, s)
+            o = Some(str_concat(t, "-other"))
+            spawn work(Some(str_concat(t, "-x")), str_concat(t, "-x"))
+            if i == 15 { break }
+        }
+        i = i + 1
+    }
+}
+
+fn show(m: Msg) uses [IO] {
+    match m {
+        Msg.Text(x) => print(x),
+        Msg.Many(xs) => print(xs[0]),
+        Msg.Empty => print("empty"),
+    }
+}
+
+fn body() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    show(make(t, false))
+    show(make(t, true))
+    let e = Env { msg: make(t, true), id: 7 }
+    show(e.msg)
+    let ms = [make(t, false), Msg.Empty]
+    show(ms[0])
+    show(ms[1])
+    swap(t)
+    threads(t)
+}
+
+pub fn main() uses [IO] {
+    body()
+}
+"##,
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let expected = [
+        "tail-segment-0123456789",
+        "head-segment-0123456789",
+        "head-segment-0123456789",
+        "tail-segment-0123456789",
+        "empty",
+        "48",
+        "tail-segment-0123456789",
+        "53",
+        "head-segment-0123456789.tail-segment-0123456789-first",
     ];
     assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
 }

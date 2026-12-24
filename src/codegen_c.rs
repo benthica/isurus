@@ -465,7 +465,8 @@ struct CGen<'a> {
     /// `match` and `for` bindings in scope, which never own their value, with
     /// the number of `rc_scopes` open when each was declared.
     borrowed_bindings: Vec<(String, usize)>,
-    scope_stack: Vec<String>,
+    /// Open `scope` blocks, with the number of `rc_scopes` open outside each.
+    scope_stack: Vec<(String, usize)>,
     trampolines: String,
     fn_locals: HashSet<String>,
     fn_wrappers: HashSet<String>,
@@ -801,16 +802,22 @@ impl<'a> CGen<'a> {
         }
     }
 
-    fn struct_has_rc_fields_inner(&self, name: &str, visited: &mut HashSet<String>) -> bool {
+    fn named_has_rc_inner(&self, name: &str, visited: &mut HashSet<String>) -> bool {
         if !visited.insert(name.to_string()) {
             return false;
         }
-        let Some(s) = self.structs.get(name) else {
-            return false;
-        };
-        s.fields
-            .iter()
-            .any(|f| self.type_has_rc_inner(&f.ty, visited))
+        if let Some(s) = self.structs.get(name) {
+            return s
+                .fields
+                .iter()
+                .any(|f| self.type_has_rc_inner(&f.ty, visited));
+        }
+        self.enums.get(name).is_some_and(|e| {
+            e.variants
+                .iter()
+                .filter_map(|v| v.payload.as_ref())
+                .any(|ty| self.type_has_rc_inner(ty, visited))
+        })
     }
 
     /// True when a value of `ty` owns heap/RC payload that must be dropped.
@@ -822,7 +829,7 @@ impl<'a> CGen<'a> {
                 self.type_has_rc_inner(ok, visited) || self.type_has_rc_inner(err, visited)
             }
             t if t.is_rc() => true,
-            Type::Named(n) => self.struct_has_rc_fields_inner(n, visited),
+            Type::Named(n) => self.named_has_rc_inner(n, visited),
             _ => false,
         }
     }
@@ -832,19 +839,39 @@ impl<'a> CGen<'a> {
         self.type_has_rc_inner(ty, &mut visited)
     }
 
-    fn struct_has_rc_fields(&self, name: &str) -> bool {
+    fn named_has_rc(&self, name: &str) -> bool {
         let mut visited = HashSet::new();
-        self.struct_has_rc_fields_inner(name, &mut visited)
+        self.named_has_rc_inner(name, &mut visited)
     }
 
     fn is_managed_ty(&self, ty: &Type) -> bool {
         match ty {
             Type::Str => true,
             t if t.is_rc() => true,
-            Type::Named(n) => self.struct_has_rc_fields(n),
+            Type::Named(n) => self.named_has_rc(n),
             Type::Opt(inner) => self.is_managed_ty(inner),
             Type::Res(ok, err) => self.is_managed_ty(ok) || self.is_managed_ty(err),
             _ => false,
+        }
+    }
+
+    /// Only the string table is locked; closure, vec and map counts are not atomic.
+    fn rc_is_thread_safe(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Opt(inner) => self.rc_is_thread_safe(inner),
+            Type::Res(ok, err) => self.rc_is_thread_safe(ok) && self.rc_is_thread_safe(err),
+            Type::Named(name) => {
+                self.structs
+                    .get(name)
+                    .is_none_or(|s| s.fields.iter().all(|f| self.rc_is_thread_safe(&f.ty)))
+                    && self.enums.get(name).is_none_or(|e| {
+                        e.variants
+                            .iter()
+                            .filter_map(|v| v.payload.as_ref())
+                            .all(|ty| self.rc_is_thread_safe(ty))
+                    })
+            }
+            other => !other.is_rc(),
         }
     }
 
@@ -1790,7 +1817,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
             self.out
                 .push_str(&format!("}} isurus_struct_{};\n", s.name));
-            if self.struct_has_rc_fields(&s.name) {
+            if self.named_has_rc(&s.name) {
                 let ct = format!("isurus_struct_{}", s.name);
                 self.out.push_str(&format!(
                     "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
@@ -2000,7 +2027,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     }
                     self.out
                         .push_str(&format!("}} isurus_struct_{};\n", s.name));
-                    if self.struct_has_rc_fields(&s.name) {
+                    if self.named_has_rc(&s.name) {
                         let ct = format!("isurus_struct_{}", s.name);
                         self.out.push_str(&format!(
                             "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
@@ -2042,7 +2069,14 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         }
                         self.out.push_str("    } data;\n");
                     }
-                    self.out.push_str(&format!("}} isurus_enum_{};\n\n", e.name));
+                    self.out.push_str(&format!("}} isurus_enum_{};\n", e.name));
+                    if self.named_has_rc(&e.name) {
+                        let ct = format!("isurus_enum_{}", e.name);
+                        self.out.push_str(&format!(
+                            "static inline {ct} {ct}_inc({ct} e);\nstatic inline void {ct}_dec({ct} e);\n"
+                        ));
+                    }
+                    self.out.push('\n');
                 }
                 TypeDeclItem::Compound(c_idx) => {
                     self.emit_generic_def(&compound_generics[c_idx]);
@@ -2072,7 +2106,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
             self.out
                 .push_str(&format!("}} isurus_struct_{};\n", s.name));
-            if self.struct_has_rc_fields(&s.name) {
+            if self.named_has_rc(&s.name) {
                 let ct = format!("isurus_struct_{}", s.name);
                 self.out.push_str(&format!(
                     "static inline {} {}_inc({} s);\nstatic inline void {}_dec({} s);\n",
@@ -2105,7 +2139,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             .pqc_structs
             .iter()
             .chain(&self.module.structs)
-            .filter(|s| self.struct_has_rc_fields(&s.name))
+            .filter(|s| self.named_has_rc(&s.name))
             .collect();
         for s in &rc_structs {
             let ct = format!("isurus_struct_{}", s.name);
@@ -2139,6 +2173,32 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
         if !rc_structs.is_empty() {
             self.out.push('\n');
+        }
+        let rc_enums: Vec<&EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.named_has_rc(&e.name))
+            .collect();
+        for e in &rc_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            for (op, ret, tail) in [("inc", ct.as_str(), "    return e;\n"), ("dec", "void", "")] {
+                self.out.push_str(&format!(
+                    "static inline {ret} {ct}_{op}({ct} e) {{\n    switch (e.tag) {{\n"
+                ));
+                for v in &e.variants {
+                    if let Some(ty) = v.payload.as_ref().filter(|ty| self.ty_needs_rc(ty)) {
+                        self.out.push_str(&format!(
+                            "    case ISURUS_TAG_{}_{}: {}_{op}(e.data.{}); break;\n",
+                            e.name,
+                            v.name,
+                            self.c_type(ty),
+                            v.name
+                        ));
+                    }
+                }
+                self.out.push_str(&format!("    default: break;\n    }}\n{tail}}}\n"));
+            }
         }
 
         // 4c. #[derive(Json)] / @derive(Json) serializers and depth-bounded decoders
@@ -2435,7 +2495,11 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             .type_info
             .expr_types
             .get(&expr.span)
-            .filter(|ty| matches!(ty, Type::Str | Type::Opt(_) | Type::Res(_, _)))
+            .filter(|ty| match ty {
+                Type::Str | Type::Opt(_) | Type::Res(_, _) => true,
+                Type::Named(name) => self.enums.contains_key(name),
+                _ => false,
+            })
             .filter(|ty| self.is_managed_ty(ty))
             .cloned();
         match owned_ty {
@@ -2457,7 +2521,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
-    fn emit_opt_res_drop(
+    fn emit_scrutinee_drop(
         &self,
         ty: &Type,
         scrutinee: &Expr,
@@ -2468,7 +2532,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         if Self::is_borrowed_alias(&scrutinee.kind) {
             return;
         }
-        if matches!(ty, Type::Opt(_) | Type::Res(_, _)) && self.is_managed_ty(ty) {
+        if self.is_managed_ty(ty) {
             let ct = self.c_type(ty);
             out.push_str(&format!("{pad}{ct}_dec({tmp});\n"));
         }
@@ -2513,8 +2577,8 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         self.is_managed_ty(ty) && self.value_needs_retain(&payload.kind, returned)
     }
 
-    /// Enum and wrapper values are never released, so they only take their own
-    /// reference when they outlive the function that built them.
+    /// `secret`, `untrusted`, `canary` and `uncertain` values are never released,
+    /// so they only take their own reference when returned directly.
     fn retain_if_returned(&mut self, payload: &Expr, val_c: String) -> String {
         if !self.returned_payloads.contains(&payload.span) {
             return val_c;
@@ -2719,6 +2783,12 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
     fn emit_dec_to_depth(&mut self, target_depth: usize, indent: usize) {
         let pad = "    ".repeat(indent);
+        for (sname, depth) in self.scope_stack.iter().rev() {
+            if *depth >= target_depth {
+                self.out
+                    .push_str(&format!("{pad}isurus_scope_join(&{sname});\n"));
+            }
+        }
         for zscope in self.zeroize_scopes.iter().skip(target_depth).rev() {
             for vname in zscope.iter().rev() {
                 self.out.push_str(&format!(
@@ -2824,6 +2894,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         || c.starts_with("isurus_map_")
                         || c.starts_with("isurus_opt_")
                         || c.starts_with("isurus_res_")
+                        || c.starts_with("isurus_enum_")
                 }) {
                     if ct == "isurus_str" {
                         if Self::is_self_str_concat(name, &value.kind)
@@ -3085,18 +3156,23 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let scrut_ct = self.c_type(&scrut_ty);
                 let stmp = self.fresh_tmp("match");
                 self.out.push_str(&format!("{}{{\n", pad));
+                // The match holds its own reference: an arm may reassign the matched
+                // variable, and leaving an arm early must release a temporary.
+                let mut scrut_scope = Vec::new();
+                let scrut_c = if !self.is_managed_ty(&scrut_ty) {
+                    scrut_c
+                } else {
+                    scrut_scope.push((stmp.clone(), scrut_ct.clone()));
+                    if Self::is_borrowed_alias(&scrutinee.kind) {
+                        format!("{scrut_ct}_inc({scrut_c})")
+                    } else {
+                        scrut_c
+                    }
+                };
                 self.out.push_str(&format!(
                     "{}    {} {} = {};\n",
                     pad, scrut_ct, stmp, scrut_c
                 ));
-                // The scope owns the scrutinee, so leaving an arm early releases it.
-                let mut scrut_scope = Vec::new();
-                if matches!(scrut_ty, Type::Opt(_) | Type::Res(_, _))
-                    && self.is_managed_ty(&scrut_ty)
-                    && !Self::is_borrowed_alias(&scrutinee.kind)
-                {
-                    scrut_scope.push((stmp.clone(), scrut_ct));
-                }
                 self.rc_scopes.push(scrut_scope);
                 self.zeroize_scopes.push(Vec::new());
                 if pqc::contains_secret(&scrut_ty) {
@@ -3144,22 +3220,23 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let sname = self.fresh_tmp("scope");
                 self.out.push_str(&format!("{}{{\n", pad));
                 self.out.push_str(&format!("{}    isurus_scope {} = isurus_scope_new();\n", pad, sname));
-                self.scope_stack.push(sname.clone());
+                self.scope_stack.push((sname.clone(), self.rc_scopes.len()));
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
                 for s in body {
                     self.emit_stmt(s, f, indent + 1);
                 }
+                // Threads may still read locals of the block.
+                self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sname));
                 self.emit_dec_top_scope(indent + 1);
                 self.scope_stack.pop();
-                self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sname));
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Spawn { callee, args, .. } => {
                 let scope_var = self
                     .scope_stack
                     .last()
-                    .cloned()
+                    .map(|(name, _)| name.clone())
                     .unwrap_or_else(|| "__isurus_missing_scope".to_string());
                 let tid = self.fresh_tmp("tramp");
                 let arg_struct = format!("{}_args", tid);
@@ -3225,14 +3302,32 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 } else {
                     tdef.push_str(&format!("    {call};\n"));
                 }
+                let owned_args: Vec<Option<String>> = args
+                    .iter()
+                    .map(|a| {
+                        let ty = self.type_info.expr_types.get(&a.span)?;
+                        (self.is_managed_ty(ty) && self.rc_is_thread_safe(ty))
+                            .then(|| self.c_type(ty))
+                    })
+                    .collect();
+                for (i, ct) in owned_args.iter().enumerate() {
+                    if let Some(ct) = ct {
+                        tdef.push_str(&format!("    {ct}_dec(__a->a{i});\n"));
+                    }
+                }
                 tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
                 self.trampolines.push_str(&tdef);
 
                 // Emit heap-allocated args and isurus_scope_spawn call
                 let mut prelude = String::new();
                 let mut eval_args = Vec::new();
-                for a in args {
-                    eval_args.push(self.emit_expr(a, f, indent, &mut prelude));
+                for (a, owned) in args.iter().zip(&owned_args) {
+                    let val = self.emit_expr(a, f, indent, &mut prelude);
+                    // The spawner may reassign its variable while the thread runs.
+                    eval_args.push(match owned {
+                        Some(ct) if Self::is_borrowed_alias(&a.kind) => format!("{ct}_inc({val})"),
+                        _ => val,
+                    });
                 }
                 self.out.push_str(&prelude);
                 let ap = self.fresh_tmp("sarg");
@@ -3336,7 +3431,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         ));
                     }
                     self.end_temp_drops(indent + 1);
-                    for sv in self.scope_stack.clone().into_iter().rev() {
+                    for (sv, _) in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent + 1, &moved_vars);
@@ -3347,7 +3442,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
                 None => {
-                    for sv in self.scope_stack.clone().into_iter().rev() {
+                    for (sv, _) in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}isurus_scope_join(&{});\n", pad, sv));
                     }
                     self.emit_dec_all_scopes(indent, &[]);
@@ -4467,7 +4562,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             } => match payload {
                 Some(p) => {
                     let raw = self.emit_expr(p, f, indent, prelude);
-                    let pc = self.retain_if_returned(p, raw);
+                    let payload_ty = self.type_info.expr_types.get(&p.span).cloned();
+                    let pc = match payload_ty {
+                        Some(ty) if self.payload_needs_retain(p, &ty) => {
+                            format!("{}_inc({})", self.c_type(&ty), raw)
+                        }
+                        _ => raw,
+                    };
                     format!(
                         "((isurus_enum_{}){{ .tag = ISURUS_TAG_{}_{}, .data = {{ .{} = {} }} }})",
                         enum_name, enum_name, variant, variant, pc
@@ -4883,7 +4984,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
                 // Collect scope joins, zeroize, RC dec, and frame pop for early return
                 let mut dec_lines = String::new();
-                for sv in self.scope_stack.iter().rev() {
+                for (sv, _) in self.scope_stack.iter().rev() {
                     dec_lines.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                 }
                 for scope in self.zeroize_scopes.iter().rev() {
@@ -5165,7 +5266,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         "{pad}isurus_secret_barrier(&{stmp}, sizeof({stmp}));\n{pad}isurus_zeroize(&{stmp}, sizeof({stmp}));\n"
                     ));
                 }
-                self.emit_opt_res_drop(&scrut_ty, scrutinee, &stmp, &pad, prelude);
+                self.emit_scrutinee_drop(&scrut_ty, scrutinee, &stmp, &pad, prelude);
                 rtmp
             }
         }
