@@ -39,7 +39,8 @@ pub fn test_json_invalid_inputs() -> bool {
 pub fn test_snapshot_roundtrip_and_invalid_load() -> bool
     uses [FS.Read, FS.Write]
 {
-    let path = "/tmp/isurus_json_snapshot_test.json"
+    // Relative path: works on every OS (a hardcoded /tmp does not exist on Windows).
+    let path = "isurus_json_snapshot_test.json"
     let payload = "{\"name\":\"isurus\",\"esc\":\"a\\\"b\\\\c\\nd\",\"ok\":true}"
     match snapshot_save(path, payload) {
         Ok(_) => {}
@@ -82,6 +83,10 @@ pub fn test_snapshot_roundtrip_and_invalid_load() -> bool
                 return false
             }
         }
+    }
+    match fs_remove(path) {
+        Ok(_) => {}
+        Err(_) => { return false }
     }
     return true
 }

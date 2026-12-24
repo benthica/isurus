@@ -1,0 +1,5 @@
+# Dependency checksums in isurus.lock hash raw file bytes, so hashed inputs must
+# check out with LF on every platform, regardless of core.autocrlf.
+*.isr        text eol=lf
+isurus.toml  text eol=lf
+isurus.lock  text eol=lf
