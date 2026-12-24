@@ -108,8 +108,19 @@ static inline int isurus_check_max_bytes(const char* s, size_t max_bytes, size_t
 }
 
 /* Global Perceus RC telemetry (useful for leak & reuse verification) */
-static int64_t isurus_rc_live_allocs = 0;
+static volatile int64_t isurus_rc_live_allocs = 0;
 static int64_t isurus_rc_in_place_reuses = 0;
+
+/* Spawned threads allocate and drop values too, so the count is atomic. */
+static inline void isurus_rc_live_add(int64_t delta) {
+#ifdef _MSC_VER
+    InterlockedExchangeAdd64((volatile LONG64*)&isurus_rc_live_allocs, delta);
+#elif defined(__GNUC__) || defined(__clang__)
+    __atomic_fetch_add(&isurus_rc_live_allocs, delta, __ATOMIC_RELAXED);
+#else
+    isurus_rc_live_allocs += delta;
+#endif
+}
 
 /* isurus_str_len is defined after the Perceus RC string table below for O(1) cached length. */
 
@@ -746,7 +757,9 @@ static inline isurus_str isurus_str_inc(isurus_str s) {
     return s;
 }
 
-static inline void isurus_str_dec(isurus_str s) {
+static inline void isurus_zeroize(void* ptr, size_t len);
+
+static inline void isurus_str_release(isurus_str s, bool wipe) {
     if (!s || isurus_str_rc_live_fast() == 0) return;
     uintptr_t to_free = 0U;
     isurus_str_rc_lock();
@@ -778,8 +791,18 @@ static inline void isurus_str_dec(isurus_str s) {
     }
     isurus_str_rc_unlock();
     if (to_free != 0U) {
+        if (wipe) isurus_zeroize((void*)to_free, strlen((const char*)to_free));
         free((void*)to_free);
     }
+}
+
+static inline void isurus_str_dec(isurus_str s) {
+    isurus_str_release(s, false);
+}
+
+/* Drops a secret[str]: the last reference clears the bytes before freeing them. */
+static inline void isurus_str_dec_wipe(isurus_str s) {
+    isurus_str_release(s, true);
 }
 
 static inline int64_t isurus_str_rc_live(void) {
@@ -1890,19 +1913,33 @@ typedef struct {
     void (*drop)(void*);
 } isurus_closure_env_hdr;
 
+/* Closures can be shared with spawned threads, so their count is atomic. */
 static inline void isurus_closure_env_inc(void* env) {
     if (!env) return;
     isurus_closure_env_hdr* hdr = (isurus_closure_env_hdr*)env;
-    if (hdr->rc != UINT64_MAX) hdr->rc++;
+#ifdef _MSC_VER
+    InterlockedIncrement64((volatile LONG64*)&hdr->rc);
+#elif defined(__GNUC__) || defined(__clang__)
+    __atomic_fetch_add(&hdr->rc, 1U, __ATOMIC_RELAXED);
+#else
+    hdr->rc++;
+#endif
 }
 
 static inline void isurus_closure_env_dec(void* env) {
     if (!env) return;
     isurus_closure_env_hdr* hdr = (isurus_closure_env_hdr*)env;
-    if (hdr->rc == UINT64_MAX) return;
-    if (--hdr->rc == 0) {
+    uint64_t left;
+#ifdef _MSC_VER
+    left = (uint64_t)InterlockedDecrement64((volatile LONG64*)&hdr->rc);
+#elif defined(__GNUC__) || defined(__clang__)
+    left = __atomic_sub_fetch(&hdr->rc, 1U, __ATOMIC_ACQ_REL);
+#else
+    left = --hdr->rc;
+#endif
+    if (left == 0) {
         if (hdr->drop) hdr->drop(env);
-        if (isurus_rc_live_allocs > 0) isurus_rc_live_allocs--;
+        isurus_rc_live_add(-1);
         free(env);
     }
 }
@@ -1981,7 +2018,7 @@ static inline void isurus_closure_env_dec(void* env) {
         b->len = 0; \
         b->cap = 0; \
         b->data = NULL; \
-        isurus_rc_live_allocs++; \
+        isurus_rc_live_add(1); \
         return b; \
     } \
     static inline NAME NAME##_inc(NAME v) { \
@@ -1996,7 +2033,7 @@ static inline void isurus_closure_env_dec(void* env) {
             for (int64_t i = 0; i < v->len; i++) { ELEM_DEC(v->data[i]); } \
             free(v->data); \
             free(v); \
-            isurus_rc_live_allocs--; \
+            isurus_rc_live_add(-1); \
         } \
     } \
     static inline NAME NAME##_ensure_unique(NAME v) { \
@@ -2882,7 +2919,7 @@ static inline bool isurus_eq_str(isurus_str a, isurus_str b) {
         m->len = 0; \
         m->cap = 0; \
         m->entries = NULL; \
-        isurus_rc_live_allocs++; \
+        isurus_rc_live_add(1); \
         return m; \
     } \
     static inline NAME NAME##_inc(NAME m) { \
@@ -2897,7 +2934,7 @@ static inline bool isurus_eq_str(isurus_str a, isurus_str b) {
             for (int64_t i = 0; i < m->len; i++) { KEY_DEC(m->entries[i].key); VAL_DEC(m->entries[i].val); } \
             free(m->entries); \
             free(m); \
-            isurus_rc_live_allocs--; \
+            isurus_rc_live_add(-1); \
         } \
     } \
     static inline NAME NAME##_ensure_unique(NAME m) { \

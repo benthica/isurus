@@ -224,6 +224,7 @@ jobs:
           cargo test --release --locked --test integration returned_opt_res_payloads_own_their_reference -- --nocapture
           cargo test --release --locked --test integration opt_res_locals_own_and_release_their_payload -- --nocapture
           cargo test --release --locked --test integration enum_match_and_spawn_values_own_their_payload -- --nocapture
+          cargo test --release --locked --test integration wrapper_values_and_shared_closures_own_their_payload -- --nocapture
       - name: Verify runtime/isurus_simd.h under ASan/UBSan/LSan (all 3 modes)
         run: |
           cc -std=c99 -Wall -Wextra -Werror -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_vec && /tmp/adv_vec
