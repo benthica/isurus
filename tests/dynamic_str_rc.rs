@@ -1,6 +1,9 @@
 use std::fs;
 use std::process::Command;
 
+#[path = "../src/cc.rs"]
+mod cc;
+
 fn isurus_bin() -> &'static str {
     env!("CARGO_BIN_EXE_isurus")
 }
@@ -315,4 +318,52 @@ pub fn main() uses [IO] {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(stdout_norm(&out).trim(), "3\n0\n0");
+}
+
+// A secret string can share its bytes with a plain reference, for example after
+// `declassify`. Whichever drops last has to clear them.
+#[test]
+fn secret_string_is_cleared_when_a_plain_reference_drops_last() {
+    let dir = std::env::temp_dir().join(format!("isurus_secret_wipe_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/isurus_rt.h").replace('\\', "/");
+    let c_path = dir.join("wipe.c");
+    let exe = cc::exe_path(&dir.join("wipe"));
+    let program = r#"/* Match the runtime's feature macros: it is not the first include here. */
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+static void check_free(void* p);
+#define free check_free
+#include "isurus_rt.h"
+#undef free
+
+static int leaked;
+static void check_free(void* p) {
+    if (p && !memcmp(p, "topsecret", 9)) leaked++;
+    (free)(p);
+}
+
+int main(void) {
+    isurus_str a = isurus_str_concat("top", "secret-value");
+    isurus_str_inc(a);
+    isurus_str_dec_wipe(a);
+    isurus_str_dec(a);
+    if (leaked) return 1;
+
+    a = isurus_str_concat("top", "secret-value");
+    isurus_str_inc(a);
+    isurus_str_dec_wipe(a);
+    a = isurus_str_concat_take(a, "-more");
+    if (leaked) return 2;
+    if (strcmp(a, "topsecret-value-more") != 0) return 3;
+    isurus_str_dec(a);
+    return isurus_str_rc_live() == 0 ? 0 : 4;
+}
+"#;
+    std::fs::write(&c_path, program.replace("isurus_rt.h", &runtime)).unwrap();
+    cc::compile_c(&c_path, &exe, cc::OptLevel::Release).unwrap();
+    let status = std::process::Command::new(&exe).status().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(status.code(), Some(0));
 }

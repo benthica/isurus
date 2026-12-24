@@ -8030,3 +8030,216 @@ pub fn main() uses [IO] {
     ];
     assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
 }
+
+// Covers secret/untrusted/canary/uncertain payloads and a closure shared by
+// several threads. Also runs in the sanitizer job.
+#[test]
+fn wrapper_values_and_shared_closures_own_their_payload() {
+    let path = std::env::temp_dir().join(format!("isurus_wrap_owner_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod wr
+
+struct Box { note: untrusted[str], id: i64 }
+
+fn taint(t: str) -> untrusted[str] {
+    let parts = str_split(t, ".")
+    let u = untrusted(parts[1])
+    return u
+}
+
+fn direct(t: str) -> untrusted[str] {
+    let parts = str_split(t, ".")
+    return untrusted(parts[0])
+}
+
+fn key(t: str) -> secret[str] {
+    let parts = str_split(t, ".")
+    let k = secret(parts[1])
+    return k
+}
+
+fn lure(t: str) -> canary[str] {
+    let parts = str_split(t, ".")
+    let c = canary(parts[0])
+    return c
+}
+
+fn guess(t: str, conf: f64) -> uncertain[str] {
+    let parts = str_split(t, ".")
+    let g = uncertain(parts[1], conf)
+    return g
+}
+
+fn plain(t: str) -> str {
+    let u = taint(t)
+    return trust(u)
+}
+
+fn pass(u: untrusted[str]) -> untrusted[str] {
+    return u
+}
+
+fn from_match(o: opt[str]) -> untrusted[str] {
+    let mut u = untrusted("none")
+    match o {
+        Some(x) => { u = untrusted(x) }
+        None => { u = untrusted("missing") }
+    }
+    return u
+}
+
+fn maybe(t: str, ok: bool) -> res[untrusted[str], str] {
+    if ok {
+        return Ok(taint(t))
+    }
+    return Err(str_concat(t, "-bad"))
+}
+
+fn chain(t: str, ok: bool) -> res[str, str] {
+    let u = maybe(t, ok)?
+    return Ok(str_concat(trust(u), "!"))
+}
+
+fn show(r: res[str, str]) uses [IO] {
+    match r {
+        Ok(v) => print(v),
+        Err(e) => print(e),
+    }
+}
+
+fn run(f: fn(i64) -> i64, want: i64) {
+    let mut i = 0
+    while i < 200 {
+        let g = f
+        if g(i) != i + want { exit_bad() }
+        i = i + 1
+    }
+}
+
+fn exit_bad() -> i64 {
+    let xs: vec[i64] = [1]
+    return xs[5]
+}
+
+fn closures(t: str) {
+    let n = str_len(t)
+    let add = fn(x: i64) -> i64 { return x + n }
+    scope {
+        spawn run(add, n)
+        spawn run(add, n)
+        spawn run(add, n)
+        run(add, n)
+    }
+}
+
+fn total(xs: vec[i64], x: i64) -> i64 {
+    let ys = xs
+    return x + ys[0] + ys.len()
+}
+
+fn shared_vec() -> i64 {
+    let v = [3, 2, 1, 0]
+    let mut seen = 0
+    scope {
+        let mut k = 0
+        while k < 8 {
+            spawn run(fn(x: i64) -> i64 { return total(v, x) }, 7)
+            let copy = v
+            seen = seen + copy.len()
+            k = k + 1
+        }
+    }
+    return seen + v.len()
+}
+
+fn check(k: secret[str], t: str) -> bool {
+    let same = secret(str_concat(t, ""))
+    return ct_eq(k, same)
+}
+
+fn body() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    print(trust(taint(t)))
+    print(trust(direct(t)))
+    print(plain(t))
+    print(declassify(key(t)))
+    let k = key(t)
+    let k2 = k
+    print(declassify(k2))
+    print_bool(check(k, "tail-segment-0123456789"))
+    print_bool(check(k, "other"))
+    let c = lure(t)
+    let c2 = c
+    match settle(guess(t, 0.9), 0.5) {
+        Some(v) => print(v),
+        None => print("unsure"),
+    }
+    match settle(guess(t, 0.1), 0.5) {
+        Some(v) => print(v),
+        None => print("unsure"),
+    }
+    print(trust(pass(taint(t))))
+    print(trust(from_match(Some(str_concat(t, "-m")))))
+    show(chain(t, true))
+    show(chain(t, false))
+    let b = Box { note: taint(t), id: 3 }
+    print(trust(b.note))
+    let us = [taint(t), direct(t)]
+    print(trust(us[1]))
+    let mut u = taint(t)
+    let mut i = 0
+    while i < 3 {
+        u = untrusted(str_concat(trust(u), "+"))
+        i = i + 1
+    }
+    print(trust(u))
+    closures(t)
+    print_i64(shared_vec())
+}
+
+pub fn main() uses [IO] {
+    body()
+}
+"##,
+    )
+    .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let emitted = Command::new(isurus_bin())
+        .args(["emit-c", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let expected = [
+        "tail-segment-0123456789",
+        "head-segment-0123456789",
+        "tail-segment-0123456789",
+        "tail-segment-0123456789",
+        "tail-segment-0123456789",
+        "true",
+        "false",
+        "tail-segment-0123456789",
+        "unsure",
+        "tail-segment-0123456789",
+        "head-segment-0123456789.tail-segment-0123456789-m",
+        "tail-segment-0123456789!",
+        "head-segment-0123456789.tail-segment-0123456789-bad",
+        "tail-segment-0123456789",
+        "head-segment-0123456789",
+        "tail-segment-0123456789+++",
+        "36",
+    ];
+    assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
+
+    // Wiping a secret clears its pointer, so the release has to come first.
+    let c = stdout_norm(&emitted);
+    assert!(c.contains("isurus_secret_str_dec(isurus_secret_str w) { isurus_str_dec_wipe(w.value); }"));
+    let body = &c[c.rfind("isurus_fn_body(void)").expect("body is emitted")..];
+    let release = body.find("isurus_secret_str_dec(k);").expect("secret is released");
+    let wipe = body.find("isurus_zeroize(&k, sizeof(k));").expect("secret is wiped");
+    assert!(release < wipe);
+}
