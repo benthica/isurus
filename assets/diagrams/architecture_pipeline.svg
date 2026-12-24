@@ -98,7 +98,7 @@
     <rect x="702" y="96" width="10" height="86" rx="4" fill="#134E4A"/>
     <text x="726" y="121" class="font-sans card-title" style="fill:#134E4A;">3A. STRICT ISO C99 AOT BACKEND</text>
     <text x="726" y="142" class="font-sans card-sub">Production native binaries via clang / gcc / msvc / zig cc (-O3)</text>
-    <text x="726" y="164" class="font-mono code">Linux · macOS · Windows · Audited yant_rt.h (7,374 LOC)</text>
+    <text x="726" y="164" class="font-mono code">Linux · macOS · Windows · yant_rt.h (7,374 LOC)</text>
   </g>
 
   <!-- Backend B: Cranelift JIT -->
