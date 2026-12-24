@@ -97,20 +97,22 @@ pub fn emit_with_hook_options(
     let rt = filter_runtime_header(include_str!("../runtime/isurus_rt.h"), &gen.out, hook);
     format!(
         "{}\n{}\n{}\n{}\n{}",
-        rt, UNUSED_HELPERS_PUSH, hook, gen.out, UNUSED_HELPERS_POP
+        rt, CLANG_WARNINGS_PUSH, hook, gen.out, CLANG_WARNINGS_POP
     )
 }
 
 /// Codegen emits a full set of `static inline` helpers per instantiated type
 /// (`isurus_vec_*`, `isurus_opt_*`, `isurus_bytes_*`, ...), and most programs
-/// call only some of them. Clang, unlike GCC, reports each unused one, which
-/// breaks strict `-Wall -Wextra -Werror` builds.
-const UNUSED_HELPERS_PUSH: &str = "\
+/// call only some of them. Expressions are also emitted fully parenthesized.
+/// Clang, unlike GCC, reports both, which breaks strict `-Wall -Wextra -Werror`
+/// builds.
+const CLANG_WARNINGS_PUSH: &str = "\
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored \"-Wunused-function\"
+#pragma clang diagnostic ignored \"-Wparentheses-equality\"
 #endif";
-const UNUSED_HELPERS_POP: &str = "\
+const CLANG_WARNINGS_POP: &str = "\
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
@@ -4818,6 +4820,11 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         ));
                     }
                     prelude.push_str(&format!("{}}}\n", pad));
+                }
+                // The checker guarantees exhaustiveness (E207), but the C compiler
+                // cannot see that the result is assigned on every path.
+                if !arms.iter().any(|arm| matches!(arm.pattern, Pattern::Wildcard)) {
+                    prelude.push_str(&format!("{pad}else {{ abort(); }}\n"));
                 }
                 if pqc::contains_secret(&scrut_ty) {
                     prelude.push_str(&format!(
