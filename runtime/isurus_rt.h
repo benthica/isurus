@@ -108,17 +108,32 @@ static inline int isurus_check_max_bytes(const char* s, size_t max_bytes, size_t
 }
 
 /* Global Perceus RC telemetry (useful for leak & reuse verification) */
-static volatile int64_t isurus_rc_live_allocs = 0;
+static int64_t isurus_rc_live_allocs = 0;
 static int64_t isurus_rc_in_place_reuses = 0;
 
-/* Spawned threads allocate and drop values too, so the count is atomic. */
-static inline void isurus_rc_live_add(int64_t delta) {
+/* Set before the first thread starts. Closures can carry any value into a
+ * thread, so from then on every reference count is updated atomically. */
+static int isurus_str_rc_mt = 0;
+
+static inline int64_t isurus_rc_add(int64_t* count, int64_t delta) {
+    if (!isurus_str_rc_mt) return *count += delta;
 #ifdef _MSC_VER
-    InterlockedExchangeAdd64((volatile LONG64*)&isurus_rc_live_allocs, delta);
+    return InterlockedExchangeAdd64((volatile LONG64*)count, delta) + delta;
 #elif defined(__GNUC__) || defined(__clang__)
-    __atomic_fetch_add(&isurus_rc_live_allocs, delta, __ATOMIC_RELAXED);
+    return __atomic_add_fetch(count, delta, __ATOMIC_ACQ_REL);
 #else
-    isurus_rc_live_allocs += delta;
+    return *count += delta;
+#endif
+}
+
+static inline bool isurus_rc_is_unique(int64_t* count) {
+    if (!isurus_str_rc_mt) return *count == 1;
+#ifdef _MSC_VER
+    return InterlockedCompareExchange64((volatile LONG64*)count, 0, 0) == 1;
+#elif defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(count, __ATOMIC_ACQUIRE) == 1;
+#else
+    return *count == 1;
 #endif
 }
 
@@ -582,6 +597,7 @@ typedef struct {
     size_t len;
     size_t cap;
     uint8_t state; /* 0 = empty, 1 = occupied, 2 = tombstone */
+    bool secret;   /* clear the bytes before freeing, whichever reference drops last */
 } isurus_str_rc_entry;
 
 static isurus_str_rc_entry* isurus_str_rc_tab = NULL;
@@ -590,7 +606,6 @@ static size_t isurus_str_rc_used = 0U;
 static int64_t isurus_str_rc_live_allocs = 0;
 static uint64_t isurus_str_rc_len_gen = 1U;
 
-static int isurus_str_rc_mt = 0;
 #ifdef _WIN32
 static volatile LONG isurus_str_rc_lock_flag = 0;
 static inline void isurus_str_rc_lock(void) {
@@ -660,6 +675,7 @@ static inline void isurus_str_rc_erase_at(size_t idx, size_t mask) {
     isurus_str_rc_tab[hole].rc = 0U;
     isurus_str_rc_tab[hole].len = 0U;
     isurus_str_rc_tab[hole].cap = 0U;
+    isurus_str_rc_tab[hole].secret = false;
     isurus_str_rc_tab[hole].state = 0U;
     if (isurus_str_rc_used > 0U) isurus_str_rc_used--;
 }
@@ -725,6 +741,7 @@ static inline char* isurus_str_own(char* ptr) {
     isurus_str_rc_tab[ins].rc = 1U;
     isurus_str_rc_tab[ins].len = 0U;
     isurus_str_rc_tab[ins].cap = 0U;
+    isurus_str_rc_tab[ins].secret = false;
     isurus_str_rc_tab[ins].state = 1U;
     if (!isurus_str_rc_mt) { isurus_str_rc_live_allocs++; } else
 #if defined(__GNUC__) || defined(__clang__)
@@ -769,7 +786,9 @@ static inline void isurus_str_release(isurus_str s, bool wipe) {
         size_t idx = isurus_str_rc_hash(key) & mask;
         while (isurus_str_rc_tab[idx].state != 0U) {
             if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
+                if (wipe) isurus_str_rc_tab[idx].secret = true;
                 if (isurus_str_rc_tab[idx].rc <= 1U) {
+                    wipe = isurus_str_rc_tab[idx].secret;
                     to_free = isurus_str_rc_tab[idx].ptr;
                     isurus_str_rc_erase_at(idx, mask);
                     isurus_str_rc_bump_len_gen();
@@ -800,7 +819,7 @@ static inline void isurus_str_dec(isurus_str s) {
     isurus_str_release(s, false);
 }
 
-/* Drops a secret[str]: the last reference clears the bytes before freeing them. */
+/* Drops a secret[str]. If plain references remain, the last one clears the bytes. */
 static inline void isurus_str_dec_wipe(isurus_str s) {
     isurus_str_release(s, true);
 }
@@ -1119,6 +1138,7 @@ static inline char* isurus_str_own_cap(char* ptr, size_t len, size_t cap) {
     isurus_str_rc_tab[ins].rc = 1U;
     isurus_str_rc_tab[ins].len = len;
     isurus_str_rc_tab[ins].cap = cap;
+    isurus_str_rc_tab[ins].secret = false;
     isurus_str_rc_tab[ins].state = 1U;
     if (!isurus_str_rc_mt) { isurus_str_rc_live_allocs++; } else
 #if defined(__GNUC__) || defined(__clang__)
@@ -1160,7 +1180,8 @@ static inline isurus_str isurus_str_concat_take(isurus_str a, isurus_str b) {
             size_t idx = isurus_str_rc_hash(key) & mask;
             while (isurus_str_rc_tab[idx].state != 0U) {
                 if (isurus_str_rc_tab[idx].state == 1U && isurus_str_rc_tab[idx].ptr == key) {
-                    if (isurus_str_rc_tab[idx].rc == 1U) {
+                    /* realloc could free the old bytes without clearing them */
+                    if (isurus_str_rc_tab[idx].rc == 1U && !isurus_str_rc_tab[idx].secret) {
                         unique = true;
                         la = isurus_str_rc_tab[idx].cap > 0U ? isurus_str_rc_tab[idx].len : strlen(a);
                         cap = isurus_str_rc_tab[idx].cap;
@@ -1904,42 +1925,25 @@ static inline void isurus_oom(void) {
 
 /* Perceus-style Reference Counting header */
 typedef struct {
-    uint64_t rc;
+    int64_t rc;
 } isurus_rc_hdr;
 
 /* Perceus-style Reference Counting header for capturing closure environments */
 typedef struct {
-    uint64_t rc;
+    int64_t rc;
     void (*drop)(void*);
 } isurus_closure_env_hdr;
 
-/* Closures can be shared with spawned threads, so their count is atomic. */
 static inline void isurus_closure_env_inc(void* env) {
-    if (!env) return;
-    isurus_closure_env_hdr* hdr = (isurus_closure_env_hdr*)env;
-#ifdef _MSC_VER
-    InterlockedIncrement64((volatile LONG64*)&hdr->rc);
-#elif defined(__GNUC__) || defined(__clang__)
-    __atomic_fetch_add(&hdr->rc, 1U, __ATOMIC_RELAXED);
-#else
-    hdr->rc++;
-#endif
+    if (env) (void)isurus_rc_add(&((isurus_closure_env_hdr*)env)->rc, 1);
 }
 
 static inline void isurus_closure_env_dec(void* env) {
     if (!env) return;
     isurus_closure_env_hdr* hdr = (isurus_closure_env_hdr*)env;
-    uint64_t left;
-#ifdef _MSC_VER
-    left = (uint64_t)InterlockedDecrement64((volatile LONG64*)&hdr->rc);
-#elif defined(__GNUC__) || defined(__clang__)
-    left = __atomic_sub_fetch(&hdr->rc, 1U, __ATOMIC_ACQ_REL);
-#else
-    left = --hdr->rc;
-#endif
-    if (left == 0) {
+    if (isurus_rc_add(&hdr->rc, -1) == 0) {
         if (hdr->drop) hdr->drop(env);
-        isurus_rc_live_add(-1);
+        (void)isurus_rc_add(&isurus_rc_live_allocs, -1);
         free(env);
     }
 }
@@ -2018,27 +2022,25 @@ static inline void isurus_closure_env_dec(void* env) {
         b->len = 0; \
         b->cap = 0; \
         b->data = NULL; \
-        isurus_rc_live_add(1); \
+        (void)isurus_rc_add(&isurus_rc_live_allocs, 1); \
         return b; \
     } \
     static inline NAME NAME##_inc(NAME v) { \
-        if (v) v->hdr.rc++; \
+        if (v) (void)isurus_rc_add(&v->hdr.rc, 1); \
         return v; \
     } \
     static inline void NAME##_dec(NAME v) { \
         if (!v) return; \
-        if (v->hdr.rc > 1) { \
-            v->hdr.rc--; \
-        } else { \
+        if (isurus_rc_add(&v->hdr.rc, -1) == 0) { \
             for (int64_t i = 0; i < v->len; i++) { ELEM_DEC(v->data[i]); } \
             free(v->data); \
             free(v); \
-            isurus_rc_live_add(-1); \
+            (void)isurus_rc_add(&isurus_rc_live_allocs, -1); \
         } \
     } \
     static inline NAME NAME##_ensure_unique(NAME v) { \
-        if (v->hdr.rc == 1) { \
-            isurus_rc_in_place_reuses++; \
+        if (isurus_rc_is_unique(&v->hdr.rc)) { \
+            (void)isurus_rc_add(&isurus_rc_in_place_reuses, 1); \
             return v; \
         } \
         NAME copy = NAME##_new(); \
@@ -2919,27 +2921,25 @@ static inline bool isurus_eq_str(isurus_str a, isurus_str b) {
         m->len = 0; \
         m->cap = 0; \
         m->entries = NULL; \
-        isurus_rc_live_add(1); \
+        (void)isurus_rc_add(&isurus_rc_live_allocs, 1); \
         return m; \
     } \
     static inline NAME NAME##_inc(NAME m) { \
-        if (m) m->hdr.rc++; \
+        if (m) (void)isurus_rc_add(&m->hdr.rc, 1); \
         return m; \
     } \
     static inline void NAME##_dec(NAME m) { \
         if (!m) return; \
-        if (m->hdr.rc > 1) { \
-            m->hdr.rc--; \
-        } else { \
+        if (isurus_rc_add(&m->hdr.rc, -1) == 0) { \
             for (int64_t i = 0; i < m->len; i++) { KEY_DEC(m->entries[i].key); VAL_DEC(m->entries[i].val); } \
             free(m->entries); \
             free(m); \
-            isurus_rc_live_add(-1); \
+            (void)isurus_rc_add(&isurus_rc_live_allocs, -1); \
         } \
     } \
     static inline NAME NAME##_ensure_unique(NAME m) { \
-        if (m->hdr.rc == 1) { \
-            isurus_rc_in_place_reuses++; \
+        if (isurus_rc_is_unique(&m->hdr.rc)) { \
+            (void)isurus_rc_add(&isurus_rc_in_place_reuses, 1); \
             return m; \
         } \
         NAME copy = NAME##_new(); \

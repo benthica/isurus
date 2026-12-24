@@ -8133,6 +8133,26 @@ fn closures(t: str) {
     }
 }
 
+fn total(xs: vec[i64], x: i64) -> i64 {
+    let ys = xs
+    return x + ys[0] + ys.len()
+}
+
+fn shared_vec() -> i64 {
+    let v = [3, 2, 1, 0]
+    let mut seen = 0
+    scope {
+        let mut k = 0
+        while k < 8 {
+            spawn run(fn(x: i64) -> i64 { return total(v, x) }, 7)
+            let copy = v
+            seen = seen + copy.len()
+            k = k + 1
+        }
+    }
+    return seen + v.len()
+}
+
 fn check(k: secret[str], t: str) -> bool {
     let same = secret(str_concat(t, ""))
     return ct_eq(k, same)
@@ -8175,6 +8195,7 @@ fn body() uses [IO] {
     }
     print(trust(u))
     closures(t)
+    print_i64(shared_vec())
 }
 
 pub fn main() uses [IO] {
@@ -8210,6 +8231,7 @@ pub fn main() uses [IO] {
         "tail-segment-0123456789",
         "head-segment-0123456789",
         "tail-segment-0123456789+++",
+        "36",
     ];
     assert_eq!(stdout_norm(&run).trim().lines().collect::<Vec<_>>(), expected);
 

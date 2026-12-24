@@ -5097,6 +5097,8 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let saved_rc = std::mem::take(&mut self.rc_scopes);
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
                 let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
+                let saved_scopes = std::mem::take(&mut self.scope_stack);
+                let saved_temps = std::mem::take(&mut self.temp_drops);
                 let saved_fn_locals = std::mem::take(&mut self.fn_locals);
                 let saved_bindings = std::mem::take(&mut self.borrowed_bindings);
                 self.rc_scopes.push(Vec::new());
@@ -5162,6 +5164,8 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.rc_scopes = saved_rc;
                 self.zeroize_scopes = saved_z;
                 self.loop_rc_depths = saved_loop_rc;
+                self.scope_stack = saved_scopes;
+                self.temp_drops = saved_temps;
                 self.fn_locals = saved_fn_locals;
                 self.borrowed_bindings = saved_bindings;
                 self.trampolines.push_str(&env_defs);
@@ -5173,7 +5177,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     let pad = "    ".repeat(indent);
                     let env_tmp = self.fresh_tmp("cenv");
                     prelude.push_str(&format!(
-                        "{pad}{env_struct_name}* {env_tmp} = ({env_struct_name}*)malloc(sizeof({env_struct_name}));\n                         {pad}if (!{env_tmp}) isurus_oom();\n                         {pad}{env_tmp}->hdr.rc = 1;\n                         {pad}{env_tmp}->hdr.drop = {env_drop_name};\n                         {pad}isurus_rc_live_add(1);\n"
+                        "{pad}{env_struct_name}* {env_tmp} = ({env_struct_name}*)malloc(sizeof({env_struct_name}));\n                         {pad}if (!{env_tmp}) isurus_oom();\n                         {pad}{env_tmp}->hdr.rc = 1;\n                         {pad}{env_tmp}->hdr.drop = {env_drop_name};\n                         {pad}(void)isurus_rc_add(&isurus_rc_live_allocs, 1);\n"
                     ));
                     for cap in &captures {
                         if self.is_managed_ty(&cap.ty) {
