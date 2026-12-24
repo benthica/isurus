@@ -317,9 +317,11 @@ jobs:
           # Static check, audit, and live E2E smoke tests
           "$ISURUS_BIN" check --no-manifest packages/ffi_sqlite/test_sqlite_e2e.isr
           "$ISURUS_BIN" audit --no-manifest packages/ffi_sqlite/test_sqlite_e2e.isr
-          "$ISURUS_BIN" build --manifest packages/ffi_sqlite/isurus.toml packages/ffi_sqlite/test_sqlite_e2e.isr -o /tmp/test_sqlite_e2e
+          ISURUS_CC_LINK_FLAGS="-L/tmp -lisurus_sqlite3_shim -Wl,-rpath,/tmp" \
+            "$ISURUS_BIN" build --manifest packages/ffi_sqlite/isurus.toml packages/ffi_sqlite/test_sqlite_e2e.isr -o /tmp/test_sqlite_e2e
           /tmp/test_sqlite_e2e
           "$ISURUS_BIN" check --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
           "$ISURUS_BIN" audit --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
-          "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
+          ISURUS_CC_LINK_FLAGS="-L/tmp -lisurus_pq_shim -Wl,-rpath,/tmp" \
+            "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml --allow 'IO,Env,FFI("pq")' packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
           /tmp/test_postgres_e2e

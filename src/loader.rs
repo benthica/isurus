@@ -483,6 +483,16 @@ fn dfs_load(
 }
 
 
+const MOD_TAG_PREFIX: &str = "__m_";
+
+/// C symbol for an `extern fn`. Private declarations in imported modules are
+/// mangled like any other private function so importers cannot call them, but
+/// the symbol to link against is the one written in the source.
+pub fn extern_link_name(name: &str) -> &str {
+    name.rfind(&format!("__{MOD_TAG_PREFIX}"))
+        .map_or(name, |i| &name[..i])
+}
+
 #[derive(Default)]
 struct RenameMap {
     structs: HashMap<String, String>,
@@ -512,7 +522,7 @@ fn mangle_and_rewrite_dep(path: &Path, dep: &mut Module) {
         .and_then(|s| s.to_str())
         .unwrap_or("mod");
     let hash = crate::sha256::sha256_hex(canon.to_string_lossy().as_bytes());
-    let mod_tag = format!("__m_{}_{}", sanitize_mod_stem(stem), &hash[..12]);
+    let mod_tag = format!("{MOD_TAG_PREFIX}{}_{}", sanitize_mod_stem(stem), &hash[..12]);
 
     let mut map = RenameMap::default();
     for s in &mut dep.structs {
