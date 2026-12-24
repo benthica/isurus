@@ -7546,3 +7546,125 @@ fn unused_type_helpers_compile_under_strict_warnings() {
     let pop = c.rfind("#pragma clang diagnostic pop").expect("helper pragma pop");
     assert!(push < helper && helper < pop, "generated helpers must sit inside the pragma scope");
 }
+
+// The caller releases the payload of a returned opt/res, so a payload borrowed
+// from a local container, a field or a parameter needs its own reference.
+#[test]
+fn returned_opt_res_payloads_own_their_reference() {
+    let path = std::env::temp_dir().join(format!("isurus_escaping_payload_{}.isr", std::process::id()));
+    std::fs::write(
+        &path,
+        r##"mod escaping
+
+struct Pair { left: str, right: str }
+
+fn some_index(t: str) -> opt[str] {
+    let parts = str_split(t, ".")
+    return Some(parts[1])
+}
+
+fn ok_index(t: str) -> res[str, str] {
+    let parts = str_split(t, ".")
+    return Ok(parts[1])
+}
+
+fn err_index(t: str) -> res[str, str] {
+    let parts = str_split(t, ".")
+    return Err(parts[1])
+}
+
+fn some_field(t: str) -> opt[str] {
+    let pair = Pair { left: str_concat(t, "-l"), right: str_concat(t, "-r") }
+    return Some(pair.right)
+}
+
+fn some_param(t: str) -> opt[str] {
+    return Some(t)
+}
+
+fn some_binding(t: str) -> opt[str] {
+    match some_index(t) {
+        Some(part) => return Some(part),
+        None => return None,
+    }
+}
+
+fn some_arm(t: str) -> opt[str] {
+    return match some_index(t) {
+        Some(part) => Some(part),
+        None => None,
+    }
+}
+
+// Reuses freed blocks of the same size, so a dangling payload changes.
+fn churn(t: str) -> i64 {
+    let a = str_concat(t, "#")
+    let b = str_split(a, ".")
+    let c = str_concat(b[1], "!")
+    return str_len(c)
+}
+
+fn show(got: opt[str], t: str) uses [IO] {
+    let n = churn(t)
+    match got {
+        Some(v) => print(v),
+        None => print_i64(n),
+    }
+}
+
+pub fn main() uses [IO] {
+    let t = str_concat("head-segment-0123456789.", "tail-segment-0123456789")
+    show(some_index(t), t)
+    show(some_field("pair"), t)
+    show(some_binding(t), t)
+    show(some_arm(t), t)
+    match ok_index(t) {
+        Ok(v) => { print_i64(churn(t)) print(v) }
+        Err(e) => print(e),
+    }
+    match err_index(t) {
+        Ok(v) => print(v),
+        Err(e) => { print_i64(churn(t)) print(e) }
+    }
+    match some_param(t) {
+        Some(v) => print(v),
+        None => print("none"),
+    }
+    // Still valid after the match above released its own reference.
+    print_i64(churn(t))
+    print(t)
+}
+"##,
+    )
+    .unwrap();
+    let emitted = Command::new(isurus_bin())
+        .args(["emit-c", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", "--no-manifest", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(run.status.success(), "stderr:\n{}", String::from_utf8_lossy(&run.stderr));
+    let tail = "tail-segment-0123456789";
+    let whole = format!("head-segment-0123456789.{tail}");
+    assert_eq!(
+        stdout_norm(&run).trim(),
+        format!("{tail}\npair-r\n{tail}\n{tail}\n25\n{tail}\n25\n{tail}\n{whole}\n25\n{whole}")
+    );
+
+    // Reading freed memory can still print the right text, so check the C too.
+    let c = stdout_norm(&emitted);
+    for retained in [
+        "isurus_opt_str_some(isurus_str_inc(isurus_vec_str_at(",
+        "isurus_res_str_str_ok(isurus_str_inc(isurus_vec_str_at(",
+        "isurus_res_str_str_err(isurus_str_inc(isurus_vec_str_at(",
+        "isurus_opt_str_some(isurus_str_inc((pair).right))",
+        "isurus_opt_str_some(isurus_str_inc(t))",
+        "__isurus_ret = isurus_opt_str_some(part);",
+        " = isurus_opt_str_some(isurus_str_inc(part));",
+    ] {
+        assert!(c.contains(retained), "missing `{retained}` in:\n{c}");
+    }
+}
