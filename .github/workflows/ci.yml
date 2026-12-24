@@ -3,8 +3,11 @@ name: CI
 on:
   push:
     branches: [ main ]
+    paths-ignore: [ 'docs/**', 'assets/**', '*.md' ]
   pull_request:
     branches: [ main ]
+    paths-ignore: [ 'docs/**', 'assets/**', '*.md' ]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,13 +21,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            timeout: 12
-          - os: macos-15-intel
-            timeout: 20
-          - os: windows-latest
-            timeout: 18
+        # Pull requests run Linux only. Pushes to main and manual runs cover every OS.
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-latest","timeout":12}]'
+          || '[{"os":"ubuntu-latest","timeout":12},{"os":"macos-15-intel","timeout":20},{"os":"windows-latest","timeout":18}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:
