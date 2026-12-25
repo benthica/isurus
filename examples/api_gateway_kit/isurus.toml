@@ -4,12 +4,12 @@ version = "0.1.0"
 entry = "lib.isr"
 
 [dependencies]
-otel_trace = "../../../isurus_320/packages/otel_trace/lib.isr"
-auth_claims = "../../../isurus_320/packages/auth_claims/lib.isr"
-http_problem = "../../../isurus_320/packages/http_problem/lib.isr"
-rate_limit = "../../../isurus_320/packages/rate_limit/lib.isr"
-db_tx = "../../../isurus_320/packages/db_tx/lib.isr"
-redis_cache = "../../../isurus_320/packages/redis_cache/lib.isr"
+otel_trace = "../../packages/otel_trace/lib.isr"
+auth_claims = "../../packages/auth_claims/lib.isr"
+http_problem = "../../packages/http_problem/lib.isr"
+rate_limit = "../../packages/rate_limit/lib.isr"
+db_tx = "../../packages/db_tx/lib.isr"
+redis_cache = "../../packages/redis_cache/lib.isr"
 
 [policy]
 allow = []
