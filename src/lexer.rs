@@ -94,27 +94,27 @@ fn hash_file_id(file: &str) -> u32 {
     h
 }
 
-/// Reports whether `src` has a `//` comment outside a string literal.
-pub fn has_comment(src: &str) -> bool {
-    let mut chars = src.chars().peekable();
-    let mut in_string = false;
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if in_string => {
-                chars.next();
-            }
-            '"' => in_string = !in_string,
-            '/' if !in_string && chars.peek() == Some(&'/') => return true,
-            _ => {}
-        }
-    }
-    false
+/// A `//` comment, kept out of the token stream so the parser never sees it.
+/// `text` includes the `//` and has trailing whitespace removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comment {
+    pub line: usize,
+    pub text: String,
 }
 
 pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
+    tokenize_with_comments(file, src).map(|(tokens, _)| tokens)
+}
+
+/// Like [`tokenize`], but also returns the comments in source order.
+pub fn tokenize_with_comments(
+    file: &str,
+    src: &str,
+) -> Result<(Vec<Token>, Vec<Comment>), Vec<Diagnostic>> {
     let file_id = hash_file_id(file);
     let chars: Vec<char> = src.chars().collect();
     let mut tokens = Vec::new();
+    let mut comments = Vec::new();
     let mut diags = Vec::new();
     let mut i = 0;
     let mut line = 1;
@@ -137,10 +137,16 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
 
         // Line comments
         if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            let start = i;
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
                 col += 1;
             }
+            let text: String = chars[start..i].iter().collect();
+            comments.push(Comment {
+                line,
+                text: text.trim_end().to_string(),
+            });
             continue;
         }
 
@@ -423,7 +429,7 @@ pub fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
     });
 
     if diags.is_empty() {
-        Ok(tokens)
+        Ok((tokens, comments))
     } else {
         Err(diags)
     }
@@ -449,7 +455,10 @@ mod tests {
         assert_eq!(lex_str(r#""\x41""#).unwrap(), "A");
         assert_eq!(lex_str(r#""\x7f""#).unwrap(), "\u{7f}");
         assert_eq!(lex_str(r#""\x7F""#).unwrap(), "\u{7f}");
-        assert_eq!(lex_str(r#""a\x1b[31mhi\x7f""#).unwrap(), "a\u{1b}[31mhi\u{7f}");
+        assert_eq!(
+            lex_str(r#""a\x1b[31mhi\x7f""#).unwrap(),
+            "a\u{1b}[31mhi\u{7f}"
+        );
     }
 
     #[test]
@@ -474,5 +483,34 @@ mod tests {
             let err = tokenize("test.yt", bad).unwrap_err();
             assert_eq!(err[0].code, "E101_LEX_ERROR", "input: {bad}");
         }
+    }
+
+    #[test]
+    fn collects_comments_outside_strings_with_their_lines() {
+        let (tokens, comments) = tokenize_with_comments(
+            "test.yt",
+            "mod t // head\n// own\nlet s = \"http://x\" // tail\n",
+        )
+        .unwrap();
+        assert!(tokens
+            .iter()
+            .all(|t| !matches!(&t.kind, TokenKind::Ident(s) if s.starts_with("//"))));
+        assert_eq!(
+            comments,
+            vec![
+                Comment {
+                    line: 1,
+                    text: "// head".to_string()
+                },
+                Comment {
+                    line: 2,
+                    text: "// own".to_string()
+                },
+                Comment {
+                    line: 3,
+                    text: "// tail".to_string()
+                },
+            ]
+        );
     }
 }

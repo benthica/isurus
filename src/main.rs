@@ -2233,13 +2233,13 @@ fn main() {
             };
             match load_and_parse(path) {
                 Ok((src, module)) => {
-                    if !check_only {
-                        if let Err(reason) = fmt::format_source(&src, &module) {
+                    let formatted = match fmt::format_source(&src, &module) {
+                        Ok(text) => text,
+                        Err(reason) => {
                             eprintln!("not formatted: {}: {}", path, reason);
                             exit(1);
                         }
-                    }
-                    let formatted = fmt::format_module(&module);
+                    };
                     if check_only {
                         if src.replace("\r\n", "\n") != formatted {
                             eprintln!("unformatted: {}", path);

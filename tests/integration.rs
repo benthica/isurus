@@ -97,16 +97,17 @@ fn fmt_check_and_idempotency() {
 }
 
 #[test]
-fn fmt_leaves_file_alone_when_comments_would_be_lost() {
+fn fmt_keeps_comments_and_is_checkable() {
     let path = std::env::temp_dir().join(format!("isurus_fmt_comment_{}.isr", std::process::id()));
-    let src = "mod t\n\n// keep me\nfn f() {\n}\n";
+    let src = "mod t\n\n// keep me\nfn f() {\n    // inside\n    let g = fn(x: i64) -> i64 { // closure\n        return x\n    }\n}\n";
     std::fs::write(&path, src).unwrap();
     let out = Command::new(isurus_bin()).arg("fmt").arg(&path).output().unwrap();
     let after = std::fs::read_to_string(&path).unwrap();
+    let check = Command::new(isurus_bin()).args(["fmt", "--check"]).arg(&path).output().unwrap();
     let _ = std::fs::remove_file(&path);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not formatted"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(after, src);
+    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
 }
 
 #[test]
