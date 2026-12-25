@@ -1000,7 +1000,16 @@ fn analyze_stmt(
             }
             joined
         }
-        Stmt::Scope { body, .. } | Stmt::Mock { body, .. } => analyze_block(body, state, plan, record),
+        Stmt::Scope { body, .. } => analyze_block(body, state, plan, record),
+        Stmt::Mock { handlers, body, .. } => {
+            if record {
+                let mut p = Some(&mut *plan);
+                for h in handlers {
+                    let _ = eval_expr(&h.handler, &state, &mut p);
+                }
+            }
+            analyze_block(body, state, plan, record)
+        }
         Stmt::Spawn { args, .. } => {
             if record {
                 let mut p = Some(&mut *plan);

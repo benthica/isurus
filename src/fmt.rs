@@ -520,28 +520,23 @@ impl<'a> Printer<'a> {
                 body,
                 ..
             } => {
-                let mut hdr = String::from("mock");
+                let mut hdr = String::from("mock ");
                 if let Some(cap) = capability {
-                    hdr.push(' ');
                     hdr.push_str(cap);
+                    hdr.push(' ');
                 }
-                hdr.push_str(" {");
-                self.emit(out, indent, span.line, &hdr);
-                for h in handlers {
-                    let val = self.value(&h.handler, indent + 1);
-                    self.emit(
-                        out,
-                        indent + 1,
-                        h.span.line,
-                        &format!("{}: {},", h.op_name, val),
-                    );
+                hdr.push('{');
+                if !handlers.is_empty() {
+                    let parts: Vec<String> = handlers
+                        .iter()
+                        .map(|h| format!("{}: {}", h.op_name, self.value(&h.handler, indent)))
+                        .collect();
+                    hdr.push(' ');
+                    hdr.push_str(&parts.join(", "));
+                    hdr.push(' ');
                 }
-                let close = body
-                    .first()
-                    .map(|s| stmt_span(s).line.saturating_sub(1))
-                    .unwrap_or(span.line);
-                self.open(out, indent, close, "} {");
-                self.write_block(body, indent + 1, close + body.len(), out);
+                hdr.push_str("} {");
+                self.block_stmt(out, indent, span, &hdr, body);
             }
             Stmt::Spawn { callee, args, .. } => {
                 let mut parts = Vec::new();

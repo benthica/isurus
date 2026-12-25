@@ -653,11 +653,9 @@ impl<'a> EscapeCtx<'a> {
             Stmt::Scope { body, .. } => {
                 self.visit_stmts(body);
             }
-            Stmt::Mock {
-                handlers, body, ..
-            } => {
+            Stmt::Mock { handlers, body, .. } => {
                 for h in handlers {
-                    self.visit_expr(&h.handler, true);
+                    self.mark_expr_escaped(&h.handler);
                 }
                 self.visit_stmts(body);
             }
@@ -917,9 +915,7 @@ fn collect_free_vars_in_stmts(
                 let mut sb = bound.clone();
                 collect_free_vars_in_stmts(body, &mut sb, free);
             }
-            Stmt::Mock {
-                handlers, body, ..
-            } => {
+            Stmt::Mock { handlers, body, .. } => {
                 for h in handlers {
                     collect_free_vars_in_expr(&h.handler, bound, free);
                 }
@@ -1103,6 +1099,12 @@ fn collect_loop_hints_in_stmts(
                 }
             }
             Stmt::Scope { body, .. } => {
+                collect_loop_hints_in_stmts(fn_name, body, borrowed_params, in_loop, seen, hints);
+            }
+            Stmt::Mock { handlers, body, .. } => {
+                for h in handlers {
+                    collect_loop_hints_in_expr(fn_name, &h.handler, borrowed_params, in_loop, seen, hints);
+                }
                 collect_loop_hints_in_stmts(fn_name, body, borrowed_params, in_loop, seen, hints);
             }
             Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::FieldAssign { value, .. } => {
@@ -1469,6 +1471,10 @@ fn analyze_block_reuse(
                 let mut ss = local_shapes.clone();
                 analyze_block_reuse(fn_name, body, borrowed_params, &mut ss, in_loop, sites);
             }
+            Stmt::Mock { body, .. } => {
+                let mut ss = local_shapes.clone();
+                analyze_block_reuse(fn_name, body, borrowed_params, &mut ss, in_loop, sites);
+            }
             _ => {}
         }
     }
@@ -1546,9 +1552,7 @@ fn collect_used_vars_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
                 collect_used_vars_in_stmt(s, out);
             }
         }
-        Stmt::Mock {
-            handlers, body, ..
-        } => {
+        Stmt::Mock { handlers, body, .. } => {
             for h in handlers {
                 collect_used_vars_in_expr(&h.handler, out);
             }

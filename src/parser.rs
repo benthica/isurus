@@ -1122,6 +1122,40 @@ impl<'a> Parser<'a> {
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::Scope { body, span: sp })
             }
+            TokenKind::Ident(ref s) if s == "mock" && self.looks_like_mock_stmt() => {
+                self.advance();
+                let capability = if self.peek().kind != TokenKind::LBrace {
+                    self.parse_capability()
+                } else {
+                    None
+                };
+                self.expect(TokenKind::LBrace, "'{'");
+                let mut handlers = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                    let h_sp = self.peek().span;
+                    let (op_name, _) = self.expect_ident("mock operation name")?;
+                    self.expect(TokenKind::Colon, "':'");
+                    let handler = self.parse_expr()?;
+                    handlers.push(MockHandler {
+                        op_name,
+                        handler,
+                        span: h_sp,
+                    });
+                    if self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBrace, "'}'");
+                let body = self.parse_block().unwrap_or_default();
+                Some(Stmt::Mock {
+                    capability,
+                    handlers,
+                    body,
+                    span: sp,
+                })
+            }
             TokenKind::Spawn => {
                 self.advance();
                 let (callee, _) = self.expect_ident("function name after 'spawn'")?;
@@ -1152,42 +1186,6 @@ impl<'a> Parser<'a> {
             TokenKind::Break => {
                 self.advance();
                 Some(Stmt::Break { span: sp })
-            }
-            TokenKind::Ident(name) if name == "mock" && self.looks_like_mock() => {
-                self.advance();
-                let capability = if self.peek().kind != TokenKind::LBrace {
-                    self.parse_capability()
-                } else {
-                    None
-                };
-                self.expect(TokenKind::LBrace, "'{' after mock");
-                let mut handlers = Vec::new();
-                while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-                    let hsp = self.peek().span;
-                    let (op_name, _) = self.expect_ident("mock operation name")?;
-                    self.expect(TokenKind::Colon, "':' after mock operation name");
-                    let handler = self.parse_expr()?;
-                    handlers.push(MockHandler {
-                        op_name,
-                        handler,
-                        span: hsp,
-                    });
-                    if self.peek().kind == TokenKind::Comma {
-                        self.advance();
-                    } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-                        let err_sp = self.peek().span;
-                        self.err(err_sp, "expected ',' or '}' after mock handler");
-                        break;
-                    }
-                }
-                self.expect(TokenKind::RBrace, "'}' after mock handlers");
-                let body = self.parse_block().unwrap_or_default();
-                Some(Stmt::Mock {
-                    capability,
-                    handlers,
-                    body,
-                    span: sp,
-                })
             }
             TokenKind::Ident(name) if self.peek_next().kind == TokenKind::Eq => {
                 self.advance();
@@ -1225,16 +1223,26 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn looks_like_mock(&self) -> bool {
-        match &self.peek_next().kind {
-            TokenKind::LBrace => true,
-            TokenKind::Ident(cap) => cap
-                .chars()
-                .next()
-                .map(|c| c.is_ascii_uppercase())
-                .unwrap_or(false),
-            _ => false,
+    fn looks_like_mock_stmt(&self) -> bool {
+        if self.peek_at(1).kind == TokenKind::LBrace {
+            return true;
         }
+        if matches!(self.peek_at(1).kind, TokenKind::Ident(_)) {
+            let mut idx = 2;
+            if self.peek_at(idx).kind == TokenKind::Dot
+                && matches!(self.peek_at(idx + 1).kind, TokenKind::Ident(_))
+            {
+                idx += 2;
+            }
+            if self.peek_at(idx).kind == TokenKind::LParen
+                && matches!(self.peek_at(idx + 1).kind, TokenKind::Str(_))
+                && self.peek_at(idx + 2).kind == TokenKind::RParen
+            {
+                idx += 3;
+            }
+            return self.peek_at(idx).kind == TokenKind::LBrace;
+        }
+        false
     }
 
     fn looks_like_field_assign(&self) -> bool {

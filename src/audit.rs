@@ -521,6 +521,10 @@ fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
             count_declassify_expr(iter) + body.iter().map(count_declassify_stmt).sum::<usize>()
         }
         Stmt::Scope { body, .. } => body.iter().map(count_declassify_stmt).sum(),
+        Stmt::Mock { handlers, body, .. } => {
+            handlers.iter().map(|h| count_declassify_expr(&h.handler)).sum::<usize>()
+                + body.iter().map(count_declassify_stmt).sum::<usize>()
+        }
         Stmt::Spawn { args, .. } => args.iter().map(count_declassify_expr).sum(),
         Stmt::Match { scrutinee, arms, .. } => {
             count_declassify_expr(scrutinee)

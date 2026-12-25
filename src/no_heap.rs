@@ -358,9 +358,7 @@ impl<'a> NoHeapChecker<'a> {
                     self.check_stmt(fn_name, s);
                 }
             }
-            Stmt::Mock {
-                handlers, body, ..
-            } => {
+            Stmt::Mock { handlers, body, .. } => {
                 for h in handlers {
                     self.check_expr(fn_name, &h.handler);
                 }

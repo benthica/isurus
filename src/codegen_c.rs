@@ -69,6 +69,7 @@ pub fn emit_with_hook_options(
         moved_locals: HashSet::new(),
         borrowed_bindings: Vec::new(),
         scope_stack: Vec::new(),
+        mock_stack: Vec::new(),
         trampolines: String::new(),
         fn_locals: HashSet::new(),
         fn_wrappers: HashSet::new(),
@@ -460,6 +461,14 @@ fn mtd_shuffled_indices(len: usize, seed: u64, tag: &str) -> Vec<usize> {
     indices
 }
 
+#[derive(Clone)]
+struct MockRestoreEntry {
+    op_name: String,
+    prev_fn_var: String,
+    prev_env_var: String,
+    rc_depth: usize,
+}
+
 struct CGen<'a> {
     module: &'a Module,
     type_info: &'a TypeInfo,
@@ -485,6 +494,7 @@ struct CGen<'a> {
     borrowed_bindings: Vec<(String, usize)>,
     /// Open `scope` blocks, with the number of `rc_scopes` open outside each.
     scope_stack: Vec<(String, usize)>,
+    mock_stack: Vec<Vec<MockRestoreEntry>>,
     trampolines: String,
     fn_locals: HashSet<String>,
     fn_wrappers: HashSet<String>,
@@ -2513,7 +2523,7 @@ impl<'a> CGen<'a> {
                 }
             
                 if name == "isurus_opt_str" {
-                    self.pending_stdlib_wrappers.push(("isurus_stdlib_env_get", "static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_env_get", "static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { if (isurus_mock_env_get_fn != NULL) { return ((isurus_opt_str (*)(void*, isurus_str))isurus_mock_env_get_fn)(isurus_mock_env_get_env, key); } isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_args_get", "static inline isurus_opt_str isurus_stdlib_args_get(int64_t idx) { isurus_str v = isurus_raw_args_get(idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_json_get", "static inline isurus_opt_str isurus_stdlib_json_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_json_obj_get", "static inline isurus_opt_str isurus_stdlib_json_obj_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_obj_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
@@ -2566,10 +2576,10 @@ impl<'a> CGen<'a> {
                 }
             
                 if name == "isurus_res_str_str" {
-                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_read", "static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_read", "static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { if (isurus_mock_fs_read_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_fs_read_fn)(isurus_mock_fs_read_env, path); } char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_list_dir", "static inline isurus_res_str_str isurus_stdlib_fs_list_dir(isurus_str path) { char* b = isurus_raw_fs_list_dir(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_list_dir failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_proc_run", "static inline isurus_res_str_str isurus_stdlib_proc_run(isurus_str cmd) { char* b = isurus_raw_proc_run(cmd); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"proc_run failed\"); }\n"));
-                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_get", "static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_get", "static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { if (isurus_mock_http_get_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_http_get_fn)(isurus_mock_http_get_env, url); } char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_post", "static inline isurus_res_str_str isurus_stdlib_http_post(isurus_str url, isurus_str body) { char* b = isurus_raw_http_post(url, body); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_serve_once", "static inline isurus_res_str_str isurus_stdlib_http_serve_once(int64_t port, isurus_str body) { char* p = isurus_raw_http_serve_once(port, body); return p ? isurus_res_str_str_ok(p) : isurus_res_str_str_err(\"http_serve_once failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_decode_chunked", "static inline isurus_res_str_str isurus_stdlib_http_decode_chunked(isurus_str raw) { char* b = isurus_raw_http_decode_chunked(raw); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"invalid chunked encoding\"); }\n"));
@@ -3900,8 +3910,29 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
+    fn mock_restore_str(entries: &[MockRestoreEntry], pad: &str) -> String {
+        let mut s = String::new();
+        for e in entries.iter().rev() {
+            s.push_str(&format!(
+                "{}isurus_mock_{}_fn = {};\n{}isurus_mock_{}_env = {};\n",
+                pad, e.op_name, e.prev_fn_var, pad, e.op_name, e.prev_env_var
+            ));
+        }
+        s
+    }
+
     fn emit_dec_to_depth(&mut self, target_depth: usize, indent: usize) {
         let pad = "    ".repeat(indent);
+        for entries in self.mock_stack.iter().rev() {
+            for e in entries.iter().rev() {
+                if e.rc_depth >= target_depth {
+                    self.out.push_str(&format!(
+                        "{pad}isurus_mock_{}_fn = {};\n{pad}isurus_mock_{}_env = {};\n",
+                        e.op_name, e.prev_fn_var, e.op_name, e.prev_env_var
+                    ));
+                }
+            }
+        }
         for (sname, depth) in self.scope_stack.iter().rev() {
             if *depth >= target_depth {
                 self.out
@@ -4503,53 +4534,98 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
             Stmt::Mock { handlers, body, .. } => {
                 self.out.push_str(&format!("{}{{\n", pad));
-                let mut frame = Vec::new();
-                for h in handlers {
-                    if let Some((_, params, ret)) = crate::checker::mock_op_spec(&h.op_name) {
-                        let fn_ty = Type::Fn(params, Box::new(ret), Vec::new());
-                        let fn_ct = self.c_type(&fn_ty);
-                        let prev_active = self.fresh_tmp("mock_prev_active");
-                        let prev_fn = self.fresh_tmp("mock_prev_fn");
-                        let mut prelude = String::new();
-                        let h_expr = self.emit_expr(&h.handler, f, indent + 1, &mut prelude);
-                        self.out.push_str(&prelude);
-                        self.out.push_str(&format!(
-                            "{}    bool {} = __isurus_mock_active_{};\n",
-                            pad, prev_active, h.op_name
-                        ));
-                        self.out.push_str(&format!(
-                            "{}    {} {} = __isurus_mock_fn_{};\n",
-                            pad, fn_ct, prev_fn, h.op_name
-                        ));
-                        self.out.push_str(&format!(
-                            "{}    __isurus_mock_fn_{} = {};\n",
-                            pad, h.op_name, h_expr
-                        ));
-                        self.out.push_str(&format!(
-                            "{}    __isurus_mock_active_{} = true;\n",
-                            pad, h.op_name
-                        ));
-                        frame.push((h.op_name.clone(), prev_active, prev_fn));
-                    }
-                }
-                self.mock_restore_stack.push(frame.clone());
+                let inner_pad = "    ".repeat(indent + 1);
+                let rc_depth = self.rc_scopes.len();
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
+                let mut restore_entries = Vec::new();
+                for h in handlers {
+                    let prev_fn_var = self.fresh_tmp("mock_prev_fn");
+                    let prev_env_var = self.fresh_tmp("mock_prev_env");
+                    let h_var = self.fresh_tmp("mock_h");
+                    let (fn_ty, prev_fn_decl) = match h.op_name.as_str() {
+                        "clock_now_ms" => (
+                            Type::Fn(vec![], Box::new(Type::I64), Vec::new()),
+                            format!(
+                                "{}int64_t (*{})(void*) = isurus_mock_clock_now_ms_fn;\n",
+                                inner_pad, prev_fn_var
+                            ),
+                        ),
+                        "fs_read" | "http_get" => (
+                            Type::Fn(
+                                vec![Type::Str],
+                                Box::new(Type::Res(Box::new(Type::Str), Box::new(Type::Str))),
+                                Vec::new(),
+                            ),
+                            format!(
+                                "{}isurus_mock_fn_t {} = isurus_mock_{}_fn;\n",
+                                inner_pad, prev_fn_var, h.op_name
+                            ),
+                        ),
+                        "env_get" => (
+                            Type::Fn(
+                                vec![Type::Str],
+                                Box::new(Type::Opt(Box::new(Type::Str))),
+                                Vec::new(),
+                            ),
+                            format!(
+                                "{}isurus_mock_fn_t {} = isurus_mock_env_get_fn;\n",
+                                inner_pad, prev_fn_var
+                            ),
+                        ),
+                        _ => continue,
+                    };
+                    let fn_ct = self.c_type(&fn_ty);
+                    let mut prelude = String::new();
+                    self.begin_temp_drops();
+                    let hc = self.emit_expr(&h.handler, f, indent + 1, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let h_init = if Self::is_borrowed_alias(&h.handler.kind) {
+                        format!("{}_inc({})", fn_ct, hc)
+                    } else {
+                        hc
+                    };
+                    self.out.push_str(&format!("{}{} {} = {};\n", inner_pad, fn_ct, h_var, h_init));
+                    self.end_temp_drops(indent + 1);
+                    if let Some(top_rc) = self.rc_scopes.last_mut() {
+                        top_rc.push((h_var.clone(), fn_ct));
+                    }
+                    self.out.push_str(&prev_fn_decl);
+                    self.out.push_str(&format!(
+                        "{}void* {} = isurus_mock_{}_env;\n",
+                        inner_pad, prev_env_var, h.op_name
+                    ));
+                    if h.op_name == "clock_now_ms" {
+                        self.out.push_str(&format!(
+                            "{}isurus_mock_clock_now_ms_fn = {}.fn;\n",
+                            inner_pad, h_var
+                        ));
+                    } else {
+                        self.out.push_str(&format!(
+                            "{}isurus_mock_{}_fn = (isurus_mock_fn_t){}.fn;\n",
+                            inner_pad, h.op_name, h_var
+                        ));
+                    }
+                    self.out.push_str(&format!(
+                        "{}isurus_mock_{}_env = {}.env;\n",
+                        inner_pad, h.op_name, h_var
+                    ));
+                    restore_entries.push(MockRestoreEntry {
+                        op_name: h.op_name.clone(),
+                        prev_fn_var,
+                        prev_env_var,
+                        rc_depth,
+                    });
+                }
+                self.mock_stack.push(restore_entries);
                 for s in body {
                     self.emit_stmt(s, f, indent + 1);
                 }
-                self.emit_dec_top_scope(indent + 1);
-                self.mock_restore_stack.pop();
-                for (op, prev_active, prev_fn) in frame.into_iter().rev() {
-                    self.out.push_str(&format!(
-                        "{}    __isurus_mock_active_{} = {};\n",
-                        pad, op, prev_active
-                    ));
-                    self.out.push_str(&format!(
-                        "{}    __isurus_mock_fn_{} = {};\n",
-                        pad, op, prev_fn
-                    ));
+                if let Some(entries) = self.mock_stack.pop() {
+                    let rstr = Self::mock_restore_str(&entries, &inner_pad);
+                    self.out.push_str(&rstr);
                 }
+                self.emit_dec_top_scope(indent + 1);
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Spawn { callee, args, .. } => {
@@ -4757,6 +4833,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         ));
                     }
                     self.end_temp_drops(indent + 1);
+                    for entries in self.mock_stack.iter().rev() {
+                        let rstr = Self::mock_restore_str(entries, &format!("{}    ", pad));
+                        self.out.push_str(&rstr);
+                    }
                     for (sv, _) in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                     }
@@ -4769,6 +4849,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
                 None => {
+                    for entries in self.mock_stack.iter().rev() {
+                        let rstr = Self::mock_restore_str(entries, &pad);
+                        self.out.push_str(&rstr);
+                    }
                     for (sv, _) in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}isurus_scope_join(&{});\n", pad, sv));
                     }
@@ -6537,6 +6621,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
                 // Collect scope joins, zeroize, RC dec, and frame pop for early return
                 let mut dec_lines = String::new();
+                for entries in self.mock_stack.iter().rev() {
+                    dec_lines.push_str(&Self::mock_restore_str(entries, &format!("{}    ", pad)));
+                }
                 for (sv, _) in self.scope_stack.iter().rev() {
                     dec_lines.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                 }
@@ -6655,6 +6742,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
                 let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
                 let saved_scopes = std::mem::take(&mut self.scope_stack);
+                let saved_mocks = std::mem::take(&mut self.mock_stack);
                 let saved_temps = std::mem::take(&mut self.temp_drops);
                 let saved_fn_locals = std::mem::take(&mut self.fn_locals);
                 let saved_bindings = std::mem::take(&mut self.borrowed_bindings);
@@ -6723,6 +6811,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.zeroize_scopes = saved_z;
                 self.loop_rc_depths = saved_loop_rc;
                 self.scope_stack = saved_scopes;
+                self.mock_stack = saved_mocks;
                 self.temp_drops = saved_temps;
                 self.fn_locals = saved_fn_locals;
                 self.borrowed_bindings = saved_bindings;

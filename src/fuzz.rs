@@ -418,25 +418,30 @@ static isurus_str __isurus_fuzz_str(int iter) {
                          \x20                           size_t __mid = __lo + (__hi - __lo) / 2;\n\
                          \x20                           char __saved = __sbuf_{idx}[__mid];\n\
                          \x20                           __sbuf_{idx}[__mid] = '\\0';\n\
+                         \x20                           isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
                          \x20                           __shrink_budget--;\n\
                          \x20                           if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
                          \x20                               __hi = __mid;\n\
                          \x20                               __shrink_steps++;\n\
                          \x20                           }} else {{\n\
                          \x20                               __sbuf_{idx}[__mid] = __saved;\n\
+                         \x20                               isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
                          \x20                               __lo = __mid;\n\
                          \x20                           }}\n\
                          \x20                       }}\n\
                          \x20                       __sbuf_{idx}[__hi] = '\\0';\n\
+                         \x20                       isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
                          \x20                       for (size_t __k = 0; __k < __hi && __shrink_budget > 0; __k++) {{\n\
                          \x20                           if (__sbuf_{idx}[__k] != 'a') {{\n\
                          \x20                               char __oc = __sbuf_{idx}[__k];\n\
                          \x20                               __sbuf_{idx}[__k] = 'a';\n\
+                         \x20                               isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
                          \x20                               __shrink_budget--;\n\
                          \x20                               if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
                          \x20                                   __shrink_steps++;\n\
                          \x20                               }} else {{\n\
                          \x20                                   __sbuf_{idx}[__k] = __oc;\n\
+                         \x20                                   isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
                          \x20                               }}\n\
                          \x20                           }}\n\
                          \x20                       }}\n\

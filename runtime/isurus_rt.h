@@ -313,6 +313,36 @@ static inline void isurus_frame_push(const char* fn_name, const char* file, int 
 static inline void isurus_frame_pop(void) {
     if (isurus_frame_top > 0) isurus_frame_top--;
 }
+
+typedef void (*isurus_mock_fn_t)(void);
+#if defined(_MSC_VER)
+static __declspec(thread) int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static __declspec(thread) void* isurus_mock_clock_now_ms_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static __declspec(thread) void* isurus_mock_fs_read_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static __declspec(thread) void* isurus_mock_env_get_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static __declspec(thread) void* isurus_mock_http_get_env = NULL;
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+static _Thread_local int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static _Thread_local void* isurus_mock_clock_now_ms_env = NULL;
+static _Thread_local isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static _Thread_local void* isurus_mock_fs_read_env = NULL;
+static _Thread_local isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static _Thread_local void* isurus_mock_env_get_env = NULL;
+static _Thread_local isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static _Thread_local void* isurus_mock_http_get_env = NULL;
+#else
+static __thread int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static __thread void* isurus_mock_clock_now_ms_env = NULL;
+static __thread isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static __thread void* isurus_mock_fs_read_env = NULL;
+static __thread isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static __thread void* isurus_mock_env_get_env = NULL;
+static __thread isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static __thread void* isurus_mock_http_get_env = NULL;
+#endif
 static inline void isurus_print_stacktrace(void) {
     int n = isurus_frame_top < ISURUS_MAX_FRAMES ? isurus_frame_top : ISURUS_MAX_FRAMES;
     if (n <= 0) return;
@@ -1051,6 +1081,9 @@ static inline char* isurus_trace_replay_next(const char* expected_kind) {
 }
 
 static inline int64_t isurus_clock_now_ms(void) {
+    if (isurus_mock_clock_now_ms_fn != NULL) {
+        return isurus_mock_clock_now_ms_fn(isurus_mock_clock_now_ms_env);
+    }
     char* rep = isurus_trace_replay_next("CLOCK");
     if (rep) {
         int64_t rv = (int64_t)strtoll(rep, NULL, 10);
