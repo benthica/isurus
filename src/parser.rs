@@ -625,6 +625,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Vec(Box::new(inner)))
                 }
+                "chan" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'chan'");
+                    let inner = self.parse_type().unwrap_or(Type::I64);
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Chan(Box::new(inner)))
+                }
                 "map" => {
                     self.expect(TokenKind::LBracket, "'[' after 'map'");
                     let kt = self.parse_type().unwrap_or(Type::Str);

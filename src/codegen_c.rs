@@ -288,6 +288,13 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_strbuf_",
             "ISURUS_STRBUF_",
         ]),
+        "CONCURRENCY_V1" => any(&[
+            "isurus_mono_now_",
+            "isurus_cancel_",
+            "isurus_timer_",
+            "ISURUS_DEFINE_CHAN",
+            "isurus_chan_",
+        ]),
         _ => true,
     }
 }
@@ -306,6 +313,7 @@ fn filter_runtime_header(rt: &str, body: &str, hook: &str) -> String {
         "STDLIB_V26",
         "HTTP_WS_T2",
         "STRBUF",
+        "CONCURRENCY_V1",
     ];
     let mut needed: HashSet<&str> = HashSet::new();
     for &sec in ALL_SECS {
@@ -792,6 +800,7 @@ impl<'a> CGen<'a> {
             Type::Opt(inner) => format!("isurus_opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("isurus_res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("isurus_vec_{}", inner.c_mangled()),
+            Type::Chan(inner) => format!("isurus_chan_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("isurus_map_{}_{}", k.c_mangled(), v.c_mangled()),
             Type::Fn(_, _, _) => format!("isurus_{}", ty.c_mangled()),
         }
@@ -801,7 +810,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr | Type::Bytes(_) | Type::Tensor(_, _) => false,
             Type::Named(_) | Type::GenericInst(_, _) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
             Type::Fn(ps, r, _) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
@@ -1743,6 +1752,14 @@ impl<'a> CGen<'a> {
                         ordered.push(ty.clone());
                     }
                 }
+                Type::Chan(inner) => {
+                    visit(inner, seen, ordered);
+                    let opt_ty = Type::Opt(inner.clone());
+                    visit(&opt_ty, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
                 Type::Map(k, v) => {
                     visit(k, seen, ordered);
                     visit(v, seen, ordered);
@@ -2102,6 +2119,20 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 ));
                 self.emit_wrapper_rc(&name, inner);
             }
+            Type::Chan(inner) => {
+                let name = self.c_type(ty);
+                let inner_c = self.c_type(inner);
+                let opt_c = self.c_type(&Type::Opt(inner.clone()));
+                let (e_inc, e_dec) = if self.is_managed_ty(inner) {
+                    (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
+                } else {
+                    ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
+                };
+                self.out.push_str(&format!(
+                    "ISURUS_DEFINE_CHAN_EX({}, {}, {}, {}, {})\n",
+                    name, inner_c, opt_c, e_inc, e_dec
+                ));
+            }
             Type::Bytes(n) => {
                 let name = self.c_type(ty);
                 self.out.push_str(&format!(
@@ -2247,6 +2278,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 Type::Fn(_, _, _) => CGen::uses_user_type(ty),
                 Type::Opt(i)
                 | Type::Vec(i)
+                | Type::Chan(i)
                 | Type::Secret(i)
                 | Type::Untrusted(i)
                 | Type::Canary(i)
@@ -2265,7 +2297,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 | Type::Untrusted(inner)
                 | Type::Canary(inner)
                 | Type::Uncertain(inner) => collect_direct_c_deps(cg, inner, out),
-                Type::Vec(_) | Type::Opt(_) | Type::Res(_, _) | Type::Map(_, _)
+                Type::Vec(_) | Type::Chan(_) | Type::Opt(_) | Type::Res(_, _) | Type::Map(_, _)
                     if CGen::uses_user_type(ty) =>
                 {
                     out.push(cg.c_type(ty));
@@ -2337,7 +2369,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         }
                     }
                     TypeDeclItem::Compound(c_idx) => match &compound_generics[c_idx] {
-                        Type::Vec(inner) => {
+                        Type::Vec(inner) | Type::Chan(inner) => {
                             collect_direct_c_deps(self, inner, &mut raw);
                             let opt_ty = Type::Opt(inner.clone());
                             collect_direct_c_deps(self, &opt_ty, &mut raw);
@@ -4630,8 +4662,124 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         | "hwkey_pubkey"
                         | "ai_infer_retry"
                         | "pqc_kem_decap"
+                        | "chan_new"
+                        | "chan_send"
+                        | "chan_try_send"
+                        | "chan_recv"
+                        | "chan_try_recv"
+                        | "chan_close"
+                        | "chan_len"
+                        | "mono_now_ms"
+                        | "mono_now_ns"
+                        | "cancel_new"
+                        | "cancel_trigger"
+                        | "cancel_is_cancelled"
+                        | "cancel_remaining_ms"
+                        | "cancel_free"
+                        | "timer_new"
+                        | "timer_schedule"
+                        | "timer_cancel"
+                        | "timer_next_timeout_ms"
+                        | "timer_pop_expired"
+                        | "timer_close"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "chan_new" {
+                    let ch_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("1");
+                    return format!("{c_ty}_new({a0})");
+                }
+                if is_intrinsic && matches!(callee.as_str(), "chan_send" | "chan_try_send") {
+                    let ch_ty = args
+                        .first()
+                        .and_then(|a| self.type_info.expr_types.get(&a.span))
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let method = if callee == "chan_send" { "send" } else { "try_send" };
+                    return format!("{c_ty}_{method}({a0}, {a1})");
+                }
+                if is_intrinsic
+                    && matches!(
+                        callee.as_str(),
+                        "chan_recv" | "chan_try_recv" | "chan_close" | "chan_len"
+                    )
+                {
+                    let ch_ty = args
+                        .first()
+                        .and_then(|a| self.type_info.expr_types.get(&a.span))
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
+                    let method = match callee.as_str() {
+                        "chan_recv" => "recv",
+                        "chan_try_recv" => "try_recv",
+                        "chan_close" => "close",
+                        _ => "len",
+                    };
+                    return format!("{c_ty}_{method}({a0})");
+                }
+                if is_intrinsic && callee == "mono_now_ms" {
+                    return "isurus_mono_now_ms()".to_string();
+                }
+                if is_intrinsic && callee == "mono_now_ns" {
+                    return "isurus_mono_now_ns()".to_string();
+                }
+                if is_intrinsic && callee == "cancel_new" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("((int64_t)(intptr_t)isurus_cancel_new({a0}))");
+                }
+                if is_intrinsic && callee == "cancel_trigger" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_cancel_trigger((isurus_cancel_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "cancel_is_cancelled" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(isurus_cancel_is_cancelled((const isurus_cancel_t*)(intptr_t)({a0})) != 0)");
+                }
+                if is_intrinsic && callee == "cancel_remaining_ms" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_cancel_remaining_ms((const isurus_cancel_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "cancel_free" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_cancel_free((isurus_cancel_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "timer_new" {
+                    return "((int64_t)(intptr_t)isurus_timer_new())".to_string();
+                }
+                if is_intrinsic && callee == "timer_schedule" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_schedule((isurus_timer_t*)(intptr_t)({a0}), {a1})");
+                }
+                if is_intrinsic && callee == "timer_cancel" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_cancel((isurus_timer_t*)(intptr_t)({a0}), {a1})");
+                }
+                if is_intrinsic && callee == "timer_next_timeout_ms" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("-1");
+                    return format!("isurus_timer_next_timeout_ms((isurus_timer_t*)(intptr_t)({a0}), {a1})");
+                }
+                if is_intrinsic && callee == "timer_pop_expired" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_pop_expired((isurus_timer_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "timer_close" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_close((isurus_timer_t*)(intptr_t)({a0}))");
+                }
                 if is_intrinsic && callee == "crypto_blake2b" {
                     let pad = "    ".repeat(indent);
                     let tmp = self.fresh_tmp("b2b");

@@ -9367,6 +9367,406 @@ static inline void isurus_strbuf_free(isurus_strbuf* sb) {
 #endif /* ISURUS_RT_NEED_STRBUF */
 /* === ISURUS_RT_SEC:STRBUF_END === */
 
+/* === ISURUS_RT_SEC:CONCURRENCY_V1_BEGIN === */
+static inline int64_t isurus_mono_now_ns(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, qpc;
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&qpc)) {
+        int64_t sec = qpc.QuadPart / freq.QuadPart;
+        int64_t rem = qpc.QuadPart % freq.QuadPart;
+        return sec * 1000000000LL + (rem * 1000000000LL) / freq.QuadPart;
+    }
+    return (int64_t)GetTickCount64() * 1000000LL;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+    }
+    return 0;
+#endif
+}
+
+static inline int64_t isurus_mono_now_ms(void) {
+    return isurus_mono_ms();
+}
+
+typedef isurus_cancel_token isurus_cancel_t;
+
+static inline isurus_cancel_t* isurus_cancel_new(int64_t timeout_ms) {
+    isurus_cancel_t* tok = (isurus_cancel_t*)malloc(sizeof(isurus_cancel_t));
+    if (!tok) isurus_oom();
+    isurus_cancel_init_deadline(tok, timeout_ms);
+    return tok;
+}
+
+static inline int64_t isurus_cancel_remaining_ms(const isurus_cancel_t* tok) {
+    if (!tok) return 0;
+    if (isurus_cancel_is_cancelled(tok)) return 0;
+    if (tok->deadline_ms <= 0) return -1;
+    int64_t rem = tok->deadline_ms - isurus_mono_now_ms();
+    return rem > 0 ? rem : 0;
+}
+
+static inline void isurus_cancel_free(isurus_cancel_t* tok) {
+    free(tok);
+}
+
+/* Min-heap timer wheel */
+typedef struct {
+    int64_t deadline_ms;
+    int64_t id;
+} isurus_timer_entry;
+
+typedef struct {
+    isurus_timer_entry* heap;
+    int64_t len;
+    int64_t cap;
+    int64_t next_id;
+#ifdef _WIN32
+    CRITICAL_SECTION mu;
+#else
+    pthread_mutex_t mu;
+#endif
+} isurus_timer_t;
+
+static inline int isurus_timer_less(isurus_timer_entry a, isurus_timer_entry b) {
+    if (a.deadline_ms != b.deadline_ms) return a.deadline_ms < b.deadline_ms;
+    return a.id < b.id;
+}
+
+static inline void isurus_timer_sift_up(isurus_timer_entry* h, int64_t idx) {
+    while (idx > 0) {
+        int64_t parent = (idx - 1) / 2;
+        if (!isurus_timer_less(h[idx], h[parent])) break;
+        isurus_timer_entry tmp = h[idx];
+        h[idx] = h[parent];
+        h[parent] = tmp;
+        idx = parent;
+    }
+}
+
+static inline void isurus_timer_sift_down(isurus_timer_entry* h, int64_t len, int64_t idx) {
+    while (1) {
+        int64_t left = 2 * idx + 1;
+        int64_t right = 2 * idx + 2;
+        int64_t smallest = idx;
+        if (left < len && isurus_timer_less(h[left], h[smallest])) smallest = left;
+        if (right < len && isurus_timer_less(h[right], h[smallest])) smallest = right;
+        if (smallest == idx) break;
+        isurus_timer_entry tmp = h[idx];
+        h[idx] = h[smallest];
+        h[smallest] = tmp;
+        idx = smallest;
+    }
+}
+
+static inline isurus_timer_t* isurus_timer_new(void) {
+    isurus_timer_t* tw = (isurus_timer_t*)malloc(sizeof(isurus_timer_t));
+    if (!tw) isurus_oom();
+    tw->heap = NULL;
+    tw->len = 0;
+    tw->cap = 0;
+    tw->next_id = 1;
+#ifdef _WIN32
+    InitializeCriticalSection(&tw->mu);
+#else
+    pthread_mutex_init(&tw->mu, NULL);
+#endif
+    return tw;
+}
+
+static inline void isurus_timer_close(isurus_timer_t* tw) {
+    if (!tw) return;
+#ifdef _WIN32
+    DeleteCriticalSection(&tw->mu);
+#else
+    pthread_mutex_destroy(&tw->mu);
+#endif
+    free(tw->heap);
+    free(tw);
+}
+
+static inline int64_t isurus_timer_schedule(isurus_timer_t* tw, int64_t delay_ms) {
+    if (!tw) return -1;
+    int64_t now = isurus_mono_now_ms();
+    int64_t d = delay_ms > 0 ? delay_ms : 0;
+    int64_t deadline = (d > INT64_MAX - now) ? INT64_MAX : (now + d);
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    if (tw->len >= tw->cap) {
+        int64_t ncap = tw->cap == 0 ? 16 : tw->cap * 2;
+        isurus_timer_entry* nh = (isurus_timer_entry*)realloc(tw->heap, (size_t)ncap * sizeof(isurus_timer_entry));
+        if (!nh) isurus_oom();
+        tw->heap = nh;
+        tw->cap = ncap;
+    }
+    int64_t id = tw->next_id++;
+    tw->heap[tw->len].deadline_ms = deadline;
+    tw->heap[tw->len].id = id;
+    isurus_timer_sift_up(tw->heap, tw->len);
+    tw->len++;
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return id;
+}
+
+static inline int64_t isurus_timer_cancel(isurus_timer_t* tw, int64_t id) {
+    if (!tw || id <= 0) return 0;
+    int64_t found = 0;
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    for (int64_t i = 0; i < tw->len; i++) {
+        if (tw->heap[i].id == id) {
+            found = 1;
+            tw->len--;
+            if (i < tw->len) {
+                tw->heap[i] = tw->heap[tw->len];
+                isurus_timer_sift_up(tw->heap, i);
+                isurus_timer_sift_down(tw->heap, tw->len, i);
+            }
+            break;
+        }
+    }
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return found;
+}
+
+static inline int64_t isurus_timer_next_timeout_ms(isurus_timer_t* tw, int64_t max_ms) {
+    if (!tw) return max_ms;
+    int64_t out = max_ms;
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    if (tw->len > 0) {
+        int64_t now = isurus_mono_now_ms();
+        int64_t rem = tw->heap[0].deadline_ms - now;
+        if (rem <= 0) {
+            out = 0;
+        } else if (max_ms < 0 || rem < max_ms) {
+            out = rem;
+        }
+    }
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return out;
+}
+
+static inline int64_t isurus_timer_pop_expired(isurus_timer_t* tw) {
+    if (!tw) return 0;
+    int64_t id = 0;
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    if (tw->len > 0) {
+        int64_t now = isurus_mono_now_ms();
+        if (tw->heap[0].deadline_ms <= now) {
+            id = tw->heap[0].id;
+            tw->len--;
+            if (tw->len > 0) {
+                tw->heap[0] = tw->heap[tw->len];
+                isurus_timer_sift_down(tw->heap, tw->len, 0);
+            }
+        }
+    }
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return id;
+}
+
+/* Thread-safe bounded generic channel */
+#ifdef _WIN32
+#define ISURUS_CHAN_SYNC_FIELDS \
+    CRITICAL_SECTION mu; \
+    CONDITION_VARIABLE not_full; \
+    CONDITION_VARIABLE not_empty;
+#define ISURUS_CHAN_SYNC_INIT(c) \
+    InitializeCriticalSection(&(c)->mu); \
+    InitializeConditionVariable(&(c)->not_full); \
+    InitializeConditionVariable(&(c)->not_empty);
+#define ISURUS_CHAN_SYNC_DESTROY(c) \
+    DeleteCriticalSection(&(c)->mu);
+#define ISURUS_CHAN_LOCK(c) EnterCriticalSection(&(c)->mu)
+#define ISURUS_CHAN_UNLOCK(c) LeaveCriticalSection(&(c)->mu)
+#define ISURUS_CHAN_WAIT_NOT_FULL(c) SleepConditionVariableCS(&(c)->not_full, &(c)->mu, INFINITE)
+#define ISURUS_CHAN_WAIT_NOT_EMPTY(c) SleepConditionVariableCS(&(c)->not_empty, &(c)->mu, INFINITE)
+#define ISURUS_CHAN_SIGNAL_NOT_FULL(c) WakeConditionVariable(&(c)->not_full)
+#define ISURUS_CHAN_SIGNAL_NOT_EMPTY(c) WakeConditionVariable(&(c)->not_empty)
+#define ISURUS_CHAN_BCAST_ALL(c) do { WakeAllConditionVariable(&(c)->not_full); WakeAllConditionVariable(&(c)->not_empty); } while (0)
+#else
+#define ISURUS_CHAN_SYNC_FIELDS \
+    pthread_mutex_t mu; \
+    pthread_cond_t not_full; \
+    pthread_cond_t not_empty;
+#define ISURUS_CHAN_SYNC_INIT(c) \
+    pthread_mutex_init(&(c)->mu, NULL); \
+    pthread_cond_init(&(c)->not_full, NULL); \
+    pthread_cond_init(&(c)->not_empty, NULL);
+#define ISURUS_CHAN_SYNC_DESTROY(c) \
+    pthread_cond_destroy(&(c)->not_full); \
+    pthread_cond_destroy(&(c)->not_empty); \
+    pthread_mutex_destroy(&(c)->mu);
+#define ISURUS_CHAN_LOCK(c) pthread_mutex_lock(&(c)->mu)
+#define ISURUS_CHAN_UNLOCK(c) pthread_mutex_unlock(&(c)->mu)
+#define ISURUS_CHAN_WAIT_NOT_FULL(c) pthread_cond_wait(&(c)->not_full, &(c)->mu)
+#define ISURUS_CHAN_WAIT_NOT_EMPTY(c) pthread_cond_wait(&(c)->not_empty, &(c)->mu)
+#define ISURUS_CHAN_SIGNAL_NOT_FULL(c) pthread_cond_signal(&(c)->not_full)
+#define ISURUS_CHAN_SIGNAL_NOT_EMPTY(c) pthread_cond_signal(&(c)->not_empty)
+#define ISURUS_CHAN_BCAST_ALL(c) do { pthread_cond_broadcast(&(c)->not_full); pthread_cond_broadcast(&(c)->not_empty); } while (0)
+#endif
+
+#define ISURUS_DEFINE_CHAN_EX(NAME, T, OPT_T, INC_FN, DEC_FN) \
+    typedef struct { \
+        isurus_rc_hdr hdr; \
+        T* buf; \
+        int64_t cap; \
+        int64_t head; \
+        int64_t tail; \
+        int64_t len; \
+        bool closed; \
+        ISURUS_CHAN_SYNC_FIELDS \
+    } NAME##_buf; \
+    typedef NAME##_buf* NAME; \
+    static inline NAME NAME##_new(int64_t cap) { \
+        isurus_str_rc_mt = 1; \
+        int64_t c_cap = cap < 1 ? 1 : cap; \
+        NAME c = (NAME)malloc(sizeof(NAME##_buf)); \
+        if (!c) isurus_oom(); \
+        c->hdr.rc = 1; \
+        c->cap = c_cap; \
+        c->head = 0; \
+        c->tail = 0; \
+        c->len = 0; \
+        c->closed = false; \
+        c->buf = (T*)calloc((size_t)c_cap, sizeof(T)); \
+        if (!c->buf) isurus_oom(); \
+        ISURUS_CHAN_SYNC_INIT(c); \
+        (void)isurus_rc_add(&isurus_rc_live_allocs, 1); \
+        return c; \
+    } \
+    static inline NAME NAME##_inc(NAME c) { \
+        if (c) (void)isurus_rc_add(&c->hdr.rc, 1); \
+        return c; \
+    } \
+    static inline void NAME##_dec(NAME c) { \
+        if (!c) return; \
+        if (isurus_rc_add(&c->hdr.rc, -1) == 0) { \
+            for (int64_t i = 0; i < c->len; i++) { \
+                int64_t idx = (c->head + i) % c->cap; \
+                DEC_FN(c->buf[idx]); \
+            } \
+            free(c->buf); \
+            ISURUS_CHAN_SYNC_DESTROY(c); \
+            free(c); \
+            (void)isurus_rc_add(&isurus_rc_live_allocs, -1); \
+        } \
+    } \
+    static inline bool NAME##_send(NAME c, T val) { \
+        if (!c) return false; \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == c->cap && !c->closed) { \
+            ISURUS_CHAN_WAIT_NOT_FULL(c); \
+        } \
+        if (c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return false; \
+        } \
+        INC_FN(val); \
+        c->buf[c->tail] = val; \
+        c->tail = (c->tail + 1) % c->cap; \
+        c->len++; \
+        ISURUS_CHAN_SIGNAL_NOT_EMPTY(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return true; \
+    } \
+    static inline bool NAME##_try_send(NAME c, T val) { \
+        if (!c) return false; \
+        ISURUS_CHAN_LOCK(c); \
+        if (c->closed || c->len == c->cap) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return false; \
+        } \
+        INC_FN(val); \
+        c->buf[c->tail] = val; \
+        c->tail = (c->tail + 1) % c->cap; \
+        c->len++; \
+        ISURUS_CHAN_SIGNAL_NOT_EMPTY(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return true; \
+    } \
+    static inline OPT_T NAME##_recv(NAME c) { \
+        if (!c) return OPT_T##_none(); \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == 0 && !c->closed) { \
+            ISURUS_CHAN_WAIT_NOT_EMPTY(c); \
+        } \
+        if (c->len == 0 && c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return OPT_T##_none(); \
+        } \
+        T val = c->buf[c->head]; \
+        c->head = (c->head + 1) % c->cap; \
+        c->len--; \
+        ISURUS_CHAN_SIGNAL_NOT_FULL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return OPT_T##_some(val); \
+    } \
+    static inline OPT_T NAME##_try_recv(NAME c) { \
+        if (!c) return OPT_T##_none(); \
+        ISURUS_CHAN_LOCK(c); \
+        if (c->len == 0) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return OPT_T##_none(); \
+        } \
+        T val = c->buf[c->head]; \
+        c->head = (c->head + 1) % c->cap; \
+        c->len--; \
+        ISURUS_CHAN_SIGNAL_NOT_FULL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return OPT_T##_some(val); \
+    } \
+    static inline void NAME##_close(NAME c) { \
+        if (!c) return; \
+        ISURUS_CHAN_LOCK(c); \
+        c->closed = true; \
+        ISURUS_CHAN_BCAST_ALL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+    } \
+    static inline int64_t NAME##_len(NAME c) { \
+        if (!c) return 0; \
+        ISURUS_CHAN_LOCK(c); \
+        int64_t l = c->len; \
+        ISURUS_CHAN_UNLOCK(c); \
+        return l; \
+    }
+
+#define ISURUS_DEFINE_CHAN(NAME, T, INC_FN, DEC_FN) \
+    ISURUS_DEFINE_OPT(NAME##_opt, T) \
+    ISURUS_DEFINE_CHAN_EX(NAME, T, NAME##_opt, INC_FN, DEC_FN)
+/* === ISURUS_RT_SEC:CONCURRENCY_V1_END === */
+
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #elif defined(__GNUC__)

@@ -210,6 +210,7 @@ fn subst_self_ty(ty: &Type, target: &Type) -> Type {
             Box::new(subst_self_ty(b, target)),
         ),
         Type::Vec(i) => Type::Vec(Box::new(subst_self_ty(i, target))),
+        Type::Chan(i) => Type::Chan(Box::new(subst_self_ty(i, target))),
         Type::Map(k, v) => Type::Map(
             Box::new(subst_self_ty(k, target)),
             Box::new(subst_self_ty(v, target)),
@@ -1661,6 +1662,19 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         ("strbuf_push_i64", vec![Type::Ptr, Type::I64], Type::I64),
         ("strbuf_push_json_str", vec![Type::Ptr, Type::Str], Type::I64),
         ("strbuf_finish_own", vec![Type::Ptr], Type::Str),
+        ("mono_now_ms", vec![], Type::I64),
+        ("mono_now_ns", vec![], Type::I64),
+        ("cancel_new", vec![Type::I64], Type::I64),
+        ("cancel_trigger", vec![Type::I64], Type::Unit),
+        ("cancel_is_cancelled", vec![Type::I64], Type::Bool),
+        ("cancel_remaining_ms", vec![Type::I64], Type::I64),
+        ("cancel_free", vec![Type::I64], Type::Unit),
+        ("timer_new", vec![], Type::I64),
+        ("timer_schedule", vec![Type::I64, Type::I64], Type::I64),
+        ("timer_cancel", vec![Type::I64, Type::I64], Type::I64),
+        ("timer_next_timeout_ms", vec![Type::I64, Type::I64], Type::I64),
+        ("timer_pop_expired", vec![Type::I64], Type::I64),
+        ("timer_close", vec![Type::I64], Type::Unit),
         (
             "time_format_utc",
             vec![Type::I64, Type::Str],
@@ -2455,7 +2469,7 @@ fn validate_type(
             }
             validate_type(file, ret, span, structs, enums, diags);
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Chan(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -3687,6 +3701,7 @@ impl<'a> FnChecker<'a> {
             Type::Ptr => false,
             Type::Tensor(elem, _) => self.is_send_type(elem),
             Type::Vec(_) | Type::Map(_, _) => false,
+            Type::Chan(inner) => self.is_send_type(inner),
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),
             Type::Fn(_, _, _) => true,
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
@@ -4072,6 +4087,108 @@ impl<'a> FnChecker<'a> {
                         }
                         return Some(*ret_ty);
                     }
+                }
+                if callee == "chan_new" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "chan_new(cap) expects 1 argument");
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                    } else if let Some(actual) = self.check_expr(&args[0], Some(&Type::I64)) {
+                        if actual != Type::I64 {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("chan_new() capacity expects i64, got {}", actual.display()),
+                            );
+                        }
+                    }
+                    if let Some(Type::Chan(elem)) = expected {
+                        return Some(Type::Chan(elem.clone()));
+                    }
+                    self.err_patch(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "chan_new() requires a chan[T] type context",
+                        "annotate with e.g. 'let ch: chan[i64] = chan_new(4)'",
+                    );
+                    return Some(Type::Chan(Box::new(Type::I64)));
+                }
+                if matches!(callee.as_str(), "chan_send" | "chan_try_send") && !self.fns.contains_key(callee) {
+                    if args.len() != 2 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c, v) expects 2 arguments", callee));
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(Type::Bool);
+                    }
+                    let ch_ty = self.check_expr(&args[0], None);
+                    if let Some(Type::Chan(elem)) = ch_ty {
+                        if let Some(val_ty) = self.check_expr(&args[1], Some(&elem)) {
+                            if val_ty != *elem {
+                                self.err(
+                                    args[1].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("{}() value expects {}, got {}", callee, elem.display(), val_ty.display()),
+                                );
+                            }
+                        }
+                    } else {
+                        if let Some(actual) = ch_ty {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("{}() expects chan[T], got {}", callee, actual.display()),
+                            );
+                        }
+                        let _ = self.check_expr(&args[1], None);
+                    }
+                    return Some(Type::Bool);
+                }
+                if matches!(callee.as_str(), "chan_recv" | "chan_try_recv") && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c) expects 1 argument", callee));
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(Type::Opt(Box::new(Type::I64)));
+                    }
+                    let exp_ch = match expected {
+                        Some(Type::Opt(inner)) => Some(Type::Chan(inner.clone())),
+                        _ => None,
+                    };
+                    let ch_ty = self.check_expr(&args[0], exp_ch.as_ref());
+                    if let Some(Type::Chan(elem)) = ch_ty {
+                        return Some(Type::Opt(elem));
+                    }
+                    if let Some(actual) = ch_ty {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("{}() expects chan[T], got {}", callee, actual.display()),
+                        );
+                    }
+                    return Some(Type::Opt(Box::new(Type::I64)));
+                }
+                if matches!(callee.as_str(), "chan_close" | "chan_len") && !self.fns.contains_key(callee) {
+                    let ret = if callee == "chan_close" { Type::Unit } else { Type::I64 };
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c) expects 1 argument", callee));
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(ret);
+                    }
+                    if let Some(actual) = self.check_expr(&args[0], None) {
+                        if !matches!(actual, Type::Chan(_)) {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("{}() expects chan[T], got {}", callee, actual.display()),
+                            );
+                        }
+                    }
+                    return Some(ret);
                 }
                 if callee == "csprng_bytes" && !self.fns.contains_key(callee) {
                     if !args.is_empty() {
@@ -5849,7 +5966,7 @@ impl<'a> FnChecker<'a> {
 fn collect_named_deps(ty: &Type, out: &mut Vec<String>) {
     match ty {
         Type::Named(n) => out.push(n.clone()),
-        Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
+        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
             collect_named_deps(i, out);
         }
         Type::Res(a, b) | Type::Map(a, b) => {

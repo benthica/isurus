@@ -534,7 +534,7 @@ fn has_secret_ty(ty: &crate::ast::Type) -> bool {
     use crate::ast::Type;
     match ty {
         Type::Secret(_) => true,
-        Type::Opt(i) | Type::Vec(i) => has_secret_ty(i),
+        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) => has_secret_ty(i),
         Type::Res(o, e) | Type::Map(o, e) => has_secret_ty(o) || has_secret_ty(e),
         _ => false,
     }

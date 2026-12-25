@@ -27,6 +27,7 @@ fn subst_type(ty: &Type, subst: &HashMap<String, Type>) -> Type {
             Box::new(subst_type(err, subst)),
         ),
         Type::Vec(inner) => Type::Vec(Box::new(subst_type(inner, subst))),
+        Type::Chan(inner) => Type::Chan(Box::new(subst_type(inner, subst))),
         Type::Map(k, v) => Type::Map(
             Box::new(subst_type(k, subst)),
             Box::new(subst_type(v, subst)),
@@ -81,6 +82,7 @@ fn unify_type(
             unify_type(a2, b2, tp_set, mangled_origin, subst);
         }
         (Type::Vec(a), Type::Vec(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
+        (Type::Chan(a), Type::Chan(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
         (Type::Map(k1, v1), Type::Map(k2, v2)) => {
             unify_type(k1, k2, tp_set, mangled_origin, subst);
             unify_type(v1, v2, tp_set, mangled_origin, subst);
@@ -493,6 +495,7 @@ impl MonoCtx {
                 Box::new(self.resolve_type(err)),
             ),
             Type::Vec(inner) => Type::Vec(Box::new(self.resolve_type(inner))),
+            Type::Chan(inner) => Type::Chan(Box::new(self.resolve_type(inner))),
             Type::Map(k, v) => Type::Map(
                 Box::new(self.resolve_type(k)),
                 Box::new(self.resolve_type(v)),

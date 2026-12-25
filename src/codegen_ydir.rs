@@ -125,6 +125,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Uncertain(inner)
         | Type::Opt(inner)
         | Type::Vec(inner)
+        | Type::Chan(inner)
         | Type::Tensor(inner, _) => type_fallback_reason(inner),
         Type::Res(ok, err) => type_fallback_reason(ok).or_else(|| type_fallback_reason(err)),
         Type::Map(k, v) => type_fallback_reason(k).or_else(|| type_fallback_reason(v)),
@@ -388,6 +389,7 @@ fn ydir_type_name(ty: &Type) -> Result<String, YdirError> {
         Type::Ptr => Ok("ptr".to_string()),
         Type::Named(name) => Ok(name.clone()),
         Type::Vec(inner) => Ok(format!("vec[{}]", ydir_type_name(inner)?)),
+        Type::Chan(inner) => Ok(format!("chan[{}]", ydir_type_name(inner)?)),
         Type::Map(k, v) => Ok(format!("map[{},{}]", ydir_type_name(k)?, ydir_type_name(v)?)),
         Type::Opt(inner) => Ok(format!("opt[{}]", ydir_type_name(inner)?)),
         Type::Res(ok, err) => Ok(format!("res[{},{}]", ydir_type_name(ok)?, ydir_type_name(err)?)),
