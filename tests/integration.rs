@@ -8671,8 +8671,8 @@ pub fn non_empty_len(s: str) -> i64
         json
     );
     assert!(
-        json.contains("\"shrink_steps\":"),
-        "expected shrink_steps in JSON, got:\n{}",
+        json.contains("\"shrunk_steps\":"),
+        "expected shrunk_steps in JSON, got:\n{}",
         json
     );
     // non_empty_len(s) fails for any str of len >= 2; shrinks to len=2!

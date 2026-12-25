@@ -3706,6 +3706,7 @@ impl<'a> FnChecker<'a> {
                     }
                 }
                 let prev_mocked = self.mocked_ops.clone();
+                let prev_allowed = self.allowed_caps.clone();
                 for h in handlers {
                     let sig = match h.op_name.as_str() {
                         "fs_read" => Some((
@@ -3720,6 +3721,7 @@ impl<'a> FnChecker<'a> {
                             vec![Type::Str],
                             Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
                         )),
+                        "csprng_u64" => Some(("Crypto.Rng", vec![], Type::U64)),
                         _ => None,
                     };
                     let Some((req_cap, exp_params, exp_ret)) = sig else {
@@ -3727,7 +3729,7 @@ impl<'a> FnChecker<'a> {
                             h.span,
                             "E201_UNKNOWN_SYMBOL",
                             format!(
-                                "unknown mockable operation '{}'; expected one of: fs_read, env_get, clock_now_ms, http_get",
+                                "unknown mockable operation '{}'; expected one of: fs_read, env_get, clock_now_ms, http_get, csprng_u64",
                                 h.op_name
                             ),
                         );
@@ -3788,6 +3790,7 @@ impl<'a> FnChecker<'a> {
                         }
                     }
                     self.mocked_ops.insert(h.op_name.clone());
+                    self.allowed_caps.insert(req_cap.to_string());
                 }
                 self.scopes.push(HashMap::new());
                 self.intervals.push(HashMap::new());
@@ -3796,6 +3799,7 @@ impl<'a> FnChecker<'a> {
                 }
                 self.intervals.pop();
                 self.scopes.pop();
+                self.allowed_caps = prev_allowed;
                 self.mocked_ops = prev_mocked;
             }
             Stmt::Spawn { callee, args, span } => {

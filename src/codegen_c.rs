@@ -4573,6 +4573,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                                 inner_pad, prev_fn_var
                             ),
                         ),
+                        "csprng_u64" => (
+                            Type::Fn(vec![], Box::new(Type::U64), Vec::new()),
+                            format!(
+                                "{}isurus_mock_fn_t {} = isurus_mock_csprng_u64_fn;\n",
+                                inner_pad, prev_fn_var
+                            ),
+                        ),
                         _ => continue,
                     };
                     let fn_ct = self.c_type(&fn_ty);
@@ -6047,7 +6054,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "args_get" => "isurus_stdlib_args_get".to_string(),
                     "clock_now_ms" => "isurus_clock_now_ms".to_string(),
                     "sleep_ms" => "isurus_sleep_ms".to_string(),
-                    "csprng_u64" => "isurus_raw_csprng_u64".to_string(),
+                    "csprng_u64" => "isurus_csprng_u64".to_string(),
                     "pqc_kem_keygen" => "isurus_pqc_kem_keygen".to_string(),
                     "pqc_kem_encap" => "isurus_pqc_kem_encap".to_string(),
                     "pqc_sign" => "isurus_pqc_sign".to_string(),
@@ -7081,7 +7088,7 @@ impl<'a> CGen<'a> {
                 "http_get" => "if (isurus_mock_http_get_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_http_get_fn)(isurus_mock_http_get_env, __a0); } char* b = isurus_raw_http_get(__a0); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\");".to_string(),
                 "http_post" => "char* b = isurus_raw_http_post(__a0, __a1); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\");".to_string(),
                 "print" => "isurus_print(__a0);".to_string(),
-                "csprng_u64" => "return isurus_raw_csprng_u64();".to_string(),
+                "csprng_u64" => "return isurus_csprng_u64();".to_string(),
                 _ => continue,
             };
             if ret == Type::Unit {

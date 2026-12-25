@@ -277,6 +277,47 @@ static inline float isurus_f32_abs(float x) {
     return x < 0.0f ? -x : x;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+#define ISURUS_MOCK_UNUSED __attribute__((unused))
+#else
+#define ISURUS_MOCK_UNUSED
+#endif
+typedef void (*isurus_mock_fn_t)(void);
+#if defined(_MSC_VER)
+static __declspec(thread) int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static __declspec(thread) void* isurus_mock_clock_now_ms_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static __declspec(thread) void* isurus_mock_fs_read_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static __declspec(thread) void* isurus_mock_env_get_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static __declspec(thread) void* isurus_mock_http_get_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_csprng_u64_fn = NULL;
+static __declspec(thread) void* isurus_mock_csprng_u64_env = NULL;
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+static _Thread_local ISURUS_MOCK_UNUSED int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_clock_now_ms_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_fs_read_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_env_get_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_http_get_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_csprng_u64_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_csprng_u64_env = NULL;
+#else
+static __thread ISURUS_MOCK_UNUSED int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_clock_now_ms_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_fs_read_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_env_get_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_http_get_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_csprng_u64_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_csprng_u64_env = NULL;
+#endif
+
 /* Checked i64 arithmetic: overflow or division by zero traps with exit code 106. */
 /* === Call-stack trace for runtime traps (zero-oracle no-op under ISURUS_HARDENED) === */
 #if defined(ISURUS_HARDENED)
@@ -314,35 +355,6 @@ static inline void isurus_frame_pop(void) {
     if (isurus_frame_top > 0) isurus_frame_top--;
 }
 
-typedef void (*isurus_mock_fn_t)(void);
-#if defined(_MSC_VER)
-static __declspec(thread) int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
-static __declspec(thread) void* isurus_mock_clock_now_ms_env = NULL;
-static __declspec(thread) isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
-static __declspec(thread) void* isurus_mock_fs_read_env = NULL;
-static __declspec(thread) isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
-static __declspec(thread) void* isurus_mock_env_get_env = NULL;
-static __declspec(thread) isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
-static __declspec(thread) void* isurus_mock_http_get_env = NULL;
-#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-static _Thread_local int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
-static _Thread_local void* isurus_mock_clock_now_ms_env = NULL;
-static _Thread_local isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
-static _Thread_local void* isurus_mock_fs_read_env = NULL;
-static _Thread_local isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
-static _Thread_local void* isurus_mock_env_get_env = NULL;
-static _Thread_local isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
-static _Thread_local void* isurus_mock_http_get_env = NULL;
-#else
-static __thread int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
-static __thread void* isurus_mock_clock_now_ms_env = NULL;
-static __thread isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
-static __thread void* isurus_mock_fs_read_env = NULL;
-static __thread isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
-static __thread void* isurus_mock_env_get_env = NULL;
-static __thread isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
-static __thread void* isurus_mock_http_get_env = NULL;
-#endif
 static inline void isurus_print_stacktrace(void) {
     int n = isurus_frame_top < ISURUS_MAX_FRAMES ? isurus_frame_top : ISURUS_MAX_FRAMES;
     if (n <= 0) return;
@@ -1998,6 +2010,13 @@ static inline uint64_t isurus_raw_csprng_u64(void) {
     snprintf(buf, sizeof(buf), "%llu", (unsigned long long)v);
     isurus_trace_record_line("RNG", buf);
     return v;
+}
+
+static inline uint64_t isurus_csprng_u64(void) {
+    if (isurus_mock_csprng_u64_fn != NULL) {
+        return ((uint64_t (*)(void*))isurus_mock_csprng_u64_fn)(isurus_mock_csprng_u64_env);
+    }
+    return isurus_raw_csprng_u64();
 }
 
 static inline void isurus_oom(void) {
