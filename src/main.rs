@@ -78,6 +78,7 @@ fn print_usage() {
     eprintln!("  isurus emit-c [--debug] [--hardened] <file.isr>");
     eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wgsl> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
     eprintln!("  isurus run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus dev [--watch | --no-watch | --once] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--debounce-ms <N>] [--max-reloads <N>] [<file.isr>] [-- <args...>]");
     eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
     eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
@@ -694,6 +695,360 @@ fn print_diags(diags: &[diag::Diagnostic], ai_mode: bool) {
     } else {
         for d in diags {
             eprintln!("{}", d.format_human());
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct DevFileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+fn read_dev_file_stamp(path: &Path) -> Option<DevFileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some(DevFileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+    })
+}
+
+struct DevContext {
+    src_path: String,
+    pol: policy::CapabilityPolicy,
+    manifest_path: Option<PathBuf>,
+    manifest_opt: Option<manifest::Manifest>,
+    load_ctx: loader::LoadContext,
+    project_root: PathBuf,
+    bin_name: String,
+}
+
+fn resolve_dev_context(parsed: &ParsedArgs) -> Result<DevContext, i32> {
+    let (src_path, pol, manifest_opt) = match resolve_target_and_policy(parsed) {
+        Ok(v) => v,
+        Err(diags) => {
+            print_diags(&diags, parsed.ai_mode);
+            return Err(1);
+        }
+    };
+    let manifest_path = resolve_manifest_path(parsed);
+    let mut load_ctx = loader::LoadContext::default();
+    if let (Some(mp), Some(m)) = (manifest_path.as_deref(), manifest_opt.as_ref()) {
+        match verify_lock_preflight(mp, m) {
+            Ok(ctx) => load_ctx = ctx,
+            Err(diags) => {
+                print_diags(&diags, parsed.ai_mode);
+                return Err(1);
+            }
+        }
+    }
+    let project_root = manifest_path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| {
+            Path::new(&src_path)
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+    let bin_name = if let Some(ref m) = manifest_opt {
+        m.name.clone()
+    } else {
+        Path::new(&src_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("app")
+            .to_string()
+    };
+    Ok(DevContext {
+        src_path,
+        pol,
+        manifest_path,
+        manifest_opt,
+        load_ctx,
+        project_root,
+        bin_name,
+    })
+}
+
+fn refresh_watched_files(
+    ctx: &DevContext,
+    watched: &mut std::collections::BTreeSet<PathBuf>,
+) {
+    for f in loader::collect_module_files(&ctx.src_path, Some(&ctx.load_ctx)) {
+        watched.insert(f);
+    }
+    if let Some(ref mp) = ctx.manifest_path {
+        watched.insert(mp.clone());
+    }
+    let lock_path = ctx.project_root.join("isurus.lock");
+    if lock_path.is_file() {
+        watched.insert(lock_path);
+    }
+}
+
+fn cleanup_dev_binary(bin_path: &Path) {
+    let _ = fs::remove_file(bin_path);
+    let _ = fs::remove_file(bin_path.with_extension("isurus_hash"));
+}
+
+fn build_dev_generation(
+    ctx: &DevContext,
+    parsed: &ParsedArgs,
+    dev_dir: &Path,
+    gen: u64,
+) -> Result<PathBuf, ()> {
+    let out_base = dev_dir.join(format!("{}_gen{}", ctx.bin_name, gen));
+    let bin_path = cc::exe_path(&out_base);
+    let manifest_ctx = ctx
+        .manifest_path
+        .as_deref()
+        .zip(ctx.manifest_opt.as_ref());
+    let code = compile_to_bin(
+        &ctx.src_path,
+        &out_base,
+        &ctx.pol,
+        parsed.release,
+        parsed.hardened,
+        parsed.debug,
+        None,
+        !parsed.no_cache,
+        manifest_ctx,
+        Some(&ctx.load_ctx),
+    );
+    if code != 0 {
+        cleanup_dev_binary(&bin_path);
+        Err(())
+    } else {
+        Ok(bin_path)
+    }
+}
+
+fn stop_dev_child(
+    active_child: &mut Option<std::process::Child>,
+    active_bin: &mut Option<PathBuf>,
+) {
+    if let Some(mut child) = active_child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if let Some(bin) = active_bin.take() {
+        cleanup_dev_binary(&bin);
+    }
+}
+
+fn cmd_dev(args: &[String]) -> i32 {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::time::{Duration, Instant};
+
+    let mut watch = true;
+    let mut debounce_ms: u64 = 150;
+    let mut max_reloads: Option<usize> = None;
+    let mut filtered_args: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--" {
+            filtered_args.extend_from_slice(&args[i..]);
+            break;
+        }
+        match args[i].as_str() {
+            "--watch" => watch = true,
+            "--no-watch" | "--once" => watch = false,
+            "--debounce-ms" if i + 1 < args.len() => {
+                match args[i + 1].parse::<u64>() {
+                    Ok(ms) => debounce_ms = ms,
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --debounce-ms value '{}'", args[i + 1]);
+                        return 1;
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--debounce-ms=") => {
+                let val = &s["--debounce-ms=".len()..];
+                match val.parse::<u64>() {
+                    Ok(ms) => debounce_ms = ms,
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --debounce-ms value '{}'", val);
+                        return 1;
+                    }
+                }
+            }
+            "--max-reloads" if i + 1 < args.len() => {
+                match args[i + 1].parse::<usize>() {
+                    Ok(n) => max_reloads = Some(n),
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --max-reloads value '{}'", args[i + 1]);
+                        return 1;
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--max-reloads=") => {
+                let val = &s["--max-reloads=".len()..];
+                match val.parse::<usize>() {
+                    Ok(n) => max_reloads = Some(n),
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --max-reloads value '{}'", val);
+                        return 1;
+                    }
+                }
+            }
+            _ => filtered_args.push(args[i].clone()),
+        }
+        i += 1;
+    }
+
+    let parsed = parse_common_args(&filtered_args);
+    let mut ctx = match resolve_dev_context(&parsed) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+
+    let dev_dir = ctx.project_root.join(".isr").join("dev");
+    if let Err(e) = fs::create_dir_all(&dev_dir) {
+        eprintln!(
+            "isurus dev: failed to create dev build directory '{}': {}",
+            dev_dir.display(),
+            e
+        );
+        return 1;
+    }
+
+    let mut gen: u64 = 0;
+
+    if !watch {
+        let bin_path = match build_dev_generation(&ctx, &parsed, &dev_dir, gen) {
+            Ok(p) => p,
+            Err(()) => return 1,
+        };
+        let status = Command::new(&bin_path).args(&parsed.pass_args).status();
+        cleanup_dev_binary(&bin_path);
+        return match status {
+            Ok(s) => s.code().unwrap_or(0),
+            Err(e) => {
+                eprintln!("isurus dev: failed to run binary: {}", e);
+                1
+            }
+        };
+    }
+
+    let mut active_child: Option<std::process::Child> = None;
+    let mut active_bin: Option<PathBuf> = None;
+
+    match build_dev_generation(&ctx, &parsed, &dev_dir, gen) {
+        Ok(bin_path) => match Command::new(&bin_path).args(&parsed.pass_args).spawn() {
+            Ok(child) => {
+                active_child = Some(child);
+                active_bin = Some(bin_path);
+            }
+            Err(e) => {
+                eprintln!("isurus dev: failed to start binary: {}", e);
+                cleanup_dev_binary(&bin_path);
+            }
+        },
+        Err(()) => {
+            eprintln!("[isurus dev] initial build failed; watching for changes...");
+        }
+    }
+
+    let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
+    refresh_watched_files(&ctx, &mut watched);
+    let mut stamps: BTreeMap<PathBuf, Option<DevFileStamp>> = BTreeMap::new();
+    for p in &watched {
+        stamps.insert(p.clone(), read_dev_file_stamp(p));
+    }
+
+    let poll_ms = debounce_ms.clamp(25, 150);
+    let mut pending_change: Option<(PathBuf, Instant)> = None;
+    let mut reloads: usize = 0;
+
+    loop {
+        if let Some(child) = active_child.as_mut() {
+            if let Ok(Some(_)) = child.try_wait() {
+                active_child = None;
+                if let Some(bin) = active_bin.take() {
+                    cleanup_dev_binary(&bin);
+                }
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(poll_ms));
+
+        for p in &watched {
+            let cur = read_dev_file_stamp(p);
+            let changed = stamps.get(p).map(|prev| prev != &cur).unwrap_or(true);
+            if changed {
+                stamps.insert(p.clone(), cur);
+                pending_change = Some((p.clone(), Instant::now()));
+            }
+        }
+
+        let ready = pending_change
+            .as_ref()
+            .map(|(_, since)| since.elapsed() >= Duration::from_millis(debounce_ms))
+            .unwrap_or(false);
+        if !ready {
+            continue;
+        }
+
+        let (changed_path, _) = pending_change.take().unwrap();
+        eprintln!(
+            "[isurus dev] change detected in {}, rebuilding...",
+            changed_path.display()
+        );
+
+        if let Ok(new_ctx) = resolve_dev_context(&parsed) {
+            ctx = new_ctx;
+        }
+        refresh_watched_files(&ctx, &mut watched);
+        for p in &watched {
+            stamps.insert(p.clone(), read_dev_file_stamp(p));
+        }
+
+        gen += 1;
+        match build_dev_generation(&ctx, &parsed, &dev_dir, gen) {
+            Ok(new_bin) => {
+                stop_dev_child(&mut active_child, &mut active_bin);
+                match Command::new(&new_bin).args(&parsed.pass_args).spawn() {
+                    Ok(child) => {
+                        active_child = Some(child);
+                        active_bin = Some(new_bin);
+                    }
+                    Err(e) => {
+                        eprintln!("isurus dev: failed to restart binary: {}", e);
+                        cleanup_dev_binary(&new_bin);
+                    }
+                }
+                reloads += 1;
+                if let Some(max) = max_reloads {
+                    if reloads >= max {
+                        if let Some(child) = active_child.as_mut() {
+                            let deadline = Instant::now() + Duration::from_millis(1000);
+                            while Instant::now() < deadline {
+                                if let Ok(Some(_)) = child.try_wait() {
+                                    active_child = None;
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        stop_dev_child(&mut active_child, &mut active_bin);
+                        return 0;
+                    }
+                }
+            }
+            Err(()) => {
+                if active_child.is_some() {
+                    eprintln!("[isurus dev] build failed; keeping previous process running");
+                } else {
+                    eprintln!("[isurus dev] build failed; watching for changes...");
+                }
+            }
         }
     }
 }
@@ -3165,6 +3520,7 @@ fn main() {
                 }
             }
         }
+        "dev" => exit(cmd_dev(&args[2..])),
         "bindgen" => {
             match bindgen::run_cli(&args[2..]) {
                 Ok(code) => exit(code),

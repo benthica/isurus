@@ -98,6 +98,22 @@ pub fn load_module_dag(root_path: &str) -> Result<Module, Vec<Diagnostic>> {
     load_module_dag_with_context(root_path, None)
 }
 
+/// Best-effort discovery of all `.isr` files in the module DAG starting at `root_path`.
+/// Always includes `root_path` itself even if parsing fails.
+pub fn collect_module_files(root_path: &str, ctx: Option<&LoadContext>) -> Vec<PathBuf> {
+    let root = PathBuf::from(root_path);
+    let mut visiting: Vec<PathBuf> = Vec::new();
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut loaded: Vec<(PathBuf, Module)> = Vec::new();
+    let mut diags: Vec<Diagnostic> = Vec::new();
+
+    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut diags);
+    visited.insert(canonical_or_raw(&root));
+    let mut out: Vec<PathBuf> = visited.into_iter().collect();
+    out.sort();
+    out
+}
+
 pub fn load_module_dag_with_context(
     root_path: &str,
     ctx: Option<&LoadContext>,
