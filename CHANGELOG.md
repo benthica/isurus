@@ -6,6 +6,10 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 ## [Unreleased]
 
 ### Added
+- `for .. in` loops (`01b759b`, `tests/for_in_ergonomics.rs`): exclusive (`a..b`) and inclusive (`a..=b`) `i64` ranges (with overflow-safe `i64::MAX..=i64::MAX`), `for (k, v) in map` / `for k in map` iteration, and `for b in bytes[N]` byte iteration, all supporting `break` and `continue`.
+- `f"..."` string interpolation (`0378d4a`, `tests/fstring_interpolation.rs`): supports `{expr}` interpolation for `str`, `i64`, `u8`, `u32`, `u64`, `f32`, `f64`, and `bool`, literal `{{`/`}}` brace escapes, and nested quotes/`f"..."` strings; rejects `secret[T]` with `E216_SECRET_LEAK`, unsupported types (including `untrusted[T]`) with `E202_TYPE_MISMATCH`, and non-literal `f"..."` in `#[no_heap]` with `E262_NO_HEAP_VIOLATION`.
+- Expanded `#[derive(Json)]` (`5965cd1`, `tests/derive_json.rs`): supports `enum` declarations (unit variants as JSON strings and single-payload variants as single-key objects), unsigned integers (`u8`, `u32`, `u64`) with strict range/token checks, `f32`, `opt[T]`, `vec[T]`, and `map[str, V]` fields.
+- `examples/v33_ergonomics_serde.isr`: showcase combining `for .. in`, `f"..."` interpolation, and expanded `#[derive(Json)]`.
 - Packages `jsonrpc`, `yaml`, `md` and `diff`. None needs a capability.
 - `examples/agent_tools`: a tool server that does no damage when an agent obeys a poisoned document.
 

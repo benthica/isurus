@@ -254,6 +254,14 @@ impl<'a> Printer<'a> {
 
     fn enum_decl(&mut self, e: &EnumDecl, out: &mut String) {
         self.leading(e.span.line, 0, out);
+        if !e.derives.is_empty() {
+            self.emit(
+                out,
+                0,
+                e.span.line,
+                &format!("#[derive({})]", e.derives.join(", ")),
+            );
+        }
         let vis = if e.is_pub { "pub " } else { "" };
         let header = format!(
             "{vis}enum {}{} {{",
@@ -466,19 +474,24 @@ impl<'a> Printer<'a> {
             }
             Stmt::For {
                 var,
+                val_var,
                 iter,
                 invariant,
                 body,
                 ..
             } => {
+                let binding = match val_var {
+                    Some(v) => format!("({var}, {v})"),
+                    None => var.clone(),
+                };
                 let header = match invariant {
                     Some(inv) => format!(
                         "for {} in {} invariant {} {{",
-                        var,
+                        binding,
                         expr_to_string(iter),
                         expr_to_string(inv)
                     ),
-                    None => format!("for {} in {} {{", var, expr_to_string(iter)),
+                    None => format!("for {} in {} {{", binding, expr_to_string(iter)),
                 };
                 self.block_stmt(out, indent, span, &header, body);
             }
