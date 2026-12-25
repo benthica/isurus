@@ -8243,3 +8243,207 @@ pub fn main() uses [IO] {
     let wipe = body.find("isurus_zeroize(&k, sizeof(k));").expect("secret is wiped");
     assert!(release < wipe);
 }
+
+#[test]
+fn rc_call_result_temps_are_released_when_passed_or_projected() {
+    // Owned call results used directly as an argument or a field base are released after the
+    // statement. Each of these loop bodies leaked before that was done.
+    let src = r#"
+mod rc_call_temps
+struct N {
+    json: str,
+    next: i64,
+}
+fn mk(s: str) -> str {
+    return str_concat(s, "")
+}
+fn h(n: N) -> i64 {
+    return n.next
+}
+fn h_parts(parts: vec[str]) -> i64 {
+    return parts.len()
+}
+fn make_n() -> N {
+    return N { json: mk("b"), next: 2 }
+}
+pub fn main() uses [IO] {
+    let mut i: i64 = 0
+    while i < 3 {
+        let a: i64 = h(N { json: mk("a"), next: 1 })
+        let b: str = make_n().json
+        let c: i64 = h_parts(str_split(mk("a b"), " "))
+        let d: vec[str] = str_split(str_join(str_split("a b", " "), "-"), "-")
+        i = i + 1
+    }
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("isurus_rc_call_temps_{}.isr", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        stdout_norm(&run).trim().lines().collect::<Vec<_>>(),
+        vec!["0", "0"]
+    );
+}
+
+#[test]
+fn rc_call_temps_across_control_flow_and_spawn_are_released() {
+    // Covers early return, `?`, `if`/`while` conditions, `&&`/`||` short circuits, closures,
+    // and a spawn argument. The callees return or store their arguments, so a release that
+    // was too early would show up as a use-after-free or a double free.
+    let src = r#"
+mod rc_call_temps_flow
+struct N {
+    json: str,
+    next: i64,
+}
+struct Holder {
+    items: vec[i64],
+}
+fn mk(s: str) -> str {
+    return str_concat(s, "")
+}
+fn mkv(n: i64) -> vec[i64] {
+    let v: vec[i64] = [n, n]
+    return v
+}
+fn mkn(s: str, n: i64) -> N {
+    return N { json: s, next: n }
+}
+fn h(n: N) -> i64 {
+    return n.next
+}
+fn noisy(s: str) -> str uses [IO] {
+    print("noisy")
+    return str_concat(s, "")
+}
+fn vlen(v: vec[i64]) -> i64 {
+    return v.len()
+}
+fn keepv(v: vec[i64]) -> vec[i64] {
+    return v
+}
+fn wrap(v: vec[i64]) -> Holder {
+    return Holder { items: v }
+}
+fn check(n: i64) -> res[i64, str] {
+    if n < 0 {
+        return Err("neg")
+    }
+    return Ok(n)
+}
+fn early(flag: bool) -> i64 {
+    if flag {
+        return h(N { json: mk("e"), next: 7 })
+    }
+    return vlen(mkv(1))
+}
+fn tryit(n: i64) -> res[i64, str] {
+    let v: i64 = check(vlen(keepv(mkv(n))) - n)?
+    return Ok(v)
+}
+fn sc_and(flag: bool) -> bool uses [IO] {
+    return flag && h(N { json: noisy("x"), next: 1 }) == 1
+}
+fn sc_or(flag: bool) -> bool uses [IO] {
+    return flag || h(N { json: noisy("y"), next: 0 }) == 1
+}
+fn apply(cb: fn(i64) -> i64, x: i64) -> i64 {
+    return cb(x)
+}
+fn worker(n: i64) uses [IO] {
+    print_i64(n)
+}
+fn closure_and_vec() -> i64 {
+    let w: vec[i64] = keepv(mkv(4))
+    let base: i64 = vlen(mkv(2))
+    let f: fn(i64) -> i64 = fn(x: i64) -> i64 { return x + base }
+    return vlen(w) * 100 + f(10)
+}
+pub fn main() uses [IO] {
+    print_i64(early(true))
+    print_i64(early(false))
+    match tryit(1) {
+        Ok(v) => print_i64(v),
+        Err(e) => print(e),
+    }
+    match tryit(3) {
+        Ok(v) => print_i64(v),
+        Err(e) => print(e),
+    }
+    if sc_and(false) {
+        print("and_true")
+    }
+    if sc_and(true) {
+        print("and_true2")
+    }
+    if sc_or(true) {
+        print("or_true")
+    }
+    if sc_or(false) {
+        print("or_true2")
+    }
+    if h(mkn(mk("c"), 1)) == 1 {
+        print("cond")
+    }
+    let mut k: i64 = 0
+    while h(mkn(mk("w"), k)) < 2 {
+        k = k + 1
+    }
+    print_i64(k)
+    print_i64(closure_and_vec())
+    print_i64(wrap(mkv(2)).items.len())
+    print_i64(apply(fn(x: i64) -> i64 { return x * 2 }, 5))
+    scope {
+        spawn worker(h(N { json: mk("s"), next: 9 }))
+    }
+    print_i64(rc_live())
+    print_i64(str_rc_live())
+}
+"#;
+    let tmp = std::env::temp_dir().join(format!("isurus_rc_call_flow_{}.isr", std::process::id()));
+    std::fs::write(&tmp, src).unwrap();
+    let run = Command::new(isurus_bin())
+        .args(["run", tmp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert!(
+        run.status.success(),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let expected = vec![
+        "7",
+        "2",
+        "1",
+        "neg",
+        "noisy",
+        "and_true2",
+        "or_true",
+        "noisy",
+        "cond",
+        "2",
+        "212",
+        "2",
+        "10",
+        "9",
+        "0",
+        "0",
+    ];
+    assert_eq!(
+        stdout_norm(&run).trim().lines().collect::<Vec<_>>(),
+        expected
+    );
+}
