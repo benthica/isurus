@@ -1991,10 +1991,7 @@ pub fn expr_to_string(expr: &Expr) -> String {
         ExprKind::ResOk(inner) => format!("Ok({})", expr_to_string(inner)),
         ExprKind::ResErr(inner) => format!("Err({})", expr_to_string(inner)),
         ExprKind::Try(inner) => format!("{}?", postfix_base_to_string(inner)),
-        ExprKind::Closure { params, ret_ty, .. } => {
-            let ps: Vec<String> = params.iter().map(|p| format!("{}: {}", p.name, p.ty.display())).collect();
-            format!("fn({}) -> {} {{ ... }}", ps.join(", "), ret_ty.display())
-        }
+        ExprKind::Closure { .. } => crate::fmt::closure_to_string(expr),
         ExprKind::MatchExpr { scrutinee, arms } => {
             let a: Vec<String> = arms
                 .iter()

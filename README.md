@@ -205,7 +205,7 @@ Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect t
 | `isurus test`, `isurus fuzz` | Run `test_*` functions, or search for inputs that break contracts |
 | `isurus prove` | Try to prove contracts for all inputs (needs [Z3](https://github.com/Z3Prover/z3)) |
 | `isurus audit` | Summarize capabilities and contracts, compare versions or export SARIF |
-| `isurus fmt` | Format code (refuses files with comments for now) |
+| `isurus fmt` | Format code, keeping comments, closures, traits, impls and attributes |
 | `isurus lock`, `isurus fetch` | Pin dependencies, or restore them |
 | `isurus run --record`, `isurus replay` | Record a run, then replay it offline |
 | `isurus emit-c` | Print the generated C |
