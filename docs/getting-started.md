@@ -62,8 +62,8 @@ isurus fuzz --ai
 | `isurus audit --diff [--ai] <old.isr> <new.isr>` | Compare capability and contract changes between revisions |
 | `isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]` | Emit a deterministic, optionally ML-DSA-65-signed `isurus.attest/v1` attestation |
 | `isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]` | Verify an attestation signature and optional source digest |
-| `isurus test [--ai] [--manifest <isurus.toml>] [<file.isr>]` | Run built-in `test_*` unit tests |
-| `isurus fuzz [--ai] [--iters N] [<file.isr>]` | Fuzz pure contracted functions for counterexamples |
+| `isurus test [--ai] [--seeds N] [--seed <token>] [<file.isr>]` | Run `test_*` unit tests and seeded `prop_*` property tests |
+| `isurus fuzz [--ai] [--iters N] [--seed <token>] [<file.isr>]` | Fuzz pure contracted functions for counterexamples with a reproducible `isr1_` seed |
 | `isurus lock [--ai] [--manifest <isurus.toml>]` | Generate `isurus.lock` and verify `[dep_caps]` budgets |
 | `isurus lsp` | Start the built-in Language Server over stdio |
 | `isurus fmt [--check \| --stdout] <file.isr>` | Format source to canonical layout |

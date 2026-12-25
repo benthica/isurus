@@ -25,12 +25,14 @@ isurus audit <file.isr>
 isurus audit --diff [--ai] <old.isr> <new.isr>
 isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]
 isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]
-isurus fuzz [--ai] [--iters N] <file.isr>
+isurus fuzz [--ai] [--iters N] [--seed <u64|0xhex|isr1_token>] <file.isr>
+isurus test [--ai] [--seeds N] [--seed <u64|0xhex|isr1_token>] <file.isr>
 isurus emit-c <file.isr>
 isurus build [--allow <caps>] [--deny <caps>] <file.isr> [-o <out>]
 isurus run [--allow <caps>] [--deny <caps>] <file.isr>
 ```
 
+- **Seeded property tests & replay tokens**: `isurus test` runs `test_*` unit tests and also exercises every pure `prop_*` (or `test_prop_*`) function with fuzzable scalar parameters and a `pre`/`post` contract using `--seeds N` deterministic inputs (default 64). Failures are shrunk to a smaller input and the report prints an `isr1_<16 hex>` replay token; pass the token to `isurus test --seed <token>` or `isurus fuzz --seed <token>` to reproduce the exact run. `isurus fuzz` reports its seed as an `isr1_` token in human and `--ai` JSON output, and accepts decimal, `0x` hex, or `isr1_` values for `--seed`. Default seeds are stable across Linux, macOS, and Windows.
 - **Attestations (`isurus.attest/v1`)**: `isurus attest <file.isr>` checks the module and emits a deterministic key/value document containing `module`, `source_sha256` (exact file bytes), `compiler`, function/contract/property/invariant/secret-boundary counts, `capabilities`, and `ffi_scopes`. `--key <file>` or `ISURUS_SIGNING_KEY` appends an `[signature]` section with an ML-DSA-65 signature over the exact body bytes; `--out <file>` writes the document and `--ai` prints the equivalent JSON. `isurus attest --verify <file.attest> [<file.isr>]` validates the schema and signature, rejects unsigned documents unless `--allow-unsigned` is passed, and checks the source digest when a source file is given (exit `1` on failure; `--ai` prints `{"ok":...}`). The MCP tool `isurus_attest` returns the unsigned JSON attestation for a module.
 
 ## v0.7 Additions

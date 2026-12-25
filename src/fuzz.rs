@@ -6,6 +6,49 @@ use std::env;
 use std::fs;
 use std::process::Command;
 
+/// Deterministic default seed used when `--seed` is not supplied. Keeping it
+/// fixed means `isurus fuzz` and `isurus test` property suites are reproducible
+/// across machines and operating systems.
+pub const DEFAULT_FUZZ_SEED: u64 = 0x9e3779b97f4a7c15;
+
+/// Returns the effective seed (never zero) and its portable replay token.
+pub fn effective_seed(seed: u64) -> u64 {
+    if seed == 0 {
+        DEFAULT_FUZZ_SEED
+    } else {
+        seed
+    }
+}
+
+pub fn format_replay_token(seed: u64) -> String {
+    format!("isr1_{:016x}", effective_seed(seed))
+}
+
+/// Parses `--seed` values: decimal, `0x` hex, or an `isr1_<hex>` replay token.
+pub fn parse_seed_arg(raw: &str) -> Result<u64, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("empty --seed value".to_string());
+    }
+    let parsed = if let Some(hex) = s.strip_prefix("isr1_") {
+        u64::from_str_radix(hex, 16).map_err(|_| format!("invalid replay token '{}'", s))?
+    } else if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).map_err(|_| format!("invalid hex seed '{}'", s))?
+    } else {
+        s.parse::<u64>()
+            .map_err(|_| format!("invalid seed '{}': expected a u64, 0x hex, or isr1_ token", s))?
+    };
+    Ok(effective_seed(parsed))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HarnessMode {
+    /// Every pure function with a `pre`/`post` contract and fuzzable params.
+    Contracts,
+    /// Functions named `prop_*` or `test_prop_*` with contracts and fuzzable params.
+    Properties,
+}
+
 fn is_fuzzable_param(ty: &Type) -> bool {
     matches!(
         ty,
@@ -42,9 +85,39 @@ fn is_fuzzable_fn(f: &FnDecl) -> bool {
         && f.params.iter().all(|p| is_fuzzable_param(&p.ty))
 }
 
+pub fn is_property_fn(f: &FnDecl) -> bool {
+    (f.name.starts_with("prop_") || f.name.starts_with("test_prop_")) && is_fuzzable_fn(f)
+}
+
+fn is_target_fn(f: &FnDecl, mode: HarnessMode) -> bool {
+    match mode {
+        HarnessMode::Contracts => is_fuzzable_fn(f),
+        HarnessMode::Properties => is_property_fn(f),
+    }
+}
+
 /// Emits a self-contained C99 fuzz harness that tests every pure contracted function
 /// with edge-case + PRNG inputs, filtering by `pre` and catching `post` failures via setjmp/longjmp.
+#[allow(dead_code)]
 pub fn emit_fuzz_c(module: &Module, type_info: &TypeInfo, iters: usize) -> (String, usize) {
+    let (c, targets) = emit_harness_c(
+        module,
+        type_info,
+        iters,
+        DEFAULT_FUZZ_SEED,
+        HarnessMode::Contracts,
+    );
+    (c, targets.len())
+}
+
+pub fn emit_harness_c(
+    module: &Module,
+    type_info: &TypeInfo,
+    iters: usize,
+    seed: u64,
+    mode: HarnessMode,
+) -> (String, Vec<String>) {
+    let seed = effective_seed(seed);
     // Strip `main` from emitted module so the fuzz harness provides its own `int main(void)`
     let mut stripped = module.clone();
     stripped.functions.retain(|f| f.name != "main");
@@ -70,12 +143,21 @@ static void isurus_fuzz_contract_fail(const char* kind, const char* fn_name, con
 
     let mut base_c = codegen_c::emit_with_hook(&stripped, type_info, fuzz_hook);
 
-    let targets: Vec<&FnDecl> = module.functions.iter().filter(|f| is_fuzzable_fn(f)).collect();
+    let targets: Vec<&FnDecl> = module
+        .functions
+        .iter()
+        .filter(|f| is_target_fn(f, mode))
+        .collect();
 
     let mut harness = String::new();
-    harness.push_str(r#"
-static uint64_t __isurus_rng_state = 0x9e3779b97f4a7c15ULL;
-static uint64_t __isurus_rng_next(void) {
+    harness.push_str(&format!(
+        r#"
+#define ISURUS_FUZZ_SEED 0x{:016x}ULL
+static uint64_t __isurus_rng_state = 0x{:016x}ULL;
+"#,
+        seed, seed
+    ));
+    harness.push_str(r#"static uint64_t __isurus_rng_next(void) {
     uint64_t x = __isurus_rng_state;
     x ^= x >> 12;
     x ^= x << 25;
@@ -503,6 +585,7 @@ static isurus_str __isurus_fuzz_str(int iter) {
             }
         }
         harness.push_str("            printf(\"\\n\");\n");
+        harness.push_str("            printf(\"FAILED_ITER|%d\\n\", __i);\n");
         harness.push_str("            printf(\"SHRINK_STEPS|%d\\n\", __shrink_steps);\n");
         for (idx, p) in f.params.iter().enumerate() {
             if matches!(p.ty, Type::Str) {
@@ -521,7 +604,8 @@ static isurus_str __isurus_fuzz_str(int iter) {
     harness.push_str("}\n");
 
     base_c.push_str(&harness);
-    (base_c, targets.len())
+    let names = targets.iter().map(|f| f.name.clone()).collect();
+    (base_c, names)
 }
 
 pub struct FuzzReport {
@@ -532,27 +616,37 @@ pub struct FuzzReport {
     pub failed: usize,
     pub counterexamples: Vec<(String, String, usize, String)>, // (fn, expr, line, args)
     pub shrink_steps: Vec<usize>,
+    pub failed_iters: Vec<usize>,
+    pub seed: u64,
+    pub replay_token: String,
 }
 
 impl FuzzReport {
     pub fn format_human(&self) -> String {
         let mut out = format!(
-            "FUZZ: targets={}, passed={}, skipped_pre={}, failed={}\n",
-            self.targets, self.passed, self.skipped_pre, self.failed
+            "FUZZ: targets={}, passed={}, skipped_pre={}, failed={}, seed={}\n",
+            self.targets, self.passed, self.skipped_pre, self.failed, self.replay_token
         );
         for (idx, (fname, expr, line, args)) in self.counterexamples.iter().enumerate() {
             let steps = self.shrink_steps.get(idx).copied().unwrap_or(0);
+            let iter = self.failed_iters.get(idx).copied().unwrap_or(0);
             if steps > 0 {
                 out.push_str(&format!(
-                    "  [FAIL] {}({}) violated post-contract '{}' (line {}, shrunk in {} steps)\n",
-                    fname, args, expr, line, steps
+                    "  [FAIL] {}({}) violated post-contract '{}' (line {}, iteration {}, shrunk in {} steps)\n",
+                    fname, args, expr, line, iter, steps
                 ));
             } else {
                 out.push_str(&format!(
-                    "  [FAIL] {}({}) violated post-contract '{}' (line {})\n",
-                    fname, args, expr, line
+                    "  [FAIL] {}({}) violated post-contract '{}' (line {}, iteration {})\n",
+                    fname, args, expr, line, iter
                 ));
             }
+        }
+        if !self.ok {
+            out.push_str(&format!(
+                "  replay: isurus fuzz --seed {} <file.isr>\n",
+                self.replay_token
+            ));
         }
         out
     }
@@ -564,34 +658,47 @@ impl FuzzReport {
             .enumerate()
             .map(|(idx, (fname, expr, line, args))| {
                 let steps = self.shrink_steps.get(idx).copied().unwrap_or(0);
+                let iter = self.failed_iters.get(idx).copied().unwrap_or(0);
                 format!(
-                    "{{\"function\":\"{}\",\"args\":\"{}\",\"violated_post\":\"{}\",\"line\":{},\"shrunk_steps\":{}}}",
+                    "{{\"function\":\"{}\",\"args\":\"{}\",\"violated_post\":\"{}\",\"line\":{},\"iteration\":{},\"shrunk_steps\":{},\"replay_token\":\"{}\"}}",
                     json_escape(fname),
                     json_escape(args),
                     json_escape(expr),
                     line,
-                    steps
+                    iter,
+                    steps,
+                    self.replay_token
                 )
             })
             .collect();
         format!(
-            "{{\"ok\":{},\"targets\":{},\"passed\":{},\"skipped_pre\":{},\"failed\":{},\"counterexamples\":[{}]}}",
+            "{{\"ok\":{},\"targets\":{},\"passed\":{},\"skipped_pre\":{},\"failed\":{},\"seed_u64\":{},\"seed\":\"{}\",\"replay_token\":\"{}\",\"counterexamples\":[{}]}}",
             self.ok,
             self.targets,
             self.passed,
             self.skipped_pre,
             self.failed,
+            self.seed,
+            self.replay_token,
+            self.replay_token,
             ces.join(",")
         )
     }
 }
 
-pub fn run_fuzz(
+/// Runs either the contract fuzz targets or the `prop_*` property targets and
+/// returns the report plus the names of every target that was exercised.
+pub fn run_harness(
     module: &Module,
     type_info: &TypeInfo,
     iters: usize,
-) -> Result<FuzzReport, String> {
-    let (c_code, target_count) = emit_fuzz_c(module, type_info, iters);
+    seed: u64,
+    mode: HarnessMode,
+) -> Result<(FuzzReport, Vec<String>), String> {
+    let seed = effective_seed(seed);
+    let replay_token = format_replay_token(seed);
+    let (c_code, target_names) = emit_harness_c(module, type_info, iters, seed, mode);
+    let target_count = target_names.len();
     let pid = std::process::id();
     let tmp_c = env::temp_dir().join(format!("isurus_fuzz_{}.c", pid));
     let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("isurus_fuzz_{}", pid)));
@@ -616,6 +723,7 @@ pub fn run_fuzz(
     let mut failed = 0;
     let mut counterexamples = Vec::new();
     let mut shrink_steps = Vec::new();
+    let mut failed_iters = Vec::new();
 
     for line in stdout.lines() {
         if let Some(rest) = line.strip_prefix("COUNTEREXAMPLE|") {
@@ -628,6 +736,11 @@ pub fn run_fuzz(
                     parts[3].to_string(),
                 ));
                 shrink_steps.push(0);
+                failed_iters.push(0);
+            }
+        } else if let Some(rest) = line.strip_prefix("FAILED_ITER|") {
+            if let Some(last) = failed_iters.last_mut() {
+                *last = rest.trim().parse().unwrap_or(0);
             }
         } else if let Some(rest) = line.strip_prefix("SHRINK_STEPS|") {
             if let Some(last) = shrink_steps.last_mut() {
@@ -643,7 +756,7 @@ pub fn run_fuzz(
         }
     }
 
-    Ok(FuzzReport {
+    let report = FuzzReport {
         ok: failed == 0,
         targets: target_count,
         passed,
@@ -651,5 +764,37 @@ pub fn run_fuzz(
         failed,
         counterexamples,
         shrink_steps,
-    })
+        failed_iters,
+        seed,
+        replay_token,
+    };
+    Ok((report, target_names))
+}
+
+#[allow(dead_code)]
+pub fn run_fuzz(
+    module: &Module,
+    type_info: &TypeInfo,
+    iters: usize,
+) -> Result<FuzzReport, String> {
+    run_fuzz_with_seed(module, type_info, iters, DEFAULT_FUZZ_SEED)
+}
+
+pub fn run_fuzz_with_seed(
+    module: &Module,
+    type_info: &TypeInfo,
+    iters: usize,
+    seed: u64,
+) -> Result<FuzzReport, String> {
+    let (report, _) = run_harness(module, type_info, iters, seed, HarnessMode::Contracts)?;
+    Ok(report)
+}
+
+pub fn run_property_harness(
+    module: &Module,
+    type_info: &TypeInfo,
+    iters: usize,
+    seed: u64,
+) -> Result<(FuzzReport, Vec<String>), String> {
+    run_harness(module, type_info, iters, seed, HarnessMode::Properties)
 }
