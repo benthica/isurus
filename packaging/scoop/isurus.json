@@ -1,0 +1,32 @@
+{
+  "version": "3.2.0",
+  "description": "Isurus programming language compiler with capability checks, contracts and ISO C99 code generation.",
+  "homepage": "https://benthica.github.io/isurus/",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/benthica/isurus/releases/download/v3.2.0/isurus-windows-x86_64.zip",
+      "hash": "66f3fb5b660673ab092754b2ca91274766612f7b3f5ca1c0c852adcbb0406cf3"
+    }
+  },
+  "bin": "isurus.exe",
+  "suggest": {
+    "C compiler (for build/run)": [
+      "main/zig",
+      "main/llvm"
+    ]
+  },
+  "checkver": {
+    "github": "https://github.com/benthica/isurus"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/benthica/isurus/releases/download/v$version/isurus-windows-x86_64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS"
+    }
+  }
+}
