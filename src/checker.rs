@@ -412,6 +412,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "reactor_mod".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
         "reactor_del".to_string(),
         FnSig {
             params: vec![Type::I64, Type::I64],
@@ -792,6 +800,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::I64, Type::Str, Type::Str, Type::Str, Type::Bool],
             ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_decode_chunked".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "h2_is_preface".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "h2_frame_type".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::I64,
             uses: vec![],
         },
     );

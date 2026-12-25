@@ -211,6 +211,7 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_hwkey_",
             "isurus_raw_hwkey_",
             "isurus_reactor_add",
+            "isurus_reactor_mod",
             "isurus_reactor_close",
             "isurus_reactor_del",
             "isurus_reactor_new",
@@ -261,18 +262,24 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
         "HTTP_WS_T2" => any(&[
             "isurus_ascii_tolower",
             "isurus_dup_slice",
+            "isurus_h2_",
+            "isurus_http_decode_chunked",
             "isurus_http_format_response",
             "isurus_http_format_response_ka",
+            "isurus_http_format_response_len",
             "isurus_http_has_crlf",
             "isurus_http_parse_",
             "isurus_http_status_reason",
+            "isurus_raw_http_decode_chunked",
             "isurus_raw_http_parse_header",
             "isurus_raw_ws_upgrade_response",
             "isurus_reactor_accept_nb",
+            "isurus_reactor_recv_bytes_n",
             "isurus_reactor_recv_last_status",
             "isurus_reactor_recv_nb",
             "isurus_reactor_recv_nb_status",
             "isurus_reactor_recv_status_tls",
+            "isurus_reactor_send_bytes_n",
             "isurus_reactor_send_nb",
             "isurus_reactor_send_nb_off",
             "isurus_reactor_set_nonblock",
@@ -282,6 +289,7 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_tarpit_new",
             "isurus_tarpit_tick",
             "isurus_tcp_listen_port",
+            "isurus_tls_",
             "isurus_ws_is_upgrade",
         ]),
         "STRBUF" => any(&[
@@ -1919,6 +1927,7 @@ impl<'a> CGen<'a> {
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_get", "static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_post", "static inline isurus_res_str_str isurus_stdlib_http_post(isurus_str url, isurus_str body) { char* b = isurus_raw_http_post(url, body); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_serve_once", "static inline isurus_res_str_str isurus_stdlib_http_serve_once(int64_t port, isurus_str body) { char* p = isurus_raw_http_serve_once(port, body); return p ? isurus_res_str_str_ok(p) : isurus_res_str_str_err(\"http_serve_once failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_decode_chunked", "static inline isurus_res_str_str isurus_stdlib_http_decode_chunked(isurus_str raw) { char* b = isurus_raw_http_decode_chunked(raw); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"invalid chunked encoding\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_hwkey_seal", "static inline isurus_res_str_str isurus_stdlib_hwkey_seal(isurus_str data) { char* b = isurus_raw_hwkey_seal(data); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_hwkey_unseal", "static inline isurus_res_str_str isurus_stdlib_hwkey_unseal(isurus_str blob_hex) { char* b = isurus_raw_hwkey_unseal(blob_hex); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n"));
                 } else if name == "isurus_res_i64_str" {
@@ -5332,6 +5341,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "http_status_reason" => "isurus_http_status_reason".to_string(),
                     "http_format_response" => "isurus_http_format_response".to_string(),
                     "http_format_response_ka" => "isurus_http_format_response_ka".to_string(),
+                    "http_decode_chunked" => "isurus_stdlib_http_decode_chunked".to_string(),
+                    "h2_is_preface" => "isurus_h2_is_preface_str".to_string(),
+                    "h2_frame_type" => "isurus_h2_frame_type_hex".to_string(),
                     "ws_is_upgrade" => "isurus_ws_is_upgrade".to_string(),
                     "ws_upgrade_response" => "isurus_stdlib_ws_upgrade_response".to_string(),
                     "tarpit_new" => "isurus_tarpit_new".to_string(),
@@ -6107,7 +6119,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_listen_addr" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_poll_events" | "reactor_last_events" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_listen_addr" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_mod" | "reactor_del" | "reactor_poll" | "reactor_poll_events" | "reactor_last_events" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {

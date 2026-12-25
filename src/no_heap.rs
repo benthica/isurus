@@ -50,6 +50,7 @@ const KNOWN_HEAP_BUILTINS: &[&str] = &[
     "http_status_reason",
     "http_format_response",
     "http_format_response_ka",
+    "http_decode_chunked",
     "ws_accept_key",
     "ws_encode_text_frame",
     "ws_decode_frame",

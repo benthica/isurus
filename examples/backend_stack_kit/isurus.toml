@@ -1,0 +1,13 @@
+[package]
+name = "backend_stack_kit"
+version = "0.1.0"
+entry = "main.isr"
+
+[dependencies]
+http_router = "../../packages/http_router/lib.isr"
+http_guard = "../../packages/http_guard/lib.isr"
+db_pool = "../../packages/db_pool/lib.isr"
+env_config = "../../packages/env_config/lib.isr"
+
+[policy]
+allow = ["IO", "Net.Listen", "Deception.Tarpit"]

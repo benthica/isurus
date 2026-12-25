@@ -9165,6 +9165,658 @@ static inline void isurus_tarpit_close(int64_t handle) {
 }
 #endif /* ISURUS_RT_NEED_DECEPTION */
 
+/* === Binary-Safe Non-Blocking Reactor & Length-Aware HTTP Helpers (Phase B #8) === */
+static inline int64_t isurus_reactor_recv_bytes_n(
+    int64_t fd,
+    uint8_t* dst,
+    size_t max_bytes,
+    size_t* out_len
+) {
+    if (out_len) *out_len = 0U;
+    if (fd < 0 || !dst || max_bytes == 0U) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_ERR;
+        return ISURUS_RECV_ERR;
+    }
+    size_t cap = max_bytes > 1048576U ? 1048576U : max_bytes;
+#ifdef _WIN32
+    int n = recv((SOCKET)(uintptr_t)fd, (char*)dst, (int)cap, 0);
+    if (n > 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_OK;
+        if (out_len) *out_len = (size_t)n;
+        return ISURUS_RECV_OK;
+    }
+    if (n == 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EOF;
+        return ISURUS_RECV_EOF;
+    }
+    if (WSAGetLastError() == WSAEWOULDBLOCK) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EAGAIN;
+        return ISURUS_RECV_EAGAIN;
+    }
+    isurus_reactor_recv_status_tls = ISURUS_RECV_ERR;
+    return ISURUS_RECV_ERR;
+#else
+    ssize_t n = recv((int)fd, (void*)dst, cap, 0);
+    if (n > 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_OK;
+        if (out_len) *out_len = (size_t)n;
+        return ISURUS_RECV_OK;
+    }
+    if (n == 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EOF;
+        return ISURUS_RECV_EOF;
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EAGAIN;
+        return ISURUS_RECV_EAGAIN;
+    }
+    isurus_reactor_recv_status_tls = ISURUS_RECV_ERR;
+    return ISURUS_RECV_ERR;
+#endif
+}
+
+static inline int64_t isurus_reactor_send_bytes_n(int64_t fd, const uint8_t* src, size_t len) {
+    if (fd < 0 || (!src && len > 0U)) return -1;
+    if (len == 0U) return 0;
+    size_t chunk = len > 2147483647U ? 2147483647U : len;
+#ifdef _WIN32
+    int n = send((SOCKET)(uintptr_t)fd, (const char*)src, (int)chunk, 0);
+    if (n == SOCKET_ERROR) {
+        if (WSAGetLastError() == WSAEWOULDBLOCK) return 0;
+        return -1;
+    }
+    return (int64_t)n;
+#else
+#if defined(MSG_NOSIGNAL)
+    ssize_t n = send((int)fd, (const void*)src, chunk, MSG_NOSIGNAL);
+#else
+    ssize_t n = send((int)fd, (const void*)src, chunk, 0);
+#endif
+    if (n < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    return (int64_t)n;
+#endif
+}
+
+static inline isurus_str isurus_http_format_response_len(
+    int64_t status,
+    isurus_str content_type,
+    const char* body,
+    size_t body_len,
+    size_t* out_len
+) {
+    if (out_len) *out_len = 0U;
+    const char* reason = isurus_http_status_reason(status);
+    const char* ct = (content_type && content_type[0] != '\0') ? content_type : "text/plain; charset=utf-8";
+    if (isurus_http_has_crlf(ct)) {
+        char* err = (char*)malloc(1U);
+        if (!err) isurus_oom();
+        err[0] = '\0';
+        return (isurus_str)isurus_arena_track(err);
+    }
+    if (body_len > (size_t)ISURUS_MAX_PARSE_BYTES) {
+        char* err = (char*)malloc(1U);
+        if (!err) isurus_oom();
+        err[0] = '\0';
+        return (isurus_str)isurus_arena_track(err);
+    }
+    size_t hdr_cap = strlen(reason) + strlen(ct) + 128U;
+    char* out = (char*)malloc(hdr_cap + body_len + 1U);
+    if (!out) isurus_oom();
+    int hlen = snprintf(
+        out,
+        hdr_cap,
+        "HTTP/1.1 %lld %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+        (long long)status,
+        reason,
+        ct,
+        body_len
+    );
+    if (hlen < 0 || (size_t)hlen >= hdr_cap) {
+        out[0] = '\0';
+        return (isurus_str)isurus_arena_track(out);
+    }
+    if (body_len > 0U && body != NULL) {
+        memcpy(out + (size_t)hlen, body, body_len);
+    }
+    size_t total = (size_t)hlen + body_len;
+    out[total] = '\0';
+    if (out_len) *out_len = total;
+    return (isurus_str)isurus_arena_track(out);
+}
+
+/* === Strict Bounded HTTP/1.1 Chunked Transfer-Encoding Decoder === */
+static inline int isurus_http_hex_val(unsigned char c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a') + 10;
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A') + 10;
+    return -1;
+}
+
+static inline int isurus_http_decode_chunked(
+    const char* body,
+    size_t len,
+    char** out_buf,
+    size_t* out_len
+) {
+    if (!body || !out_buf || !out_len) return -1;
+    *out_buf = NULL;
+    *out_len = 0U;
+    if (len > (size_t)ISURUS_MAX_PARSE_BYTES) return -1;
+
+    size_t cap = 64U;
+    size_t total = 0U;
+    char* buf = (char*)malloc(cap);
+    if (!buf) isurus_oom();
+
+    size_t pos = 0U;
+    size_t chunks = 0U;
+    bool saw_end = false;
+
+    while (pos < len) {
+        if (chunks >= 65536U) {
+            free(buf);
+            return -1;
+        }
+        chunks++;
+
+        /* Parse hex chunk size (at least one hex digit, no whitespace/sign). */
+        size_t chunk_size = 0U;
+        size_t digits = 0U;
+        while (pos < len) {
+            unsigned char c = (unsigned char)body[pos];
+            int hv = isurus_http_hex_val(c);
+            if (hv < 0) break;
+            if (chunk_size > (((size_t)ISURUS_MAX_PARSE_BYTES) - (size_t)hv) / 16U) {
+                free(buf);
+                return -1;
+            }
+            chunk_size = chunk_size * 16U + (size_t)hv;
+            digits++;
+            pos++;
+        }
+        if (digits == 0U) {
+            free(buf);
+            return -1;
+        }
+
+        /* Optional chunk extensions after ';' up to CRLF. */
+        if (pos < len && body[pos] == ';') {
+            while (pos < len && body[pos] != '\r' && body[pos] != '\n') {
+                if (body[pos] == '\0') {
+                    free(buf);
+                    return -1;
+                }
+                pos++;
+            }
+        }
+
+        /* Require exact \r\n terminating the chunk-size line. */
+        if (pos + 2U > len || body[pos] != '\r' || body[pos + 1U] != '\n') {
+            free(buf);
+            return -1;
+        }
+        pos += 2U;
+
+        if (chunk_size == 0U) {
+            /* Consume optional trailer lines ending with empty \r\n. */
+            size_t trailer_lines = 0U;
+            while (pos + 2U <= len && !(body[pos] == '\r' && body[pos + 1U] == '\n')) {
+                if (trailer_lines >= (size_t)ISURUS_HTTP_MAX_HEADERS) {
+                    free(buf);
+                    return -1;
+                }
+                trailer_lines++;
+                bool found_crlf = false;
+                while (pos < len) {
+                    if (body[pos] == '\0') {
+                        free(buf);
+                        return -1;
+                    }
+                    if (body[pos] == '\r') {
+                        if (pos + 1U < len && body[pos + 1U] == '\n') {
+                            pos += 2U;
+                            found_crlf = true;
+                            break;
+                        }
+                        free(buf);
+                        return -1;
+                    }
+                    if (body[pos] == '\n') {
+                        free(buf);
+                        return -1;
+                    }
+                    pos++;
+                }
+                if (!found_crlf) {
+                    free(buf);
+                    return -1;
+                }
+            }
+            if (pos + 2U > len || body[pos] != '\r' || body[pos + 1U] != '\n') {
+                free(buf);
+                return -1;
+            }
+            pos += 2U;
+            saw_end = true;
+            break;
+        }
+
+        /* Ensure chunk payload + trailing \r\n fit within remaining input. */
+        if (chunk_size > len - pos || (len - pos) - chunk_size < 2U) {
+            free(buf);
+            return -1;
+        }
+        if (total > (size_t)ISURUS_MAX_PARSE_BYTES - chunk_size) {
+            free(buf);
+            return -1;
+        }
+        size_t needed = total + chunk_size + 1U;
+        if (needed > cap) {
+            size_t next_cap = cap;
+            while (next_cap < needed) {
+                if (next_cap > ((size_t)ISURUS_MAX_PARSE_BYTES + 1U) / 2U) {
+                    next_cap = needed;
+                    break;
+                }
+                next_cap *= 2U;
+            }
+            char* grown = (char*)realloc(buf, next_cap);
+            if (!grown) {
+                free(buf);
+                isurus_oom();
+            }
+            buf = grown;
+            cap = next_cap;
+        }
+
+        memcpy(buf + total, body + pos, chunk_size);
+        total += chunk_size;
+        pos += chunk_size;
+
+        if (body[pos] != '\r' || body[pos + 1U] != '\n') {
+            free(buf);
+            return -1;
+        }
+        pos += 2U;
+    }
+
+    if (!saw_end || pos != len) {
+        free(buf);
+        return -1;
+    }
+
+    buf[total] = '\0';
+    *out_buf = buf;
+    *out_len = total;
+    return 0;
+}
+
+static inline char* isurus_raw_http_decode_chunked(isurus_str raw) {
+    if (!raw) return NULL;
+    char* decoded = NULL;
+    size_t decoded_len = 0U;
+    if (isurus_http_decode_chunked(raw, strlen(raw), &decoded, &decoded_len) != 0) {
+        return NULL;
+    }
+    return (char*)isurus_arena_track(decoded);
+}
+
+/* === HTTP/2 Binary Frame Header Parser & Builder (RFC 9113, Strict C99) === */
+#define ISURUS_H2_PREFACE "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+#define ISURUS_H2_PREFACE_LEN 24U
+#define ISURUS_H2_FRAME_HDR_LEN 9U
+#define ISURUS_H2_DEFAULT_MAX_FRAME_SIZE 16384U
+#define ISURUS_H2_MAX_FRAME_SIZE_LIMIT 16777215U
+#define ISURUS_H2_MAX_CONCURRENT_STREAMS 100U
+
+#define ISURUS_H2_FRAME_DATA          0x00U
+#define ISURUS_H2_FRAME_HEADERS       0x01U
+#define ISURUS_H2_FRAME_PRIORITY      0x02U
+#define ISURUS_H2_FRAME_RST_STREAM    0x03U
+#define ISURUS_H2_FRAME_SETTINGS      0x04U
+#define ISURUS_H2_FRAME_PUSH_PROMISE  0x05U
+#define ISURUS_H2_FRAME_PING          0x06U
+#define ISURUS_H2_FRAME_GOAWAY        0x07U
+#define ISURUS_H2_FRAME_WINDOW_UPDATE 0x08U
+#define ISURUS_H2_FRAME_CONTINUATION  0x09U
+
+#define ISURUS_H2_FLAG_ACK         0x01U
+#define ISURUS_H2_FLAG_END_STREAM  0x01U
+#define ISURUS_H2_FLAG_END_HEADERS 0x04U
+#define ISURUS_H2_FLAG_PADDED      0x08U
+#define ISURUS_H2_FLAG_PRIORITY    0x20U
+
+typedef struct {
+    uint32_t length;
+    uint8_t  type;
+    uint8_t  flags;
+    uint32_t stream_id;
+} isurus_h2_frame_hdr;
+
+static inline int isurus_h2_is_preface(const uint8_t* buf, size_t len) {
+    if (!buf || len < ISURUS_H2_PREFACE_LEN) return 0;
+    return memcmp(buf, ISURUS_H2_PREFACE, ISURUS_H2_PREFACE_LEN) == 0 ? 1 : 0;
+}
+
+static inline int isurus_h2_parse_frame_hdr(
+    const uint8_t* buf,
+    size_t len,
+    uint32_t max_frame_size,
+    isurus_h2_frame_hdr* out
+) {
+    if (!buf || !out || len < ISURUS_H2_FRAME_HDR_LEN) return -1;
+    uint32_t limit = max_frame_size == 0U ? ISURUS_H2_DEFAULT_MAX_FRAME_SIZE : max_frame_size;
+    if (limit > ISURUS_H2_MAX_FRAME_SIZE_LIMIT) limit = ISURUS_H2_MAX_FRAME_SIZE_LIMIT;
+
+    uint32_t plen = ((uint32_t)buf[0] << 16) | ((uint32_t)buf[1] << 8) | (uint32_t)buf[2];
+    if (plen > limit) return -1;
+
+    out->length = plen;
+    out->type = buf[3];
+    out->flags = buf[4];
+    out->stream_id = (((uint32_t)(buf[5] & 0x7FU)) << 24)
+                   | ((uint32_t)buf[6] << 16)
+                   | ((uint32_t)buf[7] << 8)
+                   | (uint32_t)buf[8];
+    return 0;
+}
+
+static inline int isurus_h2_encode_frame_hdr(
+    uint8_t* dst,
+    size_t dst_cap,
+    const isurus_h2_frame_hdr* hdr
+) {
+    if (!dst || !hdr || dst_cap < ISURUS_H2_FRAME_HDR_LEN) return -1;
+    if (hdr->length > ISURUS_H2_MAX_FRAME_SIZE_LIMIT) return -1;
+    uint32_t sid = hdr->stream_id & 0x7FFFFFFFU;
+    dst[0] = (uint8_t)((hdr->length >> 16) & 0xFFU);
+    dst[1] = (uint8_t)((hdr->length >> 8) & 0xFFU);
+    dst[2] = (uint8_t)(hdr->length & 0xFFU);
+    dst[3] = hdr->type;
+    dst[4] = hdr->flags;
+    dst[5] = (uint8_t)((sid >> 24) & 0x7FU);
+    dst[6] = (uint8_t)((sid >> 16) & 0xFFU);
+    dst[7] = (uint8_t)((sid >> 8) & 0xFFU);
+    dst[8] = (uint8_t)(sid & 0xFFU);
+    return 0;
+}
+
+static inline int isurus_h2_settings_ack(uint8_t* dst, size_t dst_cap) {
+    isurus_h2_frame_hdr ack;
+    ack.length = 0U;
+    ack.type = ISURUS_H2_FRAME_SETTINGS;
+    ack.flags = ISURUS_H2_FLAG_ACK;
+    ack.stream_id = 0U;
+    if (isurus_h2_encode_frame_hdr(dst, dst_cap, &ack) != 0) return -1;
+    return (int)ISURUS_H2_FRAME_HDR_LEN;
+}
+
+static inline bool isurus_h2_is_preface_str(isurus_str raw) {
+    if (!raw) return false;
+    return isurus_h2_is_preface((const uint8_t*)raw, strlen(raw)) != 0;
+}
+
+static inline int64_t isurus_h2_frame_type_hex(isurus_str hdr_hex) {
+    if (!hdr_hex || strlen(hdr_hex) < 18U) return -1;
+    uint8_t raw[ISURUS_H2_FRAME_HDR_LEN];
+    for (size_t i = 0U; i < ISURUS_H2_FRAME_HDR_LEN; i++) {
+        int hi = isurus_http_hex_val((unsigned char)hdr_hex[i * 2U]);
+        int lo = isurus_http_hex_val((unsigned char)hdr_hex[i * 2U + 1U]);
+        if (hi < 0 || lo < 0) return -1;
+        raw[i] = (uint8_t)((hi << 4) | lo);
+    }
+    isurus_h2_frame_hdr hdr;
+    if (isurus_h2_parse_frame_hdr(raw, ISURUS_H2_FRAME_HDR_LEN, ISURUS_H2_DEFAULT_MAX_FRAME_SIZE, &hdr) != 0) {
+        return -1;
+    }
+    return (int64_t)hdr.type;
+}
+
+/* === TLS C99 Wrapper Shim (packages/ffi_tls, OpenSSL or fail-closed fallback) === */
+#ifdef ISURUS_TLS_ENABLE_OPENSSL
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+
+typedef struct {
+    SSL_CTX* ctx;
+    SSL* ssl;
+    isurus_sock_t sock;
+    bool verify_peer;
+    size_t psk_len;
+} isurus_tls_session_t;
+
+static inline int64_t isurus_tls_connect(
+    isurus_str host,
+    int64_t port,
+    bool verify_peer,
+    int64_t min_version
+) {
+    if (!host || host[0] == '\0' || port < 1 || port > 65535) return 0;
+    isurus_net_init();
+
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%lld", (long long)port);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo* res = NULL;
+    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) return 0;
+
+    isurus_sock_t sock = ISURUS_INVALID_SOCK;
+    for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
+        sock = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sock == ISURUS_INVALID_SOCK) continue;
+        if (connect(sock, rp->ai_addr, (int)rp->ai_addrlen) == 0) break;
+        isurus_close_sock(sock);
+        sock = ISURUS_INVALID_SOCK;
+    }
+    freeaddrinfo(res);
+    if (sock == ISURUS_INVALID_SOCK) return 0;
+
+    SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) {
+        isurus_close_sock(sock);
+        return 0;
+    }
+    int proto = (min_version >= 772) ? TLS1_3_VERSION : TLS1_2_VERSION;
+    SSL_CTX_set_min_proto_version(ctx, proto);
+    if (verify_peer) {
+        SSL_CTX_set_default_verify_paths(ctx);
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    } else {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    }
+
+    SSL* ssl = SSL_new(ctx);
+    if (!ssl) {
+        SSL_CTX_free(ctx);
+        isurus_close_sock(sock);
+        return 0;
+    }
+    SSL_set_tlsext_host_name(ssl, host);
+    SSL_set_fd(ssl, (int)sock);
+    if (SSL_connect(ssl) != 1) {
+        SSL_free(ssl);
+        SSL_CTX_free(ctx);
+        isurus_close_sock(sock);
+        return 0;
+    }
+
+    isurus_tls_session_t* s = (isurus_tls_session_t*)calloc(1U, sizeof(isurus_tls_session_t));
+    if (!s) isurus_oom();
+    s->ctx = ctx;
+    s->ssl = ssl;
+    s->sock = sock;
+    s->verify_peer = verify_peer;
+    s->psk_len = 0U;
+    return (int64_t)(uintptr_t)s;
+}
+
+static inline int64_t isurus_tls_close(int64_t session) {
+    if (session <= 0) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    if (s->ssl) {
+        SSL_shutdown(s->ssl);
+        SSL_free(s->ssl);
+    }
+    if (s->ctx) SSL_CTX_free(s->ctx);
+    if (s->sock != ISURUS_INVALID_SOCK) isurus_close_sock(s->sock);
+    free(s);
+    return 0;
+}
+
+static inline int64_t isurus_tls_send(int64_t session, isurus_str data) {
+    if (session <= 0 || !data) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    size_t len = strlen(data);
+    if (len == 0U) return 0;
+    int n = SSL_write(s->ssl, data, (int)len);
+    return n > 0 ? (int64_t)n : -1;
+}
+
+static inline isurus_str isurus_tls_recv(int64_t session, int64_t max_bytes) {
+    if (max_bytes <= 0) max_bytes = 4096;
+    if (max_bytes > 1048576) max_bytes = 1048576;
+    char* buf = (char*)malloc((size_t)max_bytes + 1U);
+    if (!buf) isurus_oom();
+    if (session <= 0) {
+        buf[0] = '\0';
+        return (isurus_str)isurus_arena_track(buf);
+    }
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    int n = SSL_read(s->ssl, buf, (int)max_bytes);
+    if (n <= 0) {
+        buf[0] = '\0';
+        return (isurus_str)isurus_arena_track(buf);
+    }
+    buf[(size_t)n] = '\0';
+    return (isurus_str)isurus_arena_track(buf);
+}
+
+static inline int64_t isurus_tls_verify_status(int64_t session) {
+    if (session <= 0) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    if (!s->verify_peer) return -1;
+    return SSL_get_verify_result(s->ssl) == X509_V_OK ? 0 : -1;
+}
+
+static inline int64_t isurus_tls_set_psk_len(int64_t session, int64_t key_len) {
+    if (session <= 0 || key_len != 32) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    s->psk_len = (size_t)key_len;
+    return 0;
+}
+
+#else /* !ISURUS_TLS_ENABLE_OPENSSL: fail-closed fallback (optional local loopback mock) */
+
+#define ISURUS_TLS_MOCK_MAGIC 0x4953544CU
+
+typedef struct {
+    uint32_t magic;
+    bool verify_peer;
+    int64_t min_version;
+    size_t psk_len;
+    char loopback_buf[1024];
+    size_t loopback_len;
+} isurus_tls_mock_session_t;
+
+static inline int64_t isurus_tls_connect(
+    isurus_str host,
+    int64_t port,
+    bool verify_peer,
+    int64_t min_version
+) {
+    if (!host || host[0] == '\0' || port < 1 || port > 65535) return 0;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    if ((strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0) && min_version >= 771) {
+        isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)calloc(1U, sizeof(isurus_tls_mock_session_t));
+        if (!s) isurus_oom();
+        s->magic = ISURUS_TLS_MOCK_MAGIC;
+        s->verify_peer = verify_peer;
+        s->min_version = min_version;
+        return (int64_t)(uintptr_t)s;
+    }
+#else
+    (void)verify_peer;
+    (void)min_version;
+#endif
+    /* Fail closed when OpenSSL is not linked. */
+    return 0;
+}
+
+static inline int64_t isurus_tls_close(int64_t session) {
+    if (session <= 0) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+        s->magic = 0U;
+        free(s);
+        return 0;
+    }
+#endif
+    return -1;
+}
+
+static inline int64_t isurus_tls_send(int64_t session, isurus_str data) {
+    if (session <= 0 || !data) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+        size_t len = strlen(data);
+        if (len >= sizeof(s->loopback_buf)) len = sizeof(s->loopback_buf) - 1U;
+        memcpy(s->loopback_buf, data, len);
+        s->loopback_buf[len] = '\0';
+        s->loopback_len = len;
+        return (int64_t)len;
+    }
+#endif
+    return -1;
+}
+
+static inline isurus_str isurus_tls_recv(int64_t session, int64_t max_bytes) {
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    if (session > 0 && max_bytes > 0) {
+        isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+        if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+            size_t n = s->loopback_len;
+            if ((size_t)max_bytes < n) n = (size_t)max_bytes;
+            return (isurus_str)isurus_arena_track(isurus_dup_slice(s->loopback_buf, n));
+        }
+    }
+#else
+    (void)session;
+    (void)max_bytes;
+#endif
+    return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
+}
+
+static inline int64_t isurus_tls_verify_status(int64_t session) {
+    if (session <= 0) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC && s->verify_peer) return 0;
+#endif
+    return -1;
+}
+
+static inline int64_t isurus_tls_set_psk_len(int64_t session, int64_t key_len) {
+    if (session <= 0 || key_len != 32) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+        s->psk_len = (size_t)key_len;
+        return 0;
+    }
+#endif
+    return -1;
+}
+#endif /* ISURUS_TLS_ENABLE_OPENSSL */
+
 #endif /* ISURUS_RT_NEED_HTTP_WS_T2 */
 /* === ISURUS_RT_SEC:HTTP_WS_T2_END === */
 
