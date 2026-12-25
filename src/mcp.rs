@@ -438,6 +438,13 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             },
             Err(diags) => tool_result(&format_json_report(&diags), true),
         },
+        "isurus_attest" => match check_src_with_policy(&file, &src, &pol) {
+            Ok((m, _ti)) => {
+                let att = crate::attest::build_attestation(&m, src.as_bytes());
+                tool_result(&att.to_json(), false)
+            }
+            Err(diags) => tool_result(&format_json_report(&diags), true),
+        },
         "isurus_emit_c" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, ti)) => tool_result(&codegen_c::emit_c(&m, &ti), false),
             Err(diags) => tool_result(&format_json_report(&diags), true),
@@ -533,6 +540,7 @@ fn tools_list_json() -> String {
         r#"{"name":"isurus_audit_diff","description":"Semantically diff two Isurus modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
         r#"{"name":"isurus_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
         r#"{"name":"isurus_test","description":"Run built-in test_* unit tests in a Isurus module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_attest","description":"Build a deterministic unsigned isurus.attest/v1 JSON attestation (source SHA-256, capabilities, contracts, properties, secret boundaries).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
         r#"{"name":"isurus_fmt","description":"Format Isurus source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"isurus_emit_c","description":"Transpile Isurus source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"isurus_run","description":"Compile Isurus source code to a native binary and execute it.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,

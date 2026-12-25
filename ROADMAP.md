@@ -440,8 +440,8 @@ v3.1 parity.
   capabilities fail closed at `isurus check` (`E214_DEPENDENCY_CAP_EXCEEDED`).
 
 #### 2.3 MCP & LSP v3.1 Tooling Upgrades
-- [ ] Extend `isurus mcp` (12 tools → 14 tools): add `isurus_bindgen_preview`
-  and `isurus_bench_summary` while keeping `isurus_check` p50 latency sub-2ms on
+- [ ] Extend `isurus mcp` (16 tools → 17 tools): add `isurus_bench_summary`
+  while keeping `isurus_check` p50 latency sub-2ms on
   small/medium files.
 - [ ] Extend `isurus lsp`: inlay hints for inferred borrows / `uses [...]`
   capabilities, quick-fix code actions for `E204`/`E221`/`E261`/`E262`, and
@@ -643,6 +643,8 @@ Synced against `main` after Waves A–S (`f13342a`). All 20 roadmap bullets abov
 | 18 | Formal language spec & stability guarantee | `[~]` | `SPEC.md` cleanup + `E263_SYMBOL_CONFLICT` (`#159`, `#160`), `STABILITY.md` (`#161`, `#163`), `README.md` synced to `v3.2.0` (`#162`), `AGENTS.md` synced to `v3.2.0` (`#163`), `SPEC.md` `#[derive(Json)]` section (`#166`), `CHANGELOG.md` updated through Wave S | Full language reference audit and pre-`v3.2.0` shallow-clone changelog backfill |
 | 19 | Full cross-platform parity | `[~]` | `docs/audits/phase_d19_cross_platform_ci.md` (`#161`), CI reactor step on all 3 OSes (`.github/workflows/ci.yml:51-58`, `#162`), OS-aware `ffi_sqlite`/`ffi_postgres` `verify.sh` (`#162`), fast Wave N–P artifact lint step (`.github/workflows/ci.yml:32`, `#164`) | macOS/Windows `db-integration` (shim compile + E2E), dSYM/PDB line-map E2E, non-Linux `z3`/sanitizer jobs |
 | 20 | Docs site, playground & dogfooding app | `[~]` | `docs/`, `playground/`, `docs/playground.html`, kit examples (`api_service_kit`, `appsec_pipeline_kit`, `defense_in_depth_kit`, `zero_trust_edge_kit`, etc.) | Live hosted production dogfooding application with real traffic |
+
+Additional post-snapshot feature: deterministic `isurus.attest/v1` attestations (`isurus attest`, `--key`, `--verify`, `--allow-unsigned`, `--ai`, MCP `isurus_attest`, `src/attest.rs`, `tests/attest_cli.rs`).
 
 ---
 

@@ -116,7 +116,7 @@
   <rect x="704" y="312" width="380" height="84" rx="8" fill="#FEF3C7"/>
   
   <text x="58" y="338" class="font-sans" style="font-size:13px; font-weight:800; fill:#134E4A;">90% AUTONOMOUS AI LOOP</text>
-  <text x="58" y="359" class="font-mono code">yant mcp (12 tools) · yant check --ai · yant context · yant fuzz --ai</text>
+  <text x="58" y="359" class="font-mono code">yant mcp (16 tools) · yant check --ai · yant context · yant fuzz --ai</text>
   <text x="58" y="380" class="font-sans small-note">10/10 single-round self-repair · machine-readable JSON diagnostics · zero context bloat</text>
 
   <text x="726" y="338" class="font-sans" style="font-size:13px; font-weight:800; fill:#B45309;">10% HUMAN GOVERNANCE</text>

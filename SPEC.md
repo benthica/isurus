@@ -18,17 +18,20 @@
 
 ## 3. CLI & MCP Commands
 ```text
-isurus mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
+isurus mcp                                              # JSON-RPC 2.0 stdio MCP server (16 tools)
 isurus fmt [--check | --stdout] <file.isr>   # keeps comments; refuses only if the output would change the program or drop a comment
 isurus check [--ai] [--allow <caps>] [--deny <caps>] <file.isr>
 isurus audit <file.isr>
 isurus audit --diff [--ai] <old.isr> <new.isr>
+isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]
+isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]
 isurus fuzz [--ai] [--iters N] <file.isr>
 isurus emit-c <file.isr>
 isurus build [--allow <caps>] [--deny <caps>] <file.isr> [-o <out>]
 isurus run [--allow <caps>] [--deny <caps>] <file.isr>
 ```
 
+- **Attestations (`isurus.attest/v1`)**: `isurus attest <file.isr>` checks the module and emits a deterministic key/value document containing `module`, `source_sha256` (exact file bytes), `compiler`, function/contract/property/invariant/secret-boundary counts, `capabilities`, and `ffi_scopes`. `--key <file>` or `ISURUS_SIGNING_KEY` appends an `[signature]` section with an ML-DSA-65 signature over the exact body bytes; `--out <file>` writes the document and `--ai` prints the equivalent JSON. `isurus attest --verify <file.attest> [<file.isr>]` validates the schema and signature, rejects unsigned documents unless `--allow-unsigned` is passed, and checks the source digest when a source file is given (exit `1` on failure; `--ai` prints `{"ok":...}`). The MCP tool `isurus_attest` returns the unsigned JSON attestation for a module.
 
 ## v0.7 Additions
 - **Network & Process Stdlib**:

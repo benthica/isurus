@@ -60,12 +60,14 @@ isurus fuzz --ai
 | `isurus build [--release] [--manifest <isurus.toml>] [<file.isr>] [-o <out>]` | Build a native binary (`--release` enables `-O3 -DNDEBUG`) |
 | `isurus audit [--sarif] [--manifest <isurus.toml>] [<file.isr>]` | Print the 10% human audit surface (or SARIF 2.1.0 JSON) |
 | `isurus audit --diff [--ai] <old.isr> <new.isr>` | Compare capability and contract changes between revisions |
+| `isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]` | Emit a deterministic, optionally ML-DSA-65-signed `isurus.attest/v1` attestation |
+| `isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]` | Verify an attestation signature and optional source digest |
 | `isurus test [--ai] [--manifest <isurus.toml>] [<file.isr>]` | Run built-in `test_*` unit tests |
 | `isurus fuzz [--ai] [--iters N] [<file.isr>]` | Fuzz pure contracted functions for counterexamples |
 | `isurus lock [--ai] [--manifest <isurus.toml>]` | Generate `isurus.lock` and verify `[dep_caps]` budgets |
 | `isurus lsp` | Start the built-in Language Server over stdio |
 | `isurus fmt [--check \| --stdout] <file.isr>` | Format source to canonical layout |
-| `isurus mcp` | Start the 8-tool JSON-RPC 2.0 MCP stdio server |
+| `isurus mcp` | Start the 16-tool JSON-RPC 2.0 MCP stdio server |
 
 ## Connect an agent over MCP
 
@@ -80,4 +82,4 @@ isurus fuzz --ai
 }
 ```
 
-Tools exposed by `isurus mcp`: `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c`, and `isurus_run`.
+Tools exposed by `isurus mcp`: `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_attest`, `isurus_fmt`, `isurus_emit_c`, `isurus_run`, `isurus_context_pack`, `isurus_prove`, `isurus_replay`, `isurus_trace_diff`, `isurus_bindgen_preview`, `isurus_audit_capabilities`, and `isurus_wgsl_preview`.

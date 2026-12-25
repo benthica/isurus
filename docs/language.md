@@ -14,6 +14,19 @@ title: Language and stdlib
 - Exhaustive `match`: statement and expression forms (`E207_NON_EXHAUSTIVE_MATCH`)
 - Error propagation: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` (`E208_INVALID_TRY_OP`)
 - Contracts: runtime `pre <cond>` and `post (r) => <cond>` verified at execution and via `isurus fuzz`
+
+## Attestations
+
+`isurus attest <file.isr>` emits a deterministic `isurus.attest/v1` document recording the source SHA-256, compiler version, capabilities, `ffi_scopes`, and counts of functions, contracts, properties, invariants, secret boundaries and `declassify` sites.
+
+```console
+$ isurus attest pages.isr --out pages.attest
+$ isurus attest --verify pages.attest pages.isr --allow-unsigned
+attestation: ok (module pages, source digest verified, unsigned (allowed))
+```
+
+Add `--key <file>` (or `ISURUS_SIGNING_KEY`) to append an ML-DSA-65 signature; verification then requires a valid signature and rejects modified bodies. `--ai` prints the attestation (or verification result) as JSON, and the MCP tool `isurus_attest` returns the unsigned JSON attestation.
+
 - Checked `i64` arithmetic: `+`, `-`, `*`, `/`, `%`, unary `-` trap with exit code `106` on overflow or division by zero; use `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg` for explicit two's-complement wrapping
 - Unsigned arithmetic is also checked. Integer bitwise operators are `&`, `|`, `^`, `~`, `<<`, `>>`; `rotl` and `rotr` rotate within the width of the value's type. Counts outside that width are rejected for literals and trap with exit `102` at runtime.
 - `bytes[N]` copies by value. For example, `let mut buffer: bytes[4] = bytes_zero()` creates four zero bytes. Read with `buffer[0]` or `buffer.get(0)`, write with `buffer.set(0, 255)`, and get the length with `buffer.len()`.
