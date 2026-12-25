@@ -2334,7 +2334,7 @@ fn nope() -> i64 { 1 }
         assert!(
             diags
                 .iter()
-                .any(|d| d.message.contains("only supported on struct declarations")),
+                .any(|d| d.message.contains("only supported on struct and enum declarations")),
             "unexpected diags: {:?}",
             diags
         );
