@@ -15,6 +15,28 @@ title: Language and stdlib
 - Error propagation: `opt[T]` (`Some`/`None`), `res[T, E]` (`Ok`/`Err`), and postfix `?` (`E208_INVALID_TRY_OP`)
 - Contracts: runtime `pre <cond>` and `post (r) => <cond>` verified at execution and via `isurus fuzz`
 
+## Seeded property tests and replay
+
+Any pure function named `prop_*` (or `test_prop_*`) with scalar parameters and a `pre`/`post` contract becomes a property test:
+
+```isurus
+pub fn prop_small(x: i64) -> i64
+    pre x >= 0 && x <= 100000
+    post (r) => r <= 10
+{
+    return x
+}
+```
+
+`isurus test` runs `test_*` unit tests plus every `prop_*` function with `--seeds N` deterministic inputs (default 64). A failure is shrunk to a minimal counterexample and prints a portable `isr1_<hex>` replay token:
+
+```console
+$ isurus test --seed isr1_9e3779b97f4a7c15 --seeds 64 props.isr
+  [FAIL] prop_small: property counterexample (...): violated post 'r <= 10' on (x=11); replay: isurus test --seed isr1_9e3779b97f4a7c15
+```
+
+The same token works with `isurus fuzz --seed <token>`; decimal and `0x` hex seeds are also accepted. Defaults are deterministic across Linux, macOS, and Windows.
+
 ## Attestations
 
 `isurus attest <file.isr>` emits a deterministic `isurus.attest/v1` document recording the source SHA-256, compiler version, capabilities, `ffi_scopes`, and counts of functions, contracts, properties, invariants, secret boundaries and `declassify` sites.

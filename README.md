@@ -202,7 +202,7 @@ Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect t
 | `isurus init` | Create a project |
 | `isurus check` | Check types, capabilities, taint and policy |
 | `isurus run`, `isurus build` | Run a program, or build a native binary |
-| `isurus test`, `isurus fuzz` | Run `test_*` functions, or search for inputs that break contracts |
+| `isurus test`, `isurus fuzz` | Run `test_*` unit tests and seeded `prop_*` property tests, or search for inputs that break contracts; failures shrink and report an `isr1_` replay seed (`--seed`) |
 | `isurus prove` | Try to prove contracts for all inputs (needs [Z3](https://github.com/Z3Prover/z3)) |
 | `isurus audit` | Summarize capabilities and contracts, compare versions or export SARIF |
 | `isurus attest` | Emit a deterministic, optionally ML-DSA-65-signed attestation of source digest, capabilities, contracts and secret boundaries (`--verify` checks it) |

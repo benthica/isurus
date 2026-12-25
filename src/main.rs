@@ -72,8 +72,8 @@ fn print_usage() {
     eprintln!("  isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
     eprintln!("  isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
     eprintln!("  isurus context <file.isr> [<fn_name>]");
-    eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
-    eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [<file.isr>]");
+    eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
+    eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
     eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
     eprintln!("  isurus build [--debug | -g] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
@@ -400,6 +400,8 @@ struct ParsedArgs {
     target_opt: Option<String>,
     targets_opt: Option<String>,
     iters_opt: Option<usize>,
+    seed_opt: Option<u64>,
+    seeds_opt: Option<usize>,
     no_cache: bool,
     positional: Vec<String>,
     pass_args: Vec<String>,
@@ -485,6 +487,8 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut target_opt: Option<String> = None;
     let mut targets_opt: Option<String> = None;
     let mut iters_opt: Option<usize> = None;
+    let mut seed_opt: Option<u64> = None;
+    let mut seeds_opt: Option<usize> = None;
     let mut no_cache = false;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
@@ -559,6 +563,72 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
                 iters_opt = args[i + 1].parse().ok();
                 i += 1;
             }
+            "--seed" if i + 1 < args.len() => {
+                match fuzz::parse_seed_arg(&args[i + 1]) {
+                    Ok(s) => seed_opt = Some(s),
+                    Err(msg) => {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new("E001_IO_ERROR", "cli", 0, 0, msg)
+                                .format_human()
+                        );
+                        exit(1);
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--seed=") => {
+                match fuzz::parse_seed_arg(&s["--seed=".len()..]) {
+                    Ok(v) => seed_opt = Some(v),
+                    Err(msg) => {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new("E001_IO_ERROR", "cli", 0, 0, msg)
+                                .format_human()
+                        );
+                        exit(1);
+                    }
+                }
+            }
+            "--seeds" if i + 1 < args.len() => {
+                match args[i + 1].parse::<usize>() {
+                    Ok(n) if n > 0 => seeds_opt = Some(n),
+                    _ => {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new(
+                                "E001_IO_ERROR",
+                                "cli",
+                                0,
+                                0,
+                                format!("invalid --seeds value '{}': expected a positive integer", args[i + 1]),
+                            )
+                            .format_human()
+                        );
+                        exit(1);
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--seeds=") => {
+                match s["--seeds=".len()..].parse::<usize>() {
+                    Ok(n) if n > 0 => seeds_opt = Some(n),
+                    _ => {
+                        eprintln!(
+                            "{}",
+                            diag::Diagnostic::new(
+                                "E001_IO_ERROR",
+                                "cli",
+                                0,
+                                0,
+                                format!("invalid --seeds value '{}': expected a positive integer", &s["--seeds=".len()..]),
+                            )
+                            .format_human()
+                        );
+                        exit(1);
+                    }
+                }
+            }
             "-o" if i + 1 < args.len() => {
                 out_opt = Some(args[i + 1].clone());
                 i += 1;
@@ -609,6 +679,8 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         target_opt,
         targets_opt,
         iters_opt,
+        seed_opt,
+        seeds_opt,
         no_cache,
         positional,
         pass_args,
@@ -3184,7 +3256,12 @@ fn main() {
             };
             for target in &targets {
                 match load_and_check_with_policy_ctx(target, &pol, Some(&load_ctx)) {
-                    Ok((m, ti)) => match tester::run_tests(&m, &ti) {
+                    Ok((m, ti)) => match tester::run_tests_with_options(
+                        &m,
+                        &ti,
+                        parsed.seeds_opt.unwrap_or(tester::DEFAULT_PROPERTY_SEEDS),
+                        parsed.seed_opt.unwrap_or(fuzz::DEFAULT_FUZZ_SEED),
+                    ) {
                         Ok(report) => {
                             agg.ok &= report.ok;
                             agg.passed += report.passed;
@@ -3247,7 +3324,12 @@ fn main() {
                 }
             }
             match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
-                Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters) {
+                Ok((m, ti)) => match fuzz::run_fuzz_with_seed(
+                    &m,
+                    &ti,
+                    iters,
+                    parsed.seed_opt.unwrap_or(fuzz::DEFAULT_FUZZ_SEED),
+                ) {
                     Ok(report) => {
                         if parsed.ai_mode {
                             println!("{}", report.to_json());

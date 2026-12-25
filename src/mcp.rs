@@ -1,4 +1,3 @@
-use crate::tester;
 use crate::audit;
 use crate::checker;
 use crate::codegen_c;
@@ -9,6 +8,7 @@ use crate::lexer;
 use crate::parser;
 use crate::policy;
 use crate::prove;
+use crate::tester;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -237,7 +237,10 @@ impl<'a> JsonParser<'a> {
 
 fn parse_json(s: &str) -> Result<JsonVal, String> {
     let chars: Vec<char> = s.chars().collect();
-    let mut p = JsonParser { chars: &chars, pos: 0 };
+    let mut p = JsonParser {
+        chars: &chars,
+        pos: 0,
+    };
     p.parse_val()
 }
 
@@ -251,8 +254,8 @@ fn resolve_source(args: &JsonVal) -> Result<(String, String), String> {
         return Ok((name, code.to_string()));
     }
     if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
-        let src = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read '{}': {}", path, e))?;
+        let src =
+            fs::read_to_string(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
         return Ok((path.to_string(), src));
     }
     Err("missing required argument: provide either 'code' or 'path'".to_string())
@@ -419,25 +422,44 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
             }
         }
         "isurus_fuzz" => {
-            let iters = args
-                .get("iters")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(500) as usize;
+            let iters = args.get("iters").and_then(|v| v.as_u64()).unwrap_or(500) as usize;
+            let seed = match args.get("seed") {
+                Some(JsonVal::Num(n)) => fuzz::effective_seed(*n as u64),
+                Some(JsonVal::Str(s)) => match fuzz::parse_seed_arg(s) {
+                    Ok(seed) => seed,
+                    Err(e) => return tool_result(&e, true),
+                },
+                _ => fuzz::DEFAULT_FUZZ_SEED,
+            };
             match check_src_with_policy(&file, &src, &pol) {
-                Ok((m, ti)) => match fuzz::run_fuzz(&m, &ti, iters) {
+                Ok((m, ti)) => match fuzz::run_fuzz_with_seed(&m, &ti, iters, seed) {
                     Ok(report) => tool_result(&report.to_json(), !report.ok),
                     Err(e) => tool_result(&e, true),
                 },
                 Err(diags) => tool_result(&format_json_report(&diags), true),
             }
         }
-        "isurus_test" => match check_src_with_policy(&file, &src, &pol) {
-            Ok((m, ti)) => match tester::run_tests(&m, &ti) {
-                Ok(report) => tool_result(&report.to_json(), !report.ok),
-                Err(e) => tool_result(&e, true),
-            },
-            Err(diags) => tool_result(&format_json_report(&diags), true),
-        },
+        "isurus_test" => {
+            let seeds = args
+                .get("seeds")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(tester::DEFAULT_PROPERTY_SEEDS as u64) as usize;
+            let seed = match args.get("seed") {
+                Some(JsonVal::Num(n)) => fuzz::effective_seed(*n as u64),
+                Some(JsonVal::Str(s)) => match fuzz::parse_seed_arg(s) {
+                    Ok(seed) => seed,
+                    Err(e) => return tool_result(&e, true),
+                },
+                _ => fuzz::DEFAULT_FUZZ_SEED,
+            };
+            match check_src_with_policy(&file, &src, &pol) {
+                Ok((m, ti)) => match tester::run_tests_with_options(&m, &ti, seeds.max(1), seed) {
+                    Ok(report) => tool_result(&report.to_json(), !report.ok),
+                    Err(e) => tool_result(&e, true),
+                },
+                Err(diags) => tool_result(&format_json_report(&diags), true),
+            }
+        }
         "isurus_attest" => match check_src_with_policy(&file, &src, &pol) {
             Ok((m, _ti)) => {
                 let att = crate::attest::build_attestation(&m, src.as_bytes());
@@ -454,7 +476,8 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
                 let c_code = codegen_c::emit_c(&m, &ti);
                 let pid = std::process::id();
                 let tmp_c = env::temp_dir().join(format!("isurus_mcp_{}.c", pid));
-                let tmp_bin = crate::cc::exe_path(&env::temp_dir().join(format!("isurus_mcp_{}", pid)));
+                let tmp_bin =
+                    crate::cc::exe_path(&env::temp_dir().join(format!("isurus_mcp_{}", pid)));
                 if let Err(e) = fs::write(&tmp_c, &c_code) {
                     return tool_result(&format!("failed to write temp C: {}", e), true);
                 }
@@ -538,8 +561,8 @@ fn tools_list_json() -> String {
         r#"{"name":"isurus_check","description":"Type-check, capability-check, and policy-check (--allow/--deny) Isurus code, returning structured AI JSON diagnostics.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string","description":"Comma-separated capability allowlist"},"deny":{"type":"string","description":"Comma-separated denied capabilities"}}}},"#,
         r#"{"name":"isurus_audit","description":"Generate the 10% human audit summary (capabilities, structs, enums, signatures, pre/post contracts).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"isurus_audit_diff","description":"Semantically diff two Isurus modules for capability escalations, removed contracts, and signature changes.","inputSchema":{"type":"object","properties":{"old_code":{"type":"string"},"new_code":{"type":"string"}},"required":["old_code","new_code"]}},"#,
-        r#"{"name":"isurus_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"}}}},"#,
-        r#"{"name":"isurus_test","description":"Run built-in test_* unit tests in a Isurus module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
+        r#"{"name":"isurus_fuzz","description":"Auto-fuzz all pure contracted functions using pre/post contracts and return counterexamples with shrunk inputs and an isr1_ replay seed.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"iters":{"type":"integer"},"seed":{"type":["integer","string"],"description":"u64 seed, 0x hex, or isr1_ replay token"}}}},"#,
+        r#"{"name":"isurus_test","description":"Run built-in test_* unit tests and prop_* seeded property tests in a Isurus module and return pass/fail JSON report.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"},"seeds":{"type":"integer","description":"Inputs per prop_* function (default 64)"},"seed":{"type":["integer","string"],"description":"u64 seed, 0x hex, or isr1_ replay token"}}}},"#,
         r#"{"name":"isurus_attest","description":"Build a deterministic unsigned isurus.attest/v1 JSON attestation (source SHA-256, capabilities, contracts, properties, secret boundaries).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"allow":{"type":"string"},"deny":{"type":"string"}}}},"#,
         r#"{"name":"isurus_fmt","description":"Format Isurus source code into canonical form.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
         r#"{"name":"isurus_emit_c","description":"Transpile Isurus source code to ISO C99.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"}}}},"#,
@@ -581,10 +604,7 @@ pub fn run_mcp_server() {
         };
 
         let id = req.get("id");
-        let method = req
-            .get("method")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
 
         let Some(id_val) = id else {
             continue;
@@ -896,10 +916,7 @@ mod mcp_v31_tools {
                         }
                         if let Some(op) = vt.find('(') {
                             let vname = vt[..op].trim().to_string();
-                            let payload = vt[op + 1..]
-                                .trim_end_matches(')')
-                                .trim()
-                                .to_string();
+                            let payload = vt[op + 1..].trim_end_matches(')').trim().to_string();
                             variants.push((vname, Some(payload)));
                         } else {
                             variants.push((vt.to_string(), None));
@@ -1027,7 +1044,10 @@ mod mcp_v31_tools {
         }
     }
 
-    fn render_bindgen(module: &ParsedModule, target: &str) -> Result<(String, Vec<String>, Vec<String>), String> {
+    fn render_bindgen(
+        module: &ParsedModule,
+        target: &str,
+    ) -> Result<(String, Vec<String>, Vec<String>), String> {
         let mut symbols = Vec::new();
         let mut warnings = Vec::new();
         let mut out = String::new();
@@ -1062,7 +1082,11 @@ mod mcp_v31_tools {
                                 e.name, vname
                             ));
                         }
-                        out.push_str(&format!("    {}_{},\n", e.name.to_uppercase(), vname.to_uppercase()));
+                        out.push_str(&format!(
+                            "    {}_{},\n",
+                            e.name.to_uppercase(),
+                            vname.to_uppercase()
+                        ));
                     }
                     out.push_str(&format!("}} {};\n\n", e.name));
                 }
@@ -1085,7 +1109,12 @@ mod mcp_v31_tools {
                             .map(|p| format!("{} {}", map_ty_c(&p.ty), p.name))
                             .collect()
                     };
-                    out.push_str(&format!("{} isr_{}({});\n\n", map_ty_c(&f.ret_ty), f.name, ps.join(", ")));
+                    out.push_str(&format!(
+                        "{} isr_{}({});\n\n",
+                        map_ty_c(&f.ret_ty),
+                        f.name,
+                        ps.join(", ")
+                    ));
                 }
             }
             "rust" => {
@@ -1123,7 +1152,12 @@ mod mcp_v31_tools {
                     } else {
                         format!(" -> {}", map_ty_rust(&f.ret_ty))
                     };
-                    out.push_str(&format!("    pub fn isr_{}({}){};\n", f.name, ps.join(", "), ret));
+                    out.push_str(&format!(
+                        "    pub fn isr_{}({}){};\n",
+                        f.name,
+                        ps.join(", "),
+                        ret
+                    ));
                 }
                 out.push_str("}\n");
             }
@@ -1440,7 +1474,11 @@ mod mcp_v31_tools {
                     continue;
                 }
                 if let Some(expr) = trimmed.strip_prefix("return ") {
-                    wgsl.push_str(&format!("    _out_{}[gid.x] = {};\n", f.name, expr.trim_end_matches(';')));
+                    wgsl.push_str(&format!(
+                        "    _out_{}[gid.x] = {};\n",
+                        f.name,
+                        expr.trim_end_matches(';')
+                    ));
                 } else {
                     wgsl.push_str(&format!("    {}\n", trimmed));
                 }
@@ -1514,7 +1552,11 @@ mod mcp_v31_tools {
             )
             .unwrap();
             assert!(c_res.contains(r#""isError":false"#), "{}", c_res);
-            assert!(c_res.contains("int64_t isr_add(int64_t a, int64_t b)"), "{}", c_res);
+            assert!(
+                c_res.contains("int64_t isr_add(int64_t a, int64_t b)"),
+                "{}",
+                c_res
+            );
             assert!(c_res.contains("carries payload"), "{}", c_res);
 
             let rs_res = handle_v31_tool_call(
@@ -1522,14 +1564,22 @@ mod mcp_v31_tools {
                 &obj(&[("code", s(code)), ("target", s("rust"))]),
             )
             .unwrap();
-            assert!(rs_res.contains("pub fn isr_add(a: i64, b: i64) -> i64"), "{}", rs_res);
+            assert!(
+                rs_res.contains("pub fn isr_add(a: i64, b: i64) -> i64"),
+                "{}",
+                rs_res
+            );
 
             let py_res = handle_v31_tool_call(
                 "isurus_bindgen_preview",
                 &obj(&[("code", s(code)), ("target", s("python"))]),
             )
             .unwrap();
-            assert!(py_res.contains("lib.isr_add.argtypes = [ctypes.c_int64, ctypes.c_int64]"), "{}", py_res);
+            assert!(
+                py_res.contains("lib.isr_add.argtypes = [ctypes.c_int64, ctypes.c_int64]"),
+                "{}",
+                py_res
+            );
 
             let bad_res = handle_v31_tool_call(
                 "isurus_bindgen_preview",

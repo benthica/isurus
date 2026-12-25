@@ -2,9 +2,13 @@ use crate::ast::*;
 use crate::checker::TypeInfo;
 use crate::codegen_c;
 use crate::diag::json_escape;
+use crate::fuzz;
 use std::env;
 use std::fs;
 use std::process::Command;
+
+/// Default number of seeded inputs for each `prop_*` property function.
+pub const DEFAULT_PROPERTY_SEEDS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct TestCaseResult {
@@ -74,7 +78,67 @@ fn is_test_fn(f: &FnDecl) -> bool {
     f.name.starts_with("test_") && f.params.is_empty()
 }
 
+#[allow(dead_code)]
 pub fn run_tests(
+    module: &Module,
+    type_info: &TypeInfo,
+) -> Result<TestReport, String> {
+    run_tests_with_options(
+        module,
+        type_info,
+        DEFAULT_PROPERTY_SEEDS,
+        fuzz::DEFAULT_FUZZ_SEED,
+    )
+}
+
+/// Runs `test_*` unit tests and `prop_*` seeded property tests in one report.
+/// Each `prop_*` function is exercised with `prop_seeds` deterministic inputs
+/// derived from `seed`; failures are shrunk and carry an `isr1_` replay token.
+pub fn run_tests_with_options(
+    module: &Module,
+    type_info: &TypeInfo,
+    prop_seeds: usize,
+    seed: u64,
+) -> Result<TestReport, String> {
+    let mut report = run_unit_tests(module, type_info)?;
+    let has_properties = module.functions.iter().any(fuzz::is_property_fn);
+    if !has_properties {
+        return Ok(report);
+    }
+    let (prop_report, target_names) =
+        fuzz::run_property_harness(module, type_info, prop_seeds, seed)?;
+    for name in target_names {
+        if let Some(idx) = prop_report
+            .counterexamples
+            .iter()
+            .position(|(fname, _, _, _)| fname == &name)
+        {
+            let (_, expr, line, args) = &prop_report.counterexamples[idx];
+            let steps = prop_report.shrink_steps.get(idx).copied().unwrap_or(0);
+            let iter = prop_report.failed_iters.get(idx).copied().unwrap_or(0);
+            report.ok = false;
+            report.failed += 1;
+            report.cases.push(TestCaseResult {
+                name,
+                passed: false,
+                error: Some(format!(
+                    "property counterexample ({} seeds, iteration {}, line {}, shrunk in {} steps): violated post '{}' on ({}); replay: isurus test --seed {}",
+                    prop_seeds, iter, line, steps, expr, args, prop_report.replay_token
+                )),
+            });
+        } else {
+            report.passed += 1;
+            report.cases.push(TestCaseResult {
+                name: format!("{} ({} seeds)", name, prop_seeds),
+                passed: true,
+                error: None,
+            });
+        }
+    }
+    Ok(report)
+}
+
+fn run_unit_tests(
     module: &Module,
     type_info: &TypeInfo,
 ) -> Result<TestReport, String> {
