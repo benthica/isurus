@@ -49,6 +49,8 @@ pub enum TokenKind {
     Comma,
     Colon,
     Dot,
+    DotDot,   // ..
+    DotDotEq, // ..=
     Question, // ?
     Arrow,    // ->
     FatArrow, // =>
@@ -348,6 +350,26 @@ pub fn tokenize_with_comments(
                 _ => TokenKind::Ident(ident),
             };
             tokens.push(Token { kind, span });
+            continue;
+        }
+
+        // Range operators (..= and ..)
+        if ch == '.' && i + 1 < chars.len() && chars[i + 1] == '.' {
+            if i + 2 < chars.len() && chars[i + 2] == '=' {
+                tokens.push(Token {
+                    kind: TokenKind::DotDotEq,
+                    span,
+                });
+                i += 3;
+                col += 3;
+                continue;
+            }
+            tokens.push(Token {
+                kind: TokenKind::DotDot,
+                span,
+            });
+            i += 2;
+            col += 2;
             continue;
         }
 

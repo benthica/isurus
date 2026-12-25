@@ -152,6 +152,10 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
             *key_ty = subst_type(key_ty, subst);
             *val_ty = subst_type(val_ty, subst);
         }
+        ExprKind::Range { start, end, .. } => {
+            subst_expr(start, subst);
+            subst_expr(end, subst);
+        }
         ExprKind::OptSome(inner)
         | ExprKind::ResOk(inner)
         | ExprKind::ResErr(inner)
@@ -723,6 +727,10 @@ impl MonoCtx {
             ExprKind::MapLit { key_ty, val_ty } => {
                 *key_ty = self.resolve_type(key_ty);
                 *val_ty = self.resolve_type(val_ty);
+            }
+            ExprKind::Range { start, end, .. } => {
+                self.rewrite_expr(start, env, None);
+                self.rewrite_expr(end, env, None);
             }
             ExprKind::OptSome(inner)
             | ExprKind::ResOk(inner)

@@ -830,6 +830,10 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
             rewrite_type(key_ty, map);
             rewrite_type(val_ty, map);
         }
+        ExprKind::Range { start, end, .. } => {
+            rewrite_expr(start, map, scopes);
+            rewrite_expr(end, map, scopes);
+        }
         ExprKind::MatchExpr { scrutinee, arms } => {
             rewrite_expr(scrutinee, map, scopes);
             for arm in arms {

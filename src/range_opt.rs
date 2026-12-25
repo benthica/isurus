@@ -680,7 +680,7 @@ fn analyze_stmt(
 
             refine_env(&header_env, cond, false)
         }
-        Stmt::For { var, iter, body, .. } => {
+        Stmt::For { var, val_var, iter, body, .. } => {
             if record {
                 let mut p = Some(&mut *plan);
                 let _ = eval_expr(iter, &env, &mut p);
@@ -688,6 +688,9 @@ fn analyze_stmt(
             let mut mutated = HashSet::new();
             collect_assigned_vars(body, &mut mutated);
             mutated.insert(var.clone());
+            if let Some(vv) = val_var {
+                mutated.insert(vv.clone());
+            }
             for v in mutated {
                 env.insert(v, Interval::TOP);
             }

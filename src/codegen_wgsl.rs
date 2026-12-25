@@ -324,6 +324,7 @@ impl<'a> Emitter<'a> {
             }
             Stmt::For {
                 var,
+                val_var: _,
                 iter,
                 invariant: _,
                 body,
@@ -887,6 +888,7 @@ mod tests {
                 },
                 Stmt::For {
                     var: "i".to_string(),
+                    val_var: None,
                     iter: call("range", vec![uint(0), ident("n")]),
                     invariant: None,
                     body: vec![Stmt::Assign {
@@ -1002,6 +1004,7 @@ mod tests {
                         },
                         Stmt::For {
                             var: "p".to_string(),
+                            val_var: None,
                             iter: call("range", vec![uint(0), ident("k")]),
                             invariant: None,
                             body: vec![Stmt::Assign {

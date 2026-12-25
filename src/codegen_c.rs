@@ -594,6 +594,7 @@ impl<'a> CGen<'a> {
             | ExprKind::Index { .. }
             | ExprKind::VecLit { .. }
             | ExprKind::MapLit { .. }
+            | ExprKind::Range { .. }
             | ExprKind::Try(_)
             | ExprKind::Closure { .. } => false,
             ExprKind::StructLit { fields, .. } => {
@@ -3105,64 +3106,217 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
             Stmt::For {
                 var,
+                val_var,
                 iter,
                 invariant: _,
                 body,
                 span,
             } => {
-                let mut prelude = String::new();
-                self.begin_temp_drops();
-                let iter_c = self.emit_expr(iter, f, indent, &mut prelude);
-                self.out.push_str(&prelude);
-                let vec_ty = self
-                    .type_info
-                    .expr_types
-                    .get(&iter.span)
-                    .cloned()
-                    .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
-                let elem_ty = self
-                    .type_info
-                    .for_elem_types
-                    .get(span)
-                    .cloned()
-                    .unwrap_or(Type::I64);
-                let vec_c = self.c_type(&vec_ty);
-                let elem_c = self.c_type(&elem_ty);
-                let vtmp = self.fresh_tmp("vec");
-                let idx_tmp = self.fresh_tmp("idx");
-                self.out.push_str(&format!("{}{{\n", pad));
-                self.out
-                    .push_str(&format!("{}    {} {} = {};\n", pad, vec_c, vtmp, iter_c));
-                self.out.push_str(&format!(
-                    "{}    for (int64_t {} = 0; {} < {}_len({}); {}++) {{\n",
-                    pad, idx_tmp, idx_tmp, vec_c, vtmp, idx_tmp
-                ));
-                self.out.push_str(&format!(
-                    "{}        {} {} = {}_at({}, {});\n",
-                    pad, elem_c, var, vec_c, vtmp, idx_tmp
-                ));
-                // The scope owns a temporary vector, so leaving the loop early releases it.
-                let mut iter_scope = Vec::new();
-                if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&vec_ty) {
-                    iter_scope.push((vtmp.clone(), vec_c.clone()));
+                if let ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } = &iter.kind
+                {
+                    let mut prelude = String::new();
+                    self.begin_temp_drops();
+                    let start_c = self.emit_expr(start, f, indent, &mut prelude);
+                    let end_c = self.emit_expr(end, f, indent, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let stmp = self.fresh_tmp("rstart");
+                    let etmp = self.fresh_tmp("rend");
+                    self.out.push_str(&format!("{}{{\n", pad));
+                    self.out
+                        .push_str(&format!("{}    int64_t {} = {};\n", pad, stmp, start_c));
+                    self.out
+                        .push_str(&format!("{}    int64_t {} = {};\n", pad, etmp, end_c));
+                    if *inclusive {
+                        let dtmp = self.fresh_tmp("rdone");
+                        self.out
+                            .push_str(&format!("{}    if ({} <= {}) {{\n", pad, stmp, etmp));
+                        self.out.push_str(&format!(
+                            "{}        for (int64_t {} = {}, {} = 0; !{}; {} = ({} == {}), {} = ({} ? {} : {} + 1)) {{\n",
+                            pad, var, stmp, dtmp, dtmp, dtmp, var, etmp, var, dtmp, var, var
+                        ));
+                        self.loop_rc_depths.push(self.rc_scopes.len());
+                        self.rc_scopes.push(Vec::new());
+                        self.zeroize_scopes.push(Vec::new());
+                        for s in body {
+                            self.emit_stmt(s, f, indent + 3);
+                        }
+                        self.emit_dec_top_scope(indent + 3);
+                        self.loop_rc_depths.pop();
+                        self.out.push_str(&format!("{}        }}\n", pad));
+                        self.out.push_str(&format!("{}    }}\n", pad));
+                    } else {
+                        self.out.push_str(&format!(
+                            "{}    for (int64_t {} = {}; {} < {}; {}++) {{\n",
+                            pad, var, stmp, var, etmp, var
+                        ));
+                        self.loop_rc_depths.push(self.rc_scopes.len());
+                        self.rc_scopes.push(Vec::new());
+                        self.zeroize_scopes.push(Vec::new());
+                        for s in body {
+                            self.emit_stmt(s, f, indent + 2);
+                        }
+                        self.emit_dec_top_scope(indent + 2);
+                        self.loop_rc_depths.pop();
+                        self.out.push_str(&format!("{}    }}\n", pad));
+                    }
+                    self.out.push_str(&format!("{}}}\n", pad));
+                    self.end_temp_drops(indent);
+                } else {
+                    let mut prelude = String::new();
+                    self.begin_temp_drops();
+                    let iter_c = self.emit_expr(iter, f, indent, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let iter_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&iter.span)
+                        .cloned()
+                        .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+                    match &iter_ty {
+                        Type::Bytes(n) => {
+                            let bytes_c = self.c_type(&iter_ty);
+                            let btmp = self.fresh_tmp("bytes");
+                            let idx_tmp = self.fresh_tmp("idx");
+                            self.out.push_str(&format!("{}{{\n", pad));
+                            self.out.push_str(&format!(
+                                "{}    {} {} = {};\n",
+                                pad, bytes_c, btmp, iter_c
+                            ));
+                            self.out.push_str(&format!(
+                                "{}    for (int64_t {} = 0; {} < {}; {}++) {{\n",
+                                pad, idx_tmp, idx_tmp, n, idx_tmp
+                            ));
+                            self.out.push_str(&format!(
+                                "{}        uint8_t {} = {}.data[{}];\n",
+                                pad, var, btmp, idx_tmp
+                            ));
+                            self.loop_rc_depths.push(self.rc_scopes.len());
+                            self.rc_scopes.push(Vec::new());
+                            self.zeroize_scopes.push(Vec::new());
+                            for s in body {
+                                self.emit_stmt(s, f, indent + 2);
+                            }
+                            self.emit_dec_top_scope(indent + 2);
+                            self.loop_rc_depths.pop();
+                            self.out.push_str(&format!("{}    }}\n", pad));
+                            self.out.push_str(&format!("{}}}\n", pad));
+                            self.end_temp_drops(indent);
+                        }
+                        Type::Map(k, v) => {
+                            let map_c = self.c_type(&iter_ty);
+                            let key_c = self.c_type(k);
+                            let mtmp = self.fresh_tmp("map");
+                            let idx_tmp = self.fresh_tmp("idx");
+                            self.out.push_str(&format!("{}{{\n", pad));
+                            self.out.push_str(&format!(
+                                "{}    {} {} = {};\n",
+                                pad, map_c, mtmp, iter_c
+                            ));
+                            self.out.push_str(&format!(
+                                "{}    for (int64_t {} = 0; {} < {}->len; {}++) {{\n",
+                                pad, idx_tmp, idx_tmp, mtmp, idx_tmp
+                            ));
+                            self.out.push_str(&format!(
+                                "{}        {} {} = {}->entries[{}].key;\n",
+                                pad, key_c, var, mtmp, idx_tmp
+                            ));
+                            if let Some(vv) = val_var {
+                                let val_ty = self
+                                    .type_info
+                                    .for_val_types
+                                    .get(span)
+                                    .cloned()
+                                    .unwrap_or_else(|| (**v).clone());
+                                let val_c = self.c_type(&val_ty);
+                                self.out.push_str(&format!(
+                                    "{}        {} {} = {}->entries[{}].val;\n",
+                                    pad, val_c, vv, mtmp, idx_tmp
+                                ));
+                            }
+                            let mut iter_scope = Vec::new();
+                            if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&iter_ty)
+                            {
+                                iter_scope.push((mtmp.clone(), map_c.clone()));
+                            }
+                            self.rc_scopes.push(iter_scope);
+                            self.zeroize_scopes.push(Vec::new());
+                            self.loop_rc_depths.push(self.rc_scopes.len());
+                            self.borrowed_bindings
+                                .push((var.clone(), self.rc_scopes.len()));
+                            if let Some(vv) = val_var {
+                                self.borrowed_bindings
+                                    .push((vv.clone(), self.rc_scopes.len()));
+                            }
+                            self.rc_scopes.push(Vec::new());
+                            self.zeroize_scopes.push(Vec::new());
+                            for s in body {
+                                self.emit_stmt(s, f, indent + 2);
+                            }
+                            self.emit_dec_top_scope(indent + 2);
+                            if val_var.is_some() {
+                                self.borrowed_bindings.pop();
+                            }
+                            self.borrowed_bindings.pop();
+                            self.loop_rc_depths.pop();
+                            self.out.push_str(&format!("{}    }}\n", pad));
+                            self.emit_dec_top_scope(indent + 1);
+                            self.out.push_str(&format!("{}}}\n", pad));
+                            self.end_temp_drops(indent);
+                        }
+                        _ => {
+                            let elem_ty = self
+                                .type_info
+                                .for_elem_types
+                                .get(span)
+                                .cloned()
+                                .unwrap_or(Type::I64);
+                            let vec_c = self.c_type(&iter_ty);
+                            let elem_c = self.c_type(&elem_ty);
+                            let vtmp = self.fresh_tmp("vec");
+                            let idx_tmp = self.fresh_tmp("idx");
+                            self.out.push_str(&format!("{}{{\n", pad));
+                            self.out.push_str(&format!(
+                                "{}    {} {} = {};\n",
+                                pad, vec_c, vtmp, iter_c
+                            ));
+                            self.out.push_str(&format!(
+                                "{}    for (int64_t {} = 0; {} < {}_len({}); {}++) {{\n",
+                                pad, idx_tmp, idx_tmp, vec_c, vtmp, idx_tmp
+                            ));
+                            self.out.push_str(&format!(
+                                "{}        {} {} = {}_at({}, {});\n",
+                                pad, elem_c, var, vec_c, vtmp, idx_tmp
+                            ));
+                            // The scope owns a temporary vector, so leaving the loop early releases it.
+                            let mut iter_scope = Vec::new();
+                            if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&iter_ty)
+                            {
+                                iter_scope.push((vtmp.clone(), vec_c.clone()));
+                            }
+                            self.rc_scopes.push(iter_scope);
+                            self.zeroize_scopes.push(Vec::new());
+                            self.loop_rc_depths.push(self.rc_scopes.len());
+                            self.borrowed_bindings
+                                .push((var.clone(), self.rc_scopes.len()));
+                            self.rc_scopes.push(Vec::new());
+                            self.zeroize_scopes.push(Vec::new());
+                            for s in body {
+                                self.emit_stmt(s, f, indent + 2);
+                            }
+                            self.emit_dec_top_scope(indent + 2);
+                            self.borrowed_bindings.pop();
+                            self.loop_rc_depths.pop();
+                            self.out.push_str(&format!("{}    }}\n", pad));
+                            self.emit_dec_top_scope(indent + 1);
+                            self.out.push_str(&format!("{}}}\n", pad));
+                            self.end_temp_drops(indent);
+                        }
+                    }
                 }
-                self.rc_scopes.push(iter_scope);
-                self.zeroize_scopes.push(Vec::new());
-                self.loop_rc_depths.push(self.rc_scopes.len());
-                self.borrowed_bindings
-                    .push((var.clone(), self.rc_scopes.len()));
-                self.rc_scopes.push(Vec::new());
-                self.zeroize_scopes.push(Vec::new());
-                for s in body {
-                    self.emit_stmt(s, f, indent + 2);
-                }
-                self.emit_dec_top_scope(indent + 2);
-                self.borrowed_bindings.pop();
-                self.loop_rc_depths.pop();
-                self.out.push_str(&format!("{}    }}\n", pad));
-                self.emit_dec_top_scope(indent + 1);
-                self.out.push_str(&format!("{}}}\n", pad));
-                self.end_temp_drops(indent);
             }
             Stmt::Match {
                 scrutinee, arms, ..
@@ -5314,6 +5468,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 }
                 rtmp
             }
+            ExprKind::Range { .. } => "0".to_string(),
         }
     }
 

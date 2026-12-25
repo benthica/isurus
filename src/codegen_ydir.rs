@@ -232,6 +232,9 @@ fn expr_fallback_reason(expr: &Expr) -> Option<String> {
         ExprKind::MapLit { key_ty, val_ty } => type_fallback_reason(key_ty)
             .or_else(|| type_fallback_reason(val_ty))
             .map(|kind| format!("map literal uses {}", kind)),
+        ExprKind::Range { start, end, .. } => {
+            expr_fallback_reason(start).or_else(|| expr_fallback_reason(end))
+        }
         ExprKind::MatchExpr { scrutinee, arms } => expr_fallback_reason(scrutinee)
             .or_else(|| arms.iter().find_map(|a| expr_fallback_reason(&a.expr))),
         ExprKind::Closure {
@@ -682,6 +685,7 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
             ))
         }
         ExprKind::MapLit { .. } => Ok("{\"kind\":\"map_lit\"}".to_string()),
+        ExprKind::Range { .. } => Err(YdirError::Unsupported("range".to_string())),
         ExprKind::OptSome(inner) => Ok(format!(
             "{{\"kind\":\"opt_some\",\"value\":{}}}",
             emit_expr(inner)?

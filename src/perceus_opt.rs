@@ -584,18 +584,35 @@ impl<'a> EscapeCtx<'a> {
                 self.visit_expr(cond, false);
                 self.visit_stmts(body);
             }
-            Stmt::For { var, iter, body, .. } => {
+            Stmt::For { var, val_var, iter, body, .. } => {
                 // Iterating over a borrowed collection only reads it;
                 // however, if the loop variable is later escaped, trace it back.
                 let mut iter_params = HashSet::new();
                 self.collect_expr_param_sources(iter, &mut iter_params);
                 self.visit_expr(iter, false);
                 let prev_alias = if !iter_params.is_empty() {
-                    self.alias_to_params.insert(var.clone(), iter_params)
+                    self.alias_to_params.insert(var.clone(), iter_params.clone())
                 } else {
                     self.alias_to_params.remove(var)
                 };
+                let prev_val_alias = val_var.as_ref().map(|vv| {
+                    if !iter_params.is_empty() {
+                        self.alias_to_params.insert(vv.clone(), iter_params.clone())
+                    } else {
+                        self.alias_to_params.remove(vv)
+                    }
+                });
                 self.visit_stmts(body);
+                if let (Some(vv), Some(prev)) = (val_var, prev_val_alias) {
+                    match prev {
+                        Some(old) => {
+                            self.alias_to_params.insert(vv.clone(), old);
+                        }
+                        None => {
+                            self.alias_to_params.remove(vv);
+                        }
+                    }
+                }
                 match prev_alias {
                     Some(old) => {
                         self.alias_to_params.insert(var.clone(), old);
@@ -730,6 +747,10 @@ impl<'a> EscapeCtx<'a> {
                 }
             }
             ExprKind::MapLit { .. } => {}
+            ExprKind::Range { start, end, .. } => {
+                self.visit_expr(start, false);
+                self.visit_expr(end, false);
+            }
             ExprKind::OptSome(inner) | ExprKind::ResOk(inner) | ExprKind::ResErr(inner) => {
                 self.mark_expr_escaped(inner);
             }
@@ -856,10 +877,13 @@ fn collect_free_vars_in_stmts(
                 let mut bb = bound.clone();
                 collect_free_vars_in_stmts(body, &mut bb, free);
             }
-            Stmt::For { var, iter, body, .. } => {
+            Stmt::For { var, val_var, iter, body, .. } => {
                 collect_free_vars_in_expr(iter, bound, free);
                 let mut bb = bound.clone();
                 bb.insert(var.clone());
+                if let Some(vv) = val_var {
+                    bb.insert(vv.clone());
+                }
                 collect_free_vars_in_stmts(body, &mut bb, free);
             }
             Stmt::Match {

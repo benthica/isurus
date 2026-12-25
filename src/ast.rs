@@ -314,6 +314,7 @@ pub enum Stmt {
     },
     For {
         var: String,
+        val_var: Option<String>,
         iter: Expr,
         invariant: Option<Expr>,
         body: Vec<Stmt>,
@@ -477,6 +478,11 @@ pub enum ExprKind {
     MapLit {
         key_ty: Type,
         val_ty: Type,
+    },
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
     },
     OptSome(Box<Expr>),
     OptNone,

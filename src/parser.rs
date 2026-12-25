@@ -1051,7 +1051,17 @@ impl<'a> Parser<'a> {
             }
             TokenKind::For => {
                 self.advance();
-                let (var, _) = self.expect_ident("loop variable")?;
+                let (var, val_var) = if self.peek().kind == TokenKind::LParen {
+                    self.advance();
+                    let (k, _) = self.expect_ident("key variable")?;
+                    self.expect(TokenKind::Comma, "',' in 'for (k, v) in ...'");
+                    let (v, _) = self.expect_ident("value variable")?;
+                    self.expect(TokenKind::RParen, "')' after tuple pattern");
+                    (k, Some(v))
+                } else {
+                    let (v, _) = self.expect_ident("loop variable")?;
+                    (v, None)
+                };
                 self.expect(TokenKind::In, "'in'");
                 let iter = self.parse_expr_no_struct()?;
                 let invariant =
@@ -1064,6 +1074,7 @@ impl<'a> Parser<'a> {
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::For {
                     var,
+                    val_var,
                     iter,
                     invariant,
                     body,
@@ -1188,7 +1199,27 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
-        self.parse_or()
+        self.parse_range()
+    }
+
+    fn parse_range(&mut self) -> Option<Expr> {
+        let start = self.parse_or()?;
+        let inclusive = match self.peek().kind {
+            TokenKind::DotDot => false,
+            TokenKind::DotDotEq => true,
+            _ => return Some(start),
+        };
+        let sp = self.peek().span;
+        self.advance();
+        let end = self.parse_or()?;
+        Some(Expr {
+            kind: ExprKind::Range {
+                start: Box::new(start),
+                end: Box::new(end),
+                inclusive,
+            },
+            span: sp,
+        })
     }
 
     fn parse_or(&mut self) -> Option<Expr> {
@@ -1986,6 +2017,14 @@ pub fn expr_to_string(expr: &Expr) -> String {
             format!("[{}]", es.join(", "))
         }
         ExprKind::MapLit { key_ty, val_ty } => format!("map[{}, {}]()", key_ty.display(), val_ty.display()),
+        ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } => {
+            let op = if *inclusive { "..=" } else { ".." };
+            format!("{}{}{}", expr_to_string(start), op, expr_to_string(end))
+        }
         ExprKind::OptSome(inner) => format!("Some({})", expr_to_string(inner)),
         ExprKind::OptNone => "None".to_string(),
         ExprKind::ResOk(inner) => format!("Ok({})", expr_to_string(inner)),

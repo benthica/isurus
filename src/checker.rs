@@ -196,6 +196,7 @@ pub struct TypeInfo {
     pub expr_types: HashMap<Span, Type>,
     pub let_types: HashMap<Span, Type>,
     pub for_elem_types: HashMap<Span, Type>,
+    pub for_val_types: HashMap<Span, Type>,
     pub resolved_methods: HashMap<(String, Span), String>,
     pub closure_captures: HashMap<Span, Vec<CaptureInfo>>,
 }
@@ -2931,27 +2932,95 @@ impl<'a> FnChecker<'a> {
             }
             Stmt::For {
                 var,
+                val_var,
                 iter,
                 invariant,
                 body,
                 span,
             } => {
-                let iter_ty = self.check_expr(iter, None);
-                let elem_ty = match iter_ty {
-                    Some(Type::Vec(elem)) => *elem,
-                    Some(other) => {
+                let (elem_ty, val_ty) = if let ExprKind::Range { start, end, .. } = &iter.kind {
+                    if val_var.is_some() {
                         self.err(
-                            iter.span,
+                            *span,
                             "E202_TYPE_MISMATCH",
-                            format!("for-in requires vec[T], got {}", other.display()),
+                            "tuple binding '(k, v)' in 'for .. in' is only supported for map[K, V]",
                         );
-                        Type::I64
                     }
-                    None => Type::I64,
+                    for (label, bound_expr) in [("start", start.as_ref()), ("end", end.as_ref())] {
+                        if let Some(t) = self.check_expr(bound_expr, Some(&Type::I64)) {
+                            if matches!(t, Type::Secret(_)) {
+                                self.err_patch(
+                                    bound_expr.span,
+                                    "E217_SECRET_IN_CONTROL_FLOW",
+                                    format!(
+                                        "secret value of type {} cannot be used as a range {label} bound (timing side-channel)",
+                                        t.display()
+                                    ),
+                                    "avoid looping over secret bounds or call declassify(...) explicitly at a safe boundary",
+                                );
+                            } else if t != Type::I64 {
+                                self.err(
+                                    bound_expr.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("range {label} bound must be i64, got {}", t.display()),
+                                );
+                            }
+                        }
+                    }
+                    (Type::I64, None)
+                } else {
+                    let iter_ty = self.check_expr(iter, None);
+                    match iter_ty {
+                        Some(Type::Vec(elem)) => {
+                            if val_var.is_some() {
+                                self.err(
+                                    *span,
+                                    "E202_TYPE_MISMATCH",
+                                    "tuple binding '(k, v)' in 'for .. in' is only supported for map[K, V]",
+                                );
+                            }
+                            (*elem, None)
+                        }
+                        Some(Type::Bytes(_)) => {
+                            if val_var.is_some() {
+                                self.err(
+                                    *span,
+                                    "E202_TYPE_MISMATCH",
+                                    "tuple binding '(k, v)' in 'for .. in' is only supported for map[K, V]",
+                                );
+                            }
+                            (Type::U8, None)
+                        }
+                        Some(Type::Map(k, v)) => {
+                            if val_var.is_some() {
+                                (*k, Some(*v))
+                            } else {
+                                (*k, None)
+                            }
+                        }
+                        Some(other) => {
+                            self.err(
+                                iter.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "for-in requires a..b, vec[T], map[K, V], or bytes[N], got {}",
+                                    other.display()
+                                ),
+                            );
+                            (Type::I64, None)
+                        }
+                        None => (Type::I64, None),
+                    }
                 };
                 self.type_info.for_elem_types.insert(*span, elem_ty.clone());
+                if let Some(ref vt) = val_ty {
+                    self.type_info.for_val_types.insert(*span, vt.clone());
+                }
                 self.scopes.push(HashMap::new());
                 self.insert_var(var.clone(), elem_ty, false);
+                if let (Some(vv), Some(vt)) = (val_var, val_ty) {
+                    self.insert_var(vv.clone(), vt, false);
+                }
                 if let Some(inv) = invariant {
                     if let Some(t) = self.check_expr(inv, Some(&Type::Bool)) {
                         if matches!(t, Type::Secret(_)) {
@@ -5332,6 +5401,16 @@ impl<'a> FnChecker<'a> {
                 validate_type(self.file, &mty, expr.span, self.structs, self.enums, self.diags);
                 Some(mty)
             }
+            ExprKind::Range { start, end, .. } => {
+                self.check_expr(start, Some(&Type::I64));
+                self.check_expr(end, Some(&Type::I64));
+                self.err(
+                    expr.span,
+                    "E202_TYPE_MISMATCH",
+                    "range expressions are only supported in 'for .. in' loops",
+                );
+                None
+            }
             ExprKind::OptSome(inner) => {
                 let exp_inner = match expected {
                     Some(Type::Opt(t)) => Some(t.as_ref()),
@@ -5703,6 +5782,10 @@ fn collect_free_vars_expr(expr: &Expr, bound: &HashSet<String>, out: &mut Vec<St
             collect_free_vars_expr(object, bound, out);
             collect_free_vars_expr(index, bound, out);
         }
+        ExprKind::Range { start, end, .. } => {
+            collect_free_vars_expr(start, bound, out);
+            collect_free_vars_expr(end, bound, out);
+        }
         ExprKind::StructLit { fields, .. } => {
             for (_, e) in fields {
                 collect_free_vars_expr(e, bound, out);
@@ -5789,6 +5872,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
         }
         Stmt::For {
             var,
+            val_var,
             iter,
             invariant,
             body,
@@ -5797,6 +5881,9 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             collect_free_vars_expr(iter, bound, out);
             let mut b = bound.clone();
             b.insert(var.clone());
+            if let Some(vv) = val_var {
+                b.insert(vv.clone());
+            }
             if let Some(inv) = invariant {
                 collect_free_vars_expr(inv, &b, out);
             }

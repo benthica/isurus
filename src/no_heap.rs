@@ -552,7 +552,8 @@ impl<'a> NoHeapChecker<'a> {
             | ExprKind::Try(inner) => {
                 self.check_expr(fn_name, inner);
             }
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Binary { left, right, .. }
+            | ExprKind::Range { start: left, end: right, .. } => {
                 self.check_expr(fn_name, left);
                 self.check_expr(fn_name, right);
             }
