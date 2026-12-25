@@ -189,6 +189,45 @@ impl Interval {
 /// Abstract state mapping in-scope local variable names to their proven `Interval`.
 pub type RangeEnv = BTreeMap<String, Interval>;
 
+/// Combined numeric interval + symbolic collection-length state.
+/// `len_lt[i]` contains collection names `v` such that `i < len(v)` is proven.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SymState {
+    env: RangeEnv,
+    len_lt: BTreeMap<String, HashSet<String>>,
+}
+
+impl SymState {
+    fn get_iv(&self, name: &str) -> Interval {
+        self.env.get(name).copied().unwrap_or(Interval::TOP)
+    }
+
+    fn set_iv(&mut self, name: String, iv: Interval) {
+        self.len_lt.remove(&name);
+        self.env.insert(name, iv);
+    }
+
+    fn invalidate_collection(&mut self, col: &str) {
+        for set in self.len_lt.values_mut() {
+            set.remove(col);
+        }
+        self.len_lt.retain(|_, s| !s.is_empty());
+    }
+
+    fn add_len_lt(&mut self, idx_var: &str, col_name: &str) {
+        self.len_lt
+            .entry(idx_var.to_string())
+            .or_default()
+            .insert(col_name.to_string());
+    }
+
+    fn has_len_lt(&self, idx_var: &str, col_name: &str) -> bool {
+        self.len_lt
+            .get(idx_var)
+            .map_or(false, |s| s.contains(col_name))
+    }
+}
+
 fn join_envs(a: &RangeEnv, b: &RangeEnv) -> RangeEnv {
     let mut out = RangeEnv::new();
     for (k, va) in a {
@@ -216,6 +255,36 @@ fn widen_envs(old: &RangeEnv, next: &RangeEnv) -> RangeEnv {
     out
 }
 
+fn intersect_len_lt(
+    a: &BTreeMap<String, HashSet<String>>,
+    b: &BTreeMap<String, HashSet<String>>,
+) -> BTreeMap<String, HashSet<String>> {
+    let mut out = BTreeMap::new();
+    for (k, sa) in a {
+        if let Some(sb) = b.get(k) {
+            let inter: HashSet<String> = sa.intersection(sb).cloned().collect();
+            if !inter.is_empty() {
+                out.insert(k.clone(), inter);
+            }
+        }
+    }
+    out
+}
+
+fn join_states(a: &SymState, b: &SymState) -> SymState {
+    SymState {
+        env: join_envs(&a.env, &b.env),
+        len_lt: intersect_len_lt(&a.len_lt, &b.len_lt),
+    }
+}
+
+fn widen_states(old: &SymState, next: &SymState) -> SymState {
+    SymState {
+        env: widen_envs(&old.env, &next.env),
+        len_lt: intersect_len_lt(&old.len_lt, &next.len_lt),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Analysis Output Plan (mirrors `PerceusPlan` in `src/codegen_c.rs`)
 // ---------------------------------------------------------------------------
@@ -227,6 +296,8 @@ pub enum ProofReason {
     InBoundsMul { lhs: Interval, rhs: Interval },
     SafeDiv { lhs: Interval, rhs: Interval },
     SafeMod { lhs: Interval, rhs: Interval },
+    NegSafe { inner: Interval },
+    InBoundsIndex { index: Interval, col: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,13 +309,19 @@ pub struct RangeStats {
 #[derive(Debug, Clone, Default)]
 pub struct RangePlan {
     elidable_spans: HashSet<Span>,
+    elidable_bounds: HashSet<Span>,
     reasons: HashMap<Span, ProofReason>,
     total_ops: HashSet<Span>,
+    total_bounds: HashSet<Span>,
 }
 
 impl RangePlan {
     pub fn can_elide_overflow(&self, span: Span) -> bool {
         self.elidable_spans.contains(&span)
+    }
+
+    pub fn can_elide_bounds(&self, span: Span) -> bool {
+        self.elidable_bounds.contains(&span)
     }
 
     pub fn reason(&self, span: Span) -> Option<&ProofReason> {
@@ -260,6 +337,12 @@ impl RangePlan {
         }
     }
 
+    pub fn bounds_stats(&self) -> (usize, usize) {
+        let elided = self.elidable_bounds.len();
+        let total = self.total_bounds.len();
+        (elided, total.saturating_sub(elided))
+    }
+
     fn record_op(&mut self, span: Span) {
         self.total_ops.insert(span);
     }
@@ -267,6 +350,16 @@ impl RangePlan {
     fn mark_elidable(&mut self, span: Span, reason: ProofReason) {
         self.total_ops.insert(span);
         self.elidable_spans.insert(span);
+        self.reasons.insert(span, reason);
+    }
+
+    fn record_bounds(&mut self, span: Span) {
+        self.total_bounds.insert(span);
+    }
+
+    fn mark_bounds_elidable(&mut self, span: Span, reason: ProofReason) {
+        self.total_bounds.insert(span);
+        self.elidable_bounds.insert(span);
         self.reasons.insert(span, reason);
     }
 }
@@ -280,57 +373,137 @@ pub fn analyze_module(module: &Module) -> RangePlan {
 }
 
 pub fn analyze_fn(func: &FnDecl, plan: &mut RangePlan) {
-    let mut env = RangeEnv::new();
+    let mut state = SymState::default();
     for p in &func.params {
-        env.insert(p.name.clone(), Interval::TOP);
+        state.env.insert(p.name.clone(), Interval::TOP);
     }
     for pre in &func.pre {
-        if let Some(refined) = refine_env(&env, &pre.expr, true) {
+        if let Some(refined) = refine_state(&state, &pre.expr, true) {
             for p in &func.params {
-                if let Some(iv) = refined.get(&p.name) {
-                    env.insert(p.name.clone(), *iv);
+                if let Some(iv) = refined.env.get(&p.name) {
+                    state.env.insert(p.name.clone(), *iv);
                 }
+            }
+            for (k, s) in refined.len_lt {
+                state.len_lt.entry(k).or_default().extend(s);
             }
         }
     }
-    let _ = analyze_block(&func.body, env, plan, true);
+    let _ = analyze_block(&func.body, state, plan, true);
 }
 
-fn eval_expr(expr: &Expr, env: &RangeEnv, plan: &mut Option<&mut RangePlan>) -> Interval {
+fn extract_len_target(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } if method == "len" && args.is_empty() => {
+            if let ExprKind::Ident(name) = &receiver.kind {
+                return Some(name.as_str());
+            }
+            None
+        }
+        ExprKind::Call { callee, args }
+            if (callee == "len" || callee == "vec_len") && args.len() == 1 =>
+        {
+            if let ExprKind::Ident(name) = &args[0].kind {
+                return Some(name.as_str());
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn is_index_proven_in_col(state: &SymState, index: &Expr, idx_iv: Interval, col_name: &str) -> bool {
+    if idx_iv.lo < 0 {
+        return false;
+    }
+    match &index.kind {
+        ExprKind::Ident(name) => state.has_len_lt(name, col_name),
+        ExprKind::Binary {
+            op: BinOp::Sub,
+            left,
+            right,
+        } => {
+            if let ExprKind::Ident(name) = &left.kind {
+                if state.has_len_lt(name, col_name) {
+                    let mut no_plan = None;
+                    let r_iv = eval_expr(right, state, &mut no_plan);
+                    return r_iv.lo >= 0;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn eval_expr(expr: &Expr, state: &SymState, plan: &mut Option<&mut RangePlan>) -> Interval {
     match &expr.kind {
         ExprKind::Int(v) => Interval::constant(*v),
         ExprKind::Bool(b) => Interval::constant(if *b { 1 } else { 0 }),
-        ExprKind::Ident(name) => env.get(name).copied().unwrap_or(Interval::TOP),
+        ExprKind::Ident(name) => state.get_iv(name),
         ExprKind::Unary { op, expr: inner } => match op {
             UnaryOp::Neg => {
-                let iv = eval_expr(inner, env, plan);
-                iv.neg_checked().unwrap_or(Interval::TOP)
+                let iv = eval_expr(inner, state, plan);
+                if let Some(p) = plan.as_deref_mut() {
+                    p.record_op(expr.span);
+                }
+                if let Some(res) = iv.neg_checked() {
+                    if let Some(p) = plan.as_deref_mut() {
+                        p.mark_elidable(expr.span, ProofReason::NegSafe { inner: iv });
+                    }
+                    res
+                } else {
+                    Interval::TOP
+                }
             }
             UnaryOp::Not => {
-                let _ = eval_expr(inner, env, plan);
+                let _ = eval_expr(inner, state, plan);
                 Interval::new(0, 1)
             }
             UnaryOp::BitNot => {
-                let _ = eval_expr(inner, env, plan);
+                let _ = eval_expr(inner, state, plan);
                 Interval::TOP
             }
         },
+        ExprKind::Index { object, index } => {
+            let _ = eval_expr(object, state, plan);
+            let idx_iv = eval_expr(index, state, plan);
+            if let Some(p) = plan.as_deref_mut() {
+                p.record_bounds(expr.span);
+                if let ExprKind::Ident(col_name) = &object.kind {
+                    if is_index_proven_in_col(state, index, idx_iv, col_name) {
+                        p.mark_bounds_elidable(
+                            expr.span,
+                            ProofReason::InBoundsIndex {
+                                index: idx_iv,
+                                col: col_name.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            Interval::TOP
+        }
         ExprKind::Call { args, .. } => {
             for a in args {
-                let _ = eval_expr(a, env, plan);
+                let _ = eval_expr(a, state, plan);
             }
             Interval::TOP
         }
         ExprKind::MethodCall { receiver, args, .. } => {
-            let _ = eval_expr(receiver, env, plan);
+            let _ = eval_expr(receiver, state, plan);
             for a in args {
-                let _ = eval_expr(a, env, plan);
+                let _ = eval_expr(a, state, plan);
             }
             Interval::TOP
         }
         ExprKind::Binary { op, left, right } => {
-            let l = eval_expr(left, env, plan);
-            let r = eval_expr(right, env, plan);
+            let l = eval_expr(left, state, plan);
+            let r = eval_expr(right, state, plan);
             match op {
                 BinOp::Add => {
                     if let Some(p) = plan.as_deref_mut() {
@@ -420,13 +593,30 @@ fn eval_expr(expr: &Expr, env: &RangeEnv, plan: &mut Option<&mut RangePlan>) -> 
                 | BinOp::Ne
                 | BinOp::And
                 | BinOp::Or => Interval::new(0, 1),
-                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                BinOp::BitAnd => {
+                    if r.lo >= 0 && r.hi >= 0 {
+                        let hi = if l.lo >= 0 { l.hi.min(r.hi) } else { r.hi };
+                        Interval::new(0, hi)
+                    } else if l.lo >= 0 && l.hi >= 0 {
+                        Interval::new(0, l.hi)
+                    } else {
+                        Interval::TOP
+                    }
+                }
+                BinOp::Shr => {
+                    if l.lo >= 0 && r.lo >= 0 && r.hi < 64 {
+                        Interval::new(l.lo >> r.hi, l.hi >> r.lo)
+                    } else {
+                        Interval::TOP
+                    }
+                }
+                BinOp::BitOr | BinOp::BitXor | BinOp::Shl => {
                     Interval::TOP
                 }
             }
         }
         ExprKind::FieldAccess { object, .. } => {
-            let _ = eval_expr(object, env, plan);
+            let _ = eval_expr(object, state, plan);
             Interval::TOP
         }
         _ => Interval::TOP,
@@ -494,11 +684,11 @@ fn refine_interval(lhs: Interval, op: BinOp, rhs: Interval) -> Option<Interval> 
     }
 }
 
-fn refine_env(env: &RangeEnv, cond: &Expr, truth: bool) -> Option<RangeEnv> {
+fn refine_state(state: &SymState, cond: &Expr, truth: bool) -> Option<SymState> {
     match &cond.kind {
         ExprKind::Bool(b) => {
             if *b == truth {
-                Some(env.clone())
+                Some(state.clone())
             } else {
                 None
             }
@@ -506,35 +696,45 @@ fn refine_env(env: &RangeEnv, cond: &Expr, truth: bool) -> Option<RangeEnv> {
         ExprKind::Unary {
             op: UnaryOp::Not,
             expr: inner,
-        } => refine_env(env, inner, !truth),
+        } => refine_state(state, inner, !truth),
         ExprKind::Binary { op, left, right } => {
             if truth && *op == BinOp::And {
-                let e1 = refine_env(env, left, true)?;
-                return refine_env(&e1, right, true);
+                let s1 = refine_state(state, left, true)?;
+                return refine_state(&s1, right, true);
             }
             if !truth && *op == BinOp::Or {
-                let e1 = refine_env(env, left, false)?;
-                return refine_env(&e1, right, false);
+                let s1 = refine_state(state, left, false)?;
+                return refine_state(&s1, right, false);
             }
 
             let effective_op = if truth { *op } else { invert_cmp(*op)? };
             let mut no_plan = None;
-            let l_iv = eval_expr(left, env, &mut no_plan);
-            let r_iv = eval_expr(right, env, &mut no_plan);
+            let l_iv = eval_expr(left, state, &mut no_plan);
+            let r_iv = eval_expr(right, state, &mut no_plan);
 
-            let mut out = env.clone();
+            let mut out = state.clone();
             if let ExprKind::Ident(name) = &left.kind {
                 let refined = refine_interval(l_iv, effective_op, r_iv)?;
-                out.insert(name.clone(), refined);
+                out.env.insert(name.clone(), refined);
+                if effective_op == BinOp::Lt {
+                    if let Some(col) = extract_len_target(right) {
+                        out.add_len_lt(name, col);
+                    }
+                }
             }
             if let ExprKind::Ident(name) = &right.kind {
                 let flipped = flip_cmp(effective_op)?;
                 let refined = refine_interval(r_iv, flipped, l_iv)?;
-                out.insert(name.clone(), refined);
+                out.env.insert(name.clone(), refined);
+                if flipped == BinOp::Lt {
+                    if let Some(col) = extract_len_target(left) {
+                        out.add_len_lt(name, col);
+                    }
+                }
             }
             Some(out)
         }
-        _ => Some(env.clone()),
+        _ => Some(state.clone()),
     }
 }
 
@@ -568,54 +768,94 @@ fn collect_assigned_vars(stmts: &[Stmt], out: &mut HashSet<String>) {
     }
 }
 
+fn expr_mutates_collection(expr: &Expr, state: &mut SymState) {
+    match &expr.kind {
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } => {
+            if let ExprKind::Ident(name) = &receiver.kind {
+                if !matches!(method.as_str(), "len" | "at" | "get" | "push") {
+                    state.invalidate_collection(name);
+                }
+            }
+            expr_mutates_collection(receiver, state);
+            for a in args {
+                expr_mutates_collection(a, state);
+            }
+        }
+        ExprKind::Call { args, .. } => {
+            for a in args {
+                expr_mutates_collection(a, state);
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            expr_mutates_collection(left, state);
+            expr_mutates_collection(right, state);
+        }
+        ExprKind::Unary { expr: inner, .. } => expr_mutates_collection(inner, state),
+        ExprKind::Index { object, index } => {
+            expr_mutates_collection(object, state);
+            expr_mutates_collection(index, state);
+        }
+        _ => {}
+    }
+}
+
 fn analyze_block(
     stmts: &[Stmt],
-    mut env: RangeEnv,
+    mut state: SymState,
     plan: &mut RangePlan,
     record: bool,
-) -> Option<RangeEnv> {
+) -> Option<SymState> {
     for stmt in stmts {
-        env = analyze_stmt(stmt, env, plan, record)?;
+        state = analyze_stmt(stmt, state, plan, record)?;
     }
-    Some(env)
+    Some(state)
 }
 
 fn analyze_stmt(
     stmt: &Stmt,
-    mut env: RangeEnv,
+    mut state: SymState,
     plan: &mut RangePlan,
     record: bool,
-) -> Option<RangeEnv> {
+) -> Option<SymState> {
     match stmt {
         Stmt::Let { name, value, .. } => {
             let iv = if record {
                 let mut p = Some(&mut *plan);
-                eval_expr(value, &env, &mut p)
+                eval_expr(value, &state, &mut p)
             } else {
                 let mut p = None;
-                eval_expr(value, &env, &mut p)
+                eval_expr(value, &state, &mut p)
             };
-            env.insert(name.clone(), iv);
-            Some(env)
+            expr_mutates_collection(value, &mut state);
+            state.set_iv(name.clone(), iv);
+            Some(state)
         }
         Stmt::Assign { name, value, .. } => {
             let iv = if record {
                 let mut p = Some(&mut *plan);
-                eval_expr(value, &env, &mut p)
+                eval_expr(value, &state, &mut p)
             } else {
                 let mut p = None;
-                eval_expr(value, &env, &mut p)
+                eval_expr(value, &state, &mut p)
             };
-            env.insert(name.clone(), iv);
-            Some(env)
+            expr_mutates_collection(value, &mut state);
+            state.invalidate_collection(name);
+            state.set_iv(name.clone(), iv);
+            Some(state)
         }
         Stmt::FieldAssign { object, value, .. } => {
             if record {
                 let mut p = Some(&mut *plan);
-                let _ = eval_expr(value, &env, &mut p);
+                let _ = eval_expr(value, &state, &mut p);
             }
-            env.insert(object.clone(), Interval::TOP);
-            Some(env)
+            expr_mutates_collection(value, &mut state);
+            state.invalidate_collection(object);
+            state.set_iv(object.clone(), Interval::TOP);
+            Some(state)
         }
         Stmt::If {
             cond,
@@ -625,29 +865,29 @@ fn analyze_stmt(
         } => {
             if record {
                 let mut p = Some(&mut *plan);
-                let _ = eval_expr(cond, &env, &mut p);
+                let _ = eval_expr(cond, &state, &mut p);
             }
-            let then_out = match refine_env(&env, cond, true) {
-                Some(t_env) => analyze_block(then_body, t_env, plan, record),
+            let then_out = match refine_state(&state, cond, true) {
+                Some(t_state) => analyze_block(then_body, t_state, plan, record),
                 None => None,
             };
-            let else_out = match refine_env(&env, cond, false) {
-                Some(e_env) => analyze_block(else_body, e_env, plan, record),
+            let else_out = match refine_state(&state, cond, false) {
+                Some(e_state) => analyze_block(else_body, e_state, plan, record),
                 None => None,
             };
             match (then_out, else_out) {
-                (Some(a), Some(b)) => Some(join_envs(&a, &b)),
+                (Some(a), Some(b)) => Some(join_states(&a, &b)),
                 (Some(a), None) => Some(a),
                 (None, Some(b)) => Some(b),
                 (None, None) => None,
             }
         }
         Stmt::While { cond, body, .. } => {
-            let mut header_env = env;
+            let mut header_state = state;
             const MAX_ITERS: usize = 8;
             let mut converged = false;
             for _ in 0..MAX_ITERS {
-                let Some(body_entry) = refine_env(&header_env, cond, true) else {
+                let Some(body_entry) = refine_state(&header_state, cond, true) else {
                     converged = true;
                     break;
                 };
@@ -655,93 +895,138 @@ fn analyze_stmt(
                     converged = true;
                     break;
                 };
-                let next_header = widen_envs(&header_env, &join_envs(&header_env, &body_exit));
-                if next_header == header_env {
+                let next_header = widen_states(&header_state, &join_states(&header_state, &body_exit));
+                if next_header == header_state {
                     converged = true;
                     break;
                 }
-                header_env = next_header;
+                header_state = next_header;
             }
             if !converged {
                 let mut mutated = HashSet::new();
                 collect_assigned_vars(body, &mut mutated);
                 for v in mutated {
-                    header_env.insert(v, Interval::TOP);
+                    header_state.invalidate_collection(&v);
+                    header_state.set_iv(v, Interval::TOP);
                 }
             }
 
             if record {
                 let mut p = Some(&mut *plan);
-                let _ = eval_expr(cond, &header_env, &mut p);
+                let _ = eval_expr(cond, &header_state, &mut p);
             }
-            if let Some(body_entry) = refine_env(&header_env, cond, true) {
+            if let Some(body_entry) = refine_state(&header_state, cond, true) {
                 let _ = analyze_block(body, body_entry, plan, record);
             }
 
-            refine_env(&header_env, cond, false)
+            refine_state(&header_state, cond, false)
         }
         Stmt::For { var, val_var, iter, body, .. } => {
             if record {
                 let mut p = Some(&mut *plan);
-                let _ = eval_expr(iter, &env, &mut p);
+                let _ = eval_expr(iter, &state, &mut p);
             }
+            let mut no_plan = None;
+            let mut range_len_col: Option<&str> = None;
+            let elem_iv = match &iter.kind {
+                ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } => {
+                    let s_iv = eval_expr(start, &state, &mut no_plan);
+                    let e_iv = eval_expr(end, &state, &mut no_plan);
+                    if !*inclusive {
+                        if let Some(col) = extract_len_target(end) {
+                            range_len_col = Some(col);
+                        }
+                    }
+                    let hi = if *inclusive {
+                        e_iv.hi
+                    } else if e_iv.hi > i64::MIN {
+                        e_iv.hi - 1
+                    } else {
+                        i64::MIN
+                    };
+                    Interval::try_new(s_iv.lo, hi).unwrap_or(Interval::TOP)
+                }
+                ExprKind::VecLit { elems, .. } => {
+                    if elems.is_empty() {
+                        Interval::TOP
+                    } else {
+                        let mut acc = eval_expr(&elems[0], &state, &mut no_plan);
+                        for e in &elems[1..] {
+                            acc = acc.join(eval_expr(e, &state, &mut no_plan));
+                        }
+                        acc
+                    }
+                }
+                _ => Interval::TOP,
+            };
             let mut mutated = HashSet::new();
             collect_assigned_vars(body, &mut mutated);
-            mutated.insert(var.clone());
+            for v in &mutated {
+                state.invalidate_collection(v);
+                state.set_iv(v.clone(), Interval::TOP);
+            }
+            state.set_iv(var.clone(), elem_iv);
+            if let Some(col) = range_len_col {
+                if !mutated.contains(col) {
+                    state.add_len_lt(var, col);
+                }
+            }
             if let Some(vv) = val_var {
-                mutated.insert(vv.clone());
+                state.set_iv(vv.clone(), Interval::TOP);
             }
-            for v in mutated {
-                env.insert(v, Interval::TOP);
-            }
-            let _ = analyze_block(body, env.clone(), plan, record);
-            Some(env)
+            let _ = analyze_block(body, state.clone(), plan, record);
+            Some(state)
         }
         Stmt::Match { arms, scrutinee, .. } => {
             if record {
                 let mut p = Some(&mut *plan);
-                let _ = eval_expr(scrutinee, &env, &mut p);
+                let _ = eval_expr(scrutinee, &state, &mut p);
             }
-            let mut joined: Option<RangeEnv> = None;
+            let mut joined: Option<SymState> = None;
             for arm in arms {
-                if let Some(out) = analyze_block(&arm.body, env.clone(), plan, record) {
+                if let Some(out) = analyze_block(&arm.body, state.clone(), plan, record) {
                     joined = Some(match joined {
-                        Some(acc) => join_envs(&acc, &out),
+                        Some(acc) => join_states(&acc, &out),
                         None => out,
                     });
                 }
             }
             joined
         }
-        Stmt::Scope { body, .. } => analyze_block(body, env, plan, record),
+        Stmt::Scope { body, .. } => analyze_block(body, state, plan, record),
         Stmt::Spawn { args, .. } => {
             if record {
                 let mut p = Some(&mut *plan);
                 for a in args {
-                    let _ = eval_expr(a, &env, &mut p);
+                    let _ = eval_expr(a, &state, &mut p);
                 }
             }
-            Some(env)
+            Some(state)
         }
         Stmt::Return { value, .. } => {
             if let Some(v) = value {
                 if record {
                     let mut p = Some(&mut *plan);
-                    let _ = eval_expr(v, &env, &mut p);
+                    let _ = eval_expr(v, &state, &mut p);
                 }
             }
             None
         }
         Stmt::Break { .. } | Stmt::Continue { .. } => {
             // Conservatively keep enclosing loop safe via widening/mutated fallback.
-            Some(env)
+            Some(state)
         }
         Stmt::Expr { expr, .. } => {
             if record {
                 let mut p = Some(&mut *plan);
-                let _ = eval_expr(expr, &env, &mut p);
+                let _ = eval_expr(expr, &state, &mut p);
             }
-            Some(env)
+            expr_mutates_collection(expr, &mut state);
+            Some(state)
         }
     }
 }
@@ -1090,5 +1375,130 @@ mod tests {
         assert!(plan.can_elide_overflow(mul_span));
         assert!(plan.can_elide_overflow(div_span));
         assert!(!plan.can_elide_overflow(unsafe_mul_span));
+    }
+
+    #[test]
+    fn symbolic_bounds_elision_and_mutation_invalidation() {
+        let lit = |v: i64, span: Span| Expr {
+            kind: ExprKind::Int(v),
+            span,
+        };
+        let id = |name: &str, span: Span| Expr {
+            kind: ExprKind::Ident(name.to_string()),
+            span,
+        };
+        let bin = |op: BinOp, left: Expr, right: Expr, span: Span| Expr {
+            kind: ExprKind::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+            span,
+        };
+        let safe_idx_span = s(50, 5);
+        let unsafe_idx_span = s(51, 5);
+        let neg_span = s(52, 5);
+        let f = FnDecl {
+            is_pub: true,
+            is_extern: false,
+            is_no_heap: false,
+            name: "sum_vec".to_string(),
+            type_params: vec![],
+            type_param_bounds: vec![],
+            required_trait_impls: vec![],
+            params: vec![Param {
+                name: "xs".to_string(),
+                ty: Type::Vec(Box::new(Type::I64)),
+                span: s(49, 0),
+            }],
+            ret_ty: Type::I64,
+            uses: vec![],
+            pre: vec![],
+            post: vec![],
+            body: vec![
+                Stmt::Let {
+                    mutable: true,
+                    name: "i".to_string(),
+                    ty: Some(Type::I64),
+                    value: lit(0, s(49, 1)),
+                    span: s(49, 1),
+                },
+                Stmt::While {
+                    cond: bin(
+                        BinOp::Lt,
+                        id("i", s(50, 1)),
+                        Expr {
+                            kind: ExprKind::MethodCall {
+                                receiver: Box::new(id("xs", s(50, 2))),
+                                method: "len".to_string(),
+                                args: vec![],
+                            },
+                            span: s(50, 3),
+                        },
+                        s(50, 4),
+                    ),
+                    invariant: None,
+                    body: vec![
+                        Stmt::Let {
+                            mutable: false,
+                            name: "v".to_string(),
+                            ty: Some(Type::I64),
+                            value: Expr {
+                                kind: ExprKind::Index {
+                                    object: Box::new(id("xs", s(50, 6))),
+                                    index: Box::new(id("i", s(50, 7))),
+                                },
+                                span: safe_idx_span,
+                            },
+                            span: s(50, 8),
+                        },
+                        Stmt::Assign {
+                            name: "i".to_string(),
+                            value: bin(BinOp::Add, id("i", s(50, 9)), lit(1, s(50, 10)), s(50, 11)),
+                            span: s(50, 12),
+                        },
+                    ],
+                    span: s(50, 0),
+                },
+                Stmt::Let {
+                    mutable: false,
+                    name: "bad".to_string(),
+                    ty: Some(Type::I64),
+                    value: Expr {
+                        kind: ExprKind::Index {
+                            object: Box::new(id("xs", s(51, 1))),
+                            index: Box::new(id("i", s(51, 2))),
+                        },
+                        span: unsafe_idx_span,
+                    },
+                    span: s(51, 0),
+                },
+                Stmt::Let {
+                    mutable: false,
+                    name: "m".to_string(),
+                    ty: Some(Type::I64),
+                    value: Expr {
+                        kind: ExprKind::Unary {
+                            op: UnaryOp::Neg,
+                            expr: Box::new(bin(
+                                BinOp::BitAnd,
+                                id("bad", s(52, 1)),
+                                lit(255, s(52, 2)),
+                                s(52, 3),
+                            )),
+                        },
+                        span: neg_span,
+                    },
+                    span: s(52, 0),
+                },
+            ],
+            span: s(49, 0),
+        };
+
+        let mut plan = RangePlan::default();
+        analyze_fn(&f, &mut plan);
+        assert!(plan.can_elide_bounds(safe_idx_span));
+        assert!(!plan.can_elide_bounds(unsafe_idx_span));
+        assert!(plan.can_elide_overflow(neg_span));
     }
 }

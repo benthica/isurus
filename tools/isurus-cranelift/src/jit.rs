@@ -131,6 +131,7 @@ struct RtSyms {
     vec_push: FuncId,
     vec_pop: FuncId,
     vec_get: FuncId,
+    vec_get_unchecked: FuncId,
     vec_set: FuncId,
     vec_len: FuncId,
     vec_clear: FuncId,
@@ -198,6 +199,7 @@ impl JitCompiler {
         builder.symbol("isurus_rt_vec_push", rt::isurus_rt_vec_push as *const u8);
         builder.symbol("isurus_rt_vec_pop", rt::isurus_rt_vec_pop as *const u8);
         builder.symbol("isurus_rt_vec_get", rt::isurus_rt_vec_get as *const u8);
+        builder.symbol("isurus_rt_vec_get_unchecked", rt::isurus_rt_vec_get_unchecked as *const u8);
         builder.symbol("isurus_rt_vec_set", rt::isurus_rt_vec_set as *const u8);
         builder.symbol("isurus_rt_vec_len", rt::isurus_rt_vec_len as *const u8);
         builder.symbol("isurus_rt_vec_clear", rt::isurus_rt_vec_clear as *const u8);
@@ -239,6 +241,7 @@ impl JitCompiler {
             vec_push: decl_rt(&mut module, "isurus_rt_vec_push", &[types::I64, types::I64], None)?,
             vec_pop: decl_rt(&mut module, "isurus_rt_vec_pop", &[types::I64], Some(types::I64))?,
             vec_get: decl_rt(&mut module, "isurus_rt_vec_get", &[types::I64, types::I64], Some(types::I64))?,
+            vec_get_unchecked: decl_rt(&mut module, "isurus_rt_vec_get_unchecked", &[types::I64, types::I64], Some(types::I64))?,
             vec_set: decl_rt(&mut module, "isurus_rt_vec_set", &[types::I64, types::I64, types::I64], None)?,
             vec_len: decl_rt(&mut module, "isurus_rt_vec_len", &[types::I64], Some(types::I64))?,
             vec_clear: decl_rt(&mut module, "isurus_rt_vec_clear", &[types::I64], None)?,
@@ -947,15 +950,17 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                     .ok_or_else(|| JitError::Unsupported(format!("unknown ident '{name}'")))?;
                 Ok((self.builder.use_var(var), ty))
             }
-            YdirExpr::Unary { op, expr } => {
+            YdirExpr::Unary { op, expr, elide_overflow } => {
                 let (val, ty) = self.compile_expr(expr)?;
                 match op.as_str() {
                     "-" => {
                         if matches!(ty, JTy::F64) {
                             Ok((self.builder.ins().fneg(val), JTy::F64))
                         } else {
-                            let is_min = self.builder.ins().icmp_imm(IntCC::Equal, val, i64::MIN);
-                            self.emit_arith_trap(is_min, 6);
+                            if !*elide_overflow {
+                                let is_min = self.builder.ins().icmp_imm(IntCC::Equal, val, i64::MIN);
+                                self.emit_arith_trap(is_min, 6);
+                            }
                             Ok((self.builder.ins().ineg(val), ty))
                         }
                     }
@@ -968,7 +973,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                     other => Err(JitError::Unsupported(format!("unary op '{other}'"))),
                 }
             }
-            YdirExpr::Binary { op, left, right } => {
+            YdirExpr::Binary { op, left, right, elide_overflow } => {
                 // Short-circuit logical ops.
                 if op == "&&" || op == "||" {
                     let (lv, _) = self.compile_expr(left)?;
@@ -1055,7 +1060,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 let res_ty = if is_unsigned { JTy::U64 } else { JTy::I64 };
                 match op.as_str() {
                     "+" => {
-                        if is_unsigned {
+                        if is_unsigned || *elide_overflow {
                             Ok((self.builder.ins().iadd(lv, rv), res_ty))
                         } else {
                             let (sum, ovf) = self.builder.ins().sadd_overflow(lv, rv);
@@ -1064,7 +1069,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                         }
                     }
                     "-" => {
-                        if is_unsigned {
+                        if is_unsigned || *elide_overflow {
                             Ok((self.builder.ins().isub(lv, rv), res_ty))
                         } else {
                             let (diff, ovf) = self.builder.ins().ssub_overflow(lv, rv);
@@ -1073,7 +1078,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                         }
                     }
                     "*" => {
-                        if is_unsigned {
+                        if is_unsigned || *elide_overflow {
                             Ok((self.builder.ins().imul(lv, rv), res_ty))
                         } else {
                             let (prod, ovf) = self.builder.ins().smul_overflow(lv, rv);
@@ -1082,21 +1087,27 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                         }
                     }
                     "/" => {
-                        let is_zero = self.builder.ins().icmp_imm(IntCC::Equal, rv, 0);
-                        self.emit_arith_trap(is_zero, 3);
+                        if !*elide_overflow {
+                            let is_zero = self.builder.ins().icmp_imm(IntCC::Equal, rv, 0);
+                            self.emit_arith_trap(is_zero, 3);
+                        }
                         if is_unsigned {
                             Ok((self.builder.ins().udiv(lv, rv), res_ty))
                         } else {
-                            let is_min = self.builder.ins().icmp_imm(IntCC::Equal, lv, i64::MIN);
-                            let is_neg1 = self.builder.ins().icmp_imm(IntCC::Equal, rv, -1);
-                            let ovf = self.builder.ins().band(is_min, is_neg1);
-                            self.emit_arith_trap(ovf, 5);
+                            if !*elide_overflow {
+                                let is_min = self.builder.ins().icmp_imm(IntCC::Equal, lv, i64::MIN);
+                                let is_neg1 = self.builder.ins().icmp_imm(IntCC::Equal, rv, -1);
+                                let ovf = self.builder.ins().band(is_min, is_neg1);
+                                self.emit_arith_trap(ovf, 5);
+                            }
                             Ok((self.builder.ins().sdiv(lv, rv), res_ty))
                         }
                     }
                     "%" => {
-                        let is_zero = self.builder.ins().icmp_imm(IntCC::Equal, rv, 0);
-                        self.emit_arith_trap(is_zero, 4);
+                        if !*elide_overflow {
+                            let is_zero = self.builder.ins().icmp_imm(IntCC::Equal, rv, 0);
+                            self.emit_arith_trap(is_zero, 4);
+                        }
                         if is_unsigned {
                             Ok((self.builder.ins().urem(lv, rv), res_ty))
                         } else {
@@ -1241,7 +1252,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 let map_ptr = self.builder.inst_results(inst)[0];
                 Ok((map_ptr, JTy::Map(Box::new(JTy::Str), Box::new(JTy::I64))))
             }
-            YdirExpr::Index { object, index } => {
+            YdirExpr::Index { object, index, elide_bounds } => {
                 let (obj, obj_ty) = self.compile_expr(object)?;
                 let (idx, idx_ty) = self.compile_expr(index)?;
                 match obj_ty {
@@ -1254,7 +1265,12 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                         Ok((self.builder.inst_results(inst)[0], JTy::Opt(val_ty)))
                     }
                     JTy::Vec(elem_ty) => {
-                        let inst = self.call_rt(self.jit.rt.vec_get, &[obj, idx]);
+                        let get_fn = if *elide_bounds {
+                            self.jit.rt.vec_get_unchecked
+                        } else {
+                            self.jit.rt.vec_get
+                        };
+                        let inst = self.call_rt(get_fn, &[obj, idx]);
                         let raw = self.builder.inst_results(inst)[0];
                         let val = if matches!(*elem_ty, JTy::F64) {
                             self.builder.ins().bitcast(types::F64, MemFlags::new(), raw)
@@ -1264,7 +1280,12 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                         Ok((val, *elem_ty))
                     }
                     _ => {
-                        let inst = self.call_rt(self.jit.rt.vec_get, &[obj, idx]);
+                        let get_fn = if *elide_bounds {
+                            self.jit.rt.vec_get_unchecked
+                        } else {
+                            self.jit.rt.vec_get
+                        };
+                        let inst = self.call_rt(get_fn, &[obj, idx]);
                         Ok((self.builder.inst_results(inst)[0], JTy::I64))
                     }
                 }

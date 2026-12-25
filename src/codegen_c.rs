@@ -577,6 +577,7 @@ impl<'a> CGen<'a> {
             ExprKind::Unary { op, expr: inner } => {
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
+                    && !self.range_plan.can_elide_overflow(expr.span)
                 {
                     return false;
                 }
@@ -3722,9 +3723,14 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                                 "{}    for (int64_t {} = 0; {} < {}_len({}); {}++) {{\n",
                                 pad, idx_tmp, idx_tmp, vec_c, vtmp, idx_tmp
                             ));
+                            let at_fn = if matches!(iter_ty, Type::Vec(_)) {
+                                "at_unchecked"
+                            } else {
+                                "at"
+                            };
                             self.out.push_str(&format!(
-                                "{}        {} {} = {}_at({}, {});\n",
-                                pad, elem_c, var, vec_c, vtmp, idx_tmp
+                                "{}        {} {} = {}_{}({}, {});\n",
+                                pad, elem_c, var, vec_c, at_fn, vtmp, idx_tmp
                             ));
                             // The scope owns a temporary vector, so leaving the loop early releases it.
                             let mut iter_scope = Vec::new();
@@ -4536,6 +4542,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
                 {
+                    if self.range_plan.can_elide_overflow(expr.span) {
+                        return format!("(-({}))", inner_c);
+                    }
                     return format!("isurus_i64_neg({})", inner_c);
                 }
                 if *op == UnaryOp::BitNot {
@@ -5695,7 +5704,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
                 let oc = self.emit_expr(object, f, indent, prelude);
                 let ic = self.emit_expr(index, f, indent, prelude);
-                if matches!(obj_ty, Type::Tensor(_, _)) {
+                if matches!(obj_ty, Type::Vec(_)) && self.range_plan.can_elide_bounds(expr.span) {
+                    format!("{}_at_unchecked({}, {})", self.c_type(&obj_ty), oc, ic)
+                } else if matches!(obj_ty, Type::Bytes(_))
+                    && self.range_plan.can_elide_bounds(expr.span)
+                {
+                    format!("({}).data[{}]", oc, ic)
+                } else if matches!(obj_ty, Type::Tensor(_, _)) {
                     format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
                 } else {
                     format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)

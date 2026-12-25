@@ -710,11 +710,11 @@ impl<'a, W: Write> Evaluator<'a, W> {
                 .get(name)
                 .cloned()
                 .ok_or_else(|| ExecError::Runtime(format!("undefined variable '{name}'"))),
-            YdirExpr::Unary { op, expr } => {
+            YdirExpr::Unary { op, expr, .. } => {
                 let val = self.eval_expr(expr, env)?;
                 eval_unary(op, val)
             }
-            YdirExpr::Binary { op, left, right } => {
+            YdirExpr::Binary { op, left, right, .. } => {
                 // Short-circuit logical operators.
                 if op == "&&" {
                     let l = self.eval_expr(left, env)?;
@@ -813,7 +813,7 @@ impl<'a, W: Write> Evaluator<'a, W> {
                     ))),
                 }
             }
-            YdirExpr::Index { object, index } => {
+            YdirExpr::Index { object, index, .. } => {
                 let obj = self.eval_expr(object, env)?;
                 let idx_val = self.eval_expr(index, env)?;
                 let idx = as_i64(&idx_val, "index")?;

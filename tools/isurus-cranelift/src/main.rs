@@ -606,7 +606,7 @@ mod tests {
                     "body": [
                         {{"op": "let", "name": "s", "mutable": false, "ty": "str", "value": {{"kind": "call", "callee": "str_trim", "args": [{{"kind": "str", "value": "  hello isurus\r\n"}}]}}}},
                         {{"op": "expr", "value": {{"kind": "call", "callee": "assert_str_eq", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "hello isurus"}}]}}}},
-                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "str_len", "args": [{{"kind": "ident", "name": "s"}}]}}, {{"kind": "int", "value": 10}}]}}}},
+                        {{"op": "expr", "value": {{"kind": "call", "callee": "assert_eq", "args": [{{"kind": "call", "callee": "str_len", "args": [{{"kind": "ident", "name": "s"}}]}}, {{"kind": "int", "value": 12}}]}}}},
                         {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_eq", "args": [{{"kind": "call", "callee": "str_concat", "args": [{{"kind": "str", "value": "a"}}, {{"kind": "str", "value": "b"}}]}}, {{"kind": "str", "value": "ab"}}]}} ]}}}},
                         {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_contains", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "isurus"}}]}} ]}}}},
                         {{"op": "expr", "value": {{"kind": "call", "callee": "assert", "args": [{{"kind": "call", "callee": "str_starts_with", "args": [{{"kind": "ident", "name": "s"}}, {{"kind": "str", "value": "hello"}}]}} ]}}}},
@@ -923,8 +923,8 @@ mod tests {
                 "ret_ty": "i64",
                 "uses": [],
                 "body": [
-                    {"op": "let", "name": "a", "mutable": false, "ty": "str", "value": {"kind": "str", "value": "yan"}},
-                    {"op": "let", "name": "b", "mutable": false, "ty": "str", "value": {"kind": "str", "value": "t"}},
+                    {"op": "let", "name": "a", "mutable": false, "ty": "str", "value": {"kind": "str", "value": "isu"}},
+                    {"op": "let", "name": "b", "mutable": false, "ty": "str", "value": {"kind": "str", "value": "rus"}},
                     {"op": "let", "name": "c", "mutable": false, "ty": "str", "value": {"kind": "binary", "op": "+", "left": {"kind": "ident", "name": "a"}, "right": {"kind": "ident", "name": "b"}}},
                     {"op": "expr", "value": {"kind": "call", "callee": "println", "args": [{"kind": "ident", "name": "c"}]}},
                     {"op": "let", "name": "eq", "mutable": false, "ty": "bool", "value": {"kind": "binary", "op": "==", "left": {"kind": "ident", "name": "c"}, "right": {"kind": "str", "value": "isurus"}}},
@@ -936,7 +936,7 @@ mod tests {
         let module: YdirModule = serde_json::from_str(json).expect("parse jit str");
         validate_module(&module).expect("validate jit str");
         let (val, out) = jit::jit_run_module_captured(&module, "main").expect("jit run str");
-        assert_eq!(val, 4);
+        assert_eq!(val, 6);
         assert_eq!(out, "isurus\n");
     }
 }

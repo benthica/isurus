@@ -259,7 +259,30 @@ fn compile_to_bin(
         }
     }
 
-    let res = cc::compile_c_target(&tmp_c, out_path, opt, target);
+    let rt_obj = cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target);
+    if rt_obj.is_some() {
+        let user_code = c_code
+            .split("#pragma clang diagnostic push")
+            .nth(1)
+            .unwrap_or(&c_code);
+        let needs_os = user_code.contains("isurus_scope")
+            || user_code.contains("isurus_tcp_")
+            || user_code.contains("isurus_reactor_")
+            || user_code.contains("isurus_raw_fs_")
+            || user_code.contains("isurus_raw_proc_")
+            || user_code.contains("isurus_signal_")
+            || user_code.contains("isurus_chan_")
+            || user_code.contains("isurus_cancel_")
+            || user_code.contains("isurus_timer_")
+            || user_code.contains("isurus_tarpit_");
+        let mut hdr = String::from("#define ISURUS_RT_USE_OBJ 1\n");
+        if needs_os {
+            hdr.push_str("#define ISURUS_NEEDS_OS_HEADERS 1\n");
+        }
+        let _ = fs::write(&tmp_c, format!("{}{}", hdr, c_code));
+    }
+
+    let res = cc::compile_c_target_with_rt(&tmp_c, out_path, opt, target, rt_obj.as_deref());
     let _ = fs::remove_file(&tmp_c);
 
     match res {

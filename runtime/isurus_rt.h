@@ -15,6 +15,18 @@
 #include <string.h>
 #include <time.h>
 
+#if defined(ISURUS_RT_BUILD_OBJ)
+#define ISURUS_RT_GLOBAL
+#define ISURUS_RT_API
+#elif defined(ISURUS_RT_USE_OBJ)
+#define ISURUS_RT_GLOBAL extern
+#define ISURUS_RT_API extern
+#else
+#define ISURUS_RT_GLOBAL static
+#define ISURUS_RT_API static inline
+#endif
+
+#if !defined(ISURUS_RT_USE_OBJ) || defined(ISURUS_NEEDS_OS_HEADERS)
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -35,7 +47,8 @@ typedef SOCKET isurus_sock_t;
 typedef int isurus_io_len_t;
 #define ISURUS_INVALID_SOCK INVALID_SOCKET
 #define isurus_close_sock(s) closesocket(s)
-static inline void isurus_net_init(void) {
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API void isurus_net_init(void) {
     static bool isurus_wsa_inited = false;
     if (!isurus_wsa_inited) {
         WSADATA wsa;
@@ -44,6 +57,9 @@ static inline void isurus_net_init(void) {
         }
     }
 }
+#else
+ISURUS_RT_API void isurus_net_init(void);
+#endif
 #else
 #include <pthread.h>
 #include <dirent.h>
@@ -62,7 +78,23 @@ typedef int isurus_sock_t;
 typedef size_t isurus_io_len_t;
 #define ISURUS_INVALID_SOCK (-1)
 #define isurus_close_sock(s) close(s)
-static inline void isurus_net_init(void) {}
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API void isurus_net_init(void) {}
+#else
+ISURUS_RT_API void isurus_net_init(void);
+#endif
+#endif
+#else
+#ifdef _WIN32
+typedef uintptr_t isurus_sock_t;
+typedef int isurus_io_len_t;
+#define ISURUS_INVALID_SOCK ((isurus_sock_t)(~((uintptr_t)0)))
+#else
+typedef int isurus_sock_t;
+typedef size_t isurus_io_len_t;
+#define ISURUS_INVALID_SOCK (-1)
+#endif
+ISURUS_RT_API void isurus_net_init(void);
 #endif
 
 /* The runtime is a header of static inline helpers and most translation units
@@ -108,12 +140,15 @@ static inline int isurus_check_max_bytes(const char* s, size_t max_bytes, size_t
 }
 
 /* Global Perceus RC telemetry (useful for leak & reuse verification) */
-static int64_t isurus_rc_live_allocs = 0;
-static int64_t isurus_rc_in_place_reuses = 0;
-
-/* Set before the first thread starts. Closures can carry any value into a
- * thread, so from then on every reference count is updated atomically. */
-static int isurus_str_rc_mt = 0;
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_GLOBAL int64_t isurus_rc_live_allocs = 0;
+ISURUS_RT_GLOBAL int64_t isurus_rc_in_place_reuses = 0;
+ISURUS_RT_GLOBAL int isurus_str_rc_mt = 0;
+#else
+ISURUS_RT_GLOBAL int64_t isurus_rc_live_allocs;
+ISURUS_RT_GLOBAL int64_t isurus_rc_in_place_reuses;
+ISURUS_RT_GLOBAL int isurus_str_rc_mt;
+#endif
 
 static inline int64_t isurus_rc_add(int64_t* count, int64_t delta) {
     if (!isurus_str_rc_mt) return *count += delta;
@@ -600,30 +635,40 @@ typedef struct {
     bool secret;   /* clear the bytes before freeing, whichever reference drops last */
 } isurus_str_rc_entry;
 
-static isurus_str_rc_entry* isurus_str_rc_tab = NULL;
-static size_t isurus_str_rc_cap = 0U;
-static size_t isurus_str_rc_used = 0U;
-static int64_t isurus_str_rc_live_allocs = 0;
-static uint64_t isurus_str_rc_len_gen = 1U;
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_GLOBAL isurus_str_rc_entry* isurus_str_rc_tab = NULL;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_cap = 0U;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_used = 0U;
+ISURUS_RT_GLOBAL int64_t isurus_str_rc_live_allocs = 0;
+ISURUS_RT_GLOBAL uint64_t isurus_str_rc_len_gen = 1U;
 
 #ifdef _WIN32
 static volatile LONG isurus_str_rc_lock_flag = 0;
-static inline void isurus_str_rc_lock(void) {
+ISURUS_RT_API void isurus_str_rc_lock(void) {
     while (InterlockedCompareExchange(&isurus_str_rc_lock_flag, 1, 0) != 0) {
         Sleep(0);
     }
 }
-static inline void isurus_str_rc_unlock(void) {
+ISURUS_RT_API void isurus_str_rc_unlock(void) {
     InterlockedExchange(&isurus_str_rc_lock_flag, 0);
 }
 #else
 static pthread_mutex_t isurus_str_rc_mu = PTHREAD_MUTEX_INITIALIZER;
-static inline void isurus_str_rc_lock(void) {
+ISURUS_RT_API void isurus_str_rc_lock(void) {
     if (isurus_str_rc_mt) pthread_mutex_lock(&isurus_str_rc_mu);
 }
-static inline void isurus_str_rc_unlock(void) {
+ISURUS_RT_API void isurus_str_rc_unlock(void) {
     if (isurus_str_rc_mt) pthread_mutex_unlock(&isurus_str_rc_mu);
 }
+#endif
+#else
+ISURUS_RT_GLOBAL isurus_str_rc_entry* isurus_str_rc_tab;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_cap;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_used;
+ISURUS_RT_GLOBAL int64_t isurus_str_rc_live_allocs;
+ISURUS_RT_GLOBAL uint64_t isurus_str_rc_len_gen;
+ISURUS_RT_API void isurus_str_rc_lock(void);
+ISURUS_RT_API void isurus_str_rc_unlock(void);
 #endif
 
 static inline size_t isurus_str_rc_hash(uintptr_t p) {
@@ -1869,7 +1914,8 @@ static inline void isurus_csprng_fail(const char* msg) {
     exit(107);
 }
 
-static inline void isurus_csprng_fill(uint8_t* buf, size_t len) {
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API void isurus_csprng_fill(uint8_t* buf, size_t len) {
     if (!buf || len == 0) return;
 #ifdef _WIN32
     if (BCryptGenRandom(NULL, buf, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
@@ -1902,6 +1948,9 @@ static inline void isurus_csprng_fill(uint8_t* buf, size_t len) {
     if (got != len) isurus_csprng_fail("short read from /dev/urandom");
 #endif
 }
+#else
+ISURUS_RT_API void isurus_csprng_fill(uint8_t* buf, size_t len);
+#endif
 
 static inline uint64_t isurus_raw_csprng_u64(void) {
     char* rep = isurus_trace_replay_next("RNG");
@@ -2086,9 +2135,13 @@ static inline void isurus_closure_env_dec(void* env) {
     static inline ELEM_T NAME##_at(NAME v, int64_t idx) { \
         if (!v || idx < 0 || idx >= v->len) isurus_bounds_fail(idx, v ? v->len : 0); \
         return v->data[idx]; \
+    } \
+    static inline ELEM_T NAME##_at_unchecked(NAME v, int64_t idx) { \
+        return v->data[idx]; \
     }
 
 /* Structured Concurrency Scope (Cross-platform: Win32 threads / POSIX pthreads) */
+#if !defined(ISURUS_RT_USE_OBJ) || defined(ISURUS_NEEDS_OS_HEADERS)
 #ifdef _WIN32
 typedef struct {
     void* (*fn)(void*);
@@ -2191,9 +2244,11 @@ static inline void isurus_scope_join(isurus_scope* s) {
     s->cap = 0;
 }
 #endif
+#endif
 
 /* Monotonic timer helpers (Phase D #11 Step 1): unaffected by NTP wall-clock jumps. */
-static inline int64_t isurus_mono_ms(void) {
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API int64_t isurus_mono_ms(void) {
 #ifdef _WIN32
     return (int64_t)GetTickCount64();
 #else
@@ -2204,6 +2259,9 @@ static inline int64_t isurus_mono_ms(void) {
     return 0;
 #endif
 }
+#else
+ISURUS_RT_API int64_t isurus_mono_ms(void);
+#endif
 
 static inline int isurus_deadline_expired(int64_t deadline_ms) {
     if (deadline_ms <= 0) return 0;

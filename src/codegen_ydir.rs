@@ -5,6 +5,37 @@ use crate::ast::{
 };
 use crate::checker::TypeInfo;
 use crate::diag::json_escape;
+use crate::range_opt::{self, RangePlan};
+use std::cell::RefCell;
+
+thread_local! {
+    static ACTIVE_RANGE_PLAN: RefCell<Option<RangePlan>> = const { RefCell::new(None) };
+}
+
+struct RangePlanGuard;
+impl Drop for RangePlanGuard {
+    fn drop(&mut self) {
+        ACTIVE_RANGE_PLAN.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+fn can_elide_ovf(span: crate::ast::Span) -> bool {
+    ACTIVE_RANGE_PLAN.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(false, |p| p.can_elide_overflow(span))
+    })
+}
+
+fn can_elide_bnd(span: crate::ast::Span) -> bool {
+    ACTIVE_RANGE_PLAN.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(false, |p| p.can_elide_bounds(span))
+    })
+}
 
 /// Isurus Dev IR schema version emitted by this module.
 pub const YDIR_VERSION: u32 = 1;
@@ -315,6 +346,11 @@ pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, Y
         ));
     }
 
+    let _guard = RangePlanGuard;
+    ACTIVE_RANGE_PLAN.with(|cell| {
+        *cell.borrow_mut() = Some(range_opt::analyze_module(module));
+    });
+
     let mut fns_json = Vec::with_capacity(module.functions.len());
     for f in &module.functions {
         fns_json.push(emit_fn(f, type_info)?);
@@ -616,16 +652,18 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
             "{{\"kind\":\"ident\",\"name\":\"{}\"}}",
             json_escape(name)
         )),
-        ExprKind::Unary { op, expr } => Ok(format!(
-            "{{\"kind\":\"unary\",\"op\":\"{}\",\"expr\":{}}}",
+        ExprKind::Unary { op, expr: inner } => Ok(format!(
+            "{{\"kind\":\"unary\",\"op\":\"{}\",\"expr\":{},\"elide_overflow\":{}}}",
             unary_op_symbol(*op),
-            emit_expr(expr)?
+            emit_expr(inner)?,
+            can_elide_ovf(expr.span)
         )),
         ExprKind::Binary { op, left, right } => Ok(format!(
-            "{{\"kind\":\"binary\",\"op\":\"{}\",\"left\":{},\"right\":{}}}",
+            "{{\"kind\":\"binary\",\"op\":\"{}\",\"left\":{},\"right\":{},\"elide_overflow\":{}}}",
             bin_op_symbol(*op),
             emit_expr(left)?,
-            emit_expr(right)?
+            emit_expr(right)?,
+            can_elide_ovf(expr.span)
         )),
         ExprKind::Call { callee, args } => {
             let mut args_json = Vec::with_capacity(args.len());
@@ -692,9 +730,10 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
             ))
         }
         ExprKind::Index { object, index } => Ok(format!(
-            "{{\"kind\":\"index\",\"object\":{},\"index\":{}}}",
+            "{{\"kind\":\"index\",\"object\":{},\"index\":{},\"elide_bounds\":{}}}",
             emit_expr(object)?,
-            emit_expr(index)?
+            emit_expr(index)?,
+            can_elide_bnd(expr.span)
         )),
         ExprKind::VecLit { elems, .. } => {
             let mut elems_json = Vec::with_capacity(elems.len());
