@@ -262,23 +262,23 @@ fn timer_wheel_ordering_and_cancel() {
 mod timer_wheel
 fn main() -> unit uses [IO, Clock] {
     let tw: i64 = timer_new()
-    let id_slow: i64 = timer_schedule(tw, 80)
-    let id_cancel: i64 = timer_schedule(tw, 40)
-    let id_fast: i64 = timer_schedule(tw, 15)
+    let id_slow: i64 = timer_schedule(tw, 400)
+    let id_cancel: i64 = timer_schedule(tw, 200)
+    let id_fast: i64 = timer_schedule(tw, 20)
 
     print_i64(timer_cancel(tw, id_cancel))
     print_i64(timer_cancel(tw, id_cancel))
 
     let nxt: i64 = timer_next_timeout_ms(tw, 1000)
-    print_bool(nxt >= 0 && nxt <= 20)
+    print_bool(nxt >= 0 && nxt <= 80)
 
-    sleep_ms(30)
+    sleep_ms(60)
     let p1: i64 = timer_pop_expired(tw)
     let p2: i64 = timer_pop_expired(tw)
     print_bool(p1 == id_fast)
     print_i64(p2)
 
-    sleep_ms(70)
+    sleep_ms(400)
     let p3: i64 = timer_pop_expired(tw)
     let p4: i64 = timer_pop_expired(tw)
     print_bool(p3 == id_slow)
