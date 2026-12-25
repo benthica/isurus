@@ -371,6 +371,14 @@ impl<'a> Emitter<'a> {
                 self.out.push_str(&format!("{}}}\n", self.pad()));
                 Ok(())
             }
+            Stmt::Mock { span, .. } => Err(WgslError {
+                code: "E402_GPU_FORBIDDEN_OP",
+                fn_name: self.fn_name.to_string(),
+                line: span.line,
+                col: span.col,
+                message: "mock blocks are not supported in WGSL GPU kernels".to_string(),
+                hint: Some("move mock blocks out of #[gpu] functions".to_string()),
+            }),
             Stmt::Return { value, .. } => {
                 match (self.returns_via_out_buf, value) {
                     (true, Some(expr)) => {

@@ -636,6 +636,14 @@ impl<'a> EscapeCtx<'a> {
             Stmt::Scope { body, .. } => {
                 self.visit_stmts(body);
             }
+            Stmt::Mock {
+                handlers, body, ..
+            } => {
+                for h in handlers {
+                    self.visit_expr(&h.handler, true);
+                }
+                self.visit_stmts(body);
+            }
             Stmt::Spawn { args, .. } => {
                 // Spawning transfers values across threads: conservatively escape all args.
                 for a in args {
@@ -875,6 +883,15 @@ fn collect_free_vars_in_stmts(
                 }
             }
             Stmt::Scope { body, .. } => {
+                let mut sb = bound.clone();
+                collect_free_vars_in_stmts(body, &mut sb, free);
+            }
+            Stmt::Mock {
+                handlers, body, ..
+            } => {
+                for h in handlers {
+                    collect_free_vars_in_expr(&h.handler, bound, free);
+                }
                 let mut sb = bound.clone();
                 collect_free_vars_in_stmts(body, &mut sb, free);
             }
@@ -1480,6 +1497,16 @@ fn collect_used_vars_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
             }
         }
         Stmt::Scope { body, .. } => {
+            for s in body {
+                collect_used_vars_in_stmt(s, out);
+            }
+        }
+        Stmt::Mock {
+            handlers, body, ..
+        } => {
+            for h in handlers {
+                collect_used_vars_in_expr(&h.handler, out);
+            }
             for s in body {
                 collect_used_vars_in_stmt(s, out);
             }

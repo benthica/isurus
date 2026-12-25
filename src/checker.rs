@@ -74,6 +74,41 @@ const VALID_CAPS: &[&str] = &[
     "Human.Approve",
 ];
 
+/// Returns `(capability, param_types, return_type)` for built-in mockable capability operations.
+pub(crate) fn mock_op_spec(op: &str) -> Option<(&'static str, Vec<Type>, Type)> {
+    match op {
+        "clock_now_ms" | "clock_now_s" | "clock_now_ns" => Some(("Clock", vec![], Type::I64)),
+        "env_get" => Some((
+            "Env",
+            vec![Type::Str],
+            Type::Opt(Box::new(Type::Str)),
+        )),
+        "fs_read" => Some((
+            "FS.Read",
+            vec![Type::Str],
+            Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+        )),
+        "fs_write" => Some((
+            "FS.Write",
+            vec![Type::Str, Type::Str],
+            Type::Res(Box::new(Type::I64), Box::new(Type::Str)),
+        )),
+        "http_get" => Some((
+            "Net.Http",
+            vec![Type::Str],
+            Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+        )),
+        "http_post" => Some((
+            "Net.Http",
+            vec![Type::Str, Type::Str],
+            Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+        )),
+        "print" => Some(("IO", vec![Type::Str], Type::Unit)),
+        "csprng_u64" => Some(("Crypto.Rng", vec![], Type::U64)),
+        _ => None,
+    }
+}
+
 fn fn_types_assignable(expected: &Type, actual: &Type) -> bool {
     if expected == actual {
         return true;
@@ -3026,6 +3061,91 @@ impl<'a> FnChecker<'a> {
                 self.intervals.pop();
                 self.scopes.pop();
                 self.scope_depth -= 1;
+            }
+            Stmt::Mock {
+                capability,
+                handlers,
+                body,
+                span,
+            } => {
+                let mut discharged = Vec::new();
+                if let Some(cap) = capability {
+                    let (base, _) = split_cap(cap);
+                    if !VALID_CAPS.contains(&base) {
+                        self.err_patch(
+                            *span,
+                            "E204_MISSING_CAPABILITY",
+                            format!("unknown capability '{}' in mock block", cap),
+                            "use a valid capability such as Clock, Env, FS.Read, FS.Write, Net.Http, IO, or Crypto.Rng",
+                        );
+                    } else {
+                        discharged.push(cap.clone());
+                    }
+                }
+                for h in handlers {
+                    if let Some((op_cap, params, ret)) = mock_op_spec(&h.op_name) {
+                        if let Some(cap) = capability {
+                            let (base, _) = split_cap(cap);
+                            let cap_ok = base == op_cap
+                                || (base == "Net.Https" && op_cap == "Net.Http");
+                            if !cap_ok {
+                                self.err_patch(
+                                    h.span,
+                                    "E204_MISSING_CAPABILITY",
+                                    format!(
+                                        "mock handler '{}' belongs to capability '{}', not '{}'",
+                                        h.op_name, op_cap, cap
+                                    ),
+                                    format!("move '{}' to a 'mock {} {{ ... }}' block", h.op_name, op_cap),
+                                );
+                            }
+                        }
+                        discharged.push(op_cap.to_string());
+                        if op_cap == "Net.Http" {
+                            discharged.push("Net.Https".to_string());
+                        }
+                        let expected_fn = Type::Fn(
+                            params,
+                            Box::new(ret),
+                            self.allowed_caps.iter().cloned().collect(),
+                        );
+                        if let Some(actual_ty) = self.check_expr(&h.handler, Some(&expected_fn)) {
+                            if !fn_types_assignable(&expected_fn, &actual_ty) {
+                                self.err_patch(
+                                    h.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "mock handler for '{}' has type '{}', expected '{}'",
+                                        h.op_name,
+                                        actual_ty.display(),
+                                        expected_fn.display()
+                                    ),
+                                    format!("use a function/closure of type '{}'", expected_fn.display()),
+                                );
+                            }
+                        }
+                    } else {
+                        let _ = self.check_expr(&h.handler, None);
+                        self.err_patch(
+                            h.span,
+                            "E202_TYPE_MISMATCH",
+                            format!("unknown mockable capability operation '{}'", h.op_name),
+                            "supported mock operations: clock_now_ms, clock_now_s, clock_now_ns, env_get, fs_read, fs_write, http_get, http_post, print, csprng_u64",
+                        );
+                    }
+                }
+                let saved_caps = self.allowed_caps.clone();
+                for c in discharged {
+                    self.allowed_caps.insert(c);
+                }
+                self.scopes.push(HashMap::new());
+                self.intervals.push(HashMap::new());
+                for s in body {
+                    self.check_stmt(s);
+                }
+                self.intervals.pop();
+                self.scopes.pop();
+                self.allowed_caps = saved_caps;
             }
             Stmt::Spawn { callee, args, span } => {
                 if self.scope_depth == 0 {

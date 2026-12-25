@@ -281,6 +281,13 @@ pub struct MatchExprArm {
 }
 
 #[derive(Debug, Clone)]
+pub struct MockHandler {
+    pub op_name: String,
+    pub handler: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
         mutable: bool,
@@ -325,6 +332,12 @@ pub enum Stmt {
         span: Span,
     },
     Scope {
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    Mock {
+        capability: Option<String>,
+        handlers: Vec<MockHandler>,
         body: Vec<Stmt>,
         span: Span,
     },
