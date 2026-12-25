@@ -1312,6 +1312,638 @@ impl<'a> CGen<'a> {
         }
     }
 
+    fn is_trait_derive_supported_ty(
+        &self,
+        ty: &Type,
+        trait_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        match ty {
+            Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Str
+            | Type::Unit
+            | Type::Ptr => true,
+            Type::Named(sub) => {
+                if let Some(st) = self.structs.get(sub) {
+                    self.is_trait_derive_struct_inner(st, trait_name, visited)
+                } else if let Some(en) = self.enums.get(sub) {
+                    self.is_trait_derive_enum_inner(en, trait_name, visited)
+                } else {
+                    false
+                }
+            }
+            Type::Opt(inner) | Type::Vec(inner) => {
+                self.is_trait_derive_supported_ty(inner, trait_name, visited)
+            }
+            Type::Res(ok, err) => {
+                self.is_trait_derive_supported_ty(ok, trait_name, visited)
+                    && self.is_trait_derive_supported_ty(err, trait_name, visited)
+            }
+            Type::Map(k, v) => {
+                self.is_trait_derive_supported_ty(k, trait_name, visited)
+                    && self.is_trait_derive_supported_ty(v, trait_name, visited)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_trait_derive_struct(&self, s: &StructDecl, trait_name: &str) -> bool {
+        let mut visited = HashSet::new();
+        self.is_trait_derive_struct_inner(s, trait_name, &mut visited)
+    }
+
+    fn is_trait_derive_struct_inner(
+        &self,
+        s: &StructDecl,
+        trait_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if !visited.insert(format!("struct:{}:{}", trait_name, s.name)) {
+            return true;
+        }
+        if !s.type_params.is_empty() || !s.derives.iter().any(|d| d == trait_name) {
+            return false;
+        }
+        if (trait_name == "Eq" || trait_name == "Clone") && s.is_linear {
+            return false;
+        }
+        if trait_name == "Clone" {
+            return true;
+        }
+        s.fields
+            .iter()
+            .all(|f| self.is_trait_derive_supported_ty(&f.ty, trait_name, visited))
+    }
+
+    fn is_trait_derive_enum(&self, e: &EnumDecl, trait_name: &str) -> bool {
+        let mut visited = HashSet::new();
+        self.is_trait_derive_enum_inner(e, trait_name, &mut visited)
+    }
+
+    fn is_trait_derive_enum_inner(
+        &self,
+        e: &EnumDecl,
+        trait_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if !visited.insert(format!("enum:{}:{}", trait_name, e.name)) {
+            return true;
+        }
+        if !e.type_params.is_empty() || !e.derives.iter().any(|d| d == trait_name) {
+            return false;
+        }
+        if trait_name == "Clone" {
+            return true;
+        }
+        e.variants.iter().all(|v| {
+            v.payload
+                .as_ref()
+                .is_none_or(|ty| self.is_trait_derive_supported_ty(ty, trait_name, visited))
+        })
+    }
+
+    fn emit_eq_check_into(&mut self, ty: &Type, a: &str, b: &str, ok_var: &str, indent: &str) {
+        match ty {
+            Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Ptr => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}) != ({b})) {{ {ok_var} = false; }}\n"
+                ));
+            }
+            Type::Unit => {}
+            Type::Str => {
+                self.out.push_str(&format!(
+                    "{indent}if (!isurus_str_eq({a}, {b})) {{ {ok_var} = false; }}\n"
+                ));
+            }
+            Type::Named(sub) => {
+                self.out.push_str(&format!(
+                    "{indent}if (!isurus_fn_{sub}_eq({a}, {b})) {{ {ok_var} = false; }}\n"
+                ));
+            }
+            Type::Opt(inner) => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}).is_some != ({b}).is_some) {{ {ok_var} = false; }} else if (({a}).is_some) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_eq_check_into(
+                    inner,
+                    &format!("({a}).value"),
+                    &format!("({b}).value"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Res(ok_t, err_t) => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}).is_ok != ({b}).is_ok) {{ {ok_var} = false; }} else if (({a}).is_ok) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_eq_check_into(
+                    ok_t,
+                    &format!("({a}).data.ok"),
+                    &format!("({b}).data.ok"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}} else {{\n"));
+                self.emit_eq_check_into(
+                    err_t,
+                    &format!("({a}).data.err"),
+                    &format!("({b}).data.err"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("eq_i");
+                self.out.push_str(&format!(
+                    "{indent}if (({a})->len != ({b})->len) {{ {ok_var} = false; }} else {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}    for (int64_t {idx} = 0; {idx} < ({a})->len && {ok_var}; {idx}++) {{\n"
+                ));
+                let inner_indent = format!("{indent}        ");
+                self.emit_eq_check_into(
+                    inner,
+                    &format!("({a})->data[{idx}]"),
+                    &format!("({b})->data[{idx}]"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}    }}\n{indent}}}\n"));
+            }
+            Type::Map(k, v) => {
+                let idx_i = self.fresh_tmp("eq_mi");
+                let idx_j = self.fresh_tmp("eq_mj");
+                let found = self.fresh_tmp("eq_found");
+                let keq = self.fresh_tmp("eq_keq");
+                self.out.push_str(&format!(
+                    "{indent}if (({a})->len != ({b})->len) {{ {ok_var} = false; }} else {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}    for (int64_t {idx_i} = 0; {idx_i} < ({a})->len && {ok_var}; {idx_i}++) {{\n"
+                ));
+                self.out.push_str(&format!("{indent}        bool {found} = false;\n"));
+                self.out.push_str(&format!(
+                    "{indent}        for (int64_t {idx_j} = 0; {idx_j} < ({b})->len; {idx_j}++) {{\n"
+                ));
+                self.out.push_str(&format!("{indent}            bool {keq} = true;\n"));
+                let key_indent = format!("{indent}            ");
+                self.emit_eq_check_into(
+                    k,
+                    &format!("({a})->entries[{idx_i}].key"),
+                    &format!("({b})->entries[{idx_j}].key"),
+                    &keq,
+                    &key_indent,
+                );
+                self.out
+                    .push_str(&format!("{indent}            if ({keq}) {{\n"));
+                self.out
+                    .push_str(&format!("{indent}                {found} = true;\n"));
+                let val_indent = format!("{indent}                ");
+                self.emit_eq_check_into(
+                    v,
+                    &format!("({a})->entries[{idx_i}].val"),
+                    &format!("({b})->entries[{idx_j}].val"),
+                    ok_var,
+                    &val_indent,
+                );
+                self.out
+                    .push_str(&format!("{indent}                break;\n"));
+                self.out.push_str(&format!("{indent}            }}\n"));
+                self.out.push_str(&format!("{indent}        }}\n"));
+                self.out.push_str(&format!(
+                    "{indent}        if (!{found}) {{ {ok_var} = false; }}\n"
+                ));
+                self.out.push_str(&format!("{indent}    }}\n{indent}}}\n"));
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_debug_write(&mut self, ty: &Type, expr: &str) {
+        match ty {
+            Type::I64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_i64(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::U8 | Type::U32 | Type::U64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_u64(sb, (uint64_t)({expr})) != 0) return -1;\n"
+            )),
+            Type::Str => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_json_str(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::Bool => {
+                self.out.push_str(&format!("    if ({expr}) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"true\", 4u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"false\", 5u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Unit => self.out.push_str(
+                "    if (isurus_strbuf_push(sb, \"()\", 2u) != 0) return -1;\n",
+            ),
+            Type::Ptr => {
+                self.out.push_str("    {\n        char pbuf[32];\n");
+                self.out.push_str(&format!(
+                    "        int pn = snprintf(pbuf, sizeof(pbuf), \"%p\", (const void*)({expr}));\n"
+                ));
+                self.out.push_str("        if (pn < 0 || (size_t)pn >= sizeof(pbuf)) return -1;\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, pbuf, (size_t)pn) != 0) return -1;\n    }\n");
+            }
+            Type::F32 => {
+                self.out.push_str(&format!(
+                    "    if (({expr}) == ({expr}) && (({expr}) - ({expr})) == 0.0f) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.9g\", (double)({expr}));\n"
+                ));
+                self.out.push_str("        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, \"NaN\", 3u) != 0) return -1;\n    }\n");
+            }
+            Type::F64 => {
+                self.out.push_str(&format!(
+                    "    if (({expr}) == ({expr}) && (({expr}) - ({expr})) == 0.0) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.17g\", {expr});\n"
+                ));
+                self.out.push_str("        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, \"NaN\", 3u) != 0) return -1;\n    }\n");
+            }
+            Type::Named(sub) => {
+                if self.enums.contains_key(sub) {
+                    self.out.push_str(&format!(
+                        "    if (isurus_enum_{sub}_write_debug(sb, {expr}) != 0) return -1;\n"
+                    ));
+                } else {
+                    self.out.push_str(&format!(
+                        "    if (isurus_struct_{sub}_write_debug(sb, {expr}) != 0) return -1;\n"
+                    ));
+                }
+            }
+            Type::Opt(inner) => {
+                self.out.push_str(&format!("    if (({expr}).is_some) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"Some(\", 5u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(inner, &format!("({expr}).value"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \")\", 1u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"None\", 4u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Res(ok_t, err_t) => {
+                self.out.push_str(&format!("    if (({expr}).is_ok) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"Ok(\", 3u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(ok_t, &format!("({expr}).data.ok"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \")\", 1u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"Err(\", 4u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(err_t, &format!("({expr}).data.err"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \")\", 1u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("dbg_i");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"[\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \", \", 2u) != 0) return -1; }}\n"
+                ));
+                self.emit_debug_write(inner, &format!("({expr})->data[{idx}]"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"]\", 1u) != 0) return -1;\n",
+                );
+            }
+            Type::Map(k, v) => {
+                let idx = self.fresh_tmp("dbg_mi");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"{\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \", \", 2u) != 0) return -1; }}\n"
+                ));
+                self.emit_debug_write(k, &format!("({expr})->entries[{idx}].key"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \": \", 2u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(v, &format!("({expr})->entries[{idx}].val"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"}\", 1u) != 0) return -1;\n",
+                );
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_eq_clone_debug_derives(&mut self) {
+        let eq_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Eq"))
+            .cloned()
+            .collect();
+        let eq_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Eq"))
+            .cloned()
+            .collect();
+        let clone_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Clone"))
+            .cloned()
+            .collect();
+        let clone_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Clone"))
+            .cloned()
+            .collect();
+        let debug_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Debug"))
+            .cloned()
+            .collect();
+        let debug_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Debug"))
+            .cloned()
+            .collect();
+
+        // Forward declarations for Eq and Debug so nested structs/enums work in any order.
+        for s in &eq_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b);\n",
+                name = s.name,
+            ));
+        }
+        for e in &eq_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b);\n",
+                name = e.name,
+            ));
+        }
+        for s in &debug_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v);\n",
+                name = s.name,
+            ));
+        }
+        for e in &debug_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v);\n",
+                name = e.name,
+            ));
+        }
+
+        // Eq implementations
+        for s in &eq_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b) {{\n",
+                name = s.name,
+            ));
+            if s.fields.is_empty() {
+                self.out.push_str("    (void)a;\n    (void)b;\n    return true;\n}\n");
+            } else {
+                self.out.push_str("    bool eq = true;\n");
+                for field in &s.fields {
+                    self.out.push_str("    if (eq) {\n");
+                    self.emit_eq_check_into(
+                        &field.ty,
+                        &format!("a.{}", field.name),
+                        &format!("b.{}", field.name),
+                        "eq",
+                        "        ",
+                    );
+                    self.out.push_str("    }\n");
+                }
+                self.out.push_str("    return eq;\n}\n");
+            }
+        }
+        for e in &eq_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    if (a.tag != b.tag) return false;\n");
+            let has_payload = e.variants.iter().any(|v| v.payload.is_some());
+            if !has_payload {
+                self.out.push_str("    return true;\n}\n");
+            } else {
+                self.out.push_str("    switch (a.tag) {\n");
+                for v in &e.variants {
+                    if let Some(pty) = &v.payload {
+                        self.out.push_str(&format!(
+                            "    case ISURUS_TAG_{}_{}: {{\n        bool eq = true;\n",
+                            e.name, v.name,
+                        ));
+                        self.emit_eq_check_into(
+                            pty,
+                            &format!("a.data.{}", v.name),
+                            &format!("b.data.{}", v.name),
+                            "eq",
+                            "        ",
+                        );
+                        self.out.push_str("        return eq;\n    }\n");
+                    }
+                }
+                self.out.push_str("    default: return true;\n    }\n}\n");
+            }
+        }
+
+        // Clone implementations
+        for s in &clone_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_clone({ct} v) {{\n",
+                name = s.name,
+            ));
+            if self.named_has_rc(&s.name) {
+                self.out.push_str(&format!("    return {ct}_inc(v);\n}}\n"));
+            } else {
+                self.out.push_str("    return v;\n}\n");
+            }
+        }
+        for e in &clone_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_clone({ct} v) {{\n",
+                name = e.name,
+            ));
+            if self.named_has_rc(&e.name) {
+                self.out.push_str(&format!("    return {ct}_inc(v);\n}}\n"));
+            } else {
+                self.out.push_str("    return v;\n}\n");
+            }
+        }
+
+        // Debug implementations
+        for s in &debug_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v) {{\n"
+            ));
+            if s.fields.is_empty() {
+                let lit = format!("{} {{}}", s.name);
+                self.out.push_str(&format!(
+                    "    (void)v;\n    return isurus_strbuf_push(sb, \"{lit}\", {len}u);\n}}\n",
+                    len = lit.len(),
+                ));
+            } else {
+                let header = format!("{} {{ ", s.name);
+                self.out.push_str(&format!(
+                    "    if (isurus_strbuf_push(sb, \"{header}\", {len}u) != 0) return -1;\n",
+                    len = header.len(),
+                ));
+                for (idx, field) in s.fields.iter().enumerate() {
+                    let prefix = if idx == 0 {
+                        format!("{}: ", field.name)
+                    } else {
+                        format!(", {}: ", field.name)
+                    };
+                    self.out.push_str(&format!(
+                        "    if (isurus_strbuf_push(sb, \"{prefix}\", {len}u) != 0) return -1;\n",
+                        len = prefix.len(),
+                    ));
+                    self.emit_debug_write(&field.ty, &format!("v.{}", field.name));
+                }
+                self.out.push_str(
+                    "    return isurus_strbuf_push(sb, \" }\", 2u);\n}\n",
+                );
+            }
+
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v) {{\n",
+                name = s.name,
+            ));
+            self.out.push_str("    isurus_strbuf sb = isurus_strbuf_new();\n");
+            self.out.push_str(&format!(
+                "    if ({ct}_write_debug(&sb, v) != 0) {{\n"
+            ));
+            self.out.push_str("        isurus_strbuf_free(&sb);\n");
+            self.out.push_str("        isurus_oom();\n");
+            self.out.push_str("    }\n");
+            self.out.push_str("    isurus_str out = isurus_strbuf_finish_own(&sb);\n");
+            self.out.push_str("    isurus_strbuf_free(&sb);\n");
+            self.out.push_str("    return out;\n}\n");
+        }
+        for e in &debug_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v) {{\n"
+            ));
+            self.out.push_str("    switch (v.tag) {\n");
+            for v in &e.variants {
+                self.out.push_str(&format!(
+                    "    case ISURUS_TAG_{}_{}: {{\n",
+                    e.name, v.name,
+                ));
+                if let Some(pty) = &v.payload {
+                    let prefix = format!("{}(", v.name);
+                    self.out.push_str(&format!(
+                        "        if (isurus_strbuf_push(sb, \"{prefix}\", {len}u) != 0) return -1;\n",
+                        len = prefix.len(),
+                    ));
+                    self.emit_debug_write(pty, &format!("v.data.{}", v.name));
+                    self.out.push_str(
+                        "        return isurus_strbuf_push(sb, \")\", 1u);\n    }\n",
+                    );
+                } else {
+                    self.out.push_str(&format!(
+                        "        return isurus_strbuf_push(sb, \"{vname}\", {len}u);\n    }}\n",
+                        vname = v.name,
+                        len = v.name.len(),
+                    ));
+                }
+            }
+            self.out.push_str(
+                "    default: return isurus_strbuf_push(sb, \"<unknown>\", 9u);\n    }\n}\n",
+            );
+
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    isurus_strbuf sb = isurus_strbuf_new();\n");
+            self.out.push_str(&format!(
+                "    if ({ct}_write_debug(&sb, v) != 0) {{\n"
+            ));
+            self.out.push_str("        isurus_strbuf_free(&sb);\n");
+            self.out.push_str("        isurus_oom();\n");
+            self.out.push_str("    }\n");
+            self.out.push_str("    isurus_str out = isurus_strbuf_finish_own(&sb);\n");
+            self.out.push_str("    isurus_strbuf_free(&sb);\n");
+            self.out.push_str("    return out;\n}\n");
+        }
+        if !eq_structs.is_empty()
+            || !eq_enums.is_empty()
+            || !clone_structs.is_empty()
+            || !clone_enums.is_empty()
+            || !debug_structs.is_empty()
+            || !debug_enums.is_empty()
+        {
+            self.out.push('\n');
+        }
+    }
+
     fn emit_json_derives(&mut self) {
         let json_structs: Vec<StructDecl> = self
             .module
@@ -2665,6 +3297,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
         // 4c. #[derive(Json)] / @derive(Json) serializers and depth-bounded decoders
         self.emit_json_derives();
+        self.emit_eq_clone_debug_derives();
 
         let pqc_insert_pos = self.out.len();
 

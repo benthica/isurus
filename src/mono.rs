@@ -354,7 +354,28 @@ impl MonoCtx {
                 Box::new(ret_ty.clone()),
                 uses.clone(),
             )),
-            ExprKind::Call { callee, .. } => self.fn_rets.get(callee).cloned(),
+            ExprKind::Call { callee, .. } => self.fn_rets.get(callee).cloned().or_else(|| {
+                if let Some(prefix) = callee.strip_suffix("_clone") {
+                    if self.mangled_origin.contains_key(prefix) {
+                        return Some(Type::Named(prefix.to_string()));
+                    }
+                }
+                if let Some(prefix) = callee.strip_suffix("_from_json") {
+                    if self.mangled_origin.contains_key(prefix) {
+                        return Some(Type::Res(
+                            Box::new(Type::Named(prefix.to_string())),
+                            Box::new(Type::Str),
+                        ));
+                    }
+                }
+                if callee.ends_with("_to_json") || callee.ends_with("_debug") {
+                    return Some(Type::Str);
+                }
+                if callee.ends_with("_eq") {
+                    return Some(Type::Bool);
+                }
+                None
+            }),
             ExprKind::Unary { expr: inner, .. } => self.infer_quick_type(inner, env),
             ExprKind::Binary { op, left, .. } => match op {
                 BinOp::Eq
@@ -417,7 +438,7 @@ impl MonoCtx {
             name: mangled.clone(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
-            derives: Vec::new(),
+            derives: gen_s.derives.clone(),
             fields,
             span: gen_s.span,
         });
@@ -472,7 +493,7 @@ impl MonoCtx {
             name: mangled.clone(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
-            derives: Vec::new(),
+            derives: gen_e.derives.clone(),
             variants,
             span: gen_e.span,
         });
@@ -567,6 +588,58 @@ impl MonoCtx {
         }
     }
 
+    fn try_rewrite_generic_derive_call(
+        &mut self,
+        callee: &mut String,
+        args: &[Expr],
+        env: &HashMap<String, Type>,
+        expected_ty: Option<&Type>,
+    ) {
+        let suffixes = ["_to_json", "_from_json", "_eq", "_clone", "_debug"];
+        let Some((orig_name, suffix)) = suffixes.iter().find_map(|sfx| {
+            callee
+                .strip_suffix(sfx)
+                .map(|orig| (orig.to_string(), *sfx))
+        }) else {
+            return;
+        };
+        let is_gen_struct = self.generic_structs.contains_key(&orig_name);
+        let is_gen_enum = self.generic_enums.contains_key(&orig_name);
+        if !is_gen_struct && !is_gen_enum {
+            return;
+        }
+        let target_ty = if suffix == "_from_json" {
+            match expected_ty {
+                Some(Type::Res(ok_ty, _)) => Some(self.resolve_type(ok_ty)),
+                _ => None,
+            }
+        } else {
+            args.first()
+                .and_then(|a| self.infer_quick_type(a, env))
+                .map(|t| self.resolve_type(&t))
+        };
+        let Some(Type::Named(mangled)) = target_ty else {
+            return;
+        };
+        let matches_orig = self
+            .mangled_origin
+            .get(&mangled)
+            .is_some_and(|(orig, _)| orig == &orig_name);
+        if !matches_orig {
+            return;
+        }
+        let new_callee = format!("{}{}", mangled, suffix);
+        let ret_ty = match suffix {
+            "_to_json" | "_debug" => Type::Str,
+            "_eq" => Type::Bool,
+            "_clone" => Type::Named(mangled.clone()),
+            "_from_json" => Type::Res(Box::new(Type::Named(mangled.clone())), Box::new(Type::Str)),
+            _ => unreachable!(),
+        };
+        self.fn_rets.insert(new_callee.clone(), ret_ty);
+        *callee = new_callee;
+    }
+
     fn rewrite_expr(&mut self, expr: &mut Expr, env: &HashMap<String, Type>, expected_ty: Option<&Type>) {
         match &mut expr.kind {
             ExprKind::Unary { expr: inner, .. } => self.rewrite_expr(inner, env, None),
@@ -645,6 +718,8 @@ impl MonoCtx {
                             self.depth -= 1;
                         }
                     }
+                } else {
+                    self.try_rewrite_generic_derive_call(callee, args, env, expected_ty);
                 }
             }
             ExprKind::StructLit {
@@ -1061,6 +1136,10 @@ pub fn monomorphize_module(module: &mut Module) {
         worklist.append(&mut ctx.queue);
     }
 
+    deferred_derived_generics
+        .retain(|s| !ctx.mangled_origin.values().any(|(orig, _)| orig == &s.name));
+    deferred_derived_enums
+        .retain(|e| !ctx.mangled_origin.values().any(|(orig, _)| orig == &e.name));
     concrete_structs.append(&mut ctx.out_structs);
     concrete_structs.append(&mut deferred_derived_generics);
     concrete_enums.append(&mut ctx.out_enums);
