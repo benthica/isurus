@@ -893,7 +893,8 @@ fn write_smt_header(
 }
 
 /// Emits sound inductive SMT-LIB2 proof obligations (base case, inductive step, exit condition)
-/// for a pure function containing a single top-level `while` loop.
+/// for a pure function containing a single top-level `while` loop or integer range `for` loop
+/// with one or more `invariant` clauses.
 #[allow(dead_code)]
 pub fn emit_loop_inductive_smt2(
     f: &FnDecl,
@@ -913,14 +914,47 @@ pub fn emit_loop_inductive_smt2(
     let ret_sort = smt_sort(&f.ret_ty, opts.ieee754)
         .ok_or_else(|| format!("return type '{}' not supported in SMT mode", f.ret_ty.display()))?;
 
+    enum LoopShape<'a> {
+        While {
+            cond: &'a Expr,
+            body: &'a [Stmt],
+        },
+        ForRange {
+            var: &'a str,
+            start: &'a Expr,
+            end: &'a Expr,
+            inclusive: bool,
+            body: &'a [Stmt],
+        },
+    }
+
     let loop_idx = f
         .body
         .iter()
-        .position(|s| matches!(s, Stmt::While { .. }))
-        .ok_or_else(|| "function body does not contain a top-level while loop".to_string())?;
+        .position(|s| matches!(s, Stmt::While { .. } | Stmt::For { .. }))
+        .ok_or_else(|| "function body does not contain a top-level loop".to_string())?;
     let pre_loop = &f.body[..loop_idx];
-    let (loop_cond, loop_body) = match &f.body[loop_idx] {
-        Stmt::While { cond, body, .. } => (cond, body),
+    let shape = match &f.body[loop_idx] {
+        Stmt::While { cond, body, .. } => LoopShape::While { cond, body },
+        Stmt::For { var, iter, body, .. } => match &iter.kind {
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => LoopShape::ForRange {
+                var: var.as_str(),
+                start,
+                end,
+                inclusive: *inclusive,
+                body,
+            },
+            _ => {
+                return Err(
+                    "for loop invariant prover only supports integer range loops (a..b / a..=b)"
+                        .to_string(),
+                )
+            }
+        },
         _ => unreachable!(),
     };
     let post_loop = &f.body[loop_idx + 1..];
@@ -984,8 +1018,33 @@ pub fn emit_loop_inductive_smt2(
         }
     }
 
+    // For range loops, evaluate cached start/end bounds in the pre-loop environment
+    // and bind the loop variable to its entry value for the initiation obligation.
+    let mut entry_end_smt: Option<String> = None;
+    if let LoopShape::ForRange {
+        var, start, end, ..
+    } = &shape
+    {
+        let start_smt = base_ctx.expr_to_smt(start, &env)?;
+        let end_smt = base_ctx.expr_to_smt(end, &env)?;
+        env.insert((*var).to_string(), start_smt);
+        var_sorts.insert((*var).to_string(), "Int");
+        var_types.insert((*var).to_string(), Type::I64);
+        base_ctx.has_int = true;
+        entry_end_smt = Some(end_smt);
+    }
+
+    let loop_body: &[Stmt] = match &shape {
+        LoopShape::While { body, .. } => body,
+        LoopShape::ForRange { body, .. } => body,
+    };
     let mut mutated = Vec::new();
     SmtCtx::collect_assigned_vars(loop_body, &mut mutated);
+    if let LoopShape::ForRange { var, .. } = &shape {
+        if !mutated.iter().any(|n| n == var) {
+            mutated.push((*var).to_string());
+        }
+    }
 
     // Clone shared prefix state for independent inductive-step and exit-condition emission.
     let mut step_ctx = SmtCtx {
@@ -1057,8 +1116,31 @@ pub fn emit_loop_inductive_smt2(
         step_env.insert(name.clone(), sym);
     }
     let inv_before = eval_invariants_smt(&mut step_ctx, &spec.invariants, &step_env)?;
-    let guard_step = step_ctx.expr_to_smt(loop_cond, &step_env)?;
+    let guard_step = match &shape {
+        LoopShape::While { cond, .. } => step_ctx.expr_to_smt(cond, &step_env)?,
+        LoopShape::ForRange { var, inclusive, .. } => {
+            let v = step_env
+                .get(*var)
+                .cloned()
+                .ok_or_else(|| format!("unbound range loop variable '{}'", var))?;
+            let end_smt = entry_end_smt
+                .clone()
+                .ok_or_else(|| "missing cached range end bound".to_string())?;
+            if *inclusive {
+                format!("(<= {} {})", v, end_smt)
+            } else {
+                format!("(< {} {})", v, end_smt)
+            }
+        }
+    };
     step_ctx.exec_block_env(loop_body, &mut step_env, &mut step_sorts, false)?;
+    if let LoopShape::ForRange { var, .. } = &shape {
+        let cur = step_env
+            .get(*var)
+            .cloned()
+            .unwrap_or_else(|| format!("st_{}", var));
+        step_env.insert((*var).to_string(), format!("(+ {} 1)", cur));
+    }
     let inv_after = eval_invariants_smt(&mut step_ctx, &spec.invariants, &step_env)?;
     let step_logic = select_smt_logic(
         step_ctx.ieee754,
@@ -1106,7 +1188,23 @@ pub fn emit_loop_inductive_smt2(
         exit_env.insert(name.clone(), sym);
     }
     let inv_exit = eval_invariants_smt(&mut exit_ctx, &spec.invariants, &exit_env)?;
-    let guard_exit = exit_ctx.expr_to_smt(loop_cond, &exit_env)?;
+    let guard_exit = match &shape {
+        LoopShape::While { cond, .. } => exit_ctx.expr_to_smt(cond, &exit_env)?,
+        LoopShape::ForRange { var, inclusive, .. } => {
+            let v = exit_env
+                .get(*var)
+                .cloned()
+                .ok_or_else(|| format!("unbound range loop variable '{}'", var))?;
+            let end_smt = entry_end_smt
+                .clone()
+                .ok_or_else(|| "missing cached range end bound".to_string())?;
+            if *inclusive {
+                format!("(<= {} {})", v, end_smt)
+            } else {
+                format!("(< {} {})", v, end_smt)
+            }
+        }
+    };
     let ret_expr = exit_ctx
         .eval_block_return(post_loop, &mut exit_env, true)?
         .ok_or_else(|| "could not derive symbolic return expression after loop".to_string())?;
@@ -1873,19 +1971,21 @@ pub fn prove_module_with_options(
                 continue;
             }
         }
-        // If the function has a top-level `while` loop annotated with `invariant`,
+        // If the function has a top-level loop annotated with `invariant`,
         // emit and check the 3 sound inductive obligations (base, step, exit).
         let loop_inv = f.body.iter().find_map(|s| match s {
-            Stmt::While {
-                invariant: Some(inv),
-                ..
-            } => Some(inv.clone()),
+            Stmt::While { invariants, .. } if !invariants.is_empty() => {
+                Some(invariants.clone())
+            }
+            Stmt::For {
+                invariants, iter, ..
+            } if !invariants.is_empty() && matches!(iter.kind, ExprKind::Range { .. }) => {
+                Some(invariants.clone())
+            }
             _ => None,
         });
-        if let Some(inv) = loop_inv {
-            let spec = LoopInvariantSpec {
-                invariants: vec![inv],
-            };
+        if let Some(invs) = loop_inv {
+            let spec = LoopInvariantSpec { invariants: invs };
             match emit_loop_inductive_smt2(f, Some(module), &spec, opts) {
                 Ok(ob) => {
                     let combined = format!(
@@ -2676,6 +2776,180 @@ pub fn id(n: i64) -> i64
         );
         assert!(err_noloop.is_err());
     }
+    #[test]
+    fn emit_loop_inductive_for_range_and_multiple_invariants() {
+        let src = r#"
+mod for_range_inv
+pub fn count_up(n: i64) -> i64
+    uses []
+    pre n >= 0
+    post (r) => r >= 0
+{
+    let mut acc: i64 = 0
+    for x in 0..n
+        invariant acc >= 0
+        invariant x >= 0, x <= n
+    {
+        acc = acc + 1
+    }
+    return acc
+}
+"#;
+        let module = parse_src(src);
+        let stmt = &module.functions[0].body[1];
+        let (invariants, is_for) = match stmt {
+            Stmt::For {
+                invariants, iter, ..
+            } => {
+                assert!(matches!(iter.kind, ExprKind::Range { inclusive: false, .. }));
+                (invariants.clone(), true)
+            }
+            other => panic!("expected For, got {:?}", other),
+        };
+        assert!(is_for);
+        assert_eq!(invariants.len(), 3);
+        let obl = emit_loop_inductive_smt2(
+            &module.functions[0],
+            Some(&module),
+            &LoopInvariantSpec { invariants },
+            ProveOptions::default(),
+        )
+        .unwrap();
+        for smt in [
+            &obl.base_case_smt2,
+            &obl.inductive_step_smt2,
+            &obl.exit_condition_smt2,
+        ] {
+            assert!(parens_balanced(smt), "unbalanced parens:\n{}", smt);
+        }
+        assert!(
+            obl.base_case_smt2
+                .contains("(assert (not (and (>= 0 0) (>= 0 0) (<= 0 v_n))))"),
+            "{}",
+            obl.base_case_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2.contains("(assert (< st_x v_n))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(assert (not (and (>= (+ st_acc 1) 0) (>= (+ st_x 1) 0) (<= (+ st_x 1) v_n))))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2.contains("(assert (not (< ex_x v_n)))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2.contains("(assert (= __isurus_result ex_acc))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+    }
+
+    #[test]
+    fn emit_loop_inductive_for_inclusive_reports_broken_step() {
+        let src = r#"
+mod for_inclusive_bad
+pub fn count_inclusive(n: i64) -> i64
+    uses []
+    pre n >= 0
+    post (r) => r >= 0
+{
+    let mut acc: i64 = 0
+    for x in 0..=n
+        invariant acc >= 0
+        invariant x <= n
+    {
+        acc = acc + 1
+    }
+    return acc
+}
+"#;
+        let module = parse_src(src);
+        let invariants = match &module.functions[0].body[1] {
+            Stmt::For {
+                invariants, iter, ..
+            } => {
+                assert!(matches!(iter.kind, ExprKind::Range { inclusive: true, .. }));
+                invariants.clone()
+            }
+            other => panic!("expected For, got {:?}", other),
+        };
+        let obl = emit_loop_inductive_smt2(
+            &module.functions[0],
+            Some(&module),
+            &LoopInvariantSpec { invariants },
+            ProveOptions::default(),
+        )
+        .unwrap();
+        assert!(parens_balanced(&obl.inductive_step_smt2));
+        // Inclusive guard allows x == n; the synthesized increment breaks x <= n.
+        assert!(
+            obl.inductive_step_smt2.contains("(assert (<= st_x v_n))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.inductive_step_smt2
+                .contains("(assert (not (and (>= (+ st_acc 1) 0) (<= (+ st_x 1) v_n))))"),
+            "{}",
+            obl.inductive_step_smt2
+        );
+        assert!(
+            obl.exit_condition_smt2
+                .contains("(assert (not (<= ex_x v_n)))"),
+            "{}",
+            obl.exit_condition_smt2
+        );
+    }
+
+    #[test]
+    fn prove_module_wires_for_range_and_multiple_invariants() {
+        let src = r#"
+mod inv_for_cli_test
+pub fn sum_to(n: i64) -> i64
+    pre n >= 0
+    post (r) => r >= 0
+{
+    let mut acc: i64 = 0
+    for i in 1..n
+        invariant acc >= 0
+        invariant i >= 1
+    {
+        acc = acc + i
+    }
+    return acc
+}
+"#;
+        let module = parse_src(src);
+        let results =
+            prove_module_with_options(&module, Some("sum_to"), true, ProveOptions::default());
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, "smt2");
+        assert!(results[0].smt2.contains("; === base_case ==="), "{}", results[0].smt2);
+        assert!(
+            results[0].smt2.contains("; === inductive_step ==="),
+            "{}",
+            results[0].smt2
+        );
+        assert!(
+            results[0].smt2.contains("; === exit_condition ==="),
+            "{}",
+            results[0].smt2
+        );
+        assert!(!results[0].smt2.contains("; loop over-approximated"), "{}", results[0].smt2);
+        assert!(
+            results[0].smt2.contains("(assert (not (and (>= 0 0) (>= 1 1))))"),
+            "{}",
+            results[0].smt2
+        );
+    }
+
     #[test]
     fn prove_module_wires_while_invariant_clause() {
         let src = r#"

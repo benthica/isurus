@@ -319,7 +319,7 @@ pub enum Stmt {
     },
     While {
         cond: Expr,
-        invariant: Option<Expr>,
+        invariants: Vec<Expr>,
         body: Vec<Stmt>,
         span: Span,
     },
@@ -327,7 +327,7 @@ pub enum Stmt {
         var: String,
         val_var: Option<String>,
         iter: Expr,
-        invariant: Option<Expr>,
+        invariants: Vec<Expr>,
         body: Vec<Stmt>,
         span: Span,
     },

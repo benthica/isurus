@@ -585,6 +585,9 @@ publish releases until these core milestones are ready and explicitly requested)
 - [ ] **15. Web & streaming protocols:** full WebSocket client/server, SSE,
   multipart uploads, cookies/sessions, gRPC/Protobuf, and OpenTelemetry
   distributed tracing.
+  - [~] `packages/sse`, `packages/multipart`, and `packages/session_manage`
+    shipped with package tests; WebSocket, gRPC/Protobuf, and live OTel
+    exporter remain.
 
 ### Phase C — Ecosystem, Supply Chain & Package UX
 - [ ] **9. Re-sign `benthica/registry` `0.3.0.toml` (`shoal`/`sonar`)** with
@@ -602,6 +605,10 @@ publish releases until these core milestones are ready and explicitly requested)
 ### Phase D — Compiler, Verification, Diagnostics & Parity
 - [ ] **11. Production async/concurrency runtime:** work-stealing scheduler,
   timers, cancellation, backpressure, and graceful shutdown.
+  - [~] Channel timeout/cancel-aware operations (`chan_send_timeout`,
+    `chan_recv_timeout`, `chan_send_cancel`, `chan_recv_cancel`) shipped and
+    tested in `tests/async_channels.rs`; full work-stealing scheduler and
+    graceful shutdown remain.
 - [ ] **12. Debugger, stack trace & crash diagnostics:** Linux/macOS dSYM/Windows
   PDB line maps, GDB/LLDB pretty-printers, heap profiler, and continuous
   fuzzing for parser/checker/HTTP/JSON.
@@ -611,6 +618,10 @@ publish releases until these core milestones are ready and explicitly requested)
 - [ ] **14. Formal verification expansion:** `invariant` on `for` loops, nested
   loops, multiple invariants per loop, function calls in contracts, and
   `vec`/slice axioms.
+  - [~] Multiple `invariant` clauses per loop and inductive proofs for integer
+    range `for` loops (`a..b` / `a..=b`) shipped with CLI tests
+    (`tests/prove_for_range.rs`); nested loops, `vec` loops, and broader
+    contracts remain.
 - [ ] **18. Formal language spec & stability guarantee:** complete language
   reference, error code catalog, SemVer/breaking-change, and deprecation policy.
 - [ ] **19. Full cross-platform parity:** CI tests for `ffi_sqlite`,
@@ -644,7 +655,7 @@ Synced against `main` after Waves A–S (`f13342a`). All 20 roadmap bullets abov
 | 19 | Full cross-platform parity | `[~]` | `docs/audits/phase_d19_cross_platform_ci.md` (`#161`), CI reactor step on all 3 OSes (`.github/workflows/ci.yml:51-58`, `#162`), OS-aware `ffi_sqlite`/`ffi_postgres` `verify.sh` (`#162`), fast Wave N–P artifact lint step (`.github/workflows/ci.yml:32`, `#164`) | macOS/Windows `db-integration` (shim compile + E2E), dSYM/PDB line-map E2E, non-Linux `z3`/sanitizer jobs |
 | 20 | Docs site, playground & dogfooding app | `[~]` | `docs/`, `playground/`, `docs/playground.html`, kit examples (`api_service_kit`, `appsec_pipeline_kit`, `defense_in_depth_kit`, `zero_trust_edge_kit`, etc.) | Live hosted production dogfooding application with real traffic |
 
-Additional post-snapshot features: seeded `prop_*` property tests with `isr1_` replay tokens (`isurus test --seeds/--seed`, `isurus fuzz --seed`, MCP `isurus_test`/`isurus_fuzz`), and deterministic `isurus.attest/v1` attestations (`isurus attest`, `--key`, `--verify`, `--allow-unsigned`, `--ai`, MCP `isurus_attest`, `src/attest.rs`, `tests/attest_cli.rs`).
+Additional post-snapshot features: seeded `prop_*` property tests with `isr1_` replay tokens (`isurus test --seeds/--seed`, `isurus fuzz --seed`, MCP `isurus_test`/`isurus_fuzz`), and deterministic `isurus.attest/v1` attestations (`isurus attest`, `--key`, `--verify`, `--allow-unsigned`, `--ai`, MCP `isurus_attest`, `src/attest.rs`, `tests/attest_cli.rs`). Also: channel timeout/cancel-aware operations (`chan_send_timeout`, `chan_recv_timeout`, `chan_send_cancel`, `chan_recv_cancel`, `tests/async_channels.rs`), multiple loop `invariant` clauses plus inductive proofs for range `for` loops (`src/prove.rs`, `tests/prove_for_range.rs`), and web packages `packages/{sse,multipart,session_manage}`.
 
 ---
 

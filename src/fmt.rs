@@ -458,25 +458,22 @@ impl<'a> Printer<'a> {
             }
             Stmt::While {
                 cond,
-                invariant,
+                invariants,
                 body,
                 ..
             } => {
-                let header = match invariant {
-                    Some(inv) => format!(
-                        "while {} invariant {} {{",
-                        expr_to_string(cond),
-                        expr_to_string(inv)
-                    ),
-                    None => format!("while {} {{", expr_to_string(cond)),
-                };
+                let inv_suffix: String = invariants
+                    .iter()
+                    .map(|inv| format!(" invariant {}", expr_to_string(inv)))
+                    .collect();
+                let header = format!("while {}{} {{", expr_to_string(cond), inv_suffix);
                 self.block_stmt(out, indent, span, &header, body);
             }
             Stmt::For {
                 var,
                 val_var,
                 iter,
-                invariant,
+                invariants,
                 body,
                 ..
             } => {
@@ -484,15 +481,16 @@ impl<'a> Printer<'a> {
                     Some(v) => format!("({var}, {v})"),
                     None => var.clone(),
                 };
-                let header = match invariant {
-                    Some(inv) => format!(
-                        "for {} in {} invariant {} {{",
-                        binding,
-                        expr_to_string(iter),
-                        expr_to_string(inv)
-                    ),
-                    None => format!("for {} in {} {{", binding, expr_to_string(iter)),
-                };
+                let inv_suffix: String = invariants
+                    .iter()
+                    .map(|inv| format!(" invariant {}", expr_to_string(inv)))
+                    .collect();
+                let header = format!(
+                    "for {} in {}{} {{",
+                    binding,
+                    expr_to_string(iter),
+                    inv_suffix
+                );
                 self.block_stmt(out, indent, span, &header, body);
             }
             Stmt::Match {

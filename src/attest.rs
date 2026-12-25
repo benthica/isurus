@@ -137,14 +137,14 @@ fn parse_array(raw: &str) -> Result<Vec<String>, String> {
 fn count_invariants_stmt(stmt: &Stmt) -> usize {
     match stmt {
         Stmt::While {
-            invariant, body, ..
+            invariants, body, ..
         } => {
-            usize::from(invariant.is_some()) + body.iter().map(count_invariants_stmt).sum::<usize>()
+            invariants.len() + body.iter().map(count_invariants_stmt).sum::<usize>()
         }
         Stmt::For {
-            invariant, body, ..
+            invariants, body, ..
         } => {
-            usize::from(invariant.is_some()) + body.iter().map(count_invariants_stmt).sum::<usize>()
+            invariants.len() + body.iter().map(count_invariants_stmt).sum::<usize>()
         }
         Stmt::If {
             then_body,

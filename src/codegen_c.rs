@@ -541,21 +541,21 @@ impl<'a> CGen<'a> {
             }
             Stmt::While {
                 cond,
-                invariant,
+                invariants,
                 body,
                 ..
             } => {
-                invariant.is_none()
+                invariants.is_empty()
                     && self.expr_is_pure_leaf(cond)
                     && body.iter().all(|s| self.stmt_is_pure_leaf(s))
             }
             Stmt::For {
                 iter,
-                invariant,
+                invariants,
                 body,
                 ..
             } => {
-                invariant.is_none()
+                invariants.is_empty()
                     && self.expr_is_pure_leaf(iter)
                     && body.iter().all(|s| self.stmt_is_pure_leaf(s))
             }
@@ -4225,7 +4225,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 var,
                 val_var,
                 iter,
-                invariant: _,
+                invariants: _,
                 body,
                 span,
             } => {
@@ -5477,8 +5477,12 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         | "chan_new"
                         | "chan_send"
                         | "chan_try_send"
+                        | "chan_send_timeout"
+                        | "chan_send_cancel"
                         | "chan_recv"
                         | "chan_try_recv"
+                        | "chan_recv_timeout"
+                        | "chan_recv_cancel"
                         | "chan_close"
                         | "chan_len"
                         | "mono_now_ms"
@@ -5507,22 +5511,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("1");
                     return format!("{c_ty}_new({a0})");
                 }
-                if is_intrinsic && matches!(callee.as_str(), "chan_send" | "chan_try_send") {
-                    let ch_ty = args
-                        .first()
-                        .and_then(|a| self.type_info.expr_types.get(&a.span))
-                        .cloned()
-                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
-                    let c_ty = self.c_type(&ch_ty);
-                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
-                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
-                    let method = if callee == "chan_send" { "send" } else { "try_send" };
-                    return format!("{c_ty}_{method}({a0}, {a1})");
-                }
                 if is_intrinsic
                     && matches!(
                         callee.as_str(),
-                        "chan_recv" | "chan_try_recv" | "chan_close" | "chan_len"
+                        "chan_send" | "chan_try_send" | "chan_send_timeout" | "chan_send_cancel"
                     )
                 {
                     let ch_ty = args
@@ -5532,13 +5524,46 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
                     let c_ty = self.c_type(&ch_ty);
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
-                    let method = match callee.as_str() {
-                        "chan_recv" => "recv",
-                        "chan_try_recv" => "try_recv",
-                        "chan_close" => "close",
-                        _ => "len",
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let a2 = ac.get(2).map(|s| s.as_str()).unwrap_or("0");
+                    return match callee.as_str() {
+                        "chan_send" => format!("{c_ty}_send({a0}, {a1})"),
+                        "chan_try_send" => format!("{c_ty}_try_send({a0}, {a1})"),
+                        "chan_send_timeout" => format!("{c_ty}_send_timeout({a0}, {a1}, {a2})"),
+                        _ => format!(
+                            "{c_ty}_send_cancel({a0}, {a1}, (isurus_cancel_t*)(intptr_t)({a2}))"
+                        ),
                     };
-                    return format!("{c_ty}_{method}({a0})");
+                }
+                if is_intrinsic
+                    && matches!(
+                        callee.as_str(),
+                        "chan_recv"
+                            | "chan_try_recv"
+                            | "chan_recv_timeout"
+                            | "chan_recv_cancel"
+                            | "chan_close"
+                            | "chan_len"
+                    )
+                {
+                    let ch_ty = args
+                        .first()
+                        .and_then(|a| self.type_info.expr_types.get(&a.span))
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    return match callee.as_str() {
+                        "chan_recv" => format!("{c_ty}_recv({a0})"),
+                        "chan_try_recv" => format!("{c_ty}_try_recv({a0})"),
+                        "chan_recv_timeout" => format!("{c_ty}_recv_timeout({a0}, {a1})"),
+                        "chan_recv_cancel" => format!(
+                            "{c_ty}_recv_cancel({a0}, (isurus_cancel_t*)(intptr_t)({a1}))"
+                        ),
+                        "chan_close" => format!("{c_ty}_close({a0})"),
+                        _ => format!("{c_ty}_len({a0})"),
+                    };
                 }
                 if is_intrinsic && callee == "mono_now_ms" {
                     return "isurus_mono_now_ms()".to_string();

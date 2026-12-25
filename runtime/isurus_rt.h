@@ -10377,6 +10377,13 @@ static inline int64_t isurus_timer_pop_expired(isurus_timer_t* tw) {
 #define ISURUS_CHAN_SIGNAL_NOT_FULL(c) WakeConditionVariable(&(c)->not_full)
 #define ISURUS_CHAN_SIGNAL_NOT_EMPTY(c) WakeConditionVariable(&(c)->not_empty)
 #define ISURUS_CHAN_BCAST_ALL(c) do { WakeAllConditionVariable(&(c)->not_full); WakeAllConditionVariable(&(c)->not_empty); } while (0)
+static inline int isurus_chan_cv_wait_ms(CONDITION_VARIABLE* cv, CRITICAL_SECTION* mu, int64_t ms) {
+    DWORD wait_ms = ms < 0 ? INFINITE : (ms > 2147483647LL ? (DWORD)2147483647UL : (DWORD)ms);
+    if (SleepConditionVariableCS(cv, mu, wait_ms)) return 0;
+    return GetLastError() == ERROR_TIMEOUT ? 1 : 0;
+}
+#define ISURUS_CHAN_WAIT_NOT_FULL_TIMEOUT(c, ms) isurus_chan_cv_wait_ms(&(c)->not_full, &(c)->mu, (ms))
+#define ISURUS_CHAN_WAIT_NOT_EMPTY_TIMEOUT(c, ms) isurus_chan_cv_wait_ms(&(c)->not_empty, &(c)->mu, (ms))
 #else
 #define ISURUS_CHAN_SYNC_FIELDS \
     pthread_mutex_t mu; \
@@ -10397,6 +10404,22 @@ static inline int64_t isurus_timer_pop_expired(isurus_timer_t* tw) {
 #define ISURUS_CHAN_SIGNAL_NOT_FULL(c) pthread_cond_signal(&(c)->not_full)
 #define ISURUS_CHAN_SIGNAL_NOT_EMPTY(c) pthread_cond_signal(&(c)->not_empty)
 #define ISURUS_CHAN_BCAST_ALL(c) do { pthread_cond_broadcast(&(c)->not_full); pthread_cond_broadcast(&(c)->not_empty); } while (0)
+static inline int isurus_chan_cv_wait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t ms) {
+    if (ms < 0) {
+        return pthread_cond_wait(cv, mu) == ETIMEDOUT ? 1 : 0;
+    }
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return pthread_cond_wait(cv, mu) == ETIMEDOUT ? 1 : 0;
+    }
+    int64_t nsec = (int64_t)ts.tv_nsec + (ms % 1000LL) * 1000000LL;
+    int64_t sec = (int64_t)ts.tv_sec + (ms / 1000LL) + (nsec / 1000000000LL);
+    ts.tv_sec = (time_t)sec;
+    ts.tv_nsec = (long)(nsec % 1000000000LL);
+    return pthread_cond_timedwait(cv, mu, &ts) == ETIMEDOUT ? 1 : 0;
+}
+#define ISURUS_CHAN_WAIT_NOT_FULL_TIMEOUT(c, ms) isurus_chan_cv_wait_ms(&(c)->not_full, &(c)->mu, (ms))
+#define ISURUS_CHAN_WAIT_NOT_EMPTY_TIMEOUT(c, ms) isurus_chan_cv_wait_ms(&(c)->not_empty, &(c)->mu, (ms))
 #endif
 
 #define ISURUS_DEFINE_CHAN_EX(NAME, T, OPT_T, INC_FN, DEC_FN) \
@@ -10499,6 +10522,130 @@ static inline int64_t isurus_timer_pop_expired(isurus_timer_t* tw) {
         if (!c) return OPT_T##_none(); \
         ISURUS_CHAN_LOCK(c); \
         if (c->len == 0) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return OPT_T##_none(); \
+        } \
+        T val = c->buf[c->head]; \
+        c->head = (c->head + 1) % c->cap; \
+        c->len--; \
+        ISURUS_CHAN_SIGNAL_NOT_FULL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return OPT_T##_some(val); \
+    } \
+    static inline bool NAME##_send_timeout(NAME c, T val, int64_t timeout_ms) { \
+        if (!c) return false; \
+        int64_t deadline = -1; \
+        if (timeout_ms >= 0) { \
+            int64_t now = isurus_mono_ms(); \
+            deadline = (timeout_ms > INT64_MAX - now) ? INT64_MAX : (now + timeout_ms); \
+        } \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == c->cap && !c->closed) { \
+            int64_t wait_ms = -1; \
+            if (deadline >= 0) { \
+                wait_ms = deadline - isurus_mono_ms(); \
+                if (wait_ms <= 0) { \
+                    ISURUS_CHAN_UNLOCK(c); \
+                    return false; \
+                } \
+            } \
+            ISURUS_CHAN_WAIT_NOT_FULL_TIMEOUT(c, wait_ms); \
+        } \
+        if (c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return false; \
+        } \
+        INC_FN(val); \
+        c->buf[c->tail] = val; \
+        c->tail = (c->tail + 1) % c->cap; \
+        c->len++; \
+        ISURUS_CHAN_SIGNAL_NOT_EMPTY(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return true; \
+    } \
+    static inline bool NAME##_send_cancel(NAME c, T val, isurus_cancel_t* tok) { \
+        if (!c) return false; \
+        if (tok && isurus_cancel_is_cancelled(tok)) return false; \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == c->cap && !c->closed) { \
+            int64_t wait_ms = 50; \
+            if (tok) { \
+                int64_t rem = isurus_cancel_remaining_ms(tok); \
+                if (rem == 0) { \
+                    ISURUS_CHAN_UNLOCK(c); \
+                    return false; \
+                } \
+                if (rem > 0 && rem < wait_ms) wait_ms = rem; \
+            } \
+            ISURUS_CHAN_WAIT_NOT_FULL_TIMEOUT(c, wait_ms); \
+            if (tok && isurus_cancel_is_cancelled(tok)) { \
+                ISURUS_CHAN_UNLOCK(c); \
+                return false; \
+            } \
+        } \
+        if (c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return false; \
+        } \
+        INC_FN(val); \
+        c->buf[c->tail] = val; \
+        c->tail = (c->tail + 1) % c->cap; \
+        c->len++; \
+        ISURUS_CHAN_SIGNAL_NOT_EMPTY(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return true; \
+    } \
+    static inline OPT_T NAME##_recv_timeout(NAME c, int64_t timeout_ms) { \
+        if (!c) return OPT_T##_none(); \
+        int64_t deadline = -1; \
+        if (timeout_ms >= 0) { \
+            int64_t now = isurus_mono_ms(); \
+            deadline = (timeout_ms > INT64_MAX - now) ? INT64_MAX : (now + timeout_ms); \
+        } \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == 0 && !c->closed) { \
+            int64_t wait_ms = -1; \
+            if (deadline >= 0) { \
+                wait_ms = deadline - isurus_mono_ms(); \
+                if (wait_ms <= 0) { \
+                    ISURUS_CHAN_UNLOCK(c); \
+                    return OPT_T##_none(); \
+                } \
+            } \
+            ISURUS_CHAN_WAIT_NOT_EMPTY_TIMEOUT(c, wait_ms); \
+        } \
+        if (c->len == 0 && c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return OPT_T##_none(); \
+        } \
+        T val = c->buf[c->head]; \
+        c->head = (c->head + 1) % c->cap; \
+        c->len--; \
+        ISURUS_CHAN_SIGNAL_NOT_FULL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return OPT_T##_some(val); \
+    } \
+    static inline OPT_T NAME##_recv_cancel(NAME c, isurus_cancel_t* tok) { \
+        if (!c) return OPT_T##_none(); \
+        if (tok && isurus_cancel_is_cancelled(tok)) return OPT_T##_none(); \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == 0 && !c->closed) { \
+            int64_t wait_ms = 50; \
+            if (tok) { \
+                int64_t rem = isurus_cancel_remaining_ms(tok); \
+                if (rem == 0) { \
+                    ISURUS_CHAN_UNLOCK(c); \
+                    return OPT_T##_none(); \
+                } \
+                if (rem > 0 && rem < wait_ms) wait_ms = rem; \
+            } \
+            ISURUS_CHAN_WAIT_NOT_EMPTY_TIMEOUT(c, wait_ms); \
+            if (tok && isurus_cancel_is_cancelled(tok)) { \
+                ISURUS_CHAN_UNLOCK(c); \
+                return OPT_T##_none(); \
+            } \
+        } \
+        if (c->len == 0 && c->closed) { \
             ISURUS_CHAN_UNLOCK(c); \
             return OPT_T##_none(); \
         } \

@@ -986,6 +986,24 @@ impl<'a> Parser<'a> {
         res
     }
 
+    /// Parses zero or more loop `invariant <expr>` clauses (comma-separated
+    /// expressions within one clause are also accepted).
+    fn parse_loop_invariants(&mut self) -> Option<Vec<Expr>> {
+        let mut invs = Vec::new();
+        while matches!(self.peek().kind, TokenKind::Ident(ref s) if s == "invariant") {
+            self.advance();
+            loop {
+                invs.push(self.parse_expr_no_struct()?);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
+        Some(invs)
+    }
+
     fn parse_stmt(&mut self) -> Option<Stmt> {
         let sp = self.peek().span;
         match self.peek().kind.clone() {
@@ -1038,17 +1056,11 @@ impl<'a> Parser<'a> {
             TokenKind::While => {
                 self.advance();
                 let cond = self.parse_expr_no_struct()?;
-                let invariant =
-                    if matches!(self.peek().kind, TokenKind::Ident(ref s) if s == "invariant") {
-                        self.advance();
-                        Some(self.parse_expr_no_struct()?)
-                    } else {
-                        None
-                    };
+                let invariants = self.parse_loop_invariants()?;
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::While {
                     cond,
-                    invariant,
+                    invariants,
                     body,
                     span: sp,
                 })
@@ -1068,19 +1080,13 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(TokenKind::In, "'in'");
                 let iter = self.parse_expr_no_struct()?;
-                let invariant =
-                    if matches!(self.peek().kind, TokenKind::Ident(ref s) if s == "invariant") {
-                        self.advance();
-                        Some(self.parse_expr_no_struct()?)
-                    } else {
-                        None
-                    };
+                let invariants = self.parse_loop_invariants()?;
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::For {
                     var,
                     val_var,
                     iter,
-                    invariant,
+                    invariants,
                     body,
                     span: sp,
                 })
@@ -2281,12 +2287,49 @@ fn f(xs: vec[i64]) -> i64 {
 
         let body = &m.functions[0].body;
         match &body[1] {
-            Stmt::While { invariant, .. } => assert!(invariant.is_some()),
+            Stmt::While { invariants, .. } => assert_eq!(invariants.len(), 1),
             other => panic!("expected While, got {:?}", other),
         }
         match &body[2] {
-            Stmt::For { invariant, .. } => assert!(invariant.is_some()),
+            Stmt::For { invariants, .. } => assert_eq!(invariants.len(), 1),
             other => panic!("expected For, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_multiple_loop_invariants_parse_and_format() {
+        let src = r#"
+mod inv_multi
+fn f(xs: vec[i64]) -> i64 {
+    let mut i = 0
+    while i < 10 invariant i >= 0 invariant i <= 10 {
+        i = i + 1
+    }
+    for x in 0..10 invariant x >= 0, x < 10 {
+        i = i + x
+    }
+    i
+}
+"#;
+        let m = parse_src(src).expect("parse failed");
+        let body = &m.functions[0].body;
+        match &body[1] {
+            Stmt::While { invariants, .. } => assert_eq!(invariants.len(), 2),
+            other => panic!("expected While, got {:?}", other),
+        }
+        match &body[2] {
+            Stmt::For { invariants, .. } => assert_eq!(invariants.len(), 2),
+            other => panic!("expected For, got {:?}", other),
+        }
+        let formatted = crate::fmt::format_source(src, &m).expect("formatting must succeed");
+        let m2 = parse_src(&formatted).expect("formatted source must re-parse");
+        match &m2.functions[0].body[1] {
+            Stmt::While { invariants, .. } => assert_eq!(invariants.len(), 2),
+            other => panic!("expected While after fmt, got {:?}", other),
+        }
+        match &m2.functions[0].body[2] {
+            Stmt::For { invariants, .. } => assert_eq!(invariants.len(), 2),
+            other => panic!("expected For after fmt, got {:?}", other),
         }
     }
 
@@ -2311,11 +2354,11 @@ fn f(xs: vec[i64], invariant: bool) -> i64 {
 
         let body = &m.functions[0].body;
         match &body[1] {
-            Stmt::While { invariant, .. } => assert!(invariant.is_none()),
+            Stmt::While { invariants, .. } => assert!(invariants.is_empty()),
             other => panic!("expected While, got {:?}", other),
         }
         match &body[2] {
-            Stmt::For { invariant, .. } => assert!(invariant.is_none()),
+            Stmt::For { invariants, .. } => assert!(invariants.is_empty()),
             other => panic!("expected For, got {:?}", other),
         }
     }

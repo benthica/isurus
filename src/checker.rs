@@ -3471,7 +3471,7 @@ impl<'a> FnChecker<'a> {
             }
             Stmt::While {
                 cond,
-                invariant,
+                invariants,
                 body,
                 ..
             } => {
@@ -3491,7 +3491,7 @@ impl<'a> FnChecker<'a> {
                         );
                     }
                 }
-                if let Some(inv) = invariant {
+                for inv in invariants {
                     if let Some(t) = self.check_expr(inv, Some(&Type::Bool)) {
                         if matches!(t, Type::Secret(_)) {
                             self.err_patch(
@@ -3526,7 +3526,7 @@ impl<'a> FnChecker<'a> {
                 var,
                 val_var,
                 iter,
-                invariant,
+                invariants,
                 body,
                 span,
             } => {
@@ -3613,7 +3613,7 @@ impl<'a> FnChecker<'a> {
                 if let (Some(vv), Some(vt)) = (val_var, val_ty) {
                     self.insert_var(vv.clone(), vt, false);
                 }
-                if let Some(inv) = invariant {
+                for inv in invariants {
                     if let Some(t) = self.check_expr(inv, Some(&Type::Bool)) {
                         if matches!(t, Type::Secret(_)) {
                             self.err_patch(
@@ -4664,9 +4664,23 @@ impl<'a> FnChecker<'a> {
                     );
                     return Some(Type::Chan(Box::new(Type::I64)));
                 }
-                if matches!(callee.as_str(), "chan_send" | "chan_try_send") && !self.fns.contains_key(callee) {
-                    if args.len() != 2 {
-                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c, v) expects 2 arguments", callee));
+                if matches!(
+                    callee.as_str(),
+                    "chan_send" | "chan_try_send" | "chan_send_timeout" | "chan_send_cancel"
+                ) && !self.fns.contains_key(callee)
+                {
+                    let needs_extra = callee.ends_with("_timeout") || callee.ends_with("_cancel");
+                    let want = if needs_extra { 3 } else { 2 };
+                    if args.len() != want {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            if needs_extra {
+                                format!("{}(c, v, i64) expects 3 arguments", callee)
+                            } else {
+                                format!("{}(c, v) expects 2 arguments", callee)
+                            },
+                        );
                         for a in args {
                             let _ = self.check_expr(a, None);
                         }
@@ -4693,11 +4707,36 @@ impl<'a> FnChecker<'a> {
                         }
                         let _ = self.check_expr(&args[1], None);
                     }
+                    if needs_extra {
+                        if let Some(t) = self.check_expr(&args[2], Some(&Type::I64)) {
+                            if t != Type::I64 {
+                                self.err(
+                                    args[2].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("{}() third argument expects i64, got {}", callee, t.display()),
+                                );
+                            }
+                        }
+                    }
                     return Some(Type::Bool);
                 }
-                if matches!(callee.as_str(), "chan_recv" | "chan_try_recv") && !self.fns.contains_key(callee) {
-                    if args.len() != 1 {
-                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c) expects 1 argument", callee));
+                if matches!(
+                    callee.as_str(),
+                    "chan_recv" | "chan_try_recv" | "chan_recv_timeout" | "chan_recv_cancel"
+                ) && !self.fns.contains_key(callee)
+                {
+                    let needs_extra = callee.ends_with("_timeout") || callee.ends_with("_cancel");
+                    let want = if needs_extra { 2 } else { 1 };
+                    if args.len() != want {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            if needs_extra {
+                                format!("{}(c, i64) expects 2 arguments", callee)
+                            } else {
+                                format!("{}(c) expects 1 argument", callee)
+                            },
+                        );
                         for a in args {
                             let _ = self.check_expr(a, None);
                         }
@@ -4708,17 +4747,30 @@ impl<'a> FnChecker<'a> {
                         _ => None,
                     };
                     let ch_ty = self.check_expr(&args[0], exp_ch.as_ref());
-                    if let Some(Type::Chan(elem)) = ch_ty {
-                        return Some(Type::Opt(elem));
+                    let elem_ty = if let Some(Type::Chan(elem)) = ch_ty {
+                        Some(*elem)
+                    } else {
+                        if let Some(actual) = ch_ty {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("{}() expects chan[T], got {}", callee, actual.display()),
+                            );
+                        }
+                        None
+                    };
+                    if needs_extra {
+                        if let Some(t) = self.check_expr(&args[1], Some(&Type::I64)) {
+                            if t != Type::I64 {
+                                self.err(
+                                    args[1].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("{}() second argument expects i64, got {}", callee, t.display()),
+                                );
+                            }
+                        }
                     }
-                    if let Some(actual) = ch_ty {
-                        self.err(
-                            args[0].span,
-                            "E202_TYPE_MISMATCH",
-                            format!("{}() expects chan[T], got {}", callee, actual.display()),
-                        );
-                    }
-                    return Some(Type::Opt(Box::new(Type::I64)));
+                    return Some(Type::Opt(Box::new(elem_ty.unwrap_or(Type::I64))));
                 }
                 if matches!(callee.as_str(), "chan_close" | "chan_len") && !self.fns.contains_key(callee) {
                     let ret = if callee == "chan_close" { Type::Unit } else { Type::I64 };
@@ -6709,12 +6761,12 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
         }
         Stmt::While {
             cond,
-            invariant,
+            invariants,
             body,
             ..
         } => {
             collect_free_vars_expr(cond, bound, out);
-            if let Some(inv) = invariant {
+            for inv in invariants {
                 collect_free_vars_expr(inv, bound, out);
             }
             let mut b = bound.clone();
@@ -6726,7 +6778,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             var,
             val_var,
             iter,
-            invariant,
+            invariants,
             body,
             ..
         } => {
@@ -6736,7 +6788,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             if let Some(vv) = val_var {
                 b.insert(vv.clone());
             }
-            if let Some(inv) = invariant {
+            for inv in invariants {
                 collect_free_vars_expr(inv, &b, out);
             }
             for s in body {
@@ -6901,6 +6953,94 @@ fn f(xs: vec[i64]) -> i64 {
             for_bad.iter().any(|d| d.code == "E202_TYPE_MISMATCH" && d.message.contains("for loop invariant must be bool")),
             "expected for invariant type error, got: {:?}",
             for_bad
+        );
+    }
+
+    #[test]
+    fn test_multiple_loop_invariants_typechecked() {
+        let diags = check_src(
+            r#"
+mod inv_multi_ok
+fn f(n: i64) -> i64 {
+    let mut acc = 0
+    for x in 0..n
+        invariant acc >= 0
+        invariant x >= 0, x <= n
+    {
+        acc = acc + x
+    }
+    let mut i = 0
+    while i < n invariant i >= 0 invariant i <= n {
+        i = i + 1
+    }
+    acc + i
+}
+"#,
+        );
+        assert!(diags.is_empty(), "unexpected diags: {:?}", diags);
+
+        let bad_second = check_src(
+            r#"
+mod inv_multi_bad
+fn f(n: i64) -> i64 {
+    let mut i = 0
+    while i < n invariant i >= 0 invariant i {
+        i = i + 1
+    }
+    i
+}
+"#,
+        );
+        assert!(
+            bad_second
+                .iter()
+                .any(|d| d.code == "E202_TYPE_MISMATCH"
+                    && d.message.contains("while loop invariant must be bool")),
+            "expected second invariant type error, got: {:?}",
+            bad_second
+        );
+    }
+
+    #[test]
+    fn test_loop_invariant_rejects_secret() {
+        let while_secret = check_src(
+            r#"
+mod inv_while_secret
+fn f(s: secret[i64]) -> i64 {
+    let mut i = 0
+    while i < 10 invariant s > 0 {
+        i = i + 1
+    }
+    i
+}
+"#,
+        );
+        assert!(
+            while_secret
+                .iter()
+                .any(|d| d.code == "E217_SECRET_IN_CONTROL_FLOW"),
+            "expected secret-in-invariant error, got: {:?}",
+            while_secret
+        );
+
+        let for_secret = check_src(
+            r#"
+mod inv_for_secret
+fn f(s: secret[i64]) -> i64 {
+    let mut i = 0
+    for x in 0..3 invariant s > 0 {
+        i = i + x
+    }
+    i
+}
+"#,
+        );
+        assert!(
+            for_secret
+                .iter()
+                .any(|d| d.code == "E217_SECRET_IN_CONTROL_FLOW"),
+            "expected secret-in-invariant error, got: {:?}",
+            for_secret
         );
     }
 
