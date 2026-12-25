@@ -1,12 +1,5 @@
-# Homebrew formula starter for Isurus (v3.2.0).
-# Replace all REPLACE_WITH_SHA256_* placeholders using SHA256SUMS from the
-# corresponding GitHub Release before publishing to a tap or homebrew-core.
-#
-# Release assets defined in .github/workflows/release.yml:
-#   - isurus-macos-arm64.tar.gz   (aarch64-apple-darwin)
-#   - isurus-macos-x86_64.tar.gz  (x86_64-apple-darwin)
-#   - isurus-linux-arm64.tar.gz   (aarch64-unknown-linux-gnu)
-#   - isurus-linux-x86_64.tar.gz  (x86_64-unknown-linux-gnu)
+# Homebrew formula for Isurus. Update with tools/update_packaging.py, then copy to
+# benthica/homebrew-tap as Formula/isurus.rb.
 class Isurus < Formula
   desc "Systems language compiler with capability checks, contracts, and C99 codegen"
   homepage "https://benthica.github.io/isurus/"
@@ -16,24 +9,24 @@ class Isurus < Formula
   on_macos do
     on_arm do
       url "https://github.com/benthica/isurus/releases/download/v#{version}/isurus-macos-arm64.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_MACOS_ARM64"
+      sha256 "38920312c71d711a8022eed40bdde3dfb07c6a674d8ffa4bae82566292e249bf"
     end
 
     on_intel do
       url "https://github.com/benthica/isurus/releases/download/v#{version}/isurus-macos-x86_64.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_MACOS_X86_64"
+      sha256 "ad17c33928c8aba69b047d480514f822b55d558ff7d26ba8fbc91e8620a45a89"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/benthica/isurus/releases/download/v#{version}/isurus-linux-arm64.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_LINUX_ARM64"
+      sha256 "6a60be2d431ead1d5e1d9347715dcd48dfd76f27e32a9b962a21612c432b8c23"
     end
 
     on_intel do
       url "https://github.com/benthica/isurus/releases/download/v#{version}/isurus-linux-x86_64.tar.gz"
-      sha256 "REPLACE_WITH_SHA256_LINUX_X86_64"
+      sha256 "0624078b2c71bff6c5a55bff1f346ee45abc4865ab1d0817baf7cb7d9d4a9b75"
     end
   end
 

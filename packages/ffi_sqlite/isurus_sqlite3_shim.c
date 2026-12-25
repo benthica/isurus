@@ -84,7 +84,11 @@ int64_t isurus_sqlite3_open(isurus_str path) {
      */
 #ifdef SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION
     rc = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, (int*)NULL);
-    if (rc != SQLITE_OK) {
+    /*
+     * A library built without extension support (as on macOS) answers this
+     * with an error, and has nothing to disable.
+     */
+    if (rc != SQLITE_OK && !sqlite3_compileoption_used("OMIT_LOAD_EXTENSION")) {
         (void)isurus_sqlite3_close_db(db);
         return 0;
     }
