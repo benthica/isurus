@@ -231,6 +231,7 @@ pub struct TypeInfo {
     pub expr_types: HashMap<Span, Type>,
     pub let_types: HashMap<Span, Type>,
     pub for_elem_types: HashMap<Span, Type>,
+    pub for_val_types: HashMap<Span, Type>,
     pub resolved_methods: HashMap<(String, Span), String>,
     pub closure_captures: HashMap<Span, Vec<CaptureInfo>>,
 }
@@ -244,6 +245,7 @@ fn subst_self_ty(ty: &Type, target: &Type) -> Type {
             Box::new(subst_self_ty(b, target)),
         ),
         Type::Vec(i) => Type::Vec(Box::new(subst_self_ty(i, target))),
+        Type::Chan(i) => Type::Chan(Box::new(subst_self_ty(i, target))),
         Type::Map(k, v) => Type::Map(
             Box::new(subst_self_ty(k, target)),
             Box::new(subst_self_ty(v, target)),
@@ -438,6 +440,14 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     );
     fns.insert(
         "reactor_add".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net.Listen".to_string()],
+        },
+    );
+    fns.insert(
+        "reactor_mod".to_string(),
         FnSig {
             params: vec![Type::I64, Type::I64, Type::I64],
             ret: Type::I64,
@@ -825,6 +835,30 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::I64, Type::Str, Type::Str, Type::Str, Type::Bool],
             ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "http_decode_chunked".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "h2_is_preface".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "h2_frame_type".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::I64,
             uses: vec![],
         },
     );
@@ -1695,6 +1729,19 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         ("strbuf_push_i64", vec![Type::Ptr, Type::I64], Type::I64),
         ("strbuf_push_json_str", vec![Type::Ptr, Type::Str], Type::I64),
         ("strbuf_finish_own", vec![Type::Ptr], Type::Str),
+        ("mono_now_ms", vec![], Type::I64),
+        ("mono_now_ns", vec![], Type::I64),
+        ("cancel_new", vec![Type::I64], Type::I64),
+        ("cancel_trigger", vec![Type::I64], Type::Unit),
+        ("cancel_is_cancelled", vec![Type::I64], Type::Bool),
+        ("cancel_remaining_ms", vec![Type::I64], Type::I64),
+        ("cancel_free", vec![Type::I64], Type::Unit),
+        ("timer_new", vec![], Type::I64),
+        ("timer_schedule", vec![Type::I64, Type::I64], Type::I64),
+        ("timer_cancel", vec![Type::I64, Type::I64], Type::I64),
+        ("timer_next_timeout_ms", vec![Type::I64, Type::I64], Type::I64),
+        ("timer_pop_expired", vec![Type::I64], Type::I64),
+        ("timer_close", vec![Type::I64], Type::Unit),
         (
             "time_format_utc",
             vec![Type::I64, Type::Str],
@@ -1775,7 +1822,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         );
     }
 
-    check_and_register_derives(file, module, &structs, &mut fns, &mut diags);
+    check_and_register_derives(file, module, &structs, &enums, &mut fns, &mut diags);
 
     // Type + capability check each function body and contracts
     // Collect and validate static traits & impls (E229, E230, E231)
@@ -1980,6 +2027,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             scope_depth: 0,
             loop_depth: 0,
             ai_ratchet_latched: false,
+            mocked_ops: HashSet::new(),
         };
 
         for p in &f.params {
@@ -2058,6 +2106,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
                 scope_depth: 0,
                 loop_depth: 0,
                 ai_ratchet_latched: false,
+                mocked_ops: HashSet::new(),
             };
             for p in &f.params {
                 fc.insert_var(p.name.clone(), p.ty.clone(), false);
@@ -2089,18 +2138,120 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     CheckResult { diags, type_info }
 }
 
-fn is_json_field_type(ty: &Type, structs: &HashMap<String, &StructDecl>) -> bool {
+fn is_json_field_type(
+    ty: &Type,
+    structs: &HashMap<String, &StructDecl>,
+    enums: &HashMap<String, &EnumDecl>,
+) -> bool {
     match ty {
-        Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
-        Type::Named(n) => structs
-            .get(n)
-            .is_some_and(|st| st.derives.iter().any(|d| d == "Json")),
+        Type::I64
+        | Type::U8
+        | Type::U32
+        | Type::U64
+        | Type::F32
+        | Type::F64
+        | Type::Bool
+        | Type::Str => true,
+        Type::Named(n) => {
+            structs
+                .get(n)
+                .is_some_and(|st| st.derives.iter().any(|d| d == "Json"))
+                || enums
+                    .get(n)
+                    .is_some_and(|en| en.derives.iter().any(|d| d == "Json"))
+        }
         // opt[opt[T]] is ambiguous in JSON (null cannot distinguish None from Some(None)).
         Type::Opt(inner) => {
-            !matches!(inner.as_ref(), Type::Opt(_)) && is_json_field_type(inner, structs)
+            !matches!(inner.as_ref(), Type::Opt(_)) && is_json_field_type(inner, structs, enums)
         }
-        Type::Vec(inner) => is_json_field_type(inner, structs),
+        Type::Vec(inner) => is_json_field_type(inner, structs, enums),
+        Type::Map(key, val) => {
+            matches!(key.as_ref(), Type::Str) && is_json_field_type(val, structs, enums)
+        }
         _ => false,
+    }
+}
+
+fn contains_secret_deep(ty: &Type) -> bool {
+    if crate::pqc::contains_secret(ty) {
+        return true;
+    }
+    match ty {
+        Type::Vec(inner)
+        | Type::Opt(inner)
+        | Type::Untrusted(inner)
+        | Type::Canary(inner)
+        | Type::Uncertain(inner) => contains_secret_deep(inner),
+        Type::Res(ok, err) => contains_secret_deep(ok) || contains_secret_deep(err),
+        Type::Map(k, v) => contains_secret_deep(k) || contains_secret_deep(v),
+        _ => false,
+    }
+}
+
+fn is_trait_derive_field_type(
+    ty: &Type,
+    trait_name: &str,
+    structs: &HashMap<String, &StructDecl>,
+    enums: &HashMap<String, &EnumDecl>,
+) -> bool {
+    if contains_secret_deep(ty) {
+        return false;
+    }
+    match ty {
+        Type::I64
+        | Type::U8
+        | Type::U32
+        | Type::U64
+        | Type::F32
+        | Type::F64
+        | Type::Bool
+        | Type::Str
+        | Type::Unit
+        | Type::Ptr => true,
+        Type::Named(n) => {
+            structs
+                .get(n)
+                .is_some_and(|st| st.derives.iter().any(|d| d == trait_name))
+                || enums
+                    .get(n)
+                    .is_some_and(|en| en.derives.iter().any(|d| d == trait_name))
+        }
+        Type::Opt(inner) | Type::Vec(inner) => {
+            is_trait_derive_field_type(inner, trait_name, structs, enums)
+        }
+        Type::Res(ok, err) => {
+            is_trait_derive_field_type(ok, trait_name, structs, enums)
+                && is_trait_derive_field_type(err, trait_name, structs, enums)
+        }
+        Type::Map(k, v) => {
+            is_trait_derive_field_type(k, trait_name, structs, enums)
+                && is_trait_derive_field_type(v, trait_name, structs, enums)
+        }
+        _ => false,
+    }
+}
+
+fn register_derived_fn(
+    file: &str,
+    span: Span,
+    fn_name: String,
+    sig: FnSig,
+    fns: &mut HashMap<String, FnSig>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if fns.contains_key(&fn_name) {
+        diags.push(Diagnostic::new(
+            "E263_SYMBOL_CONFLICT",
+            file,
+            span.line,
+            span.col,
+            format!(
+                "derived function '{}' conflicts with an existing function",
+                fn_name
+            ),
+        ));
+    } else {
+        fns.insert(fn_name, sig);
     }
 }
 
@@ -2108,6 +2259,7 @@ fn check_and_register_derives(
     file: &str,
     module: &Module,
     structs: &HashMap<String, &StructDecl>,
+    enums: &HashMap<String, &EnumDecl>,
     fns: &mut HashMap<String, FnSig>,
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -2115,132 +2267,537 @@ fn check_and_register_derives(
         if s.derives.is_empty() {
             continue;
         }
-        let mut has_json = false;
+        let (mut has_json, mut has_eq, mut has_clone, mut has_debug) =
+            (false, false, false, false);
         for d in &s.derives {
-            if d == "Json" {
-                has_json = true;
-            } else {
-                diags.push(
-                    Diagnostic::new(
-                        "E201_UNKNOWN_SYMBOL",
-                        file,
-                        s.span.line,
-                        s.span.col,
-                        format!("unknown derive '{}' on struct '{}'", d, s.name),
-                    )
-                    .with_patch("supported derives: Json"),
-                );
+            match d.as_str() {
+                "Json" => has_json = true,
+                "Eq" => has_eq = true,
+                "Clone" => has_clone = true,
+                "Debug" => has_debug = true,
+                _ => {
+                    diags.push(
+                        Diagnostic::new(
+                            "E201_UNKNOWN_SYMBOL",
+                            file,
+                            s.span.line,
+                            s.span.col,
+                            format!("unknown derive '{}' on struct '{}'", d, s.name),
+                        )
+                        .with_patch("supported derives: Json, Eq, Clone, Debug"),
+                    );
+                }
             }
         }
-        if !has_json {
-            continue;
-        }
 
-        let mut valid = true;
-        if s.is_linear {
-            valid = false;
-            diags.push(Diagnostic::new(
-                "E202_TYPE_MISMATCH",
-                file,
-                s.span.line,
-                s.span.col,
-                format!(
-                    "#[derive(Json)] is not supported on linear struct '{}'",
-                    s.name
-                ),
-            ));
-        }
-        if !s.type_params.is_empty() {
-            valid = false;
-            diags.push(Diagnostic::new(
-                "E202_TYPE_MISMATCH",
-                file,
-                s.span.line,
-                s.span.col,
-                format!(
-                    "#[derive(Json)] is not supported on generic struct '{}'",
-                    s.name
-                ),
-            ));
-        }
-        for f in &s.fields {
-            if !is_json_field_type(&f.ty, structs) {
+        if has_json {
+            let mut valid = true;
+            if s.is_linear {
                 valid = false;
-                let msg = if matches!(f.ty, Type::Secret(_)) {
-                    format!(
-                        "#[derive(Json)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-serialized)",
-                        s.name,
-                        f.name,
-                        f.ty.display()
-                    )
-                } else {
-                    format!(
-                        "#[derive(Json)] field '{}.{}' has unsupported type '{}' (supported: i64, f64, bool, str, opt[T], vec[T], and nested #[derive(Json)] structs)",
-                        s.name,
-                        f.name,
-                        f.ty.display()
-                    )
-                };
                 diags.push(Diagnostic::new(
                     "E202_TYPE_MISMATCH",
                     file,
-                    f.span.line,
-                    f.span.col,
-                    msg,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Json)] is not supported on linear struct '{}'",
+                        s.name
+                    ),
                 ));
             }
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Json)] is not supported on generic struct '{}'",
+                        s.name
+                    ),
+                ));
+            }
+            for f in &s.fields {
+                if !is_json_field_type(&f.ty, structs, enums) {
+                    valid = false;
+                    let msg = if contains_secret_deep(&f.ty) {
+                        format!(
+                            "#[derive(Json)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-serialized)",
+                            s.name,
+                            f.name,
+                            f.ty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Json)] field '{}.{}' has unsupported type '{}' (supported: i64, u8, u32, u64, f32, f64, bool, str, opt[T], vec[T], map[str, V], and nested #[derive(Json)] structs/enums)",
+                            s.name,
+                            f.name,
+                            f.ty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new(
+                        "E202_TYPE_MISMATCH",
+                        file,
+                        f.span.line,
+                        f.span.col,
+                        msg,
+                    ));
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_to_json", s.name),
+                    FnSig {
+                        params: vec![Type::Named(s.name.clone())],
+                        ret: Type::Str,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_from_json", s.name),
+                    FnSig {
+                        params: vec![Type::Str],
+                        ret: Type::Res(
+                            Box::new(Type::Named(s.name.clone())),
+                            Box::new(Type::Str),
+                        ),
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
         }
-        if !valid {
+
+        if has_eq {
+            let mut valid = true;
+            if s.is_linear {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Eq)] is not supported on linear struct '{}'",
+                        s.name
+                    ),
+                ));
+            }
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Eq)] is not supported on generic struct '{}'",
+                        s.name
+                    ),
+                ));
+            }
+            for f in &s.fields {
+                if !is_trait_derive_field_type(&f.ty, "Eq", structs, enums) {
+                    valid = false;
+                    let msg = if contains_secret_deep(&f.ty) {
+                        format!(
+                            "#[derive(Eq)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-compared)",
+                            s.name,
+                            f.name,
+                            f.ty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Eq)] field '{}.{}' has unsupported type '{}' (supported: primitives, opt[T], vec[T], res[O, E], map[K, V], and nested #[derive(Eq)] structs/enums)",
+                            s.name,
+                            f.name,
+                            f.ty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new(
+                        "E202_TYPE_MISMATCH",
+                        file,
+                        f.span.line,
+                        f.span.col,
+                        msg,
+                    ));
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_eq", s.name),
+                    FnSig {
+                        params: vec![Type::Named(s.name.clone()), Type::Named(s.name.clone())],
+                        ret: Type::Bool,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_clone {
+            let mut valid = true;
+            if s.is_linear {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Clone)] is not supported on linear struct '{}'",
+                        s.name
+                    ),
+                ));
+            }
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Clone)] is not supported on generic struct '{}'",
+                        s.name
+                    ),
+                ));
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_clone", s.name),
+                    FnSig {
+                        params: vec![Type::Named(s.name.clone())],
+                        ret: Type::Named(s.name.clone()),
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_debug {
+            let mut valid = true;
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!(
+                        "#[derive(Debug)] is not supported on generic struct '{}'",
+                        s.name
+                    ),
+                ));
+            }
+            for f in &s.fields {
+                if !is_trait_derive_field_type(&f.ty, "Debug", structs, enums) {
+                    valid = false;
+                    let msg = if contains_secret_deep(&f.ty) {
+                        format!(
+                            "#[derive(Debug)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-formatted)",
+                            s.name,
+                            f.name,
+                            f.ty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Debug)] field '{}.{}' has unsupported type '{}' (supported: primitives, opt[T], vec[T], res[O, E], map[K, V], and nested #[derive(Debug)] structs/enums)",
+                            s.name,
+                            f.name,
+                            f.ty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new(
+                        "E202_TYPE_MISMATCH",
+                        file,
+                        f.span.line,
+                        f.span.col,
+                        msg,
+                    ));
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_debug", s.name),
+                    FnSig {
+                        params: vec![Type::Named(s.name.clone())],
+                        ret: Type::Str,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+    }
+
+    for e in &module.enums {
+        if e.derives.is_empty() {
             continue;
         }
-
-        let to_json_name = format!("{}_to_json", s.name);
-        if fns.contains_key(&to_json_name) {
-            diags.push(Diagnostic::new(
-                "E263_SYMBOL_CONFLICT",
-                file,
-                s.span.line,
-                s.span.col,
-                format!(
-                    "derived function '{}' conflicts with an existing function",
-                    to_json_name
-                ),
-            ));
-        } else {
-            fns.insert(
-                to_json_name,
-                FnSig {
-                    params: vec![Type::Named(s.name.clone())],
-                    ret: Type::Str,
-                    uses: vec![],
-                },
-            );
+        let (mut has_json, mut has_eq, mut has_clone, mut has_debug) =
+            (false, false, false, false);
+        for d in &e.derives {
+            match d.as_str() {
+                "Json" => has_json = true,
+                "Eq" => has_eq = true,
+                "Clone" => has_clone = true,
+                "Debug" => has_debug = true,
+                _ => {
+                    diags.push(
+                        Diagnostic::new(
+                            "E201_UNKNOWN_SYMBOL",
+                            file,
+                            e.span.line,
+                            e.span.col,
+                            format!("unknown derive '{}' on enum '{}'", d, e.name),
+                        )
+                        .with_patch("supported derives: Json, Eq, Clone, Debug"),
+                    );
+                }
+            }
         }
 
-        let from_json_name = format!("{}_from_json", s.name);
-        if fns.contains_key(&from_json_name) {
-            diags.push(Diagnostic::new(
-                "E263_SYMBOL_CONFLICT",
-                file,
-                s.span.line,
-                s.span.col,
-                format!(
-                    "derived function '{}' conflicts with an existing function",
-                    from_json_name
-                ),
-            ));
-        } else {
-            fns.insert(
-                from_json_name,
-                FnSig {
-                    params: vec![Type::Str],
-                    ret: Type::Res(
-                        Box::new(Type::Named(s.name.clone())),
-                        Box::new(Type::Str),
+        if has_json {
+            let mut valid = true;
+            if !e.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!(
+                        "#[derive(Json)] is not supported on generic enum '{}'",
+                        e.name
                     ),
-                    uses: vec![],
-                },
-            );
+                ));
+            }
+            for v in &e.variants {
+                if let Some(pty) = &v.payload {
+                    if !is_json_field_type(pty, structs, enums) {
+                        valid = false;
+                        let msg = if contains_secret_deep(pty) {
+                            format!(
+                                "#[derive(Json)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-serialized)",
+                                e.name,
+                                v.name,
+                                pty.display()
+                            )
+                        } else {
+                            format!(
+                                "#[derive(Json)] variant '{}.{}' has unsupported type '{}' (supported: i64, u8, u32, u64, f32, f64, bool, str, opt[T], vec[T], map[str, V], and nested #[derive(Json)] structs/enums)",
+                                e.name,
+                                v.name,
+                                pty.display()
+                            )
+                        };
+                        diags.push(Diagnostic::new(
+                            "E202_TYPE_MISMATCH",
+                            file,
+                            v.span.line,
+                            v.span.col,
+                            msg,
+                        ));
+                    }
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_to_json", e.name),
+                    FnSig {
+                        params: vec![Type::Named(e.name.clone())],
+                        ret: Type::Str,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_from_json", e.name),
+                    FnSig {
+                        params: vec![Type::Str],
+                        ret: Type::Res(
+                            Box::new(Type::Named(e.name.clone())),
+                            Box::new(Type::Str),
+                        ),
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_eq {
+            let mut valid = true;
+            if !e.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!(
+                        "#[derive(Eq)] is not supported on generic enum '{}'",
+                        e.name
+                    ),
+                ));
+            }
+            for v in &e.variants {
+                if let Some(pty) = &v.payload {
+                    if !is_trait_derive_field_type(pty, "Eq", structs, enums) {
+                        valid = false;
+                        let msg = if contains_secret_deep(pty) {
+                            format!(
+                                "#[derive(Eq)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-compared)",
+                                e.name,
+                                v.name,
+                                pty.display()
+                            )
+                        } else {
+                            format!(
+                                "#[derive(Eq)] variant '{}.{}' has unsupported type '{}' (supported: primitives, opt[T], vec[T], res[O, E], map[K, V], and nested #[derive(Eq)] structs/enums)",
+                                e.name,
+                                v.name,
+                                pty.display()
+                            )
+                        };
+                        diags.push(Diagnostic::new(
+                            "E202_TYPE_MISMATCH",
+                            file,
+                            v.span.line,
+                            v.span.col,
+                            msg,
+                        ));
+                    }
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_eq", e.name),
+                    FnSig {
+                        params: vec![Type::Named(e.name.clone()), Type::Named(e.name.clone())],
+                        ret: Type::Bool,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_clone {
+            if !e.type_params.is_empty() {
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!(
+                        "#[derive(Clone)] is not supported on generic enum '{}'",
+                        e.name
+                    ),
+                ));
+            } else {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_clone", e.name),
+                    FnSig {
+                        params: vec![Type::Named(e.name.clone())],
+                        ret: Type::Named(e.name.clone()),
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_debug {
+            let mut valid = true;
+            if !e.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!(
+                        "#[derive(Debug)] is not supported on generic enum '{}'",
+                        e.name
+                    ),
+                ));
+            }
+            for v in &e.variants {
+                if let Some(pty) = &v.payload {
+                    if !is_trait_derive_field_type(pty, "Debug", structs, enums) {
+                        valid = false;
+                        let msg = if contains_secret_deep(pty) {
+                            format!(
+                                "#[derive(Debug)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-formatted)",
+                                e.name,
+                                v.name,
+                                pty.display()
+                            )
+                        } else {
+                            format!(
+                                "#[derive(Debug)] variant '{}.{}' has unsupported type '{}' (supported: primitives, opt[T], vec[T], res[O, E], map[K, V], and nested #[derive(Debug)] structs/enums)",
+                                e.name,
+                                v.name,
+                                pty.display()
+                            )
+                        };
+                        diags.push(Diagnostic::new(
+                            "E202_TYPE_MISMATCH",
+                            file,
+                            v.span.line,
+                            v.span.col,
+                            msg,
+                        ));
+                    }
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_debug", e.name),
+                    FnSig {
+                        params: vec![Type::Named(e.name.clone())],
+                        ret: Type::Str,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
         }
     }
 }
@@ -2347,7 +2904,7 @@ fn validate_type(
             }
             validate_type(file, ret, span, structs, enums, diags);
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Chan(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -2389,6 +2946,7 @@ struct FnChecker<'a> {
     scope_depth: usize,
     loop_depth: usize,
     ai_ratchet_latched: bool,
+    mocked_ops: HashSet<String>,
 }
 
 impl<'a> FnChecker<'a> {
@@ -2966,27 +3524,95 @@ impl<'a> FnChecker<'a> {
             }
             Stmt::For {
                 var,
+                val_var,
                 iter,
                 invariant,
                 body,
                 span,
             } => {
-                let iter_ty = self.check_expr(iter, None);
-                let elem_ty = match iter_ty {
-                    Some(Type::Vec(elem)) => *elem,
-                    Some(other) => {
+                let (elem_ty, val_ty) = if let ExprKind::Range { start, end, .. } = &iter.kind {
+                    if val_var.is_some() {
                         self.err(
-                            iter.span,
+                            *span,
                             "E202_TYPE_MISMATCH",
-                            format!("for-in requires vec[T], got {}", other.display()),
+                            "tuple binding '(k, v)' in 'for .. in' is only supported for map[K, V]",
                         );
-                        Type::I64
                     }
-                    None => Type::I64,
+                    for (label, bound_expr) in [("start", start.as_ref()), ("end", end.as_ref())] {
+                        if let Some(t) = self.check_expr(bound_expr, Some(&Type::I64)) {
+                            if matches!(t, Type::Secret(_)) {
+                                self.err_patch(
+                                    bound_expr.span,
+                                    "E217_SECRET_IN_CONTROL_FLOW",
+                                    format!(
+                                        "secret value of type {} cannot be used as a range {label} bound (timing side-channel)",
+                                        t.display()
+                                    ),
+                                    "avoid looping over secret bounds or call declassify(...) explicitly at a safe boundary",
+                                );
+                            } else if t != Type::I64 {
+                                self.err(
+                                    bound_expr.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("range {label} bound must be i64, got {}", t.display()),
+                                );
+                            }
+                        }
+                    }
+                    (Type::I64, None)
+                } else {
+                    let iter_ty = self.check_expr(iter, None);
+                    match iter_ty {
+                        Some(Type::Vec(elem)) => {
+                            if val_var.is_some() {
+                                self.err(
+                                    *span,
+                                    "E202_TYPE_MISMATCH",
+                                    "tuple binding '(k, v)' in 'for .. in' is only supported for map[K, V]",
+                                );
+                            }
+                            (*elem, None)
+                        }
+                        Some(Type::Bytes(_)) => {
+                            if val_var.is_some() {
+                                self.err(
+                                    *span,
+                                    "E202_TYPE_MISMATCH",
+                                    "tuple binding '(k, v)' in 'for .. in' is only supported for map[K, V]",
+                                );
+                            }
+                            (Type::U8, None)
+                        }
+                        Some(Type::Map(k, v)) => {
+                            if val_var.is_some() {
+                                (*k, Some(*v))
+                            } else {
+                                (*k, None)
+                            }
+                        }
+                        Some(other) => {
+                            self.err(
+                                iter.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "for-in requires a..b, vec[T], map[K, V], or bytes[N], got {}",
+                                    other.display()
+                                ),
+                            );
+                            (Type::I64, None)
+                        }
+                        None => (Type::I64, None),
+                    }
                 };
                 self.type_info.for_elem_types.insert(*span, elem_ty.clone());
+                if let Some(ref vt) = val_ty {
+                    self.type_info.for_val_types.insert(*span, vt.clone());
+                }
                 self.scopes.push(HashMap::new());
                 self.insert_var(var.clone(), elem_ty, false);
+                if let (Some(vv), Some(vt)) = (val_var, val_ty) {
+                    self.insert_var(vv.clone(), vt, false);
+                }
                 if let Some(inv) = invariant {
                     if let Some(t) = self.check_expr(inv, Some(&Type::Bool)) {
                         if matches!(t, Type::Secret(_)) {
@@ -3068,75 +3694,103 @@ impl<'a> FnChecker<'a> {
                 body,
                 span,
             } => {
-                let mut discharged = Vec::new();
                 if let Some(cap) = capability {
                     let (base, _) = split_cap(cap);
                     if !VALID_CAPS.contains(&base) {
                         self.err_patch(
                             *span,
-                            "E204_MISSING_CAPABILITY",
+                            "E206_UNKNOWN_CAPABILITY",
                             format!("unknown capability '{}' in mock block", cap),
-                            "use a valid capability such as Clock, Env, FS.Read, FS.Write, Net.Http, IO, or Crypto.Rng",
+                            format!("use one of: {}", VALID_CAPS.join(", ")),
                         );
-                    } else {
-                        discharged.push(cap.clone());
                     }
                 }
+                let prev_mocked = self.mocked_ops.clone();
+                let prev_allowed = self.allowed_caps.clone();
                 for h in handlers {
-                    if let Some((op_cap, params, ret)) = mock_op_spec(&h.op_name) {
-                        if let Some(cap) = capability {
-                            let (base, _) = split_cap(cap);
-                            let cap_ok = base == op_cap
-                                || (base == "Net.Https" && op_cap == "Net.Http");
-                            if !cap_ok {
-                                self.err_patch(
-                                    h.span,
-                                    "E204_MISSING_CAPABILITY",
-                                    format!(
-                                        "mock handler '{}' belongs to capability '{}', not '{}'",
-                                        h.op_name, op_cap, cap
-                                    ),
-                                    format!("move '{}' to a 'mock {} {{ ... }}' block", h.op_name, op_cap),
-                                );
-                            }
-                        }
-                        discharged.push(op_cap.to_string());
-                        if op_cap == "Net.Http" {
-                            discharged.push("Net.Https".to_string());
-                        }
-                        let expected_fn = Type::Fn(
-                            params,
-                            Box::new(ret),
-                            self.allowed_caps.iter().cloned().collect(),
-                        );
-                        if let Some(actual_ty) = self.check_expr(&h.handler, Some(&expected_fn)) {
-                            if !fn_types_assignable(&expected_fn, &actual_ty) {
-                                self.err_patch(
-                                    h.span,
-                                    "E202_TYPE_MISMATCH",
-                                    format!(
-                                        "mock handler for '{}' has type '{}', expected '{}'",
-                                        h.op_name,
-                                        actual_ty.display(),
-                                        expected_fn.display()
-                                    ),
-                                    format!("use a function/closure of type '{}'", expected_fn.display()),
-                                );
-                            }
-                        }
-                    } else {
-                        let _ = self.check_expr(&h.handler, None);
-                        self.err_patch(
+                    let sig = match h.op_name.as_str() {
+                        "fs_read" => Some((
+                            "FS.Read",
+                            vec![Type::Str],
+                            Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+                        )),
+                        "env_get" => Some(("Env", vec![Type::Str], Type::Opt(Box::new(Type::Str)))),
+                        "clock_now_ms" => Some(("Clock", vec![], Type::I64)),
+                        "http_get" => Some((
+                            "Net.Http",
+                            vec![Type::Str],
+                            Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+                        )),
+                        "csprng_u64" => Some(("Crypto.Rng", vec![], Type::U64)),
+                        _ => None,
+                    };
+                    let Some((req_cap, exp_params, exp_ret)) = sig else {
+                        self.err(
                             h.span,
-                            "E202_TYPE_MISMATCH",
-                            format!("unknown mockable capability operation '{}'", h.op_name),
-                            "supported mock operations: clock_now_ms, clock_now_s, clock_now_ns, env_get, fs_read, fs_write, http_get, http_post, print, csprng_u64",
+                            "E201_UNKNOWN_SYMBOL",
+                            format!(
+                                "unknown mockable operation '{}'; expected one of: fs_read, env_get, clock_now_ms, http_get, csprng_u64",
+                                h.op_name
+                            ),
                         );
+                        let _ = self.check_expr(&h.handler, None);
+                        continue;
+                    };
+                    if let Some(cap) = capability {
+                        let (cap_base, _) = split_cap(cap);
+                        if VALID_CAPS.contains(&cap_base)
+                            && cap_base != req_cap
+                            && !(h.op_name == "http_get" && cap_base == "Net.Https")
+                        {
+                            self.err(
+                                h.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "mock operation '{}' belongs to capability '{}', not '{}'",
+                                    h.op_name, req_cap, cap
+                                ),
+                            );
+                        }
                     }
-                }
-                let saved_caps = self.allowed_caps.clone();
-                for c in discharged {
-                    self.allowed_caps.insert(c);
+                    let hint_fn_ty = Type::Fn(exp_params.clone(), Box::new(exp_ret.clone()), Vec::new());
+                    let expected_fn_ty = Type::Fn(
+                        exp_params,
+                        Box::new(exp_ret),
+                        self.allowed_caps.iter().cloned().collect(),
+                    );
+                    if let Some(actual_ty) = self.check_expr(&h.handler, Some(&hint_fn_ty)) {
+                        if !fn_types_assignable(&expected_fn_ty, &actual_ty) {
+                            self.err(
+                                h.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "mock handler for '{}': expected {}, got {}",
+                                    h.op_name,
+                                    hint_fn_ty.display(),
+                                    actual_ty.display()
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(caps) = self.type_info.closure_captures.get(&h.handler.span).cloned() {
+                        for cap in caps {
+                            if crate::pqc::contains_secret(&cap.ty) {
+                                self.err_patch(
+                                    h.span,
+                                    "E216_SECRET_LEAK",
+                                    format!(
+                                        "mock handler for '{}' cannot capture secret variable '{}' of type {}",
+                                        h.op_name,
+                                        cap.name,
+                                        cap.ty.display()
+                                    ),
+                                    "explicitly call declassify(...) only if revealing this secret is intended",
+                                );
+                            }
+                        }
+                    }
+                    self.mocked_ops.insert(h.op_name.clone());
+                    self.allowed_caps.insert(req_cap.to_string());
                 }
                 self.scopes.push(HashMap::new());
                 self.intervals.push(HashMap::new());
@@ -3145,7 +3799,8 @@ impl<'a> FnChecker<'a> {
                 }
                 self.intervals.pop();
                 self.scopes.pop();
-                self.allowed_caps = saved_caps;
+                self.allowed_caps = prev_allowed;
+                self.mocked_ops = prev_mocked;
             }
             Stmt::Spawn { callee, args, span } => {
                 if self.scope_depth == 0 {
@@ -3596,6 +4251,7 @@ impl<'a> FnChecker<'a> {
             Type::Ptr => false,
             Type::Tensor(elem, _) => self.is_send_type(elem),
             Type::Vec(_) | Type::Map(_, _) => false,
+            Type::Chan(inner) => self.is_send_type(inner),
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),
             Type::Fn(_, _, _) => true,
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
@@ -3645,6 +4301,46 @@ impl<'a> FnChecker<'a> {
             }),
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Str(_) => Some(Type::Str),
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        if let Some(ty) = self.check_expr(e, None) {
+                            match &ty {
+                                Type::Secret(_) => {
+                                    self.err_patch(
+                                        e.span,
+                                        "E216_SECRET_LEAK",
+                                        format!(
+                                            "cannot interpolate secret value of type {} in f-string (potential secret leak)",
+                                            ty.display()
+                                        ),
+                                        "explicitly call declassify(...) only if revealing this secret is intended",
+                                    );
+                                }
+                                Type::Str
+                                | Type::I64
+                                | Type::U8
+                                | Type::U32
+                                | Type::U64
+                                | Type::F32
+                                | Type::F64
+                                | Type::Bool => {}
+                                _ => {
+                                    self.err(
+                                        e.span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "cannot interpolate value of type {} in f-string; expected str, i64, u8, u32, u64, f32, f64, or bool",
+                                            ty.display()
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(Type::Str)
+            }
             ExprKind::Ident(name) => {
                 if let Some(info) = self.lookup_var(name) {
                     if self.is_linear_type(&info.ty) {
@@ -3941,6 +4637,108 @@ impl<'a> FnChecker<'a> {
                         }
                         return Some(*ret_ty);
                     }
+                }
+                if callee == "chan_new" && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", "chan_new(cap) expects 1 argument");
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                    } else if let Some(actual) = self.check_expr(&args[0], Some(&Type::I64)) {
+                        if actual != Type::I64 {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("chan_new() capacity expects i64, got {}", actual.display()),
+                            );
+                        }
+                    }
+                    if let Some(Type::Chan(elem)) = expected {
+                        return Some(Type::Chan(elem.clone()));
+                    }
+                    self.err_patch(
+                        expr.span,
+                        "E202_TYPE_MISMATCH",
+                        "chan_new() requires a chan[T] type context",
+                        "annotate with e.g. 'let ch: chan[i64] = chan_new(4)'",
+                    );
+                    return Some(Type::Chan(Box::new(Type::I64)));
+                }
+                if matches!(callee.as_str(), "chan_send" | "chan_try_send") && !self.fns.contains_key(callee) {
+                    if args.len() != 2 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c, v) expects 2 arguments", callee));
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(Type::Bool);
+                    }
+                    let ch_ty = self.check_expr(&args[0], None);
+                    if let Some(Type::Chan(elem)) = ch_ty {
+                        if let Some(val_ty) = self.check_expr(&args[1], Some(&elem)) {
+                            if val_ty != *elem {
+                                self.err(
+                                    args[1].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("{}() value expects {}, got {}", callee, elem.display(), val_ty.display()),
+                                );
+                            }
+                        }
+                    } else {
+                        if let Some(actual) = ch_ty {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("{}() expects chan[T], got {}", callee, actual.display()),
+                            );
+                        }
+                        let _ = self.check_expr(&args[1], None);
+                    }
+                    return Some(Type::Bool);
+                }
+                if matches!(callee.as_str(), "chan_recv" | "chan_try_recv") && !self.fns.contains_key(callee) {
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c) expects 1 argument", callee));
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(Type::Opt(Box::new(Type::I64)));
+                    }
+                    let exp_ch = match expected {
+                        Some(Type::Opt(inner)) => Some(Type::Chan(inner.clone())),
+                        _ => None,
+                    };
+                    let ch_ty = self.check_expr(&args[0], exp_ch.as_ref());
+                    if let Some(Type::Chan(elem)) = ch_ty {
+                        return Some(Type::Opt(elem));
+                    }
+                    if let Some(actual) = ch_ty {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("{}() expects chan[T], got {}", callee, actual.display()),
+                        );
+                    }
+                    return Some(Type::Opt(Box::new(Type::I64)));
+                }
+                if matches!(callee.as_str(), "chan_close" | "chan_len") && !self.fns.contains_key(callee) {
+                    let ret = if callee == "chan_close" { Type::Unit } else { Type::I64 };
+                    if args.len() != 1 {
+                        self.err(expr.span, "E205_ARITY_MISMATCH", format!("{}(c) expects 1 argument", callee));
+                        for a in args {
+                            let _ = self.check_expr(a, None);
+                        }
+                        return Some(ret);
+                    }
+                    if let Some(actual) = self.check_expr(&args[0], None) {
+                        if !matches!(actual, Type::Chan(_)) {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!("{}() expects chan[T], got {}", callee, actual.display()),
+                            );
+                        }
+                    }
+                    return Some(ret);
                 }
                 if callee == "csprng_bytes" && !self.fns.contains_key(callee) {
                     if !args.is_empty() {
@@ -4328,6 +5126,7 @@ impl<'a> FnChecker<'a> {
                                         | "print_f64"
                                         | "print_bool"
                                         | "str_concat"
+                                        | "fs_read"
                                         | "fs_write"
                                         | "fs_append"
                                         | "fs_write_atomic"
@@ -4436,6 +5235,7 @@ impl<'a> FnChecker<'a> {
                     }
                 }
 
+                if !self.mocked_ops.contains(callee.as_str()) {
                 for req in &sig.uses {
                     let is_scoped_builtin = matches!(
                         callee.as_str(),
@@ -4555,6 +5355,7 @@ impl<'a> FnChecker<'a> {
                             );
                         }
                     }
+                }
                 }
 
                 if callee == "hwkey_export" {
@@ -5452,6 +6253,16 @@ impl<'a> FnChecker<'a> {
                 validate_type(self.file, &mty, expr.span, self.structs, self.enums, self.diags);
                 Some(mty)
             }
+            ExprKind::Range { start, end, .. } => {
+                self.check_expr(start, Some(&Type::I64));
+                self.check_expr(end, Some(&Type::I64));
+                self.err(
+                    expr.span,
+                    "E202_TYPE_MISMATCH",
+                    "range expressions are only supported in 'for .. in' loops",
+                );
+                None
+            }
             ExprKind::OptSome(inner) => {
                 let exp_inner = match expected {
                     Some(Type::Opt(t)) => Some(t.as_ref()),
@@ -5708,7 +6519,7 @@ impl<'a> FnChecker<'a> {
 fn collect_named_deps(ty: &Type, out: &mut Vec<String>) {
     match ty {
         Type::Named(n) => out.push(n.clone()),
-        Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
+        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
             collect_named_deps(i, out);
         }
         Type::Res(a, b) | Type::Map(a, b) => {
@@ -5823,6 +6634,10 @@ fn collect_free_vars_expr(expr: &Expr, bound: &HashSet<String>, out: &mut Vec<St
             collect_free_vars_expr(object, bound, out);
             collect_free_vars_expr(index, bound, out);
         }
+        ExprKind::Range { start, end, .. } => {
+            collect_free_vars_expr(start, bound, out);
+            collect_free_vars_expr(end, bound, out);
+        }
         ExprKind::StructLit { fields, .. } => {
             for (_, e) in fields {
                 collect_free_vars_expr(e, bound, out);
@@ -5909,6 +6724,7 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
         }
         Stmt::For {
             var,
+            val_var,
             iter,
             invariant,
             body,
@@ -5917,6 +6733,9 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             collect_free_vars_expr(iter, bound, out);
             let mut b = bound.clone();
             b.insert(var.clone());
+            if let Some(vv) = val_var {
+                b.insert(vv.clone());
+            }
             if let Some(inv) = invariant {
                 collect_free_vars_expr(inv, &b, out);
             }

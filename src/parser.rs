@@ -151,16 +151,13 @@ impl<'a> Parser<'a> {
                     }
                 }
                 TokenKind::Enum => {
-                    if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
-                    }
-                    if let Some(e) = self.parse_enum(is_pub, span) {
+                    if let Some(e) = self.parse_enum(is_pub, attrs.derives, span) {
                         enums.push(e);
                     }
                 }
                 TokenKind::Ident(ref s) if s == "extern" => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
                     if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, span) {
@@ -169,7 +166,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Ident(ref s) if s == "trait" => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
                     if let Some(t) = self.parse_trait(is_pub, span) {
@@ -178,7 +175,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Ident(ref s) if s == "impl" => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
                     if let Some(im) = self.parse_impl(span) {
@@ -187,7 +184,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Fn => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, span) {
                         functions.push(f);
@@ -278,7 +275,7 @@ impl<'a> Parser<'a> {
             let mspan = self.peek().span;
             let attrs = self.parse_item_attrs();
             if !attrs.derives.is_empty() {
-                self.err(mspan, "#[derive(...)] is only supported on struct declarations");
+                self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
             if let Some(m) = self.parse_fn(true, true, attrs.is_no_heap, mspan) {
                 methods.push(m);
@@ -300,7 +297,7 @@ impl<'a> Parser<'a> {
             let mspan = self.peek().span;
             let attrs = self.parse_item_attrs();
             if !attrs.derives.is_empty() {
-                self.err(mspan, "#[derive(...)] is only supported on struct declarations");
+                self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
             if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, mspan) {
                 methods.push(m);
@@ -434,7 +431,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_enum(&mut self, is_pub: bool, span: Span) -> Option<EnumDecl> {
+    fn parse_enum(&mut self, is_pub: bool, derives: Vec<String>, span: Span) -> Option<EnumDecl> {
         self.expect(TokenKind::Enum, "'enum'");
         let (name, _) = self.expect_ident("enum name")?;
         let (type_params, type_param_bounds) = self.parse_type_params();
@@ -467,6 +464,7 @@ impl<'a> Parser<'a> {
             name,
             type_params,
             type_param_bounds,
+            derives,
             variants,
             span,
         })
@@ -626,6 +624,12 @@ impl<'a> Parser<'a> {
                     let inner = self.parse_type().unwrap_or(Type::I64);
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Vec(Box::new(inner)))
+                }
+                "chan" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'chan'");
+                    let inner = self.parse_type().unwrap_or(Type::I64);
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Chan(Box::new(inner)))
                 }
                 "map" => {
                     self.expect(TokenKind::LBracket, "'[' after 'map'");
@@ -1051,7 +1055,17 @@ impl<'a> Parser<'a> {
             }
             TokenKind::For => {
                 self.advance();
-                let (var, _) = self.expect_ident("loop variable")?;
+                let (var, val_var) = if self.peek().kind == TokenKind::LParen {
+                    self.advance();
+                    let (k, _) = self.expect_ident("key variable")?;
+                    self.expect(TokenKind::Comma, "',' in 'for (k, v) in ...'");
+                    let (v, _) = self.expect_ident("value variable")?;
+                    self.expect(TokenKind::RParen, "')' after tuple pattern");
+                    (k, Some(v))
+                } else {
+                    let (v, _) = self.expect_ident("loop variable")?;
+                    (v, None)
+                };
                 self.expect(TokenKind::In, "'in'");
                 let iter = self.parse_expr_no_struct()?;
                 let invariant =
@@ -1064,6 +1078,7 @@ impl<'a> Parser<'a> {
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::For {
                     var,
+                    val_var,
                     iter,
                     invariant,
                     body,
@@ -1107,6 +1122,40 @@ impl<'a> Parser<'a> {
                 let body = self.parse_block().unwrap_or_default();
                 Some(Stmt::Scope { body, span: sp })
             }
+            TokenKind::Ident(ref s) if s == "mock" && self.looks_like_mock_stmt() => {
+                self.advance();
+                let capability = if self.peek().kind != TokenKind::LBrace {
+                    self.parse_capability()
+                } else {
+                    None
+                };
+                self.expect(TokenKind::LBrace, "'{'");
+                let mut handlers = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                    let h_sp = self.peek().span;
+                    let (op_name, _) = self.expect_ident("mock operation name")?;
+                    self.expect(TokenKind::Colon, "':'");
+                    let handler = self.parse_expr()?;
+                    handlers.push(MockHandler {
+                        op_name,
+                        handler,
+                        span: h_sp,
+                    });
+                    if self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBrace, "'}'");
+                let body = self.parse_block().unwrap_or_default();
+                Some(Stmt::Mock {
+                    capability,
+                    handlers,
+                    body,
+                    span: sp,
+                })
+            }
             TokenKind::Spawn => {
                 self.advance();
                 let (callee, _) = self.expect_ident("function name after 'spawn'")?;
@@ -1137,42 +1186,6 @@ impl<'a> Parser<'a> {
             TokenKind::Break => {
                 self.advance();
                 Some(Stmt::Break { span: sp })
-            }
-            TokenKind::Ident(name) if name == "mock" && self.looks_like_mock() => {
-                self.advance();
-                let capability = if self.peek().kind != TokenKind::LBrace {
-                    self.parse_capability()
-                } else {
-                    None
-                };
-                self.expect(TokenKind::LBrace, "'{' after mock");
-                let mut handlers = Vec::new();
-                while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-                    let hsp = self.peek().span;
-                    let (op_name, _) = self.expect_ident("mock operation name")?;
-                    self.expect(TokenKind::Colon, "':' after mock operation name");
-                    let handler = self.parse_expr()?;
-                    handlers.push(MockHandler {
-                        op_name,
-                        handler,
-                        span: hsp,
-                    });
-                    if self.peek().kind == TokenKind::Comma {
-                        self.advance();
-                    } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
-                        let err_sp = self.peek().span;
-                        self.err(err_sp, "expected ',' or '}' after mock handler");
-                        break;
-                    }
-                }
-                self.expect(TokenKind::RBrace, "'}' after mock handlers");
-                let body = self.parse_block().unwrap_or_default();
-                Some(Stmt::Mock {
-                    capability,
-                    handlers,
-                    body,
-                    span: sp,
-                })
             }
             TokenKind::Ident(name) if self.peek_next().kind == TokenKind::Eq => {
                 self.advance();
@@ -1210,16 +1223,26 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn looks_like_mock(&self) -> bool {
-        match &self.peek_next().kind {
-            TokenKind::LBrace => true,
-            TokenKind::Ident(cap) => cap
-                .chars()
-                .next()
-                .map(|c| c.is_ascii_uppercase())
-                .unwrap_or(false),
-            _ => false,
+    fn looks_like_mock_stmt(&self) -> bool {
+        if self.peek_at(1).kind == TokenKind::LBrace {
+            return true;
         }
+        if matches!(self.peek_at(1).kind, TokenKind::Ident(_)) {
+            let mut idx = 2;
+            if self.peek_at(idx).kind == TokenKind::Dot
+                && matches!(self.peek_at(idx + 1).kind, TokenKind::Ident(_))
+            {
+                idx += 2;
+            }
+            if self.peek_at(idx).kind == TokenKind::LParen
+                && matches!(self.peek_at(idx + 1).kind, TokenKind::Str(_))
+                && self.peek_at(idx + 2).kind == TokenKind::RParen
+            {
+                idx += 3;
+            }
+            return self.peek_at(idx).kind == TokenKind::LBrace;
+        }
+        false
     }
 
     fn looks_like_field_assign(&self) -> bool {
@@ -1236,7 +1259,27 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
-        self.parse_or()
+        self.parse_range()
+    }
+
+    fn parse_range(&mut self) -> Option<Expr> {
+        let start = self.parse_or()?;
+        let inclusive = match self.peek().kind {
+            TokenKind::DotDot => false,
+            TokenKind::DotDotEq => true,
+            _ => return Some(start),
+        };
+        let sp = self.peek().span;
+        self.advance();
+        let end = self.parse_or()?;
+        Some(Expr {
+            kind: ExprKind::Range {
+                start: Box::new(start),
+                end: Box::new(end),
+                inclusive,
+            },
+            span: sp,
+        })
     }
 
     fn parse_or(&mut self) -> Option<Expr> {
@@ -1604,6 +1647,116 @@ impl<'a> Parser<'a> {
                     span: tok.span,
                 })
             }
+            TokenKind::FStr(raw) => {
+                self.advance();
+                let chars: Vec<char> = raw.chars().collect();
+                let mut parts = Vec::new();
+                let mut lit = String::new();
+                let mut idx = 0;
+                while idx < chars.len() {
+                    if chars[idx] == '{' {
+                        if idx + 1 < chars.len() && chars[idx + 1] == '{' {
+                            lit.push('{');
+                            idx += 2;
+                            continue;
+                        }
+                        if !lit.is_empty() {
+                            parts.push(FStrPart::Literal(std::mem::take(&mut lit)));
+                        }
+                        idx += 1;
+                        let expr_start = idx;
+                        let mut depth = 1usize;
+                        while idx < chars.len() && depth > 0 {
+                            if chars[idx] == '"' {
+                                idx += 1;
+                                while idx < chars.len() {
+                                    if chars[idx] == '\\' && idx + 1 < chars.len() {
+                                        idx += 2;
+                                        continue;
+                                    }
+                                    let done = chars[idx] == '"';
+                                    idx += 1;
+                                    if done {
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                            if chars[idx] == '{' {
+                                depth += 1;
+                                idx += 1;
+                            } else if chars[idx] == '}' {
+                                depth -= 1;
+                                if depth > 0 {
+                                    idx += 1;
+                                }
+                            } else {
+                                idx += 1;
+                            }
+                        }
+                        if depth != 0 {
+                            self.err(tok.span, "unclosed '{' in f-string");
+                            return None;
+                        }
+                        let expr_src: String = chars[expr_start..idx].iter().collect();
+                        idx += 1;
+                        if expr_src.trim().is_empty() {
+                            self.err(tok.span, "empty '{}' expression in f-string");
+                            return None;
+                        }
+                        let mut sub_tokens = match crate::lexer::tokenize(&self.file, &expr_src) {
+                            Ok(t) => t,
+                            Err(mut ds) => {
+                                self.diags.append(&mut ds);
+                                return None;
+                            }
+                        };
+                        for t in &mut sub_tokens {
+                            if t.span.line == 1 {
+                                t.span.col = tok.span.col + 2 + expr_start + t.span.col - 1;
+                            }
+                            t.span.line = tok.span.line + t.span.line - 1;
+                        }
+                        let mut sub_parser = Parser {
+                            file: self.file.clone(),
+                            tokens: &sub_tokens,
+                            pos: 0,
+                            diags: Vec::new(),
+                            no_struct_lit: false,
+                        };
+                        let expr = sub_parser.parse_expr();
+                        if !sub_parser.diags.is_empty() {
+                            self.diags.append(&mut sub_parser.diags);
+                            return None;
+                        }
+                        let expr = expr?;
+                        if !matches!(sub_parser.peek().kind, TokenKind::Eof) {
+                            let sp = sub_parser.peek().span;
+                            self.err(sp, "unexpected trailing tokens in f-string expression");
+                            return None;
+                        }
+                        parts.push(FStrPart::Expr(expr));
+                    } else if chars[idx] == '}' {
+                        if idx + 1 < chars.len() && chars[idx + 1] == '}' {
+                            lit.push('}');
+                            idx += 2;
+                            continue;
+                        }
+                        self.err(tok.span, "single '}' in f-string; use '}}' for a literal brace");
+                        return None;
+                    } else {
+                        lit.push(chars[idx]);
+                        idx += 1;
+                    }
+                }
+                if !lit.is_empty() {
+                    parts.push(FStrPart::Literal(lit));
+                }
+                Some(Expr {
+                    kind: ExprKind::FStr(parts),
+                    span: tok.span,
+                })
+            }
             TokenKind::Some => {
                 self.advance();
                 self.expect(TokenKind::LParen, "'(' after Some");
@@ -1955,6 +2108,24 @@ pub fn expr_to_string(expr: &Expr) -> String {
         ExprKind::Float(f) => f.clone(),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("\"{}\"", escape_str(s)),
+        ExprKind::FStr(parts) => {
+            let mut out = String::from("f\"");
+            for part in parts {
+                match part {
+                    FStrPart::Literal(s) => {
+                        let esc = escape_str(s).replace('{', "{{").replace('}', "}}");
+                        out.push_str(&esc);
+                    }
+                    FStrPart::Expr(e) => {
+                        out.push('{');
+                        out.push_str(&expr_to_string(e));
+                        out.push('}');
+                    }
+                }
+            }
+            out.push('"');
+            out
+        }
         ExprKind::Ident(s) => s.clone(),
         ExprKind::Unary { op, expr } => {
             let sym = match op {
@@ -2034,6 +2205,14 @@ pub fn expr_to_string(expr: &Expr) -> String {
             format!("[{}]", es.join(", "))
         }
         ExprKind::MapLit { key_ty, val_ty } => format!("map[{}, {}]()", key_ty.display(), val_ty.display()),
+        ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } => {
+            let op = if *inclusive { "..=" } else { ".." };
+            format!("{}{}{}", expr_to_string(start), op, expr_to_string(end))
+        }
         ExprKind::OptSome(inner) => format!("Some({})", expr_to_string(inner)),
         ExprKind::OptNone => "None".to_string(),
         ExprKind::ResOk(inner) => format!("Ok({})", expr_to_string(inner)),
@@ -2211,7 +2390,7 @@ fn nope() -> i64 { 1 }
         assert!(
             diags
                 .iter()
-                .any(|d| d.message.contains("only supported on struct declarations")),
+                .any(|d| d.message.contains("only supported on struct and enum declarations")),
             "unexpected diags: {:?}",
             diags
         );

@@ -15,6 +15,18 @@
 #include <string.h>
 #include <time.h>
 
+#if defined(ISURUS_RT_BUILD_OBJ)
+#define ISURUS_RT_GLOBAL
+#define ISURUS_RT_API
+#elif defined(ISURUS_RT_USE_OBJ)
+#define ISURUS_RT_GLOBAL extern
+#define ISURUS_RT_API extern
+#else
+#define ISURUS_RT_GLOBAL static
+#define ISURUS_RT_API static inline
+#endif
+
+#if !defined(ISURUS_RT_USE_OBJ) || defined(ISURUS_NEEDS_OS_HEADERS)
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -35,7 +47,8 @@ typedef SOCKET isurus_sock_t;
 typedef int isurus_io_len_t;
 #define ISURUS_INVALID_SOCK INVALID_SOCKET
 #define isurus_close_sock(s) closesocket(s)
-static inline void isurus_net_init(void) {
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API void isurus_net_init(void) {
     static bool isurus_wsa_inited = false;
     if (!isurus_wsa_inited) {
         WSADATA wsa;
@@ -44,6 +57,9 @@ static inline void isurus_net_init(void) {
         }
     }
 }
+#else
+ISURUS_RT_API void isurus_net_init(void);
+#endif
 #else
 #include <pthread.h>
 #include <dirent.h>
@@ -62,7 +78,23 @@ typedef int isurus_sock_t;
 typedef size_t isurus_io_len_t;
 #define ISURUS_INVALID_SOCK (-1)
 #define isurus_close_sock(s) close(s)
-static inline void isurus_net_init(void) {}
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API void isurus_net_init(void) {}
+#else
+ISURUS_RT_API void isurus_net_init(void);
+#endif
+#endif
+#else
+#ifdef _WIN32
+typedef uintptr_t isurus_sock_t;
+typedef int isurus_io_len_t;
+#define ISURUS_INVALID_SOCK ((isurus_sock_t)(~((uintptr_t)0)))
+#else
+typedef int isurus_sock_t;
+typedef size_t isurus_io_len_t;
+#define ISURUS_INVALID_SOCK (-1)
+#endif
+ISURUS_RT_API void isurus_net_init(void);
 #endif
 
 /* The runtime is a header of static inline helpers and most translation units
@@ -108,12 +140,15 @@ static inline int isurus_check_max_bytes(const char* s, size_t max_bytes, size_t
 }
 
 /* Global Perceus RC telemetry (useful for leak & reuse verification) */
-static int64_t isurus_rc_live_allocs = 0;
-static int64_t isurus_rc_in_place_reuses = 0;
-
-/* Set before the first thread starts. Closures can carry any value into a
- * thread, so from then on every reference count is updated atomically. */
-static int isurus_str_rc_mt = 0;
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_GLOBAL int64_t isurus_rc_live_allocs = 0;
+ISURUS_RT_GLOBAL int64_t isurus_rc_in_place_reuses = 0;
+ISURUS_RT_GLOBAL int isurus_str_rc_mt = 0;
+#else
+ISURUS_RT_GLOBAL int64_t isurus_rc_live_allocs;
+ISURUS_RT_GLOBAL int64_t isurus_rc_in_place_reuses;
+ISURUS_RT_GLOBAL int isurus_str_rc_mt;
+#endif
 
 static inline int64_t isurus_rc_add(int64_t* count, int64_t delta) {
     if (!isurus_str_rc_mt) return *count += delta;
@@ -242,6 +277,47 @@ static inline float isurus_f32_abs(float x) {
     return x < 0.0f ? -x : x;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+#define ISURUS_MOCK_UNUSED __attribute__((unused))
+#else
+#define ISURUS_MOCK_UNUSED
+#endif
+typedef void (*isurus_mock_fn_t)(void);
+#if defined(_MSC_VER)
+static __declspec(thread) int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static __declspec(thread) void* isurus_mock_clock_now_ms_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static __declspec(thread) void* isurus_mock_fs_read_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static __declspec(thread) void* isurus_mock_env_get_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static __declspec(thread) void* isurus_mock_http_get_env = NULL;
+static __declspec(thread) isurus_mock_fn_t isurus_mock_csprng_u64_fn = NULL;
+static __declspec(thread) void* isurus_mock_csprng_u64_env = NULL;
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+static _Thread_local ISURUS_MOCK_UNUSED int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_clock_now_ms_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_fs_read_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_env_get_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_http_get_env = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_csprng_u64_fn = NULL;
+static _Thread_local ISURUS_MOCK_UNUSED void* isurus_mock_csprng_u64_env = NULL;
+#else
+static __thread ISURUS_MOCK_UNUSED int64_t (*isurus_mock_clock_now_ms_fn)(void*) = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_clock_now_ms_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_fs_read_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_fs_read_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_env_get_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_env_get_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_http_get_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_http_get_env = NULL;
+static __thread ISURUS_MOCK_UNUSED isurus_mock_fn_t isurus_mock_csprng_u64_fn = NULL;
+static __thread ISURUS_MOCK_UNUSED void* isurus_mock_csprng_u64_env = NULL;
+#endif
+
 /* Checked i64 arithmetic: overflow or division by zero traps with exit code 106. */
 /* === Call-stack trace for runtime traps (zero-oracle no-op under ISURUS_HARDENED) === */
 #if defined(ISURUS_HARDENED)
@@ -278,6 +354,7 @@ static inline void isurus_frame_push(const char* fn_name, const char* file, int 
 static inline void isurus_frame_pop(void) {
     if (isurus_frame_top > 0) isurus_frame_top--;
 }
+
 static inline void isurus_print_stacktrace(void) {
     int n = isurus_frame_top < ISURUS_MAX_FRAMES ? isurus_frame_top : ISURUS_MAX_FRAMES;
     if (n <= 0) return;
@@ -600,30 +677,40 @@ typedef struct {
     bool secret;   /* clear the bytes before freeing, whichever reference drops last */
 } isurus_str_rc_entry;
 
-static isurus_str_rc_entry* isurus_str_rc_tab = NULL;
-static size_t isurus_str_rc_cap = 0U;
-static size_t isurus_str_rc_used = 0U;
-static int64_t isurus_str_rc_live_allocs = 0;
-static uint64_t isurus_str_rc_len_gen = 1U;
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_GLOBAL isurus_str_rc_entry* isurus_str_rc_tab = NULL;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_cap = 0U;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_used = 0U;
+ISURUS_RT_GLOBAL int64_t isurus_str_rc_live_allocs = 0;
+ISURUS_RT_GLOBAL uint64_t isurus_str_rc_len_gen = 1U;
 
 #ifdef _WIN32
 static volatile LONG isurus_str_rc_lock_flag = 0;
-static inline void isurus_str_rc_lock(void) {
+ISURUS_RT_API void isurus_str_rc_lock(void) {
     while (InterlockedCompareExchange(&isurus_str_rc_lock_flag, 1, 0) != 0) {
         Sleep(0);
     }
 }
-static inline void isurus_str_rc_unlock(void) {
+ISURUS_RT_API void isurus_str_rc_unlock(void) {
     InterlockedExchange(&isurus_str_rc_lock_flag, 0);
 }
 #else
 static pthread_mutex_t isurus_str_rc_mu = PTHREAD_MUTEX_INITIALIZER;
-static inline void isurus_str_rc_lock(void) {
+ISURUS_RT_API void isurus_str_rc_lock(void) {
     if (isurus_str_rc_mt) pthread_mutex_lock(&isurus_str_rc_mu);
 }
-static inline void isurus_str_rc_unlock(void) {
+ISURUS_RT_API void isurus_str_rc_unlock(void) {
     if (isurus_str_rc_mt) pthread_mutex_unlock(&isurus_str_rc_mu);
 }
+#endif
+#else
+ISURUS_RT_GLOBAL isurus_str_rc_entry* isurus_str_rc_tab;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_cap;
+ISURUS_RT_GLOBAL size_t isurus_str_rc_used;
+ISURUS_RT_GLOBAL int64_t isurus_str_rc_live_allocs;
+ISURUS_RT_GLOBAL uint64_t isurus_str_rc_len_gen;
+ISURUS_RT_API void isurus_str_rc_lock(void);
+ISURUS_RT_API void isurus_str_rc_unlock(void);
 #endif
 
 static inline size_t isurus_str_rc_hash(uintptr_t p) {
@@ -1006,6 +1093,9 @@ static inline char* isurus_trace_replay_next(const char* expected_kind) {
 }
 
 static inline int64_t isurus_clock_now_ms(void) {
+    if (isurus_mock_clock_now_ms_fn != NULL) {
+        return isurus_mock_clock_now_ms_fn(isurus_mock_clock_now_ms_env);
+    }
     char* rep = isurus_trace_replay_next("CLOCK");
     if (rep) {
         int64_t rv = (int64_t)strtoll(rep, NULL, 10);
@@ -1869,7 +1959,8 @@ static inline void isurus_csprng_fail(const char* msg) {
     exit(107);
 }
 
-static inline void isurus_csprng_fill(uint8_t* buf, size_t len) {
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API void isurus_csprng_fill(uint8_t* buf, size_t len) {
     if (!buf || len == 0) return;
 #ifdef _WIN32
     if (BCryptGenRandom(NULL, buf, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
@@ -1902,6 +1993,9 @@ static inline void isurus_csprng_fill(uint8_t* buf, size_t len) {
     if (got != len) isurus_csprng_fail("short read from /dev/urandom");
 #endif
 }
+#else
+ISURUS_RT_API void isurus_csprng_fill(uint8_t* buf, size_t len);
+#endif
 
 static inline uint64_t isurus_raw_csprng_u64(void) {
     char* rep = isurus_trace_replay_next("RNG");
@@ -1916,6 +2010,13 @@ static inline uint64_t isurus_raw_csprng_u64(void) {
     snprintf(buf, sizeof(buf), "%llu", (unsigned long long)v);
     isurus_trace_record_line("RNG", buf);
     return v;
+}
+
+static inline uint64_t isurus_csprng_u64(void) {
+    if (isurus_mock_csprng_u64_fn != NULL) {
+        return ((uint64_t (*)(void*))isurus_mock_csprng_u64_fn)(isurus_mock_csprng_u64_env);
+    }
+    return isurus_raw_csprng_u64();
 }
 
 static inline void isurus_oom(void) {
@@ -2086,9 +2187,13 @@ static inline void isurus_closure_env_dec(void* env) {
     static inline ELEM_T NAME##_at(NAME v, int64_t idx) { \
         if (!v || idx < 0 || idx >= v->len) isurus_bounds_fail(idx, v ? v->len : 0); \
         return v->data[idx]; \
+    } \
+    static inline ELEM_T NAME##_at_unchecked(NAME v, int64_t idx) { \
+        return v->data[idx]; \
     }
 
 /* Structured Concurrency Scope (Cross-platform: Win32 threads / POSIX pthreads) */
+#if !defined(ISURUS_RT_USE_OBJ) || defined(ISURUS_NEEDS_OS_HEADERS)
 #ifdef _WIN32
 typedef struct {
     void* (*fn)(void*);
@@ -2191,9 +2296,11 @@ static inline void isurus_scope_join(isurus_scope* s) {
     s->cap = 0;
 }
 #endif
+#endif
 
 /* Monotonic timer helpers (Phase D #11 Step 1): unaffected by NTP wall-clock jumps. */
-static inline int64_t isurus_mono_ms(void) {
+#ifndef ISURUS_RT_USE_OBJ
+ISURUS_RT_API int64_t isurus_mono_ms(void) {
 #ifdef _WIN32
     return (int64_t)GetTickCount64();
 #else
@@ -2204,6 +2311,9 @@ static inline int64_t isurus_mono_ms(void) {
     return 0;
 #endif
 }
+#else
+ISURUS_RT_API int64_t isurus_mono_ms(void);
+#endif
 
 static inline int isurus_deadline_expired(int64_t deadline_ms) {
     if (deadline_ms <= 0) return 0;
@@ -7190,6 +7300,77 @@ static inline int isurus_jx_arr_next(isurus_jx_arr_cur* c, const char** vs, cons
     return 1;
 }
 
+/* Iterate the key/value pairs of a validated JSON object range [s, e).
+ * Usage: init with isurus_jx_obj_begin, then call isurus_jx_obj_next until it
+ * returns 0 (end) or -1 (malformed). Each 1 fills key and value token ranges. */
+typedef struct {
+    const char* p;
+    const char* e;
+    int started;
+    int done;
+} isurus_jx_obj_cur;
+
+static inline int isurus_jx_obj_begin(const char* s, const char* e, isurus_jx_obj_cur* c) {
+    if (!s || !e || !c || s >= e) return 0;
+    c->p = s;
+    c->e = e;
+    c->started = 0;
+    c->done = 0;
+    return 1;
+}
+
+static inline int isurus_jx_obj_next(
+    isurus_jx_obj_cur* c,
+    const char** ks,
+    const char** ke,
+    const char** vs,
+    const char** ve
+) {
+    isurus_jx_cur cur;
+    if (!c || !ks || !ke || !vs || !ve || c->p > c->e) return -1;
+    if (c->done) return 0;
+    cur.p = c->p;
+    cur.depth = 0;
+    cur.err = 0;
+    isurus_jx_skip_ws(&cur);
+    if (!c->started) {
+        if (cur.p >= c->e || *cur.p != '{') return -1;
+        cur.p++;
+        c->started = 1;
+        isurus_jx_skip_ws(&cur);
+        if (cur.p < c->e && *cur.p == '}') {
+            c->p = cur.p + 1;
+            c->done = 1;
+            return 0;
+        }
+    } else {
+        if (cur.p < c->e && *cur.p == ',') {
+            cur.p++;
+            isurus_jx_skip_ws(&cur);
+        } else if (cur.p < c->e && *cur.p == '}') {
+            c->p = cur.p + 1;
+            c->done = 1;
+            return 0;
+        } else {
+            return -1;
+        }
+    }
+    if (cur.p >= c->e || *cur.p != '"') return -1;
+    *ks = cur.p;
+    if (!isurus_jx_string(&cur) || cur.p > c->e) return -1;
+    *ke = cur.p;
+    isurus_jx_skip_ws(&cur);
+    if (cur.p >= c->e || *cur.p != ':') return -1;
+    cur.p++;
+    isurus_jx_skip_ws(&cur);
+    if (cur.p >= c->e) return -1;
+    *vs = cur.p;
+    if (!isurus_jx_value(&cur) || cur.p > c->e) return -1;
+    *ve = cur.p;
+    c->p = cur.p;
+    return 1;
+}
+
 /* Find a top-level object member. Assumes valid JSON; returns value token range. */
 static inline int isurus_jx_obj_find(const char* json, const char* key, const char** vs_out, const char** ve_out) {
     isurus_jx_cur c;
@@ -7272,6 +7453,23 @@ static inline int isurus_jx_range_i64(const char* s, const char* e, int64_t* out
     } else {
         *out = (int64_t)acc;
     }
+    return 1;
+}
+
+static inline int isurus_jx_range_u64(const char* s, const char* e, uint64_t* out) {
+    const char* p = s;
+    uint64_t acc = 0;
+    if (!s || !e || !out || s >= e) return 0;
+    if (*p < '0' || *p > '9') return 0;
+    if (*p == '0' && p + 1 < e) return 0; /* leading zero, fraction, or exponent */
+    for (; p < e; p++) {
+        uint64_t d;
+        if (*p < '0' || *p > '9') return 0;
+        d = (uint64_t)(*p - '0');
+        if (acc > (UINT64_MAX - d) / 10ULL) return 0;
+        acc = acc * 10ULL + d;
+    }
+    *out = acc;
     return 1;
 }
 
@@ -9077,6 +9275,658 @@ static inline void isurus_tarpit_close(int64_t handle) {
 }
 #endif /* ISURUS_RT_NEED_DECEPTION */
 
+/* === Binary-Safe Non-Blocking Reactor & Length-Aware HTTP Helpers (Phase B #8) === */
+static inline int64_t isurus_reactor_recv_bytes_n(
+    int64_t fd,
+    uint8_t* dst,
+    size_t max_bytes,
+    size_t* out_len
+) {
+    if (out_len) *out_len = 0U;
+    if (fd < 0 || !dst || max_bytes == 0U) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_ERR;
+        return ISURUS_RECV_ERR;
+    }
+    size_t cap = max_bytes > 1048576U ? 1048576U : max_bytes;
+#ifdef _WIN32
+    int n = recv((SOCKET)(uintptr_t)fd, (char*)dst, (int)cap, 0);
+    if (n > 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_OK;
+        if (out_len) *out_len = (size_t)n;
+        return ISURUS_RECV_OK;
+    }
+    if (n == 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EOF;
+        return ISURUS_RECV_EOF;
+    }
+    if (WSAGetLastError() == WSAEWOULDBLOCK) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EAGAIN;
+        return ISURUS_RECV_EAGAIN;
+    }
+    isurus_reactor_recv_status_tls = ISURUS_RECV_ERR;
+    return ISURUS_RECV_ERR;
+#else
+    ssize_t n = recv((int)fd, (void*)dst, cap, 0);
+    if (n > 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_OK;
+        if (out_len) *out_len = (size_t)n;
+        return ISURUS_RECV_OK;
+    }
+    if (n == 0) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EOF;
+        return ISURUS_RECV_EOF;
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        isurus_reactor_recv_status_tls = ISURUS_RECV_EAGAIN;
+        return ISURUS_RECV_EAGAIN;
+    }
+    isurus_reactor_recv_status_tls = ISURUS_RECV_ERR;
+    return ISURUS_RECV_ERR;
+#endif
+}
+
+static inline int64_t isurus_reactor_send_bytes_n(int64_t fd, const uint8_t* src, size_t len) {
+    if (fd < 0 || (!src && len > 0U)) return -1;
+    if (len == 0U) return 0;
+    size_t chunk = len > 2147483647U ? 2147483647U : len;
+#ifdef _WIN32
+    int n = send((SOCKET)(uintptr_t)fd, (const char*)src, (int)chunk, 0);
+    if (n == SOCKET_ERROR) {
+        if (WSAGetLastError() == WSAEWOULDBLOCK) return 0;
+        return -1;
+    }
+    return (int64_t)n;
+#else
+#if defined(MSG_NOSIGNAL)
+    ssize_t n = send((int)fd, (const void*)src, chunk, MSG_NOSIGNAL);
+#else
+    ssize_t n = send((int)fd, (const void*)src, chunk, 0);
+#endif
+    if (n < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+    return (int64_t)n;
+#endif
+}
+
+static inline isurus_str isurus_http_format_response_len(
+    int64_t status,
+    isurus_str content_type,
+    const char* body,
+    size_t body_len,
+    size_t* out_len
+) {
+    if (out_len) *out_len = 0U;
+    const char* reason = isurus_http_status_reason(status);
+    const char* ct = (content_type && content_type[0] != '\0') ? content_type : "text/plain; charset=utf-8";
+    if (isurus_http_has_crlf(ct)) {
+        char* err = (char*)malloc(1U);
+        if (!err) isurus_oom();
+        err[0] = '\0';
+        return (isurus_str)isurus_arena_track(err);
+    }
+    if (body_len > (size_t)ISURUS_MAX_PARSE_BYTES) {
+        char* err = (char*)malloc(1U);
+        if (!err) isurus_oom();
+        err[0] = '\0';
+        return (isurus_str)isurus_arena_track(err);
+    }
+    size_t hdr_cap = strlen(reason) + strlen(ct) + 128U;
+    char* out = (char*)malloc(hdr_cap + body_len + 1U);
+    if (!out) isurus_oom();
+    int hlen = snprintf(
+        out,
+        hdr_cap,
+        "HTTP/1.1 %lld %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+        (long long)status,
+        reason,
+        ct,
+        body_len
+    );
+    if (hlen < 0 || (size_t)hlen >= hdr_cap) {
+        out[0] = '\0';
+        return (isurus_str)isurus_arena_track(out);
+    }
+    if (body_len > 0U && body != NULL) {
+        memcpy(out + (size_t)hlen, body, body_len);
+    }
+    size_t total = (size_t)hlen + body_len;
+    out[total] = '\0';
+    if (out_len) *out_len = total;
+    return (isurus_str)isurus_arena_track(out);
+}
+
+/* === Strict Bounded HTTP/1.1 Chunked Transfer-Encoding Decoder === */
+static inline int isurus_http_hex_val(unsigned char c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a') + 10;
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A') + 10;
+    return -1;
+}
+
+static inline int isurus_http_decode_chunked(
+    const char* body,
+    size_t len,
+    char** out_buf,
+    size_t* out_len
+) {
+    if (!body || !out_buf || !out_len) return -1;
+    *out_buf = NULL;
+    *out_len = 0U;
+    if (len > (size_t)ISURUS_MAX_PARSE_BYTES) return -1;
+
+    size_t cap = 64U;
+    size_t total = 0U;
+    char* buf = (char*)malloc(cap);
+    if (!buf) isurus_oom();
+
+    size_t pos = 0U;
+    size_t chunks = 0U;
+    bool saw_end = false;
+
+    while (pos < len) {
+        if (chunks >= 65536U) {
+            free(buf);
+            return -1;
+        }
+        chunks++;
+
+        /* Parse hex chunk size (at least one hex digit, no whitespace/sign). */
+        size_t chunk_size = 0U;
+        size_t digits = 0U;
+        while (pos < len) {
+            unsigned char c = (unsigned char)body[pos];
+            int hv = isurus_http_hex_val(c);
+            if (hv < 0) break;
+            if (chunk_size > (((size_t)ISURUS_MAX_PARSE_BYTES) - (size_t)hv) / 16U) {
+                free(buf);
+                return -1;
+            }
+            chunk_size = chunk_size * 16U + (size_t)hv;
+            digits++;
+            pos++;
+        }
+        if (digits == 0U) {
+            free(buf);
+            return -1;
+        }
+
+        /* Optional chunk extensions after ';' up to CRLF. */
+        if (pos < len && body[pos] == ';') {
+            while (pos < len && body[pos] != '\r' && body[pos] != '\n') {
+                if (body[pos] == '\0') {
+                    free(buf);
+                    return -1;
+                }
+                pos++;
+            }
+        }
+
+        /* Require exact \r\n terminating the chunk-size line. */
+        if (pos + 2U > len || body[pos] != '\r' || body[pos + 1U] != '\n') {
+            free(buf);
+            return -1;
+        }
+        pos += 2U;
+
+        if (chunk_size == 0U) {
+            /* Consume optional trailer lines ending with empty \r\n. */
+            size_t trailer_lines = 0U;
+            while (pos + 2U <= len && !(body[pos] == '\r' && body[pos + 1U] == '\n')) {
+                if (trailer_lines >= (size_t)ISURUS_HTTP_MAX_HEADERS) {
+                    free(buf);
+                    return -1;
+                }
+                trailer_lines++;
+                bool found_crlf = false;
+                while (pos < len) {
+                    if (body[pos] == '\0') {
+                        free(buf);
+                        return -1;
+                    }
+                    if (body[pos] == '\r') {
+                        if (pos + 1U < len && body[pos + 1U] == '\n') {
+                            pos += 2U;
+                            found_crlf = true;
+                            break;
+                        }
+                        free(buf);
+                        return -1;
+                    }
+                    if (body[pos] == '\n') {
+                        free(buf);
+                        return -1;
+                    }
+                    pos++;
+                }
+                if (!found_crlf) {
+                    free(buf);
+                    return -1;
+                }
+            }
+            if (pos + 2U > len || body[pos] != '\r' || body[pos + 1U] != '\n') {
+                free(buf);
+                return -1;
+            }
+            pos += 2U;
+            saw_end = true;
+            break;
+        }
+
+        /* Ensure chunk payload + trailing \r\n fit within remaining input. */
+        if (chunk_size > len - pos || (len - pos) - chunk_size < 2U) {
+            free(buf);
+            return -1;
+        }
+        if (total > (size_t)ISURUS_MAX_PARSE_BYTES - chunk_size) {
+            free(buf);
+            return -1;
+        }
+        size_t needed = total + chunk_size + 1U;
+        if (needed > cap) {
+            size_t next_cap = cap;
+            while (next_cap < needed) {
+                if (next_cap > ((size_t)ISURUS_MAX_PARSE_BYTES + 1U) / 2U) {
+                    next_cap = needed;
+                    break;
+                }
+                next_cap *= 2U;
+            }
+            char* grown = (char*)realloc(buf, next_cap);
+            if (!grown) {
+                free(buf);
+                isurus_oom();
+            }
+            buf = grown;
+            cap = next_cap;
+        }
+
+        memcpy(buf + total, body + pos, chunk_size);
+        total += chunk_size;
+        pos += chunk_size;
+
+        if (body[pos] != '\r' || body[pos + 1U] != '\n') {
+            free(buf);
+            return -1;
+        }
+        pos += 2U;
+    }
+
+    if (!saw_end || pos != len) {
+        free(buf);
+        return -1;
+    }
+
+    buf[total] = '\0';
+    *out_buf = buf;
+    *out_len = total;
+    return 0;
+}
+
+static inline char* isurus_raw_http_decode_chunked(isurus_str raw) {
+    if (!raw) return NULL;
+    char* decoded = NULL;
+    size_t decoded_len = 0U;
+    if (isurus_http_decode_chunked(raw, strlen(raw), &decoded, &decoded_len) != 0) {
+        return NULL;
+    }
+    return (char*)isurus_arena_track(decoded);
+}
+
+/* === HTTP/2 Binary Frame Header Parser & Builder (RFC 9113, Strict C99) === */
+#define ISURUS_H2_PREFACE "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+#define ISURUS_H2_PREFACE_LEN 24U
+#define ISURUS_H2_FRAME_HDR_LEN 9U
+#define ISURUS_H2_DEFAULT_MAX_FRAME_SIZE 16384U
+#define ISURUS_H2_MAX_FRAME_SIZE_LIMIT 16777215U
+#define ISURUS_H2_MAX_CONCURRENT_STREAMS 100U
+
+#define ISURUS_H2_FRAME_DATA          0x00U
+#define ISURUS_H2_FRAME_HEADERS       0x01U
+#define ISURUS_H2_FRAME_PRIORITY      0x02U
+#define ISURUS_H2_FRAME_RST_STREAM    0x03U
+#define ISURUS_H2_FRAME_SETTINGS      0x04U
+#define ISURUS_H2_FRAME_PUSH_PROMISE  0x05U
+#define ISURUS_H2_FRAME_PING          0x06U
+#define ISURUS_H2_FRAME_GOAWAY        0x07U
+#define ISURUS_H2_FRAME_WINDOW_UPDATE 0x08U
+#define ISURUS_H2_FRAME_CONTINUATION  0x09U
+
+#define ISURUS_H2_FLAG_ACK         0x01U
+#define ISURUS_H2_FLAG_END_STREAM  0x01U
+#define ISURUS_H2_FLAG_END_HEADERS 0x04U
+#define ISURUS_H2_FLAG_PADDED      0x08U
+#define ISURUS_H2_FLAG_PRIORITY    0x20U
+
+typedef struct {
+    uint32_t length;
+    uint8_t  type;
+    uint8_t  flags;
+    uint32_t stream_id;
+} isurus_h2_frame_hdr;
+
+static inline int isurus_h2_is_preface(const uint8_t* buf, size_t len) {
+    if (!buf || len < ISURUS_H2_PREFACE_LEN) return 0;
+    return memcmp(buf, ISURUS_H2_PREFACE, ISURUS_H2_PREFACE_LEN) == 0 ? 1 : 0;
+}
+
+static inline int isurus_h2_parse_frame_hdr(
+    const uint8_t* buf,
+    size_t len,
+    uint32_t max_frame_size,
+    isurus_h2_frame_hdr* out
+) {
+    if (!buf || !out || len < ISURUS_H2_FRAME_HDR_LEN) return -1;
+    uint32_t limit = max_frame_size == 0U ? ISURUS_H2_DEFAULT_MAX_FRAME_SIZE : max_frame_size;
+    if (limit > ISURUS_H2_MAX_FRAME_SIZE_LIMIT) limit = ISURUS_H2_MAX_FRAME_SIZE_LIMIT;
+
+    uint32_t plen = ((uint32_t)buf[0] << 16) | ((uint32_t)buf[1] << 8) | (uint32_t)buf[2];
+    if (plen > limit) return -1;
+
+    out->length = plen;
+    out->type = buf[3];
+    out->flags = buf[4];
+    out->stream_id = (((uint32_t)(buf[5] & 0x7FU)) << 24)
+                   | ((uint32_t)buf[6] << 16)
+                   | ((uint32_t)buf[7] << 8)
+                   | (uint32_t)buf[8];
+    return 0;
+}
+
+static inline int isurus_h2_encode_frame_hdr(
+    uint8_t* dst,
+    size_t dst_cap,
+    const isurus_h2_frame_hdr* hdr
+) {
+    if (!dst || !hdr || dst_cap < ISURUS_H2_FRAME_HDR_LEN) return -1;
+    if (hdr->length > ISURUS_H2_MAX_FRAME_SIZE_LIMIT) return -1;
+    uint32_t sid = hdr->stream_id & 0x7FFFFFFFU;
+    dst[0] = (uint8_t)((hdr->length >> 16) & 0xFFU);
+    dst[1] = (uint8_t)((hdr->length >> 8) & 0xFFU);
+    dst[2] = (uint8_t)(hdr->length & 0xFFU);
+    dst[3] = hdr->type;
+    dst[4] = hdr->flags;
+    dst[5] = (uint8_t)((sid >> 24) & 0x7FU);
+    dst[6] = (uint8_t)((sid >> 16) & 0xFFU);
+    dst[7] = (uint8_t)((sid >> 8) & 0xFFU);
+    dst[8] = (uint8_t)(sid & 0xFFU);
+    return 0;
+}
+
+static inline int isurus_h2_settings_ack(uint8_t* dst, size_t dst_cap) {
+    isurus_h2_frame_hdr ack;
+    ack.length = 0U;
+    ack.type = ISURUS_H2_FRAME_SETTINGS;
+    ack.flags = ISURUS_H2_FLAG_ACK;
+    ack.stream_id = 0U;
+    if (isurus_h2_encode_frame_hdr(dst, dst_cap, &ack) != 0) return -1;
+    return (int)ISURUS_H2_FRAME_HDR_LEN;
+}
+
+static inline bool isurus_h2_is_preface_str(isurus_str raw) {
+    if (!raw) return false;
+    return isurus_h2_is_preface((const uint8_t*)raw, strlen(raw)) != 0;
+}
+
+static inline int64_t isurus_h2_frame_type_hex(isurus_str hdr_hex) {
+    if (!hdr_hex || strlen(hdr_hex) < 18U) return -1;
+    uint8_t raw[ISURUS_H2_FRAME_HDR_LEN];
+    for (size_t i = 0U; i < ISURUS_H2_FRAME_HDR_LEN; i++) {
+        int hi = isurus_http_hex_val((unsigned char)hdr_hex[i * 2U]);
+        int lo = isurus_http_hex_val((unsigned char)hdr_hex[i * 2U + 1U]);
+        if (hi < 0 || lo < 0) return -1;
+        raw[i] = (uint8_t)((hi << 4) | lo);
+    }
+    isurus_h2_frame_hdr hdr;
+    if (isurus_h2_parse_frame_hdr(raw, ISURUS_H2_FRAME_HDR_LEN, ISURUS_H2_DEFAULT_MAX_FRAME_SIZE, &hdr) != 0) {
+        return -1;
+    }
+    return (int64_t)hdr.type;
+}
+
+/* === TLS C99 Wrapper Shim (packages/ffi_tls, OpenSSL or fail-closed fallback) === */
+#ifdef ISURUS_TLS_ENABLE_OPENSSL
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+
+typedef struct {
+    SSL_CTX* ctx;
+    SSL* ssl;
+    isurus_sock_t sock;
+    bool verify_peer;
+    size_t psk_len;
+} isurus_tls_session_t;
+
+static inline int64_t isurus_tls_connect(
+    isurus_str host,
+    int64_t port,
+    bool verify_peer,
+    int64_t min_version
+) {
+    if (!host || host[0] == '\0' || port < 1 || port > 65535) return 0;
+    isurus_net_init();
+
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%lld", (long long)port);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo* res = NULL;
+    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) return 0;
+
+    isurus_sock_t sock = ISURUS_INVALID_SOCK;
+    for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
+        sock = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sock == ISURUS_INVALID_SOCK) continue;
+        if (connect(sock, rp->ai_addr, (int)rp->ai_addrlen) == 0) break;
+        isurus_close_sock(sock);
+        sock = ISURUS_INVALID_SOCK;
+    }
+    freeaddrinfo(res);
+    if (sock == ISURUS_INVALID_SOCK) return 0;
+
+    SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) {
+        isurus_close_sock(sock);
+        return 0;
+    }
+    int proto = (min_version >= 772) ? TLS1_3_VERSION : TLS1_2_VERSION;
+    SSL_CTX_set_min_proto_version(ctx, proto);
+    if (verify_peer) {
+        SSL_CTX_set_default_verify_paths(ctx);
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    } else {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    }
+
+    SSL* ssl = SSL_new(ctx);
+    if (!ssl) {
+        SSL_CTX_free(ctx);
+        isurus_close_sock(sock);
+        return 0;
+    }
+    SSL_set_tlsext_host_name(ssl, host);
+    SSL_set_fd(ssl, (int)sock);
+    if (SSL_connect(ssl) != 1) {
+        SSL_free(ssl);
+        SSL_CTX_free(ctx);
+        isurus_close_sock(sock);
+        return 0;
+    }
+
+    isurus_tls_session_t* s = (isurus_tls_session_t*)calloc(1U, sizeof(isurus_tls_session_t));
+    if (!s) isurus_oom();
+    s->ctx = ctx;
+    s->ssl = ssl;
+    s->sock = sock;
+    s->verify_peer = verify_peer;
+    s->psk_len = 0U;
+    return (int64_t)(uintptr_t)s;
+}
+
+static inline int64_t isurus_tls_close(int64_t session) {
+    if (session <= 0) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    if (s->ssl) {
+        SSL_shutdown(s->ssl);
+        SSL_free(s->ssl);
+    }
+    if (s->ctx) SSL_CTX_free(s->ctx);
+    if (s->sock != ISURUS_INVALID_SOCK) isurus_close_sock(s->sock);
+    free(s);
+    return 0;
+}
+
+static inline int64_t isurus_tls_send(int64_t session, isurus_str data) {
+    if (session <= 0 || !data) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    size_t len = strlen(data);
+    if (len == 0U) return 0;
+    int n = SSL_write(s->ssl, data, (int)len);
+    return n > 0 ? (int64_t)n : -1;
+}
+
+static inline isurus_str isurus_tls_recv(int64_t session, int64_t max_bytes) {
+    if (max_bytes <= 0) max_bytes = 4096;
+    if (max_bytes > 1048576) max_bytes = 1048576;
+    char* buf = (char*)malloc((size_t)max_bytes + 1U);
+    if (!buf) isurus_oom();
+    if (session <= 0) {
+        buf[0] = '\0';
+        return (isurus_str)isurus_arena_track(buf);
+    }
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    int n = SSL_read(s->ssl, buf, (int)max_bytes);
+    if (n <= 0) {
+        buf[0] = '\0';
+        return (isurus_str)isurus_arena_track(buf);
+    }
+    buf[(size_t)n] = '\0';
+    return (isurus_str)isurus_arena_track(buf);
+}
+
+static inline int64_t isurus_tls_verify_status(int64_t session) {
+    if (session <= 0) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    if (!s->verify_peer) return -1;
+    return SSL_get_verify_result(s->ssl) == X509_V_OK ? 0 : -1;
+}
+
+static inline int64_t isurus_tls_set_psk_len(int64_t session, int64_t key_len) {
+    if (session <= 0 || key_len != 32) return -1;
+    isurus_tls_session_t* s = (isurus_tls_session_t*)(uintptr_t)session;
+    s->psk_len = (size_t)key_len;
+    return 0;
+}
+
+#else /* !ISURUS_TLS_ENABLE_OPENSSL: fail-closed fallback (optional local loopback mock) */
+
+#define ISURUS_TLS_MOCK_MAGIC 0x4953544CU
+
+typedef struct {
+    uint32_t magic;
+    bool verify_peer;
+    int64_t min_version;
+    size_t psk_len;
+    char loopback_buf[1024];
+    size_t loopback_len;
+} isurus_tls_mock_session_t;
+
+static inline int64_t isurus_tls_connect(
+    isurus_str host,
+    int64_t port,
+    bool verify_peer,
+    int64_t min_version
+) {
+    if (!host || host[0] == '\0' || port < 1 || port > 65535) return 0;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    if ((strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0) && min_version >= 771) {
+        isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)calloc(1U, sizeof(isurus_tls_mock_session_t));
+        if (!s) isurus_oom();
+        s->magic = ISURUS_TLS_MOCK_MAGIC;
+        s->verify_peer = verify_peer;
+        s->min_version = min_version;
+        return (int64_t)(uintptr_t)s;
+    }
+#else
+    (void)verify_peer;
+    (void)min_version;
+#endif
+    /* Fail closed when OpenSSL is not linked. */
+    return 0;
+}
+
+static inline int64_t isurus_tls_close(int64_t session) {
+    if (session <= 0) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+        s->magic = 0U;
+        free(s);
+        return 0;
+    }
+#endif
+    return -1;
+}
+
+static inline int64_t isurus_tls_send(int64_t session, isurus_str data) {
+    if (session <= 0 || !data) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+        size_t len = strlen(data);
+        if (len >= sizeof(s->loopback_buf)) len = sizeof(s->loopback_buf) - 1U;
+        memcpy(s->loopback_buf, data, len);
+        s->loopback_buf[len] = '\0';
+        s->loopback_len = len;
+        return (int64_t)len;
+    }
+#endif
+    return -1;
+}
+
+static inline isurus_str isurus_tls_recv(int64_t session, int64_t max_bytes) {
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    if (session > 0 && max_bytes > 0) {
+        isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+        if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+            size_t n = s->loopback_len;
+            if ((size_t)max_bytes < n) n = (size_t)max_bytes;
+            return (isurus_str)isurus_arena_track(isurus_dup_slice(s->loopback_buf, n));
+        }
+    }
+#else
+    (void)session;
+    (void)max_bytes;
+#endif
+    return (isurus_str)isurus_arena_track(isurus_dup_slice("", 0U));
+}
+
+static inline int64_t isurus_tls_verify_status(int64_t session) {
+    if (session <= 0) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC && s->verify_peer) return 0;
+#endif
+    return -1;
+}
+
+static inline int64_t isurus_tls_set_psk_len(int64_t session, int64_t key_len) {
+    if (session <= 0 || key_len != 32) return -1;
+#ifdef ISURUS_TLS_MOCK_LOOPBACK
+    isurus_tls_mock_session_t* s = (isurus_tls_mock_session_t*)(uintptr_t)session;
+    if (s->magic == ISURUS_TLS_MOCK_MAGIC) {
+        s->psk_len = (size_t)key_len;
+        return 0;
+    }
+#endif
+    return -1;
+}
+#endif /* ISURUS_TLS_ENABLE_OPENSSL */
+
 #endif /* ISURUS_RT_NEED_HTTP_WS_T2 */
 /* === ISURUS_RT_SEC:HTTP_WS_T2_END === */
 
@@ -9187,6 +10037,16 @@ static inline int isurus_strbuf_push_i64(isurus_strbuf* sb, int64_t n) {
     return isurus_strbuf_push(sb, tmp + pos, sizeof(tmp) - pos);
 }
 
+static inline int isurus_strbuf_push_u64(isurus_strbuf* sb, uint64_t v) {
+    char tmp[32];
+    size_t pos = sizeof(tmp);
+    do {
+        tmp[--pos] = (char)('0' + (v % 10ULL));
+        v /= 10ULL;
+    } while (v != 0ULL);
+    return isurus_strbuf_push(sb, tmp + pos, sizeof(tmp) - pos);
+}
+
 static inline int isurus_strbuf_push_json_str(isurus_strbuf* sb, const char* s) {
     const char* src = s ? s : "";
     size_t raw_len = 0u;
@@ -9239,6 +10099,11 @@ static inline int isurus_strbuf_push_json_str(isurus_strbuf* sb, const char* s) 
     return 0;
 }
 
+static inline int isurus_strbuf_push_cstr(isurus_strbuf* sb, const char* s) {
+    if (!s) return 0;
+    return isurus_strbuf_push(sb, s, strlen(s));
+}
+
 static inline char* isurus_strbuf_finish_own(const isurus_strbuf* sb) {
     if (!sb || sb->magic != ISURUS_STRBUF_MAGIC) return NULL;
     if (sb->len == SIZE_MAX) return NULL;
@@ -9263,6 +10128,406 @@ static inline void isurus_strbuf_free(isurus_strbuf* sb) {
 
 #endif /* ISURUS_RT_NEED_STRBUF */
 /* === ISURUS_RT_SEC:STRBUF_END === */
+
+/* === ISURUS_RT_SEC:CONCURRENCY_V1_BEGIN === */
+static inline int64_t isurus_mono_now_ns(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, qpc;
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&qpc)) {
+        int64_t sec = qpc.QuadPart / freq.QuadPart;
+        int64_t rem = qpc.QuadPart % freq.QuadPart;
+        return sec * 1000000000LL + (rem * 1000000000LL) / freq.QuadPart;
+    }
+    return (int64_t)GetTickCount64() * 1000000LL;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+    }
+    return 0;
+#endif
+}
+
+static inline int64_t isurus_mono_now_ms(void) {
+    return isurus_mono_ms();
+}
+
+typedef isurus_cancel_token isurus_cancel_t;
+
+static inline isurus_cancel_t* isurus_cancel_new(int64_t timeout_ms) {
+    isurus_cancel_t* tok = (isurus_cancel_t*)malloc(sizeof(isurus_cancel_t));
+    if (!tok) isurus_oom();
+    isurus_cancel_init_deadline(tok, timeout_ms);
+    return tok;
+}
+
+static inline int64_t isurus_cancel_remaining_ms(const isurus_cancel_t* tok) {
+    if (!tok) return 0;
+    if (isurus_cancel_is_cancelled(tok)) return 0;
+    if (tok->deadline_ms <= 0) return -1;
+    int64_t rem = tok->deadline_ms - isurus_mono_now_ms();
+    return rem > 0 ? rem : 0;
+}
+
+static inline void isurus_cancel_free(isurus_cancel_t* tok) {
+    free(tok);
+}
+
+/* Min-heap timer wheel */
+typedef struct {
+    int64_t deadline_ms;
+    int64_t id;
+} isurus_timer_entry;
+
+typedef struct {
+    isurus_timer_entry* heap;
+    int64_t len;
+    int64_t cap;
+    int64_t next_id;
+#ifdef _WIN32
+    CRITICAL_SECTION mu;
+#else
+    pthread_mutex_t mu;
+#endif
+} isurus_timer_t;
+
+static inline int isurus_timer_less(isurus_timer_entry a, isurus_timer_entry b) {
+    if (a.deadline_ms != b.deadline_ms) return a.deadline_ms < b.deadline_ms;
+    return a.id < b.id;
+}
+
+static inline void isurus_timer_sift_up(isurus_timer_entry* h, int64_t idx) {
+    while (idx > 0) {
+        int64_t parent = (idx - 1) / 2;
+        if (!isurus_timer_less(h[idx], h[parent])) break;
+        isurus_timer_entry tmp = h[idx];
+        h[idx] = h[parent];
+        h[parent] = tmp;
+        idx = parent;
+    }
+}
+
+static inline void isurus_timer_sift_down(isurus_timer_entry* h, int64_t len, int64_t idx) {
+    while (1) {
+        int64_t left = 2 * idx + 1;
+        int64_t right = 2 * idx + 2;
+        int64_t smallest = idx;
+        if (left < len && isurus_timer_less(h[left], h[smallest])) smallest = left;
+        if (right < len && isurus_timer_less(h[right], h[smallest])) smallest = right;
+        if (smallest == idx) break;
+        isurus_timer_entry tmp = h[idx];
+        h[idx] = h[smallest];
+        h[smallest] = tmp;
+        idx = smallest;
+    }
+}
+
+static inline isurus_timer_t* isurus_timer_new(void) {
+    isurus_timer_t* tw = (isurus_timer_t*)malloc(sizeof(isurus_timer_t));
+    if (!tw) isurus_oom();
+    tw->heap = NULL;
+    tw->len = 0;
+    tw->cap = 0;
+    tw->next_id = 1;
+#ifdef _WIN32
+    InitializeCriticalSection(&tw->mu);
+#else
+    pthread_mutex_init(&tw->mu, NULL);
+#endif
+    return tw;
+}
+
+static inline void isurus_timer_close(isurus_timer_t* tw) {
+    if (!tw) return;
+#ifdef _WIN32
+    DeleteCriticalSection(&tw->mu);
+#else
+    pthread_mutex_destroy(&tw->mu);
+#endif
+    free(tw->heap);
+    free(tw);
+}
+
+static inline int64_t isurus_timer_schedule(isurus_timer_t* tw, int64_t delay_ms) {
+    if (!tw) return -1;
+    int64_t now = isurus_mono_now_ms();
+    int64_t d = delay_ms > 0 ? delay_ms : 0;
+    int64_t deadline = (d > INT64_MAX - now) ? INT64_MAX : (now + d);
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    if (tw->len >= tw->cap) {
+        int64_t ncap = tw->cap == 0 ? 16 : tw->cap * 2;
+        isurus_timer_entry* nh = (isurus_timer_entry*)realloc(tw->heap, (size_t)ncap * sizeof(isurus_timer_entry));
+        if (!nh) isurus_oom();
+        tw->heap = nh;
+        tw->cap = ncap;
+    }
+    int64_t id = tw->next_id++;
+    tw->heap[tw->len].deadline_ms = deadline;
+    tw->heap[tw->len].id = id;
+    isurus_timer_sift_up(tw->heap, tw->len);
+    tw->len++;
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return id;
+}
+
+static inline int64_t isurus_timer_cancel(isurus_timer_t* tw, int64_t id) {
+    if (!tw || id <= 0) return 0;
+    int64_t found = 0;
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    for (int64_t i = 0; i < tw->len; i++) {
+        if (tw->heap[i].id == id) {
+            found = 1;
+            tw->len--;
+            if (i < tw->len) {
+                tw->heap[i] = tw->heap[tw->len];
+                isurus_timer_sift_up(tw->heap, i);
+                isurus_timer_sift_down(tw->heap, tw->len, i);
+            }
+            break;
+        }
+    }
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return found;
+}
+
+static inline int64_t isurus_timer_next_timeout_ms(isurus_timer_t* tw, int64_t max_ms) {
+    if (!tw) return max_ms;
+    int64_t out = max_ms;
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    if (tw->len > 0) {
+        int64_t now = isurus_mono_now_ms();
+        int64_t rem = tw->heap[0].deadline_ms - now;
+        if (rem <= 0) {
+            out = 0;
+        } else if (max_ms < 0 || rem < max_ms) {
+            out = rem;
+        }
+    }
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return out;
+}
+
+static inline int64_t isurus_timer_pop_expired(isurus_timer_t* tw) {
+    if (!tw) return 0;
+    int64_t id = 0;
+#ifdef _WIN32
+    EnterCriticalSection(&tw->mu);
+#else
+    pthread_mutex_lock(&tw->mu);
+#endif
+    if (tw->len > 0) {
+        int64_t now = isurus_mono_now_ms();
+        if (tw->heap[0].deadline_ms <= now) {
+            id = tw->heap[0].id;
+            tw->len--;
+            if (tw->len > 0) {
+                tw->heap[0] = tw->heap[tw->len];
+                isurus_timer_sift_down(tw->heap, tw->len, 0);
+            }
+        }
+    }
+#ifdef _WIN32
+    LeaveCriticalSection(&tw->mu);
+#else
+    pthread_mutex_unlock(&tw->mu);
+#endif
+    return id;
+}
+
+/* Thread-safe bounded generic channel */
+#ifdef _WIN32
+#define ISURUS_CHAN_SYNC_FIELDS \
+    CRITICAL_SECTION mu; \
+    CONDITION_VARIABLE not_full; \
+    CONDITION_VARIABLE not_empty;
+#define ISURUS_CHAN_SYNC_INIT(c) \
+    InitializeCriticalSection(&(c)->mu); \
+    InitializeConditionVariable(&(c)->not_full); \
+    InitializeConditionVariable(&(c)->not_empty);
+#define ISURUS_CHAN_SYNC_DESTROY(c) \
+    DeleteCriticalSection(&(c)->mu);
+#define ISURUS_CHAN_LOCK(c) EnterCriticalSection(&(c)->mu)
+#define ISURUS_CHAN_UNLOCK(c) LeaveCriticalSection(&(c)->mu)
+#define ISURUS_CHAN_WAIT_NOT_FULL(c) SleepConditionVariableCS(&(c)->not_full, &(c)->mu, INFINITE)
+#define ISURUS_CHAN_WAIT_NOT_EMPTY(c) SleepConditionVariableCS(&(c)->not_empty, &(c)->mu, INFINITE)
+#define ISURUS_CHAN_SIGNAL_NOT_FULL(c) WakeConditionVariable(&(c)->not_full)
+#define ISURUS_CHAN_SIGNAL_NOT_EMPTY(c) WakeConditionVariable(&(c)->not_empty)
+#define ISURUS_CHAN_BCAST_ALL(c) do { WakeAllConditionVariable(&(c)->not_full); WakeAllConditionVariable(&(c)->not_empty); } while (0)
+#else
+#define ISURUS_CHAN_SYNC_FIELDS \
+    pthread_mutex_t mu; \
+    pthread_cond_t not_full; \
+    pthread_cond_t not_empty;
+#define ISURUS_CHAN_SYNC_INIT(c) \
+    pthread_mutex_init(&(c)->mu, NULL); \
+    pthread_cond_init(&(c)->not_full, NULL); \
+    pthread_cond_init(&(c)->not_empty, NULL);
+#define ISURUS_CHAN_SYNC_DESTROY(c) \
+    pthread_cond_destroy(&(c)->not_full); \
+    pthread_cond_destroy(&(c)->not_empty); \
+    pthread_mutex_destroy(&(c)->mu);
+#define ISURUS_CHAN_LOCK(c) pthread_mutex_lock(&(c)->mu)
+#define ISURUS_CHAN_UNLOCK(c) pthread_mutex_unlock(&(c)->mu)
+#define ISURUS_CHAN_WAIT_NOT_FULL(c) pthread_cond_wait(&(c)->not_full, &(c)->mu)
+#define ISURUS_CHAN_WAIT_NOT_EMPTY(c) pthread_cond_wait(&(c)->not_empty, &(c)->mu)
+#define ISURUS_CHAN_SIGNAL_NOT_FULL(c) pthread_cond_signal(&(c)->not_full)
+#define ISURUS_CHAN_SIGNAL_NOT_EMPTY(c) pthread_cond_signal(&(c)->not_empty)
+#define ISURUS_CHAN_BCAST_ALL(c) do { pthread_cond_broadcast(&(c)->not_full); pthread_cond_broadcast(&(c)->not_empty); } while (0)
+#endif
+
+#define ISURUS_DEFINE_CHAN_EX(NAME, T, OPT_T, INC_FN, DEC_FN) \
+    typedef struct { \
+        isurus_rc_hdr hdr; \
+        T* buf; \
+        int64_t cap; \
+        int64_t head; \
+        int64_t tail; \
+        int64_t len; \
+        bool closed; \
+        ISURUS_CHAN_SYNC_FIELDS \
+    } NAME##_buf; \
+    typedef NAME##_buf* NAME; \
+    static inline NAME NAME##_new(int64_t cap) { \
+        isurus_str_rc_mt = 1; \
+        int64_t c_cap = cap < 1 ? 1 : cap; \
+        NAME c = (NAME)malloc(sizeof(NAME##_buf)); \
+        if (!c) isurus_oom(); \
+        c->hdr.rc = 1; \
+        c->cap = c_cap; \
+        c->head = 0; \
+        c->tail = 0; \
+        c->len = 0; \
+        c->closed = false; \
+        c->buf = (T*)calloc((size_t)c_cap, sizeof(T)); \
+        if (!c->buf) isurus_oom(); \
+        ISURUS_CHAN_SYNC_INIT(c); \
+        (void)isurus_rc_add(&isurus_rc_live_allocs, 1); \
+        return c; \
+    } \
+    static inline NAME NAME##_inc(NAME c) { \
+        if (c) (void)isurus_rc_add(&c->hdr.rc, 1); \
+        return c; \
+    } \
+    static inline void NAME##_dec(NAME c) { \
+        if (!c) return; \
+        if (isurus_rc_add(&c->hdr.rc, -1) == 0) { \
+            for (int64_t i = 0; i < c->len; i++) { \
+                int64_t idx = (c->head + i) % c->cap; \
+                DEC_FN(c->buf[idx]); \
+            } \
+            free(c->buf); \
+            ISURUS_CHAN_SYNC_DESTROY(c); \
+            free(c); \
+            (void)isurus_rc_add(&isurus_rc_live_allocs, -1); \
+        } \
+    } \
+    static inline bool NAME##_send(NAME c, T val) { \
+        if (!c) return false; \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == c->cap && !c->closed) { \
+            ISURUS_CHAN_WAIT_NOT_FULL(c); \
+        } \
+        if (c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return false; \
+        } \
+        INC_FN(val); \
+        c->buf[c->tail] = val; \
+        c->tail = (c->tail + 1) % c->cap; \
+        c->len++; \
+        ISURUS_CHAN_SIGNAL_NOT_EMPTY(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return true; \
+    } \
+    static inline bool NAME##_try_send(NAME c, T val) { \
+        if (!c) return false; \
+        ISURUS_CHAN_LOCK(c); \
+        if (c->closed || c->len == c->cap) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return false; \
+        } \
+        INC_FN(val); \
+        c->buf[c->tail] = val; \
+        c->tail = (c->tail + 1) % c->cap; \
+        c->len++; \
+        ISURUS_CHAN_SIGNAL_NOT_EMPTY(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return true; \
+    } \
+    static inline OPT_T NAME##_recv(NAME c) { \
+        if (!c) return OPT_T##_none(); \
+        ISURUS_CHAN_LOCK(c); \
+        while (c->len == 0 && !c->closed) { \
+            ISURUS_CHAN_WAIT_NOT_EMPTY(c); \
+        } \
+        if (c->len == 0 && c->closed) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return OPT_T##_none(); \
+        } \
+        T val = c->buf[c->head]; \
+        c->head = (c->head + 1) % c->cap; \
+        c->len--; \
+        ISURUS_CHAN_SIGNAL_NOT_FULL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return OPT_T##_some(val); \
+    } \
+    static inline OPT_T NAME##_try_recv(NAME c) { \
+        if (!c) return OPT_T##_none(); \
+        ISURUS_CHAN_LOCK(c); \
+        if (c->len == 0) { \
+            ISURUS_CHAN_UNLOCK(c); \
+            return OPT_T##_none(); \
+        } \
+        T val = c->buf[c->head]; \
+        c->head = (c->head + 1) % c->cap; \
+        c->len--; \
+        ISURUS_CHAN_SIGNAL_NOT_FULL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+        return OPT_T##_some(val); \
+    } \
+    static inline void NAME##_close(NAME c) { \
+        if (!c) return; \
+        ISURUS_CHAN_LOCK(c); \
+        c->closed = true; \
+        ISURUS_CHAN_BCAST_ALL(c); \
+        ISURUS_CHAN_UNLOCK(c); \
+    } \
+    static inline int64_t NAME##_len(NAME c) { \
+        if (!c) return 0; \
+        ISURUS_CHAN_LOCK(c); \
+        int64_t l = c->len; \
+        ISURUS_CHAN_UNLOCK(c); \
+        return l; \
+    }
+
+#define ISURUS_DEFINE_CHAN(NAME, T, INC_FN, DEC_FN) \
+    ISURUS_DEFINE_OPT(NAME##_opt, T) \
+    ISURUS_DEFINE_CHAN_EX(NAME, T, NAME##_opt, INC_FN, DEC_FN)
+/* === ISURUS_RT_SEC:CONCURRENCY_V1_END === */
 
 #if defined(__clang__)
 #pragma clang diagnostic pop

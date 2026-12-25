@@ -218,6 +218,14 @@ pub extern "C" fn isurus_rt_vec_get(vec_handle: i64, idx: i64) -> i64 {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn isurus_rt_vec_get_unchecked(vec_handle: i64, idx: i64) -> i64 {
+    unsafe {
+        let v = &*(vec_handle as *const Vec<i64>);
+        *v.get_unchecked(idx as usize)
+    }
+}
+
 /// Bounds-checked element write; traps with exit code `102` if out of bounds.
 #[no_mangle]
 pub extern "C" fn isurus_rt_vec_set(vec_handle: i64, idx: i64, val: i64) {

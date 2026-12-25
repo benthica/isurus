@@ -75,10 +75,13 @@ fn print_usage() {
     eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
     eprintln!("  isurus build [--debug | -g] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
     eprintln!("  isurus run [--debug | -g] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus repl [--script <file>] [--jit | --backend <auto|cranelift|c99>]");
     eprintln!("  isurus emit-c [--debug] [--hardened] <file.isr>");
     eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wgsl> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
     eprintln!("  isurus run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus dev [--watch | --no-watch | --once] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--debounce-ms <N>] [--max-reloads <N>] [<file.isr>] [-- <args...>]");
     eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
+    eprintln!("  isurus cache stats [--manifest <isurus.toml>] [--json]");
     eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
 
@@ -211,6 +214,9 @@ fn compile_to_bin(
         });
     let cache_path = out_path.with_extension("isurus_hash");
     let final_out = cc::target_exe_path(out_path, target);
+    if cache_enabled {
+        cache::record_mod_cache_tree(&project_root, Path::new(src_path));
+    }
     if let Some(fp) = &fingerprint {
         if cache::try_hit(&project_root, fp, &final_out) {
             let _ = fs::write(&cache_path, &fp[..16]);
@@ -258,7 +264,30 @@ fn compile_to_bin(
         }
     }
 
-    let res = cc::compile_c_target(&tmp_c, out_path, opt, target);
+    let rt_obj = cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target);
+    if rt_obj.is_some() {
+        let user_code = c_code
+            .split("#pragma clang diagnostic push")
+            .nth(1)
+            .unwrap_or(&c_code);
+        let needs_os = user_code.contains("isurus_scope")
+            || user_code.contains("isurus_tcp_")
+            || user_code.contains("isurus_reactor_")
+            || user_code.contains("isurus_raw_fs_")
+            || user_code.contains("isurus_raw_proc_")
+            || user_code.contains("isurus_signal_")
+            || user_code.contains("isurus_chan_")
+            || user_code.contains("isurus_cancel_")
+            || user_code.contains("isurus_timer_")
+            || user_code.contains("isurus_tarpit_");
+        let mut hdr = String::from("#define ISURUS_RT_USE_OBJ 1\n");
+        if needs_os {
+            hdr.push_str("#define ISURUS_NEEDS_OS_HEADERS 1\n");
+        }
+        let _ = fs::write(&tmp_c, format!("{}{}", hdr, c_code));
+    }
+
+    let res = cc::compile_c_target_with_rt(&tmp_c, out_path, opt, target, rt_obj.as_deref());
     let _ = fs::remove_file(&tmp_c);
 
     match res {
@@ -694,6 +723,360 @@ fn print_diags(diags: &[diag::Diagnostic], ai_mode: bool) {
     } else {
         for d in diags {
             eprintln!("{}", d.format_human());
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct DevFileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+fn read_dev_file_stamp(path: &Path) -> Option<DevFileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some(DevFileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+    })
+}
+
+struct DevContext {
+    src_path: String,
+    pol: policy::CapabilityPolicy,
+    manifest_path: Option<PathBuf>,
+    manifest_opt: Option<manifest::Manifest>,
+    load_ctx: loader::LoadContext,
+    project_root: PathBuf,
+    bin_name: String,
+}
+
+fn resolve_dev_context(parsed: &ParsedArgs) -> Result<DevContext, i32> {
+    let (src_path, pol, manifest_opt) = match resolve_target_and_policy(parsed) {
+        Ok(v) => v,
+        Err(diags) => {
+            print_diags(&diags, parsed.ai_mode);
+            return Err(1);
+        }
+    };
+    let manifest_path = resolve_manifest_path(parsed);
+    let mut load_ctx = loader::LoadContext::default();
+    if let (Some(mp), Some(m)) = (manifest_path.as_deref(), manifest_opt.as_ref()) {
+        match verify_lock_preflight(mp, m) {
+            Ok(ctx) => load_ctx = ctx,
+            Err(diags) => {
+                print_diags(&diags, parsed.ai_mode);
+                return Err(1);
+            }
+        }
+    }
+    let project_root = manifest_path
+        .as_deref()
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| {
+            Path::new(&src_path)
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+    let bin_name = if let Some(ref m) = manifest_opt {
+        m.name.clone()
+    } else {
+        Path::new(&src_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("app")
+            .to_string()
+    };
+    Ok(DevContext {
+        src_path,
+        pol,
+        manifest_path,
+        manifest_opt,
+        load_ctx,
+        project_root,
+        bin_name,
+    })
+}
+
+fn refresh_watched_files(
+    ctx: &DevContext,
+    watched: &mut std::collections::BTreeSet<PathBuf>,
+) {
+    for f in loader::collect_module_files(&ctx.src_path, Some(&ctx.load_ctx)) {
+        watched.insert(f);
+    }
+    if let Some(ref mp) = ctx.manifest_path {
+        watched.insert(mp.clone());
+    }
+    let lock_path = ctx.project_root.join("isurus.lock");
+    if lock_path.is_file() {
+        watched.insert(lock_path);
+    }
+}
+
+fn cleanup_dev_binary(bin_path: &Path) {
+    let _ = fs::remove_file(bin_path);
+    let _ = fs::remove_file(bin_path.with_extension("isurus_hash"));
+}
+
+fn build_dev_generation(
+    ctx: &DevContext,
+    parsed: &ParsedArgs,
+    dev_dir: &Path,
+    gen: u64,
+) -> Result<PathBuf, ()> {
+    let out_base = dev_dir.join(format!("{}_gen{}", ctx.bin_name, gen));
+    let bin_path = cc::exe_path(&out_base);
+    let manifest_ctx = ctx
+        .manifest_path
+        .as_deref()
+        .zip(ctx.manifest_opt.as_ref());
+    let code = compile_to_bin(
+        &ctx.src_path,
+        &out_base,
+        &ctx.pol,
+        parsed.release,
+        parsed.hardened,
+        parsed.debug,
+        None,
+        !parsed.no_cache,
+        manifest_ctx,
+        Some(&ctx.load_ctx),
+    );
+    if code != 0 {
+        cleanup_dev_binary(&bin_path);
+        Err(())
+    } else {
+        Ok(bin_path)
+    }
+}
+
+fn stop_dev_child(
+    active_child: &mut Option<std::process::Child>,
+    active_bin: &mut Option<PathBuf>,
+) {
+    if let Some(mut child) = active_child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if let Some(bin) = active_bin.take() {
+        cleanup_dev_binary(&bin);
+    }
+}
+
+fn cmd_dev(args: &[String]) -> i32 {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::time::{Duration, Instant};
+
+    let mut watch = true;
+    let mut debounce_ms: u64 = 150;
+    let mut max_reloads: Option<usize> = None;
+    let mut filtered_args: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--" {
+            filtered_args.extend_from_slice(&args[i..]);
+            break;
+        }
+        match args[i].as_str() {
+            "--watch" => watch = true,
+            "--no-watch" | "--once" => watch = false,
+            "--debounce-ms" if i + 1 < args.len() => {
+                match args[i + 1].parse::<u64>() {
+                    Ok(ms) => debounce_ms = ms,
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --debounce-ms value '{}'", args[i + 1]);
+                        return 1;
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--debounce-ms=") => {
+                let val = &s["--debounce-ms=".len()..];
+                match val.parse::<u64>() {
+                    Ok(ms) => debounce_ms = ms,
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --debounce-ms value '{}'", val);
+                        return 1;
+                    }
+                }
+            }
+            "--max-reloads" if i + 1 < args.len() => {
+                match args[i + 1].parse::<usize>() {
+                    Ok(n) => max_reloads = Some(n),
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --max-reloads value '{}'", args[i + 1]);
+                        return 1;
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("--max-reloads=") => {
+                let val = &s["--max-reloads=".len()..];
+                match val.parse::<usize>() {
+                    Ok(n) => max_reloads = Some(n),
+                    Err(_) => {
+                        eprintln!("isurus dev: invalid --max-reloads value '{}'", val);
+                        return 1;
+                    }
+                }
+            }
+            _ => filtered_args.push(args[i].clone()),
+        }
+        i += 1;
+    }
+
+    let parsed = parse_common_args(&filtered_args);
+    let mut ctx = match resolve_dev_context(&parsed) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+
+    let dev_dir = ctx.project_root.join(".isr").join("dev");
+    if let Err(e) = fs::create_dir_all(&dev_dir) {
+        eprintln!(
+            "isurus dev: failed to create dev build directory '{}': {}",
+            dev_dir.display(),
+            e
+        );
+        return 1;
+    }
+
+    let mut gen: u64 = 0;
+
+    if !watch {
+        let bin_path = match build_dev_generation(&ctx, &parsed, &dev_dir, gen) {
+            Ok(p) => p,
+            Err(()) => return 1,
+        };
+        let status = Command::new(&bin_path).args(&parsed.pass_args).status();
+        cleanup_dev_binary(&bin_path);
+        return match status {
+            Ok(s) => s.code().unwrap_or(0),
+            Err(e) => {
+                eprintln!("isurus dev: failed to run binary: {}", e);
+                1
+            }
+        };
+    }
+
+    let mut active_child: Option<std::process::Child> = None;
+    let mut active_bin: Option<PathBuf> = None;
+
+    match build_dev_generation(&ctx, &parsed, &dev_dir, gen) {
+        Ok(bin_path) => match Command::new(&bin_path).args(&parsed.pass_args).spawn() {
+            Ok(child) => {
+                active_child = Some(child);
+                active_bin = Some(bin_path);
+            }
+            Err(e) => {
+                eprintln!("isurus dev: failed to start binary: {}", e);
+                cleanup_dev_binary(&bin_path);
+            }
+        },
+        Err(()) => {
+            eprintln!("[isurus dev] initial build failed; watching for changes...");
+        }
+    }
+
+    let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
+    refresh_watched_files(&ctx, &mut watched);
+    let mut stamps: BTreeMap<PathBuf, Option<DevFileStamp>> = BTreeMap::new();
+    for p in &watched {
+        stamps.insert(p.clone(), read_dev_file_stamp(p));
+    }
+
+    let poll_ms = debounce_ms.clamp(25, 150);
+    let mut pending_change: Option<(PathBuf, Instant)> = None;
+    let mut reloads: usize = 0;
+
+    loop {
+        if let Some(child) = active_child.as_mut() {
+            if let Ok(Some(_)) = child.try_wait() {
+                active_child = None;
+                if let Some(bin) = active_bin.take() {
+                    cleanup_dev_binary(&bin);
+                }
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(poll_ms));
+
+        for p in &watched {
+            let cur = read_dev_file_stamp(p);
+            let changed = stamps.get(p).map(|prev| prev != &cur).unwrap_or(true);
+            if changed {
+                stamps.insert(p.clone(), cur);
+                pending_change = Some((p.clone(), Instant::now()));
+            }
+        }
+
+        let ready = pending_change
+            .as_ref()
+            .map(|(_, since)| since.elapsed() >= Duration::from_millis(debounce_ms))
+            .unwrap_or(false);
+        if !ready {
+            continue;
+        }
+
+        let (changed_path, _) = pending_change.take().unwrap();
+        eprintln!(
+            "[isurus dev] change detected in {}, rebuilding...",
+            changed_path.display()
+        );
+
+        if let Ok(new_ctx) = resolve_dev_context(&parsed) {
+            ctx = new_ctx;
+        }
+        refresh_watched_files(&ctx, &mut watched);
+        for p in &watched {
+            stamps.insert(p.clone(), read_dev_file_stamp(p));
+        }
+
+        gen += 1;
+        match build_dev_generation(&ctx, &parsed, &dev_dir, gen) {
+            Ok(new_bin) => {
+                stop_dev_child(&mut active_child, &mut active_bin);
+                match Command::new(&new_bin).args(&parsed.pass_args).spawn() {
+                    Ok(child) => {
+                        active_child = Some(child);
+                        active_bin = Some(new_bin);
+                    }
+                    Err(e) => {
+                        eprintln!("isurus dev: failed to restart binary: {}", e);
+                        cleanup_dev_binary(&new_bin);
+                    }
+                }
+                reloads += 1;
+                if let Some(max) = max_reloads {
+                    if reloads >= max {
+                        if let Some(child) = active_child.as_mut() {
+                            let deadline = Instant::now() + Duration::from_millis(1000);
+                            while Instant::now() < deadline {
+                                if let Ok(Some(_)) = child.try_wait() {
+                                    active_child = None;
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        }
+                        stop_dev_child(&mut active_child, &mut active_bin);
+                        return 0;
+                    }
+                }
+            }
+            Err(()) => {
+                if active_child.is_some() {
+                    eprintln!("[isurus dev] build failed; keeping previous process running");
+                } else {
+                    eprintln!("[isurus dev] build failed; watching for changes...");
+                }
+            }
         }
     }
 }
@@ -1950,6 +2333,9 @@ fn main() {
         "cap-diff" => {
             exit(cmd_cap_diff(&args[2..]));
         }
+        "repl" => {
+            exit(cmd_repl(&args[2..]));
+        }
         "doctor" => {
             exit(cmd_doctor(&args[2..]));
         }
@@ -2349,7 +2735,9 @@ fn main() {
                         .map(|d| d.to_path_buf())
                         .unwrap_or_else(|| PathBuf::from("."))
                 });
-            let check_cache_key = if !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0") {
+            let cache_enabled = !parsed.no_cache
+                && !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
+            let check_cache_key = if cache_enabled {
                 if let Ok(tree) = pkg::collect_module_tree(Path::new(&path)) {
                     let pol_hdr = build_policy_header(&pol);
                     let mut root_hash = String::new();
@@ -2357,12 +2745,27 @@ fn main() {
                     for (k, bytes) in &tree {
                         let s = String::from_utf8_lossy(bytes);
                         let sh = cache::compute_module_source_hash(k, &s);
+                        let mod_hash = cache::compute_mod_cache_hash(&s);
+                        let need_meta = !cache::mod_meta_path(&project_root, &mod_hash).is_file();
                         if root_hash.is_empty() {
                             root_hash = sh;
-                        } else if let Some((_, ih)) = cache::get_cached_ast(&sh) {
+                            if need_meta {
+                                if let Ok(toks) = lexer::tokenize(k, &s) {
+                                    if let Ok(m) = parser::parse_module(k, &toks) {
+                                        let _ = cache::store_mod_cache_meta(&project_root, &mod_hash, &m);
+                                    }
+                                }
+                            }
+                        } else if let Some((cached_m, ih)) = cache::get_cached_ast(&sh) {
+                            if need_meta {
+                                let _ = cache::store_mod_cache_meta(&project_root, &mod_hash, &cached_m);
+                            }
                             dep_ifaces.push(ih);
                         } else if let Ok(toks) = lexer::tokenize(k, &s) {
                             if let Ok(m) = parser::parse_module(k, &toks) {
+                                if need_meta {
+                                    let _ = cache::store_mod_cache_meta(&project_root, &mod_hash, &m);
+                                }
                                 let ih = cache::put_cached_ast(Some(&project_root), &sh, &m);
                                 dep_ifaces.push(ih);
                             } else {
@@ -3131,24 +3534,72 @@ fn main() {
         }
         "cache" => {
             if args.get(2).map(String::as_str) == Some("stats") {
-                let st = cache::module_stats();
-                let mod_dir = cache::modules_dir(Path::new("."));
-                let (mut iface_cnt, mut check_cnt) = (0usize, 0usize);
-                if let Ok(rd) = fs::read_dir(&mod_dir) {
-                    for e in rd.flatten() {
-                        if let Some(n) = e.file_name().to_str() {
-                            if n.ends_with(".iface") {
-                                iface_cnt += 1;
-                            } else if n.ends_with(".check") {
-                                check_cnt += 1;
+                let mut manifest_opt: Option<String> = None;
+                let mut json_mode = false;
+                let mut i = 3;
+                while i < args.len() {
+                    match args[i].as_str() {
+                        "--manifest" => {
+                            i += 1;
+                            if i >= args.len() {
+                                eprintln!("isurus cache stats: --manifest requires a path");
+                                exit(1);
                             }
+                            manifest_opt = Some(args[i].clone());
+                        }
+                        "--json" => json_mode = true,
+                        other => {
+                            eprintln!("isurus cache stats: unknown argument '{}'", other);
+                            exit(1);
                         }
                     }
+                    i += 1;
                 }
-                println!(
-                    "isurus cache stats: ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
-                    st.ast_hits, st.ast_misses, st.check_hits, iface_cnt, check_cnt
-                );
+                let project_root = if let Some(mp) = manifest_opt {
+                    Path::new(&mp)
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| PathBuf::from("."))
+                } else {
+                    PathBuf::from(".")
+                };
+                let stats = cache::cache_stats(&project_root);
+                if json_mode {
+                    println!(
+                        "{{\"total_entries\":{},\"total_bytes\":{},\"rt_cache\":{{\"entries\":{},\"bytes\":{}}},\"build_cache\":{{\"entries\":{},\"bytes\":{}}},\"mod_cache\":{{\"entries\":{},\"bytes\":{}}},\"ast_hits\":{},\"ast_misses\":{},\"check_hits\":{},\"disk_ifaces\":{},\"disk_checks\":{}}}",
+                        stats.total_entries,
+                        stats.total_bytes,
+                        stats.rt_cache.entries,
+                        stats.rt_cache.bytes,
+                        stats.build_cache.entries,
+                        stats.build_cache.bytes,
+                        stats.mod_cache.entries,
+                        stats.mod_cache.bytes,
+                        stats.ast_hits,
+                        stats.ast_misses,
+                        stats.check_hits,
+                        stats.disk_ifaces,
+                        stats.disk_checks
+                    );
+                } else {
+                    println!(
+                        "isurus cache stats: total_entries={} total_bytes={} rt_cache={}/{}B build_cache={}/{}B mod_cache={}/{}B ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
+                        stats.total_entries,
+                        stats.total_bytes,
+                        stats.rt_cache.entries,
+                        stats.rt_cache.bytes,
+                        stats.build_cache.entries,
+                        stats.build_cache.bytes,
+                        stats.mod_cache.entries,
+                        stats.mod_cache.bytes,
+                        stats.ast_hits,
+                        stats.ast_misses,
+                        stats.check_hits,
+                        stats.disk_ifaces,
+                        stats.disk_checks
+                    );
+                }
                 return;
             }
             if args.get(2).map(String::as_str) != Some("gc") {
@@ -3241,6 +3692,7 @@ fn main() {
                 }
             }
         }
+        "dev" => exit(cmd_dev(&args[2..])),
         "bindgen" => {
             match bindgen::run_cli(&args[2..]) {
                 Ok(code) => exit(code),
@@ -3272,6 +3724,405 @@ fn main() {
             exit(1);
         }
     }
+}
+
+struct ReplSession {
+    top_items: Vec<String>,
+    body_stmts: Vec<String>,
+}
+
+impl ReplSession {
+    fn new() -> Self {
+        Self {
+            top_items: Vec::new(),
+            body_stmts: Vec::new(),
+        }
+    }
+
+    fn build_source(&self, extra_top: Option<&str>, extra_body: Option<&str>) -> String {
+        let mut src = String::from("mod repl\n");
+        for item in &self.top_items {
+            src.push_str(item);
+            src.push('\n');
+        }
+        if let Some(t) = extra_top {
+            src.push_str(t);
+            src.push('\n');
+        }
+        src.push_str("pub fn main() uses [IO] {\n");
+        for stmt in &self.body_stmts {
+            src.push_str("    ");
+            src.push_str(stmt);
+            src.push('\n');
+        }
+        if let Some(b) = extra_body {
+            src.push_str("    ");
+            src.push_str(b);
+            src.push('\n');
+        }
+        src.push_str("}\n");
+        src
+    }
+}
+
+fn repl_check_source(src: &str) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
+    let tokens = lexer::tokenize("<repl>", src)?;
+    let mut module = parser::parse_module("<repl>", &tokens)?;
+    if !module.imports.is_empty() {
+        let tmp_isr = env::temp_dir().join(format!("isurus_repl_imp_{}.isr", std::process::id()));
+        if let Err(e) = fs::write(&tmp_isr, src) {
+            return Err(vec![diag::Diagnostic::new(
+                "E001_IO_ERROR",
+                "<repl>",
+                0,
+                0,
+                format!("failed to write temp repl file: {}", e),
+            )]);
+        }
+        let res = load_and_check_ctx(&tmp_isr.to_string_lossy(), None);
+        let _ = fs::remove_file(&tmp_isr);
+        return res;
+    }
+    mono::monomorphize_module(&mut module);
+    let res = checker::check_module("<repl>", &module);
+    if res.diags.is_empty() {
+        Ok((module, res.type_info))
+    } else {
+        Err(res.diags)
+    }
+}
+
+fn repl_eval_module(
+    module: &ast::Module,
+    type_info: &checker::TypeInfo,
+    backend: Backend,
+) -> Result<String, String> {
+    if backend != Backend::C99 && codegen_ydir::needs_c99_fallback(module).is_none() {
+        if let Ok(ydir_json) = codegen_ydir::emit_ydir_json(module, type_info) {
+            if let Some(helper) = find_isurus_cranelift() {
+                use std::io::Write;
+                use std::process::Stdio;
+                if let Ok(mut child) = Command::new(&helper)
+                    .args(["--run", "--entry", "main", "-"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(ydir_json.as_bytes());
+                    }
+                    if let Ok(out) = child.wait_with_output() {
+                        if out.status.code() != Some(codegen_ydir::UNSUPPORTED_EXIT_CODE) {
+                            if out.status.success() {
+                                return Ok(String::from_utf8_lossy(&out.stdout).to_string());
+                            } else {
+                                return Err(String::from_utf8_lossy(&out.stderr).to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if backend == Backend::Cranelift {
+            return Err("cranelift backend unavailable for this expression".to_string());
+        }
+    }
+
+    let c_code = codegen_c::emit_c_with_options(module, type_info, false, false);
+    let pid = std::process::id();
+    let tmp_c = env::temp_dir().join(format!("isurus_repl_{}.c", pid));
+    let tmp_bin = cc::exe_path(&env::temp_dir().join(format!("isurus_repl_{}", pid)));
+    let opt = cc::OptLevel::O1;
+    let rt_obj = cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, None);
+    let final_c = if rt_obj.is_some() {
+        let user_code = c_code
+            .split("#pragma clang diagnostic push")
+            .nth(1)
+            .unwrap_or(&c_code);
+        let needs_os = user_code.contains("isurus_scope")
+            || user_code.contains("isurus_tcp_")
+            || user_code.contains("isurus_reactor_")
+            || user_code.contains("isurus_raw_fs_")
+            || user_code.contains("isurus_raw_proc_")
+            || user_code.contains("isurus_signal_")
+            || user_code.contains("isurus_chan_")
+            || user_code.contains("isurus_cancel_")
+            || user_code.contains("isurus_timer_")
+            || user_code.contains("isurus_tarpit_");
+        let mut hdr = String::from("#define ISURUS_RT_USE_OBJ 1\n");
+        if needs_os {
+            hdr.push_str("#define ISURUS_NEEDS_OS_HEADERS 1\n");
+        }
+        format!("{}{}", hdr, c_code)
+    } else {
+        c_code
+    };
+    if let Err(e) = fs::write(&tmp_c, final_c) {
+        return Err(format!("failed to write temp C file: {}", e));
+    }
+    let compiled = cc::compile_c_target_with_rt(&tmp_c, &tmp_bin, opt, None, rt_obj.as_deref());
+    let _ = fs::remove_file(&tmp_c);
+    let bin_path = match compiled {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_bin);
+            return Err(format!("C compile error: {}", e));
+        }
+    };
+    let output = Command::new(&bin_path).output();
+    let _ = fs::remove_file(&bin_path);
+    match output {
+        Ok(out) => {
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).to_string())
+            } else {
+                let err_msg = String::from_utf8_lossy(&out.stderr).to_string();
+                if err_msg.is_empty() {
+                    Err(format!("process exited with code {}", out.status.code().unwrap_or(1)))
+                } else {
+                    Err(err_msg)
+                }
+            }
+        }
+        Err(e) => Err(format!("failed to run binary: {}", e)),
+    }
+}
+
+fn is_repl_top_level(line: &str) -> bool {
+    let prefixes = [
+        "fn ", "pub fn ", "struct ", "pub struct ", "enum ", "pub enum ",
+        "trait ", "pub trait ", "impl ", "import ",
+    ];
+    prefixes.iter().any(|p| line.starts_with(p))
+}
+
+fn cmd_repl(args: &[String]) -> i32 {
+    use std::io::{BufRead, IsTerminal, Write};
+
+    let mut script_path: Option<String> = None;
+    let mut backend = Backend::Auto;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--script" if i + 1 < args.len() => {
+                script_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--jit" => {
+                backend = Backend::Cranelift;
+                i += 1;
+            }
+            "--backend" if i + 1 < args.len() => {
+                match parse_backend(&args[i + 1]) {
+                    Ok(b) => backend = b,
+                    Err(msg) => {
+                        eprintln!("{}", msg);
+                        return 1;
+                    }
+                }
+                i += 2;
+            }
+            other => {
+                eprintln!("unknown repl option '{}'", other);
+                return 1;
+            }
+        }
+    }
+
+    let lines: Vec<String> = if let Some(ref path) = script_path {
+        match fs::read_to_string(path) {
+            Ok(content) => content.lines().map(|l| l.to_string()).collect(),
+            Err(e) => {
+                eprintln!("failed to read script '{}': {}", path, e);
+                return 1;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    let is_interactive = script_path.is_none() && std::io::stdin().is_terminal();
+    if is_interactive {
+        println!(
+            "Isurus REPL v{} — type :help for commands, :quit to exit",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    let mut session = ReplSession::new();
+    let stdin = std::io::stdin();
+    let mut stdin_lines = stdin.lock().lines();
+    let mut script_idx = 0usize;
+
+    loop {
+        let raw_line = if script_path.is_some() {
+            if script_idx >= lines.len() {
+                break;
+            }
+            let l = lines[script_idx].clone();
+            script_idx += 1;
+            l
+        } else {
+            if is_interactive {
+                print!(">>> ");
+                let _ = std::io::stdout().flush();
+            }
+            match stdin_lines.next() {
+                Some(Ok(l)) => l,
+                Some(Err(e)) => {
+                    eprintln!("repl read error: {}", e);
+                    return 1;
+                }
+                None => break,
+            }
+        };
+
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed == ":quit" || trimmed == ":exit" {
+            break;
+        }
+        if trimmed == ":help" {
+            println!("Isurus REPL commands:");
+            println!("  :help         Show this help");
+            println!("  :type <expr>  Show inferred type of an expression");
+            println!("  :clear        Reset session bindings and definitions");
+            println!("  :quit, :exit  Exit the REPL");
+            continue;
+        }
+        if trimmed == ":clear" {
+            session.top_items.clear();
+            session.body_stmts.clear();
+            println!("Session cleared.");
+            continue;
+        }
+        if trimmed == ":type" || trimmed.starts_with(":type ") || trimmed.starts_with(":t ") {
+            let expr_str = if let Some(rest) = trimmed.strip_prefix(":type") {
+                rest.trim()
+            } else {
+                trimmed.strip_prefix(":t").unwrap_or("").trim()
+            };
+            if expr_str.is_empty() {
+                eprintln!("usage: :type <expr>");
+                continue;
+            }
+            let probe_stmt = format!("let __repl_type_probe = {}", expr_str);
+            let src = session.build_source(None, Some(&probe_stmt));
+            match repl_check_source(&src) {
+                Ok((module, type_info)) => {
+                    let ty_opt = module
+                        .functions
+                        .iter()
+                        .find(|f| f.name == "main")
+                        .and_then(|f| f.body.last())
+                        .and_then(|stmt| match stmt {
+                            ast::Stmt::Let { value, span, .. } => type_info
+                                .expr_types
+                                .get(&value.span)
+                                .or_else(|| type_info.let_types.get(span)),
+                            _ => None,
+                        });
+                    match ty_opt {
+                        Some(ty) => println!("{}", ty.display()),
+                        None => eprintln!("could not infer type for '{}'", expr_str),
+                    }
+                }
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                }
+            }
+            continue;
+        }
+
+        if is_repl_top_level(trimmed) {
+            let src = session.build_source(Some(trimmed), None);
+            match repl_check_source(&src) {
+                Ok(_) => session.top_items.push(trimmed.to_string()),
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                }
+            }
+            continue;
+        }
+
+        let src = session.build_source(None, Some(trimmed));
+        match repl_check_source(&src) {
+            Ok((module, type_info)) => {
+                let last_expr_ty = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name == "main")
+                    .and_then(|f| f.body.last())
+                    .and_then(|stmt| match stmt {
+                        ast::Stmt::Expr { expr, .. } => {
+                            Some(type_info.expr_types.get(&expr.span).cloned())
+                        }
+                        _ => None,
+                    });
+
+                match last_expr_ty {
+                    Some(ty_opt) => {
+                        let wrapped = match ty_opt.as_ref() {
+                            Some(ast::Type::I64) => format!("print_i64({})", trimmed),
+                            Some(ast::Type::U8 | ast::Type::U32 | ast::Type::U64) => {
+                                format!("print_i64(({}) as i64)", trimmed)
+                            }
+                            Some(ast::Type::F64) => format!("print_f64({})", trimmed),
+                            Some(ast::Type::F32) => format!("print_f32({})", trimmed),
+                            Some(ast::Type::Bool) => format!("print_bool({})", trimmed),
+                            Some(ast::Type::Str) => format!("print({})", trimmed),
+                            _ => trimmed.to_string(),
+                        };
+                        let eval_src = session.build_source(None, Some(&wrapped));
+                        match repl_check_source(&eval_src) {
+                            Ok((eval_mod, eval_ti)) => {
+                                match repl_eval_module(&eval_mod, &eval_ti, backend) {
+                                    Ok(out) => {
+                                        if !out.is_empty() {
+                                            print!("{}", out);
+                                            let _ = std::io::stdout().flush();
+                                        }
+                                    }
+                                    Err(err) => eprintln!("repl runtime error: {}", err),
+                                }
+                            }
+                            Err(diags) => {
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        match repl_eval_module(&module, &type_info, backend) {
+                            Ok(out) => {
+                                if !out.is_empty() {
+                                    print!("{}", out);
+                                    let _ = std::io::stdout().flush();
+                                }
+                                session.body_stmts.push(trimmed.to_string());
+                            }
+                            Err(err) => eprintln!("repl runtime error: {}", err),
+                        }
+                    }
+                }
+            }
+            Err(diags) => {
+                for d in &diags {
+                    eprintln!("{}", d.format_human());
+                }
+            }
+        }
+    }
+
+    0
 }
 
 #[cfg(test)]

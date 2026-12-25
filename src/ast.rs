@@ -29,6 +29,7 @@ pub enum Type {
     Opt(Box<Type>),
     Res(Box<Type>, Box<Type>),
     Vec(Box<Type>),
+    Chan(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Fn(Vec<Type>, Box<Type>, Vec<String>),
 }
@@ -63,6 +64,7 @@ impl Type {
             Type::Opt(inner) => format!("opt[{}]", inner.display()),
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
             Type::Vec(inner) => format!("vec[{}]", inner.display()),
+            Type::Chan(inner) => format!("chan[{}]", inner.display()),
             Type::Map(k, v) => format!("map[{}, {}]", k.display(), v.display()),
             Type::Fn(params, ret, uses) => {
                 let ps: Vec<String> = params.iter().map(|p| p.display()).collect();
@@ -108,6 +110,7 @@ impl Type {
             Type::Opt(inner) => format!("opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("vec_{}", inner.c_mangled()),
+            Type::Chan(inner) => format!("chan_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("map_{}_{}", k.c_mangled(), v.c_mangled()),
             Type::Fn(params, ret, _uses) => {
                 let ps: Vec<String> = params.iter().map(|p| p.c_mangled()).collect();
@@ -121,7 +124,7 @@ impl Type {
     }
 
     pub fn is_rc(&self) -> bool {
-        matches!(self, Type::Vec(_) | Type::Map(_, _) | Type::Fn(_, _, _))
+        matches!(self, Type::Vec(_) | Type::Chan(_) | Type::Map(_, _) | Type::Fn(_, _, _))
     }
 
     /// Total number of scalar elements for a static tensor shape, if valid.
@@ -206,6 +209,7 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<String>,
     pub type_param_bounds: Vec<(String, Vec<String>)>,
+    pub derives: Vec<String>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -321,6 +325,7 @@ pub enum Stmt {
     },
     For {
         var: String,
+        val_var: Option<String>,
         iter: Expr,
         invariant: Option<Expr>,
         body: Vec<Stmt>,
@@ -439,12 +444,19 @@ pub struct Expr {
 }
 
 #[derive(Debug, Clone)]
+pub enum FStrPart {
+    Literal(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i64),
     UInt(u64),
     Float(String),
     Bool(bool),
     Str(String),
+    FStr(Vec<FStrPart>),
     Ident(String),
     Unary {
         op: UnaryOp,
@@ -490,6 +502,11 @@ pub enum ExprKind {
     MapLit {
         key_ty: Type,
         val_ty: Type,
+    },
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
     },
     OptSome(Box<Expr>),
     OptNone,

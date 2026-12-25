@@ -324,6 +324,7 @@ impl<'a> Emitter<'a> {
             }
             Stmt::For {
                 var,
+                val_var: _,
                 iter,
                 invariant: _,
                 body,
@@ -371,14 +372,13 @@ impl<'a> Emitter<'a> {
                 self.out.push_str(&format!("{}}}\n", self.pad()));
                 Ok(())
             }
-            Stmt::Mock { span, .. } => Err(WgslError {
-                code: "E402_GPU_FORBIDDEN_OP",
-                fn_name: self.fn_name.to_string(),
-                line: span.line,
-                col: span.col,
-                message: "mock blocks are not supported in WGSL GPU kernels".to_string(),
-                hint: Some("move mock blocks out of #[gpu] functions".to_string()),
-            }),
+            Stmt::Mock { span, .. } => Err(WgslError::new(
+                "E404_GPU_UNSUPPORTED_EXPR",
+                self.fn_name,
+                span.line,
+                span.col,
+                "mock blocks are not supported on WGSL GPU targets",
+            )),
             Stmt::Return { value, .. } => {
                 match (self.returns_via_out_buf, value) {
                     (true, Some(expr)) => {
@@ -602,7 +602,7 @@ impl<'a> Emitter<'a> {
                     uses.join(", ")
                 ),
             )),
-            ExprKind::Str(_) => Err(WgslError::new(
+            ExprKind::Str(_) | ExprKind::FStr(_) => Err(WgslError::new(
                 "E403_GPU_UNSUPPORTED_TYPE",
                 self.fn_name,
                 expr.span.line,
@@ -895,6 +895,7 @@ mod tests {
                 },
                 Stmt::For {
                     var: "i".to_string(),
+                    val_var: None,
                     iter: call("range", vec![uint(0), ident("n")]),
                     invariant: None,
                     body: vec![Stmt::Assign {
@@ -1010,6 +1011,7 @@ mod tests {
                         },
                         Stmt::For {
                             var: "p".to_string(),
+                            val_var: None,
                             iter: call("range", vec![uint(0), ident("k")]),
                             invariant: None,
                             body: vec![Stmt::Assign {

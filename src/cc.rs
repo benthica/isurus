@@ -583,6 +583,172 @@ pub fn compile_c_target(
     opt: OptLevel,
     target: Option<&str>,
 ) -> Result<PathBuf, String> {
+    compile_c_target_with_rt(src_c, out_path, opt, target, None)
+}
+
+pub(crate) fn rt_cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(local) = env::var("LOCALAPPDATA") {
+            if !local.trim().is_empty() {
+                return PathBuf::from(local).join("isurus").join("rt_cache");
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = env::var("XDG_CACHE_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("isurus").join("rt_cache");
+            }
+        }
+        if let Ok(home) = env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home).join(".cache").join("isurus").join("rt_cache");
+            }
+        }
+    }
+    env::temp_dir().join("isurus_rt_cache")
+}
+
+/// Compile and cache `isurus_rt.o` (or `.obj` on MSVC) for the active compiler,
+/// optimization level, and target. Returns `None` for TCC, WASM, or Hardened builds
+/// where single-TU compilation is preferred.
+pub fn ensure_precompiled_rt(
+    rt_header: &str,
+    opt: OptLevel,
+    target: Option<&str>,
+) -> Option<PathBuf> {
+    let target_info = resolve_target_info(target);
+    if target_info.os == TargetOs::Wasm || opt == OptLevel::Hardened {
+        return None;
+    }
+    if let Some(t) = target {
+        if validate_target_triple(t).is_err() {
+            return None;
+        }
+    }
+    let (compiler, kind) = detect_compiler();
+    if kind == CompilerKind::Tcc {
+        return None;
+    }
+
+    let opt_str = match opt {
+        OptLevel::O1 => "O1",
+        OptLevel::O2 => "O2",
+        OptLevel::Release => "Release",
+        OptLevel::Hardened => "Hardened",
+        OptLevel::Debug => "Debug",
+    };
+    let extra_flags = env::var("ISURUS_CC_FLAGS").unwrap_or_default();
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0xaf63bd4c8601b7df;
+    for chunk in [
+        rt_header.as_bytes(),
+        compiler.as_bytes(),
+        opt_str.as_bytes(),
+        target.unwrap_or("host").as_bytes(),
+        extra_flags.as_bytes(),
+    ] {
+        for &b in chunk {
+            h1 ^= b as u64;
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.wrapping_mul(0x100000001b3) ^ (b as u64);
+        }
+        h1 ^= 0xff;
+        h1 = h1.wrapping_mul(0x100000001b3);
+    }
+    let key = format!("{:016x}{:016x}", h1, h2);
+
+    let ext = if kind == CompilerKind::Msvc { "obj" } else { "o" };
+    let cache_dir = rt_cache_dir();
+    let obj_path = cache_dir.join(format!("isurus_rt_{}.{}", &key[..16], ext));
+    if let Ok(meta) = fs::metadata(&obj_path) {
+        if meta.len() > 0 {
+            return Some(obj_path);
+        }
+    }
+
+    if fs::create_dir_all(&cache_dir).is_err() {
+        return None;
+    }
+
+    let pid = std::process::id();
+    let tmp_c = cache_dir.join(format!("isurus_rt_build_{}_{}.c", &key[..16], pid));
+    let tmp_obj = cache_dir.join(format!("isurus_rt_build_{}_{}.{}", &key[..16], pid, ext));
+    let rt_src = format!(
+        "#define ISURUS_RT_BUILD_OBJ 1\n{}\nint isurus_rt_obj_anchor(void) {{ return 0; }}\n",
+        rt_header
+    );
+    if fs::write(&tmp_c, rt_src).is_err() {
+        return None;
+    }
+
+    let mut cmd = Command::new(&compiler);
+    match kind {
+        CompilerKind::GccLike => {
+            if is_zig_name(&compiler) {
+                cmd.arg("cc");
+                if let Some(t) = target {
+                    cmd.arg("-target").arg(map_zig_target(t));
+                }
+            } else if let Some(t) = target {
+                cmd.arg(format!("--target={}", t));
+            }
+            cmd.arg("-std=c99").arg("-c");
+            match opt {
+                OptLevel::O1 => { cmd.arg("-O1"); }
+                OptLevel::O2 => { cmd.arg("-O2"); }
+                OptLevel::Release => { cmd.arg("-O3").arg("-DNDEBUG"); }
+                OptLevel::Debug => { cmd.arg("-O0").arg("-g"); }
+                OptLevel::Hardened => { cmd.arg("-O2").arg("-DISURUS_HARDENED=1"); }
+            }
+            if target_info.os != TargetOs::Windows {
+                cmd.arg("-pthread");
+            }
+            for flag in extra_flags.split_whitespace() {
+                cmd.arg(flag);
+            }
+            cmd.arg(&tmp_c).arg("-o").arg(&tmp_obj);
+        }
+        CompilerKind::Msvc => {
+            cmd.arg("/nologo").arg("/TC").arg("/c");
+            match opt {
+                OptLevel::O1 => { cmd.arg("/O1"); }
+                OptLevel::O2 => { cmd.arg("/O2"); }
+                OptLevel::Release => { cmd.arg("/O2").arg("/DNDEBUG"); }
+                OptLevel::Debug => { cmd.arg("/Od").arg("/Zi"); }
+                OptLevel::Hardened => { cmd.arg("/O2").arg("/DISURUS_HARDENED=1"); }
+            }
+            cmd.arg(format!("/Fo:{}", tmp_obj.display())).arg(&tmp_c);
+        }
+        CompilerKind::Tcc => unreachable!(),
+    }
+
+    let ok = cmd.output().map(|o| o.status.success()).unwrap_or(false);
+    let _ = fs::remove_file(&tmp_c);
+    if !ok {
+        let _ = fs::remove_file(&tmp_obj);
+        return None;
+    }
+
+    if fs::rename(&tmp_obj, &obj_path).is_err() {
+        let _ = fs::remove_file(&tmp_obj);
+        if obj_path.exists() {
+            return Some(obj_path);
+        }
+        return None;
+    }
+    Some(obj_path)
+}
+
+pub fn compile_c_target_with_rt(
+    src_c: &Path,
+    out_path: &Path,
+    opt: OptLevel,
+    target: Option<&str>,
+    rt_obj: Option<&Path>,
+) -> Result<PathBuf, String> {
     if let Some(t) = target {
         validate_target_triple(t)?;
     }
@@ -648,7 +814,11 @@ pub fn compile_c_target(
                 }
             }
 
-            cmd.arg(src_c).arg("-o").arg(&final_out);
+            cmd.arg(src_c);
+            if let Some(obj) = rt_obj {
+                cmd.arg(obj);
+            }
+            cmd.arg("-o").arg(&final_out);
 
             for f in post_link_flags {
                 cmd.arg(f);
@@ -692,7 +862,11 @@ pub fn compile_c_target(
                     cmd.arg(flag);
                 }
             }
-            cmd.arg(src_c).arg("-o").arg(&final_out);
+            cmd.arg(src_c);
+            if let Some(obj) = rt_obj {
+                cmd.arg(obj);
+            }
+            cmd.arg("-o").arg(&final_out);
             append_link_flags(&mut cmd);
             if target_is_windows {
                 cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
@@ -728,8 +902,11 @@ pub fn compile_c_target(
             }
             cmd.arg(format!("/Fe:{}", final_out.display()))
                 .arg(format!("/Fo:{}", obj.display()))
-                .arg(src_c)
-                .arg("/link")
+                .arg(src_c);
+            if let Some(rt) = rt_obj {
+                cmd.arg(rt);
+            }
+            cmd.arg("/link")
                 .arg("ws2_32.lib")
                 .arg("bcrypt.lib")
                 .arg("crypt32.lib");

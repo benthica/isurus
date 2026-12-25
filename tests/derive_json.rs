@@ -397,7 +397,322 @@ fn checker_rejects_map_field_derive() {
     let stderr = stderr_norm(&out);
     assert!(stderr.contains("E202_TYPE_MISMATCH"), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("#[derive(Json)] field 'V.items' has unsupported type 'map[i64, i64]' (supported: i64, f64, bool, str, opt[T], vec[T], and nested #[derive(Json)] structs)"),
+        stderr.contains("#[derive(Json)] field 'V.items' has unsupported type 'map[i64, i64]' (supported: i64, u8, u32, u64, f32, f64, bool, str, opt[T], vec[T], map[str, V], and nested #[derive(Json)] structs/enums)"),
         "stderr:\n{stderr}"
     );
 }
+
+#[test]
+fn roundtrip_enum_unit_and_payload_and_nested_in_struct() {
+    let case = TempCase::new("enum_roundtrip");
+    let src = r#"mod derive_enum_roundtrip
+#[derive(Json)]
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+#[derive(Json)]
+enum Event {
+    Ping,
+    Text(str),
+    Move(Point),
+    Tags(vec[str]),
+}
+
+#[derive(Json)]
+struct Envelope {
+    id: i64,
+    ev: Event,
+    extra: opt[Event],
+    history: vec[Event],
+}
+
+pub fn main() uses [IO] {
+    let e1 = Event.Ping
+    let e2 = Event.Text("hello")
+    let e3 = Event.Move(Point { x: 10, y: -20 })
+    let tags: vec[str] = ["a", "b"]
+    let e4 = Event.Tags(tags)
+
+    print(Event_to_json(e1))
+    print(Event_to_json(e2))
+    print(Event_to_json(e3))
+    print(Event_to_json(e4))
+
+    match Event_from_json("\"Ping\"") {
+        Ok(v) => {
+            match v {
+                Event.Ping => print("ping_ok"),
+                _ => print("ping_bad"),
+            }
+        }
+        Err(e) => { print("ping_err:") print(e) }
+    }
+
+    match Event_from_json("{\"Move\":{\"x\":3,\"y\":4}}") {
+        Ok(v) => print(Event_to_json(v)),
+        Err(e) => { print("move_err:") print(e) }
+    }
+
+    let hist: vec[Event] = [Event.Ping, Event.Text("hi")]
+    let env = Envelope {
+        id: 7,
+        ev: Event.Move(Point { x: 1, y: 2 }),
+        extra: Some(Event.Text("opt")),
+        history: hist,
+    }
+    let enc = Envelope_to_json(env)
+    print(enc)
+    match Envelope_from_json(enc) {
+        Ok(dec) => {
+            let re = Envelope_to_json(dec)
+            if str_eq(re, enc) { print("env_ok") } else { print("env_bad") }
+        }
+        Err(e) => { print("env_err:") print(e) }
+    }
+}
+"#;
+    let file = case.write_file("enum_roundtrip.isr", src);
+    let out = case.run_isurus("run", &file);
+    assert!(out.status.success(), "stderr: {}", stderr_norm(&out));
+    let expected = concat!(
+        "\"Ping\"\n",
+        "{\"Text\":\"hello\"}\n",
+        "{\"Move\":{\"x\":10,\"y\":-20}}\n",
+        "{\"Tags\":[\"a\",\"b\"]}\n",
+        "ping_ok\n",
+        "{\"Move\":{\"x\":3,\"y\":4}}\n",
+        "{\"id\":7,\"ev\":{\"Move\":{\"x\":1,\"y\":2}},\"extra\":{\"Text\":\"opt\"},\"history\":[\"Ping\",{\"Text\":\"hi\"}]}\n",
+        "env_ok\n",
+    );
+    assert_eq!(stdout_norm(&out), expected);
+}
+
+#[test]
+fn enum_strict_validation_errors() {
+    let case = TempCase::new("enum_errors");
+    let src = r#"mod derive_enum_errors
+#[derive(Json)]
+enum Msg {
+    Idle,
+    Data(vec[str]),
+}
+
+pub fn main() uses [IO] {
+    match Msg_from_json("\"Unknown\"") {
+        Ok(_) => print("unexpected_unknown_unit"),
+        Err(e) => { print("unknown_unit:") print(e) }
+    }
+    match Msg_from_json("{\"Unknown\":1}") {
+        Ok(_) => print("unexpected_unknown_obj"),
+        Err(e) => { print("unknown_obj:") print(e) }
+    }
+    match Msg_from_json("{\"Idle\":1}") {
+        Ok(_) => print("unexpected_unit_as_obj"),
+        Err(e) => { print("unit_as_obj:") print(e) }
+    }
+    match Msg_from_json("\"Data\"") {
+        Ok(_) => print("unexpected_payload_as_str"),
+        Err(e) => { print("payload_as_str:") print(e) }
+    }
+    match Msg_from_json("{\"Data\":[\"ok\"],\"Extra\":2}") {
+        Ok(_) => print("unexpected_multi_key"),
+        Err(e) => { print("multi_key:") print(e) }
+    }
+    match Msg_from_json("{}") {
+        Ok(_) => print("unexpected_empty_obj"),
+        Err(e) => { print("empty_obj:") print(e) }
+    }
+    match Msg_from_json("123") {
+        Ok(_) => print("unexpected_num"),
+        Err(e) => { print("num:") print(e) }
+    }
+    match Msg_from_json("{\"Data\":[\"ok\",123]}") {
+        Ok(_) => print("unexpected_bad_payload"),
+        Err(e) => { print("bad_payload:") print(e) }
+    }
+}
+"#;
+    let file = case.write_file("enum_errors.isr", src);
+    let out = case.run_isurus("run", &file);
+    assert!(out.status.success(), "stderr: {}", stderr_norm(&out));
+    let expected = concat!(
+        "unknown_unit:\nunknown enum variant\n",
+        "unknown_obj:\nunknown enum variant\n",
+        "unit_as_obj:\nunknown enum variant\n",
+        "payload_as_str:\nunknown enum variant\n",
+        "multi_key:\nexpected single-key object for enum\n",
+        "empty_obj:\nexpected enum variant object\n",
+        "num:\nexpected enum json string or object\n",
+        "bad_payload:\ninvalid type for field: Data\n",
+    );
+    assert_eq!(stdout_norm(&out), expected);
+}
+
+#[test]
+fn roundtrip_and_bounds_unsigned_ints_and_f32() {
+    let case = TempCase::new("unsigned_f32");
+    let src = r#"mod derive_unsigned_f32
+#[derive(Json)]
+struct Nums {
+    a: u8,
+    b: u32,
+    c: u64,
+    d: f32,
+}
+
+pub fn main() uses [IO] {
+    let a: u8 = 255
+    let b: u32 = 4294967295
+    let c: u64 = 18446744073709551615
+    let d: f32 = 1.5
+    let n = Nums {
+        a: a,
+        b: b,
+        c: c,
+        d: d,
+    }
+    let enc = Nums_to_json(n)
+    print(enc)
+    match Nums_from_json(enc) {
+        Ok(dec) => {
+            let re = Nums_to_json(dec)
+            if str_eq(re, enc) { print("roundtrip_ok") } else { print("roundtrip_bad") }
+        }
+        Err(e) => { print("err:") print(e) }
+    }
+    // Bounds & format checks
+    match Nums_from_json("{\"a\":256,\"b\":0,\"c\":0,\"d\":0.0}") {
+        Ok(_) => print("u8_over_ok"),
+        Err(e) => { print("u8_over:") print(e) }
+    }
+    match Nums_from_json("{\"a\":-1,\"b\":0,\"c\":0,\"d\":0.0}") {
+        Ok(_) => print("u8_neg_ok"),
+        Err(e) => { print("u8_neg:") print(e) }
+    }
+    match Nums_from_json("{\"a\":0,\"b\":4294967296,\"c\":0,\"d\":0.0}") {
+        Ok(_) => print("u32_over_ok"),
+        Err(e) => { print("u32_over:") print(e) }
+    }
+    match Nums_from_json("{\"a\":0,\"b\":0,\"c\":18446744073709551616,\"d\":0.0}") {
+        Ok(_) => print("u64_over_ok"),
+        Err(e) => { print("u64_over:") print(e) }
+    }
+    match Nums_from_json("{\"a\":0,\"b\":0,\"c\":01,\"d\":0.0}") {
+        Ok(_) => print("u64_lz_ok"),
+        Err(e) => { print("u64_lz:") print(e) }
+    }
+    match Nums_from_json("{\"a\":0,\"b\":0,\"c\":1.5,\"d\":0.0}") {
+        Ok(_) => print("u64_frac_ok"),
+        Err(e) => { print("u64_frac:") print(e) }
+    }
+    match Nums_from_json("{\"a\":0,\"b\":0,\"c\":0,\"d\":\"bad\"}") {
+        Ok(_) => print("f32_str_ok"),
+        Err(e) => { print("f32_str:") print(e) }
+    }
+}
+"#;
+    let file = case.write_file("unsigned_f32.isr", src);
+    let out = case.run_isurus("run", &file);
+    assert!(out.status.success(), "stderr: {}", stderr_norm(&out));
+    let expected = concat!(
+        "{\"a\":255,\"b\":4294967295,\"c\":18446744073709551615,\"d\":1.5}\n",
+        "roundtrip_ok\n",
+        "u8_over:\ninvalid type for field: a\n",
+        "u8_neg:\ninvalid type for field: a\n",
+        "u32_over:\ninvalid type for field: b\n",
+        "u64_over:\ninvalid type for field: c\n",
+        "u64_lz:\ninvalid json\n",
+        "u64_frac:\ninvalid type for field: c\n",
+        "f32_str:\ninvalid type for field: d\n",
+    );
+    assert_eq!(stdout_norm(&out), expected);
+}
+
+#[test]
+fn roundtrip_map_str_primitives_and_structs() {
+    let case = TempCase::new("map_str");
+    let src = r#"mod derive_map_str
+#[derive(Json)]
+struct Entry {
+    count: i64,
+    label: str,
+}
+
+#[derive(Json)]
+struct Store {
+    counts: map[str, i64],
+    entries: map[str, Entry],
+}
+
+pub fn main() uses [IO] {
+    let mut counts: map[str, i64] = map[str, i64]()
+    counts.set("alpha", 1)
+    counts.set("beta", -2)
+    let mut entries: map[str, Entry] = map[str, Entry]()
+    entries.set("first", Entry { count: 10, label: "x\"y" })
+    let s = Store { counts: counts, entries: entries }
+    let enc = Store_to_json(s)
+    print(enc)
+    match Store_from_json(enc) {
+        Ok(dec) => {
+            let re = Store_to_json(dec)
+            if str_eq(re, enc) { print("map_ok") } else { print("map_bad") }
+        }
+        Err(e) => { print("map_err:") print(e) }
+    }
+    match Store_from_json("{\"counts\":{},\"entries\":{}}") {
+        Ok(dec) => {
+            if dec.counts.len() == 0 && dec.entries.len() == 0 { print("empty_ok") } else { print("empty_bad") }
+        }
+        Err(e) => { print("empty_err:") print(e) }
+    }
+    match Store_from_json("{\"counts\":{\"a\":\"nope\"},\"entries\":{}}") {
+        Ok(_) => print("bad_val_ok"),
+        Err(e) => { print("bad_val:") print(e) }
+    }
+}
+"#;
+    let file = case.write_file("map_str.isr", src);
+    let out = case.run_isurus("run", &file);
+    assert!(out.status.success(), "stderr: {}", stderr_norm(&out));
+    let expected = concat!(
+        "{\"counts\":{\"alpha\":1,\"beta\":-2},\"entries\":{\"first\":{\"count\":10,\"label\":\"x\\\"y\"}}}\n",
+        "map_ok\n",
+        "empty_ok\n",
+        "bad_val:\ninvalid type for field: counts\n",
+    );
+    assert_eq!(stdout_norm(&out), expected);
+}
+
+#[test]
+fn checker_rejects_generic_and_secret_enum_derive() {
+    let case = TempCase::new("check_enum_reject");
+    let generic_file = case.write_file(
+        "check_generic_enum.isr",
+        "mod derive_gen_enum\n#[derive(Json)]\nenum Boxed[T] { Empty, Full(T) }\n",
+    );
+    let out_gen = case.run_isurus("check", &generic_file);
+    assert!(!out_gen.status.success());
+    let stderr_gen = stderr_norm(&out_gen);
+    assert!(stderr_gen.contains("E202_TYPE_MISMATCH"), "stderr:\n{stderr_gen}");
+    assert!(
+        stderr_gen.contains("#[derive(Json)] is not supported on generic enum 'Boxed'"),
+        "stderr:\n{stderr_gen}"
+    );
+
+    let secret_file = case.write_file(
+        "check_secret_enum.isr",
+        "mod derive_sec_enum\n#[derive(Json)]\nenum Tok { None, Key(secret[i64]) }\n",
+    );
+    let out_sec = case.run_isurus("check", &secret_file);
+    assert!(!out_sec.status.success());
+    let stderr_sec = stderr_norm(&out_sec);
+    assert!(stderr_sec.contains("E202_TYPE_MISMATCH"), "stderr:\n{stderr_sec}");
+    assert!(
+        stderr_sec.contains("#[derive(Json)] variant 'Tok.Key' has forbidden type 'secret[i64]' (secret[T] cannot be auto-serialized)"),
+        "stderr:\n{stderr_sec}"
+    );
+}
+

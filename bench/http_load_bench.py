@@ -476,7 +476,7 @@ def matrix_main(args):
             "go": _tool_version([args.go, "version"]) if args.go else None,
         },
         "notes": [
-            "Servers that always send 'Connection: close' (rust-std, go-nethttp) do not benefit from keep-alive mode.",
+            "Servers that always send 'Connection: close' (rust-std) do not benefit from keep-alive mode.",
         ],
     }
     artifact = {"meta": meta, "results": results}

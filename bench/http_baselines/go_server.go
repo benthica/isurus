@@ -36,7 +36,6 @@ func writeResponse(w http.ResponseWriter, status int, contentType, body string) 
 	h := w.Header()
 	h.Set("Content-Type", contentType)
 	h.Set("Content-Length", strconv.Itoa(len(body)))
-	h.Set("Connection", "close")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(body))
 }

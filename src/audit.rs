@@ -1,4 +1,4 @@
-use crate::ast::{FnDecl, Module};
+use crate::ast::{FStrPart, FnDecl, Module};
 use crate::diag::json_escape;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -486,6 +486,13 @@ fn count_declassify_expr(expr: &crate::ast::Expr) -> usize {
         ExprKind::Unary { expr: e, .. } | ExprKind::Try(e) | ExprKind::OptSome(e) | ExprKind::ResOk(e) | ExprKind::ResErr(e) | ExprKind::FieldAccess { object: e, .. } => count_declassify_expr(e),
         ExprKind::Index { object, index } => count_declassify_expr(object) + count_declassify_expr(index),
         ExprKind::VecLit { elems, .. } => elems.iter().map(count_declassify_expr).sum(),
+        ExprKind::FStr(parts) => parts
+            .iter()
+            .filter_map(|p| match p {
+                FStrPart::Expr(e) => Some(count_declassify_expr(e)),
+                FStrPart::Literal(_) => None,
+            })
+            .sum(),
         ExprKind::StructLit { fields, .. } => fields.iter().map(|(_, e)| count_declassify_expr(e)).sum(),
         ExprKind::Closure { body, .. } => body.iter().map(count_declassify_stmt).sum(),
         ExprKind::MatchExpr { scrutinee, arms } => {
@@ -514,6 +521,10 @@ fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
             count_declassify_expr(iter) + body.iter().map(count_declassify_stmt).sum::<usize>()
         }
         Stmt::Scope { body, .. } => body.iter().map(count_declassify_stmt).sum(),
+        Stmt::Mock { handlers, body, .. } => {
+            handlers.iter().map(|h| count_declassify_expr(&h.handler)).sum::<usize>()
+                + body.iter().map(count_declassify_stmt).sum::<usize>()
+        }
         Stmt::Spawn { args, .. } => args.iter().map(count_declassify_expr).sum(),
         Stmt::Match { scrutinee, arms, .. } => {
             count_declassify_expr(scrutinee)
@@ -527,7 +538,7 @@ fn has_secret_ty(ty: &crate::ast::Type) -> bool {
     use crate::ast::Type;
     match ty {
         Type::Secret(_) => true,
-        Type::Opt(i) | Type::Vec(i) => has_secret_ty(i),
+        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) => has_secret_ty(i),
         Type::Res(o, e) | Type::Map(o, e) => has_secret_ty(o) || has_secret_ty(e),
         _ => false,
     }

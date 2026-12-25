@@ -69,6 +69,7 @@ pub fn emit_with_hook_options(
         moved_locals: HashSet::new(),
         borrowed_bindings: Vec::new(),
         scope_stack: Vec::new(),
+        mock_stack: Vec::new(),
         trampolines: String::new(),
         fn_locals: HashSet::new(),
         fn_wrappers: HashSet::new(),
@@ -213,6 +214,7 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_hwkey_",
             "isurus_raw_hwkey_",
             "isurus_reactor_add",
+            "isurus_reactor_mod",
             "isurus_reactor_close",
             "isurus_reactor_del",
             "isurus_reactor_new",
@@ -263,18 +265,24 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
         "HTTP_WS_T2" => any(&[
             "isurus_ascii_tolower",
             "isurus_dup_slice",
+            "isurus_h2_",
+            "isurus_http_decode_chunked",
             "isurus_http_format_response",
             "isurus_http_format_response_ka",
+            "isurus_http_format_response_len",
             "isurus_http_has_crlf",
             "isurus_http_parse_",
             "isurus_http_status_reason",
+            "isurus_raw_http_decode_chunked",
             "isurus_raw_http_parse_header",
             "isurus_raw_ws_upgrade_response",
             "isurus_reactor_accept_nb",
+            "isurus_reactor_recv_bytes_n",
             "isurus_reactor_recv_last_status",
             "isurus_reactor_recv_nb",
             "isurus_reactor_recv_nb_status",
             "isurus_reactor_recv_status_tls",
+            "isurus_reactor_send_bytes_n",
             "isurus_reactor_send_nb",
             "isurus_reactor_send_nb_off",
             "isurus_reactor_set_nonblock",
@@ -284,11 +292,19 @@ fn rt_section_used(name: &str, body: &str, hook: &str) -> bool {
             "isurus_tarpit_new",
             "isurus_tarpit_tick",
             "isurus_tcp_listen_port",
+            "isurus_tls_",
             "isurus_ws_is_upgrade",
         ]),
         "STRBUF" => any(&[
             "isurus_strbuf_",
             "ISURUS_STRBUF_",
+        ]),
+        "CONCURRENCY_V1" => any(&[
+            "isurus_mono_now_",
+            "isurus_cancel_",
+            "isurus_timer_",
+            "ISURUS_DEFINE_CHAN",
+            "isurus_chan_",
         ]),
         _ => true,
     }
@@ -308,6 +324,7 @@ fn filter_runtime_header(rt: &str, body: &str, hook: &str) -> String {
         "STDLIB_V26",
         "HTTP_WS_T2",
         "STRBUF",
+        "CONCURRENCY_V1",
     ];
     let mut needed: HashSet<&str> = HashSet::new();
     for &sec in ALL_SECS {
@@ -444,6 +461,14 @@ fn mtd_shuffled_indices(len: usize, seed: u64, tag: &str) -> Vec<usize> {
     indices
 }
 
+#[derive(Clone)]
+struct MockRestoreEntry {
+    op_name: String,
+    prev_fn_var: String,
+    prev_env_var: String,
+    rc_depth: usize,
+}
+
 struct CGen<'a> {
     module: &'a Module,
     type_info: &'a TypeInfo,
@@ -469,6 +494,7 @@ struct CGen<'a> {
     borrowed_bindings: Vec<(String, usize)>,
     /// Open `scope` blocks, with the number of `rc_scopes` open outside each.
     scope_stack: Vec<(String, usize)>,
+    mock_stack: Vec<Vec<MockRestoreEntry>>,
     trampolines: String,
     fn_locals: HashSet<String>,
     fn_wrappers: HashSet<String>,
@@ -559,9 +585,14 @@ impl<'a> CGen<'a> {
             | ExprKind::Str(_)
             | ExprKind::Ident(_)
             | ExprKind::OptNone => true,
+            ExprKind::FStr(parts) => {
+                parts.is_empty()
+                    || (parts.len() == 1 && matches!(parts[0], FStrPart::Literal(_)))
+            }
             ExprKind::Unary { op, expr: inner } => {
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
+                    && !self.range_plan.can_elide_overflow(expr.span)
                 {
                     return false;
                 }
@@ -599,6 +630,7 @@ impl<'a> CGen<'a> {
             | ExprKind::Index { .. }
             | ExprKind::VecLit { .. }
             | ExprKind::MapLit { .. }
+            | ExprKind::Range { .. }
             | ExprKind::Try(_)
             | ExprKind::Closure { .. } => false,
             ExprKind::StructLit { fields, .. } => {
@@ -793,6 +825,7 @@ impl<'a> CGen<'a> {
             Type::Opt(inner) => format!("isurus_opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("isurus_res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("isurus_vec_{}", inner.c_mangled()),
+            Type::Chan(inner) => format!("isurus_chan_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("isurus_map_{}_{}", k.c_mangled(), v.c_mangled()),
             Type::Fn(_, _, _) => format!("isurus_{}", ty.c_mangled()),
         }
@@ -802,7 +835,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr | Type::Bytes(_) | Type::Tensor(_, _) => false,
             Type::Named(_) | Type::GenericInst(_, _) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
             Type::Fn(ps, r, _) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
@@ -879,7 +912,7 @@ impl<'a> CGen<'a> {
         s: &StructDecl,
         visited: &mut HashSet<String>,
     ) -> bool {
-        if !visited.insert(s.name.clone()) {
+        if !visited.insert(format!("struct:{}", s.name)) {
             return true;
         }
         if s.is_linear || !s.type_params.is_empty() || !s.derives.iter().any(|d| d == "Json") {
@@ -890,17 +923,55 @@ impl<'a> CGen<'a> {
             .all(|f| self.json_field_supported(&f.ty, visited))
     }
 
+    fn is_json_derive_mvp_enum(&self, e: &EnumDecl) -> bool {
+        let mut visited = HashSet::new();
+        self.is_json_derive_mvp_enum_inner(e, &mut visited)
+    }
+
+    fn is_json_derive_mvp_enum_inner(
+        &self,
+        e: &EnumDecl,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if !visited.insert(format!("enum:{}", e.name)) {
+            return true;
+        }
+        if !e.type_params.is_empty() || !e.derives.iter().any(|d| d == "Json") {
+            return false;
+        }
+        e.variants.iter().all(|v| {
+            v.payload
+                .as_ref()
+                .is_none_or(|ty| self.json_field_supported(ty, visited))
+        })
+    }
+
     fn json_field_supported(&self, ty: &Type, visited: &mut HashSet<String>) -> bool {
         match ty {
-            Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
-            Type::Named(n) => match self.structs.get(n) {
-                Some(sub) => self.is_json_derive_mvp_struct_inner(sub, visited),
-                None => false,
-            },
+            Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Str => true,
+            Type::Named(n) => {
+                if let Some(sub) = self.structs.get(n) {
+                    self.is_json_derive_mvp_struct_inner(sub, visited)
+                } else if let Some(en) = self.enums.get(n) {
+                    self.is_json_derive_mvp_enum_inner(en, visited)
+                } else {
+                    false
+                }
+            }
             Type::Opt(inner) => {
                 !matches!(inner.as_ref(), Type::Opt(_)) && self.json_field_supported(inner, visited)
             }
             Type::Vec(inner) => self.json_field_supported(inner, visited),
+            Type::Map(key, val) => {
+                matches!(key.as_ref(), Type::Str) && self.json_field_supported(val, visited)
+            }
             _ => false,
         }
     }
@@ -909,6 +980,9 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 => self.out.push_str(&format!(
                 "    if (isurus_strbuf_push_i64(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::U8 | Type::U32 | Type::U64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_u64(sb, (uint64_t)({expr})) != 0) return -1;\n"
             )),
             Type::Str => self.out.push_str(&format!(
                 "    if (isurus_strbuf_push_json_str(sb, {expr}) != 0) return -1;\n"
@@ -920,6 +994,24 @@ impl<'a> CGen<'a> {
                 );
                 self.out.push_str(
                     "        if (isurus_strbuf_push(sb, \"false\", 5u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::F32 => {
+                self.out.push_str(&format!(
+                    "    if (isurus_json_isfinite((double)({expr}))) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.9g\", (double)({expr}));\n"
+                ));
+                self.out.push_str(
+                    "        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n    }\n",
                 );
             }
             Type::F64 => {
@@ -940,9 +1032,17 @@ impl<'a> CGen<'a> {
                     "        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n    }\n",
                 );
             }
-            Type::Named(sub) => self.out.push_str(&format!(
-                "    if (isurus_struct_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
-            )),
+            Type::Named(sub) => {
+                if self.enums.contains_key(sub) {
+                    self.out.push_str(&format!(
+                        "    if (isurus_enum_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
+                    ));
+                } else {
+                    self.out.push_str(&format!(
+                        "    if (isurus_struct_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
+                    ));
+                }
+            }
             Type::Opt(inner) => {
                 self.out.push_str(&format!("    if (({expr}).is_some) {{\n"));
                 self.emit_json_encode(inner, &format!("({expr}).value"));
@@ -966,7 +1066,29 @@ impl<'a> CGen<'a> {
                     "    }\n    if (isurus_strbuf_push(sb, \"]\", 1u) != 0) return -1;\n",
                 );
             }
-            _ => unreachable!("filtered by is_json_derive_mvp_struct"),
+            Type::Map(key, val) if matches!(key.as_ref(), Type::Str) => {
+                let idx = self.fresh_tmp("i");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"{\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \",\", 1u) != 0) return -1; }}\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if (isurus_strbuf_push_json_str(sb, ({expr})->entries[{idx}].key) != 0) return -1;\n"
+                ));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \":\", 1u) != 0) return -1;\n",
+                );
+                self.emit_json_encode(val, &format!("({expr})->entries[{idx}].val"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"}\", 1u) != 0) return -1;\n",
+                );
+            }
+            _ => unreachable!("filtered by is_json_derive_mvp_struct/enum"),
         }
     }
 
@@ -984,6 +1106,40 @@ impl<'a> CGen<'a> {
             Type::I64 => self.out.push_str(&format!(
                 "    if (!isurus_jx_range_i64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
             )),
+            Type::U8 => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        uint64_t {tmp}_u = 0;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_range_u64({vs}, {ve}, &{tmp}_u) || {tmp}_u > 255ULL) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = (uint8_t){tmp}_u;\n"));
+                self.out.push_str("    }\n");
+            }
+            Type::U32 => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        uint64_t {tmp}_u = 0;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_range_u64({vs}, {ve}, &{tmp}_u) || {tmp}_u > 4294967295ULL) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = (uint32_t){tmp}_u;\n"));
+                self.out.push_str("    }\n");
+            }
+            Type::U64 => self.out.push_str(&format!(
+                "    if (!isurus_jx_range_u64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+            )),
+            Type::F32 => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        double {tmp}_d = 0.0;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_range_f64({vs}, {ve}, &{tmp}_d)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        float {tmp}_f = (float){tmp}_d;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_json_isfinite((double){tmp}_f)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = {tmp}_f;\n"));
+                self.out.push_str("    }\n");
+            }
             Type::F64 => self.out.push_str(&format!(
                 "    if (!isurus_jx_range_f64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
             )),
@@ -1012,9 +1168,16 @@ impl<'a> CGen<'a> {
                 ));
             }
             Type::Named(sub) => {
-                self.out.push_str(&format!(
-                    "    if ({vs} >= {ve} || *{vs} != '{{') {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
-                ));
+                let is_enum = self.enums.contains_key(sub);
+                if is_enum {
+                    self.out.push_str(&format!(
+                        "    if ({vs} >= {ve} || (*{vs} != '\"' && *{vs} != '{{')) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                    ));
+                } else {
+                    self.out.push_str(&format!(
+                        "    if ({vs} >= {ve} || *{vs} != '{{') {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                    ));
+                }
                 self.out.push_str("    {\n");
                 self.out.push_str(&format!(
                     "        size_t {tmp}_sub_len = (size_t)({ve} - {vs});\n"
@@ -1029,8 +1192,9 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "        {tmp}_sub_buf[{tmp}_sub_len] = '\\0';\n"
                 ));
+                let fn_prefix = if is_enum { "isurus_enum" } else { "isurus_struct" };
                 self.out.push_str(&format!(
-                    "        isurus_res_{sub}_str {tmp}_sub_res = isurus_struct_{sub}_from_json_depth({tmp}_sub_buf, {depth});\n"
+                    "        isurus_res_{sub}_str {tmp}_sub_res = {fn_prefix}_{sub}_from_json_depth({tmp}_sub_buf, {depth});\n"
                 ));
                 self.out.push_str(&format!("        free({tmp}_sub_buf);\n"));
                 self.out.push_str(&format!(
@@ -1102,7 +1266,691 @@ impl<'a> CGen<'a> {
                 ));
                 self.out.push_str("    }\n");
             }
-            _ => unreachable!("filtered by is_json_derive_mvp_struct"),
+            Type::Map(key, val) if matches!(key.as_ref(), Type::Str) => {
+                let mct = self.c_type(ty);
+                let vct = self.c_type(val);
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        isurus_jx_obj_cur {tmp}_obj;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_obj_begin({vs}, {ve}, &{tmp}_obj)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = {mct}_new();\n"));
+                self.out.push_str(&format!(
+                    "        const char* {tmp}_ks = NULL;\n        const char* {tmp}_ke = NULL;\n        const char* {tmp}_mvs = NULL;\n        const char* {tmp}_mve = NULL;\n        int {tmp}_rc = 0;\n"
+                ));
+                self.out.push_str(&format!(
+                    "        while (({tmp}_rc = isurus_jx_obj_next(&{tmp}_obj, &{tmp}_ks, &{tmp}_ke, &{tmp}_mvs, &{tmp}_mve)) == 1) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "            isurus_str {tmp}_key = isurus_str_own(isurus_jx_decode_string({tmp}_ks, {tmp}_ke));\n"
+                ));
+                self.out.push_str(&format!(
+                    "            {vct} {tmp}_val;\n            memset(&{tmp}_val, 0, sizeof({tmp}_val));\n"
+                ));
+                self.out.push_str(&format!(
+                    "            {target} = {mct}_set({target}, {tmp}_key, {tmp}_val);\n"
+                ));
+                self.out.push_str(&format!(
+                    "            int64_t {tmp}_idx = ({target})->len - 1;\n"
+                ));
+                self.out.push_str(&format!(
+                    "            for (int64_t {tmp}_j = 0; {tmp}_j < ({target})->len; {tmp}_j++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "                if (strcmp(({target})->entries[{tmp}_j].key, {tmp}_key) == 0) {{ {tmp}_idx = {tmp}_j; break; }}\n"
+                ));
+                self.out.push_str("            }\n");
+                self.out.push_str(&format!(
+                    "            isurus_str_dec({tmp}_key);\n"
+                ));
+                self.emit_json_decode(
+                    val,
+                    &format!("({target})->entries[{tmp}_idx].val"),
+                    label,
+                    &format!("{tmp}_mvs"),
+                    &format!("{tmp}_mve"),
+                    depth,
+                    &format!("{tmp}_mv"),
+                );
+                self.out.push_str("        }\n");
+                self.out.push_str(&format!(
+                    "        if ({tmp}_rc != 0) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str("    }\n");
+            }
+            _ => unreachable!("filtered by is_json_derive_mvp_struct/enum"),
+        }
+    }
+
+    fn is_trait_derive_supported_ty(
+        &self,
+        ty: &Type,
+        trait_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        match ty {
+            Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Str
+            | Type::Unit
+            | Type::Ptr => true,
+            Type::Named(sub) => {
+                if let Some(st) = self.structs.get(sub) {
+                    self.is_trait_derive_struct_inner(st, trait_name, visited)
+                } else if let Some(en) = self.enums.get(sub) {
+                    self.is_trait_derive_enum_inner(en, trait_name, visited)
+                } else {
+                    false
+                }
+            }
+            Type::Opt(inner) | Type::Vec(inner) => {
+                self.is_trait_derive_supported_ty(inner, trait_name, visited)
+            }
+            Type::Res(ok, err) => {
+                self.is_trait_derive_supported_ty(ok, trait_name, visited)
+                    && self.is_trait_derive_supported_ty(err, trait_name, visited)
+            }
+            Type::Map(k, v) => {
+                self.is_trait_derive_supported_ty(k, trait_name, visited)
+                    && self.is_trait_derive_supported_ty(v, trait_name, visited)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_trait_derive_struct(&self, s: &StructDecl, trait_name: &str) -> bool {
+        let mut visited = HashSet::new();
+        self.is_trait_derive_struct_inner(s, trait_name, &mut visited)
+    }
+
+    fn is_trait_derive_struct_inner(
+        &self,
+        s: &StructDecl,
+        trait_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if !visited.insert(format!("struct:{}:{}", trait_name, s.name)) {
+            return true;
+        }
+        if !s.type_params.is_empty() || !s.derives.iter().any(|d| d == trait_name) {
+            return false;
+        }
+        if (trait_name == "Eq" || trait_name == "Clone") && s.is_linear {
+            return false;
+        }
+        if trait_name == "Clone" {
+            return true;
+        }
+        s.fields
+            .iter()
+            .all(|f| self.is_trait_derive_supported_ty(&f.ty, trait_name, visited))
+    }
+
+    fn is_trait_derive_enum(&self, e: &EnumDecl, trait_name: &str) -> bool {
+        let mut visited = HashSet::new();
+        self.is_trait_derive_enum_inner(e, trait_name, &mut visited)
+    }
+
+    fn is_trait_derive_enum_inner(
+        &self,
+        e: &EnumDecl,
+        trait_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if !visited.insert(format!("enum:{}:{}", trait_name, e.name)) {
+            return true;
+        }
+        if !e.type_params.is_empty() || !e.derives.iter().any(|d| d == trait_name) {
+            return false;
+        }
+        if trait_name == "Clone" {
+            return true;
+        }
+        e.variants.iter().all(|v| {
+            v.payload
+                .as_ref()
+                .is_none_or(|ty| self.is_trait_derive_supported_ty(ty, trait_name, visited))
+        })
+    }
+
+    fn emit_eq_check_into(&mut self, ty: &Type, a: &str, b: &str, ok_var: &str, indent: &str) {
+        match ty {
+            Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Ptr => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}) != ({b})) {{ {ok_var} = false; }}\n"
+                ));
+            }
+            Type::Unit => {}
+            Type::Str => {
+                self.out.push_str(&format!(
+                    "{indent}if (!isurus_str_eq({a}, {b})) {{ {ok_var} = false; }}\n"
+                ));
+            }
+            Type::Named(sub) => {
+                self.out.push_str(&format!(
+                    "{indent}if (!isurus_fn_{sub}_eq({a}, {b})) {{ {ok_var} = false; }}\n"
+                ));
+            }
+            Type::Opt(inner) => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}).is_some != ({b}).is_some) {{ {ok_var} = false; }} else if (({a}).is_some) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_eq_check_into(
+                    inner,
+                    &format!("({a}).value"),
+                    &format!("({b}).value"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Res(ok_t, err_t) => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}).is_ok != ({b}).is_ok) {{ {ok_var} = false; }} else if (({a}).is_ok) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_eq_check_into(
+                    ok_t,
+                    &format!("({a}).data.ok"),
+                    &format!("({b}).data.ok"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}} else {{\n"));
+                self.emit_eq_check_into(
+                    err_t,
+                    &format!("({a}).data.err"),
+                    &format!("({b}).data.err"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("eq_i");
+                self.out.push_str(&format!(
+                    "{indent}if (({a})->len != ({b})->len) {{ {ok_var} = false; }} else {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}    for (int64_t {idx} = 0; {idx} < ({a})->len && {ok_var}; {idx}++) {{\n"
+                ));
+                let inner_indent = format!("{indent}        ");
+                self.emit_eq_check_into(
+                    inner,
+                    &format!("({a})->data[{idx}]"),
+                    &format!("({b})->data[{idx}]"),
+                    ok_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}    }}\n{indent}}}\n"));
+            }
+            Type::Map(k, v) => {
+                let idx_i = self.fresh_tmp("eq_mi");
+                let idx_j = self.fresh_tmp("eq_mj");
+                let found = self.fresh_tmp("eq_found");
+                let keq = self.fresh_tmp("eq_keq");
+                self.out.push_str(&format!(
+                    "{indent}if (({a})->len != ({b})->len) {{ {ok_var} = false; }} else {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}    for (int64_t {idx_i} = 0; {idx_i} < ({a})->len && {ok_var}; {idx_i}++) {{\n"
+                ));
+                self.out.push_str(&format!("{indent}        bool {found} = false;\n"));
+                self.out.push_str(&format!(
+                    "{indent}        for (int64_t {idx_j} = 0; {idx_j} < ({b})->len; {idx_j}++) {{\n"
+                ));
+                self.out.push_str(&format!("{indent}            bool {keq} = true;\n"));
+                let key_indent = format!("{indent}            ");
+                self.emit_eq_check_into(
+                    k,
+                    &format!("({a})->entries[{idx_i}].key"),
+                    &format!("({b})->entries[{idx_j}].key"),
+                    &keq,
+                    &key_indent,
+                );
+                self.out
+                    .push_str(&format!("{indent}            if ({keq}) {{\n"));
+                self.out
+                    .push_str(&format!("{indent}                {found} = true;\n"));
+                let val_indent = format!("{indent}                ");
+                self.emit_eq_check_into(
+                    v,
+                    &format!("({a})->entries[{idx_i}].val"),
+                    &format!("({b})->entries[{idx_j}].val"),
+                    ok_var,
+                    &val_indent,
+                );
+                self.out
+                    .push_str(&format!("{indent}                break;\n"));
+                self.out.push_str(&format!("{indent}            }}\n"));
+                self.out.push_str(&format!("{indent}        }}\n"));
+                self.out.push_str(&format!(
+                    "{indent}        if (!{found}) {{ {ok_var} = false; }}\n"
+                ));
+                self.out.push_str(&format!("{indent}    }}\n{indent}}}\n"));
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_debug_write(&mut self, ty: &Type, expr: &str) {
+        match ty {
+            Type::I64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_i64(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::U8 | Type::U32 | Type::U64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_u64(sb, (uint64_t)({expr})) != 0) return -1;\n"
+            )),
+            Type::Str => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_json_str(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::Bool => {
+                self.out.push_str(&format!("    if ({expr}) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"true\", 4u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"false\", 5u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Unit => self.out.push_str(
+                "    if (isurus_strbuf_push(sb, \"()\", 2u) != 0) return -1;\n",
+            ),
+            Type::Ptr => {
+                self.out.push_str("    {\n        char pbuf[32];\n");
+                self.out.push_str(&format!(
+                    "        int pn = snprintf(pbuf, sizeof(pbuf), \"%p\", (const void*)({expr}));\n"
+                ));
+                self.out.push_str("        if (pn < 0 || (size_t)pn >= sizeof(pbuf)) return -1;\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, pbuf, (size_t)pn) != 0) return -1;\n    }\n");
+            }
+            Type::F32 => {
+                self.out.push_str(&format!(
+                    "    if (({expr}) == ({expr}) && (({expr}) - ({expr})) == 0.0f) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.9g\", (double)({expr}));\n"
+                ));
+                self.out.push_str("        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, \"NaN\", 3u) != 0) return -1;\n    }\n");
+            }
+            Type::F64 => {
+                self.out.push_str(&format!(
+                    "    if (({expr}) == ({expr}) && (({expr}) - ({expr})) == 0.0) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.17g\", {expr});\n"
+                ));
+                self.out.push_str("        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n");
+                self.out.push_str("        if (isurus_strbuf_push(sb, \"NaN\", 3u) != 0) return -1;\n    }\n");
+            }
+            Type::Named(sub) => {
+                if self.enums.contains_key(sub) {
+                    self.out.push_str(&format!(
+                        "    if (isurus_enum_{sub}_write_debug(sb, {expr}) != 0) return -1;\n"
+                    ));
+                } else {
+                    self.out.push_str(&format!(
+                        "    if (isurus_struct_{sub}_write_debug(sb, {expr}) != 0) return -1;\n"
+                    ));
+                }
+            }
+            Type::Opt(inner) => {
+                self.out.push_str(&format!("    if (({expr}).is_some) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"Some(\", 5u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(inner, &format!("({expr}).value"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \")\", 1u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"None\", 4u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Res(ok_t, err_t) => {
+                self.out.push_str(&format!("    if (({expr}).is_ok) {{\n"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"Ok(\", 3u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(ok_t, &format!("({expr}).data.ok"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \")\", 1u) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"Err(\", 4u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(err_t, &format!("({expr}).data.err"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \")\", 1u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("dbg_i");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"[\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \", \", 2u) != 0) return -1; }}\n"
+                ));
+                self.emit_debug_write(inner, &format!("({expr})->data[{idx}]"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"]\", 1u) != 0) return -1;\n",
+                );
+            }
+            Type::Map(k, v) => {
+                let idx = self.fresh_tmp("dbg_mi");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"{\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \", \", 2u) != 0) return -1; }}\n"
+                ));
+                self.emit_debug_write(k, &format!("({expr})->entries[{idx}].key"));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \": \", 2u) != 0) return -1;\n",
+                );
+                self.emit_debug_write(v, &format!("({expr})->entries[{idx}].val"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"}\", 1u) != 0) return -1;\n",
+                );
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_eq_clone_debug_derives(&mut self) {
+        let eq_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Eq"))
+            .cloned()
+            .collect();
+        let eq_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Eq"))
+            .cloned()
+            .collect();
+        let clone_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Clone"))
+            .cloned()
+            .collect();
+        let clone_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Clone"))
+            .cloned()
+            .collect();
+        let debug_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Debug"))
+            .cloned()
+            .collect();
+        let debug_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Debug"))
+            .cloned()
+            .collect();
+
+        // Forward declarations for Eq and Debug so nested structs/enums work in any order.
+        for s in &eq_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b);\n",
+                name = s.name,
+            ));
+        }
+        for e in &eq_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b);\n",
+                name = e.name,
+            ));
+        }
+        for s in &debug_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v);\n",
+                name = s.name,
+            ));
+        }
+        for e in &debug_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v);\n",
+                name = e.name,
+            ));
+        }
+
+        // Eq implementations
+        for s in &eq_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b) {{\n",
+                name = s.name,
+            ));
+            if s.fields.is_empty() {
+                self.out.push_str("    (void)a;\n    (void)b;\n    return true;\n}\n");
+            } else {
+                self.out.push_str("    bool eq = true;\n");
+                for field in &s.fields {
+                    self.out.push_str("    if (eq) {\n");
+                    self.emit_eq_check_into(
+                        &field.ty,
+                        &format!("a.{}", field.name),
+                        &format!("b.{}", field.name),
+                        "eq",
+                        "        ",
+                    );
+                    self.out.push_str("    }\n");
+                }
+                self.out.push_str("    return eq;\n}\n");
+            }
+        }
+        for e in &eq_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline bool isurus_fn_{name}_eq({ct} a, {ct} b) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    if (a.tag != b.tag) return false;\n");
+            let has_payload = e.variants.iter().any(|v| v.payload.is_some());
+            if !has_payload {
+                self.out.push_str("    return true;\n}\n");
+            } else {
+                self.out.push_str("    switch (a.tag) {\n");
+                for v in &e.variants {
+                    if let Some(pty) = &v.payload {
+                        self.out.push_str(&format!(
+                            "    case ISURUS_TAG_{}_{}: {{\n        bool eq = true;\n",
+                            e.name, v.name,
+                        ));
+                        self.emit_eq_check_into(
+                            pty,
+                            &format!("a.data.{}", v.name),
+                            &format!("b.data.{}", v.name),
+                            "eq",
+                            "        ",
+                        );
+                        self.out.push_str("        return eq;\n    }\n");
+                    }
+                }
+                self.out.push_str("    default: return true;\n    }\n}\n");
+            }
+        }
+
+        // Clone implementations
+        for s in &clone_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_clone({ct} v) {{\n",
+                name = s.name,
+            ));
+            if self.named_has_rc(&s.name) {
+                self.out.push_str(&format!("    return {ct}_inc(v);\n}}\n"));
+            } else {
+                self.out.push_str("    return v;\n}\n");
+            }
+        }
+        for e in &clone_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_clone({ct} v) {{\n",
+                name = e.name,
+            ));
+            if self.named_has_rc(&e.name) {
+                self.out.push_str(&format!("    return {ct}_inc(v);\n}}\n"));
+            } else {
+                self.out.push_str("    return v;\n}\n");
+            }
+        }
+
+        // Debug implementations
+        for s in &debug_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v) {{\n"
+            ));
+            if s.fields.is_empty() {
+                let lit = format!("{} {{}}", s.name);
+                self.out.push_str(&format!(
+                    "    (void)v;\n    return isurus_strbuf_push(sb, \"{lit}\", {len}u);\n}}\n",
+                    len = lit.len(),
+                ));
+            } else {
+                let header = format!("{} {{ ", s.name);
+                self.out.push_str(&format!(
+                    "    if (isurus_strbuf_push(sb, \"{header}\", {len}u) != 0) return -1;\n",
+                    len = header.len(),
+                ));
+                for (idx, field) in s.fields.iter().enumerate() {
+                    let prefix = if idx == 0 {
+                        format!("{}: ", field.name)
+                    } else {
+                        format!(", {}: ", field.name)
+                    };
+                    self.out.push_str(&format!(
+                        "    if (isurus_strbuf_push(sb, \"{prefix}\", {len}u) != 0) return -1;\n",
+                        len = prefix.len(),
+                    ));
+                    self.emit_debug_write(&field.ty, &format!("v.{}", field.name));
+                }
+                self.out.push_str(
+                    "    return isurus_strbuf_push(sb, \" }\", 2u);\n}\n",
+                );
+            }
+
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v) {{\n",
+                name = s.name,
+            ));
+            self.out.push_str("    isurus_strbuf sb = isurus_strbuf_new();\n");
+            self.out.push_str(&format!(
+                "    if ({ct}_write_debug(&sb, v) != 0) {{\n"
+            ));
+            self.out.push_str("        isurus_strbuf_free(&sb);\n");
+            self.out.push_str("        isurus_oom();\n");
+            self.out.push_str("    }\n");
+            self.out.push_str("    isurus_str out = isurus_strbuf_finish_own(&sb);\n");
+            self.out.push_str("    isurus_strbuf_free(&sb);\n");
+            self.out.push_str("    return out;\n}\n");
+        }
+        for e in &debug_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_debug(isurus_strbuf* sb, {ct} v) {{\n"
+            ));
+            self.out.push_str("    switch (v.tag) {\n");
+            for v in &e.variants {
+                self.out.push_str(&format!(
+                    "    case ISURUS_TAG_{}_{}: {{\n",
+                    e.name, v.name,
+                ));
+                if let Some(pty) = &v.payload {
+                    let prefix = format!("{}(", v.name);
+                    self.out.push_str(&format!(
+                        "        if (isurus_strbuf_push(sb, \"{prefix}\", {len}u) != 0) return -1;\n",
+                        len = prefix.len(),
+                    ));
+                    self.emit_debug_write(pty, &format!("v.data.{}", v.name));
+                    self.out.push_str(
+                        "        return isurus_strbuf_push(sb, \")\", 1u);\n    }\n",
+                    );
+                } else {
+                    self.out.push_str(&format!(
+                        "        return isurus_strbuf_push(sb, \"{vname}\", {len}u);\n    }}\n",
+                        vname = v.name,
+                        len = v.name.len(),
+                    ));
+                }
+            }
+            self.out.push_str(
+                "    default: return isurus_strbuf_push(sb, \"<unknown>\", 9u);\n    }\n}\n",
+            );
+
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_debug({ct} v) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    isurus_strbuf sb = isurus_strbuf_new();\n");
+            self.out.push_str(&format!(
+                "    if ({ct}_write_debug(&sb, v) != 0) {{\n"
+            ));
+            self.out.push_str("        isurus_strbuf_free(&sb);\n");
+            self.out.push_str("        isurus_oom();\n");
+            self.out.push_str("    }\n");
+            self.out.push_str("    isurus_str out = isurus_strbuf_finish_own(&sb);\n");
+            self.out.push_str("    isurus_strbuf_free(&sb);\n");
+            self.out.push_str("    return out;\n}\n");
+        }
+        if !eq_structs.is_empty()
+            || !eq_enums.is_empty()
+            || !clone_structs.is_empty()
+            || !clone_enums.is_empty()
+            || !debug_structs.is_empty()
+            || !debug_enums.is_empty()
+        {
+            self.out.push('\n');
         }
     }
 
@@ -1114,7 +1962,14 @@ impl<'a> CGen<'a> {
             .filter(|s| self.is_json_derive_mvp_struct(s))
             .cloned()
             .collect();
-        if json_structs.is_empty() {
+        let json_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_json_derive_mvp_enum(e))
+            .cloned()
+            .collect();
+        if json_structs.is_empty() && json_enums.is_empty() {
             return;
         }
 
@@ -1163,6 +2018,24 @@ impl<'a> CGen<'a> {
             self.out.push_str(&format!(
                 "static inline {res_ct} isurus_fn_{name}_from_json(isurus_str raw);\n",
                 name = s.name,
+            ));
+        }
+        for e in &json_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            let res_ct = format!("isurus_res_{}_str", e.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_json(isurus_strbuf* sb, {ct} v);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_to_json({ct} v);\n",
+                name = e.name,
+            ));
+            self.out.push_str(&format!(
+                "static inline {res_ct} {ct}_from_json_depth(const char* raw, int depth);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline {res_ct} isurus_fn_{name}_from_json(isurus_str raw);\n",
+                name = e.name,
             ));
         }
         self.out.push('\n');
@@ -1285,6 +2158,180 @@ impl<'a> CGen<'a> {
             ));
             self.out.push_str("}\n\n");
         }
+
+        for e in &json_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            let res_ct = format!("isurus_res_{}_str", e.name);
+            let has_payload_variants = e.variants.iter().any(|v| v.payload.is_some());
+
+            // Encoder: isurus_enum_<E>_write_json
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_json(isurus_strbuf* sb, {ct} v) {{\n"
+            ));
+            self.out.push_str("    switch (v.tag) {\n");
+            for v in &e.variants {
+                let vname = &v.name;
+                self.out.push_str(&format!(
+                    "        case ISURUS_TAG_{}_{vname}: {{\n",
+                    e.name
+                ));
+                if let Some(pty) = &v.payload {
+                    self.out.push_str(
+                        "            if (isurus_strbuf_push(sb, \"{\", 1u) != 0) return -1;\n",
+                    );
+                    self.out.push_str(&format!(
+                        "            if (isurus_strbuf_push_json_str(sb, \"{vname}\") != 0) return -1;\n"
+                    ));
+                    self.out.push_str(
+                        "            if (isurus_strbuf_push(sb, \":\", 1u) != 0) return -1;\n",
+                    );
+                    self.emit_json_encode(pty, &format!("v.data.{vname}"));
+                    self.out.push_str(
+                        "            return isurus_strbuf_push(sb, \"}\", 1u);\n",
+                    );
+                } else {
+                    self.out.push_str(&format!(
+                        "            return isurus_strbuf_push_json_str(sb, \"{vname}\");\n"
+                    ));
+                }
+                self.out.push_str("        }\n");
+            }
+            self.out.push_str("        default: return -1;\n");
+            self.out.push_str("    }\n}\n");
+
+            // Top-level encoder: isurus_fn_<E>_to_json
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_to_json({ct} v) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    isurus_strbuf sb = isurus_strbuf_new();\n");
+            self.out.push_str(&format!(
+                "    if ({ct}_write_json(&sb, v) != 0) {{\n"
+            ));
+            self.out.push_str("        isurus_strbuf_free(&sb);\n");
+            self.out.push_str("        isurus_oom();\n");
+            self.out.push_str("    }\n");
+            self.out.push_str("    isurus_str out = isurus_strbuf_finish_own(&sb);\n");
+            self.out.push_str("    isurus_strbuf_free(&sb);\n");
+            self.out.push_str("    return out;\n");
+            self.out.push_str("}\n");
+
+            // Depth-bounded decoder: isurus_enum_<E>_from_json_depth
+            self.out.push_str(&format!(
+                "static inline {res_ct} {ct}_from_json_depth(const char* raw, int depth) {{\n"
+            ));
+            self.out.push_str(&format!(
+                "    if (depth >= ISURUS_MAX_JSON_DEPTH) return {res_ct}_err(\"json nesting depth exceeded\");\n"
+            ));
+            self.out.push_str("    const char* p = raw;\n");
+            self.out.push_str(
+                "    while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') p++;\n",
+            );
+            self.out.push_str(&format!("    {ct} out;\n"));
+            self.out.push_str("    memset(&out, 0, sizeof(out));\n");
+            if has_payload_variants {
+                self.out.push_str("    const char* err_msg = \"invalid json\";\n");
+            }
+            self.out.push_str("    if (*p == '\"') {\n");
+            self.out.push_str(
+                "        isurus_jx_cur cur;\n        cur.p = p;\n        cur.depth = 0;\n        cur.err = 0;\n",
+            );
+            self.out.push_str(&format!(
+                "        if (!isurus_jx_string(&cur)) return {res_ct}_err(\"invalid json\");\n"
+            ));
+            self.out.push_str("        char* vname = isurus_jx_decode_string(p, cur.p);\n");
+            for v in e.variants.iter().filter(|v| v.payload.is_none()) {
+                let vname = &v.name;
+                self.out.push_str(&format!(
+                    "        if (strcmp(vname, \"{vname}\") == 0) {{\n"
+                ));
+                self.out.push_str("            free(vname);\n");
+                self.out.push_str(&format!(
+                    "            out.tag = ISURUS_TAG_{}_{vname};\n",
+                    e.name
+                ));
+                self.out.push_str(&format!("            return {res_ct}_ok(out);\n"));
+                self.out.push_str("        }\n");
+            }
+            self.out.push_str("        free(vname);\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"unknown enum variant\");\n"
+            ));
+            self.out.push_str("    } else if (*p == '{') {\n");
+            self.out.push_str("        isurus_jx_obj_cur obj;\n");
+            self.out.push_str(&format!(
+                "        if (!isurus_jx_obj_begin(p, p + strlen(p), &obj)) return {res_ct}_err(\"invalid json\");\n"
+            ));
+            self.out.push_str(
+                "        const char* ks = NULL;\n        const char* ke = NULL;\n        const char* vs = NULL;\n        const char* ve = NULL;\n",
+            );
+            self.out.push_str(&format!(
+                "        if (isurus_jx_obj_next(&obj, &ks, &ke, &vs, &ve) != 1) return {res_ct}_err(\"expected enum variant object\");\n"
+            ));
+            self.out.push_str(
+                "        const char* ks2 = NULL;\n        const char* ke2 = NULL;\n        const char* vs2 = NULL;\n        const char* ve2 = NULL;\n",
+            );
+            self.out.push_str("        int rc2 = isurus_jx_obj_next(&obj, &ks2, &ke2, &vs2, &ve2);\n");
+            self.out.push_str(&format!(
+                "        if (rc2 != 0) return {res_ct}_err(\"expected single-key object for enum\");\n"
+            ));
+            self.out.push_str("        char* vname = isurus_jx_decode_string(ks, ke);\n");
+            for v in e.variants.iter().filter(|v| v.payload.is_some()) {
+                let vname = &v.name;
+                let pty = v.payload.as_ref().expect("filtered payload");
+                self.out.push_str(&format!(
+                    "        if (strcmp(vname, \"{vname}\") == 0) {{\n"
+                ));
+                self.out.push_str("            free(vname);\n");
+                self.out.push_str(&format!(
+                    "            out.tag = ISURUS_TAG_{}_{vname};\n",
+                    e.name
+                ));
+                self.emit_json_decode(
+                    pty,
+                    &format!("out.data.{vname}"),
+                    vname,
+                    "vs",
+                    "ve",
+                    "depth + 1",
+                    &format!("v{vname}"),
+                );
+                self.out.push_str(&format!("            return {res_ct}_ok(out);\n"));
+                self.out.push_str("        }\n");
+            }
+            self.out.push_str("        free(vname);\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"unknown enum variant\");\n"
+            ));
+            self.out.push_str("    } else {\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"expected enum json string or object\");\n"
+            ));
+            self.out.push_str("    }\n");
+            if has_payload_variants {
+                self.out.push_str("fail:\n");
+                if self.named_has_rc(&e.name) {
+                    self.out.push_str(&format!("    {ct}_dec(out);\n"));
+                }
+                self.out.push_str(&format!("    return {res_ct}_err(err_msg);\n"));
+            }
+            self.out.push_str("}\n");
+
+            // Top-level decoder: isurus_fn_<E>_from_json
+            self.out.push_str(&format!(
+                "static inline {res_ct} isurus_fn_{name}_from_json(isurus_str raw) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    if (!raw || !isurus_raw_json_is_valid(raw)) {\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"invalid json\");\n"
+            ));
+            self.out.push_str("    }\n");
+            self.out.push_str(&format!(
+                "    return {ct}_from_json_depth(raw, 0);\n"
+            ));
+            self.out.push_str("}\n\n");
+        }
     }
 
     fn collect_types(&self) -> (Vec<Type>, Vec<Type>) {
@@ -1362,6 +2409,14 @@ impl<'a> CGen<'a> {
                         ordered.push(ty.clone());
                     }
                 }
+                Type::Chan(inner) => {
+                    visit(inner, seen, ordered);
+                    let opt_ty = Type::Opt(inner.clone());
+                    visit(&opt_ty, seen, ordered);
+                    if seen.insert(ty.clone()) {
+                        ordered.push(ty.clone());
+                    }
+                }
                 Type::Map(k, v) => {
                     visit(k, seen, ordered);
                     visit(v, seen, ordered);
@@ -1388,6 +2443,10 @@ impl<'a> CGen<'a> {
                 if let Some(t) = &v.payload {
                     visit(t, &mut seen, &mut ordered);
                 }
+            }
+            if e.type_params.is_empty() && e.derives.iter().any(|d| d == "Json") {
+                let res_ty = Type::Res(Box::new(Type::Named(e.name.clone())), Box::new(Type::Str));
+                visit(&res_ty, &mut seen, &mut ordered);
             }
         }
         for f in &self.module.functions {
@@ -1464,7 +2523,7 @@ impl<'a> CGen<'a> {
                 }
             
                 if name == "isurus_opt_str" {
-                    self.pending_stdlib_wrappers.push(("isurus_stdlib_env_get", "static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_env_get", "static inline isurus_opt_str isurus_stdlib_env_get(isurus_str key) { if (isurus_mock_env_get_fn != NULL) { return ((isurus_opt_str (*)(void*, isurus_str))isurus_mock_env_get_fn)(isurus_mock_env_get_env, key); } isurus_str v = isurus_raw_env_get(key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_args_get", "static inline isurus_opt_str isurus_stdlib_args_get(int64_t idx) { isurus_str v = isurus_raw_args_get(idx); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_json_get", "static inline isurus_opt_str isurus_stdlib_json_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_json_obj_get", "static inline isurus_opt_str isurus_stdlib_json_obj_get(isurus_str json, isurus_str key) { isurus_str v = isurus_raw_json_obj_get(json, key); return v ? isurus_opt_str_some(v) : isurus_opt_str_none(); }\n"));
@@ -1517,12 +2576,13 @@ impl<'a> CGen<'a> {
                 }
             
                 if name == "isurus_res_str_str" {
-                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_read", "static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_read", "static inline isurus_res_str_str isurus_stdlib_fs_read(isurus_str path) { if (isurus_mock_fs_read_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_fs_read_fn)(isurus_mock_fs_read_env, path); } char* b = isurus_raw_fs_read(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_fs_list_dir", "static inline isurus_res_str_str isurus_stdlib_fs_list_dir(isurus_str path) { char* b = isurus_raw_fs_list_dir(path); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_list_dir failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_proc_run", "static inline isurus_res_str_str isurus_stdlib_proc_run(isurus_str cmd) { char* b = isurus_raw_proc_run(cmd); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"proc_run failed\"); }\n"));
-                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_get", "static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_get", "static inline isurus_res_str_str isurus_stdlib_http_get(isurus_str url) { if (isurus_mock_http_get_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_http_get_fn)(isurus_mock_http_get_env, url); } char* b = isurus_raw_http_get(url); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_post", "static inline isurus_res_str_str isurus_stdlib_http_post(isurus_str url, isurus_str body) { char* b = isurus_raw_http_post(url, body); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_http_serve_once", "static inline isurus_res_str_str isurus_stdlib_http_serve_once(int64_t port, isurus_str body) { char* p = isurus_raw_http_serve_once(port, body); return p ? isurus_res_str_str_ok(p) : isurus_res_str_str_err(\"http_serve_once failed\"); }\n"));
+                    self.pending_stdlib_wrappers.push(("isurus_stdlib_http_decode_chunked", "static inline isurus_res_str_str isurus_stdlib_http_decode_chunked(isurus_str raw) { char* b = isurus_raw_http_decode_chunked(raw); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"invalid chunked encoding\"); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_hwkey_seal", "static inline isurus_res_str_str isurus_stdlib_hwkey_seal(isurus_str data) { char* b = isurus_raw_hwkey_seal(data); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n"));
                     self.pending_stdlib_wrappers.push(("isurus_stdlib_hwkey_unseal", "static inline isurus_res_str_str isurus_stdlib_hwkey_unseal(isurus_str blob_hex) { char* b = isurus_raw_hwkey_unseal(blob_hex); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(isurus_hwkey_last_error()); }\n"));
                 } else if name == "isurus_res_i64_str" {
@@ -1723,6 +2783,20 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 ));
                 self.emit_wrapper_rc(&name, inner);
             }
+            Type::Chan(inner) => {
+                let name = self.c_type(ty);
+                let inner_c = self.c_type(inner);
+                let opt_c = self.c_type(&Type::Opt(inner.clone()));
+                let (e_inc, e_dec) = if self.is_managed_ty(inner) {
+                    (format!("{}_inc", inner_c), format!("{}_dec", inner_c))
+                } else {
+                    ("ISURUS_NOOP_RC".to_string(), "ISURUS_NOOP_RC".to_string())
+                };
+                self.out.push_str(&format!(
+                    "ISURUS_DEFINE_CHAN_EX({}, {}, {}, {}, {})\n",
+                    name, inner_c, opt_c, e_inc, e_dec
+                ));
+            }
             Type::Bytes(n) => {
                 let name = self.c_type(ty);
                 self.out.push_str(&format!(
@@ -1868,6 +2942,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 Type::Fn(_, _, _) => CGen::uses_user_type(ty),
                 Type::Opt(i)
                 | Type::Vec(i)
+                | Type::Chan(i)
                 | Type::Secret(i)
                 | Type::Untrusted(i)
                 | Type::Canary(i)
@@ -1886,7 +2961,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 | Type::Untrusted(inner)
                 | Type::Canary(inner)
                 | Type::Uncertain(inner) => collect_direct_c_deps(cg, inner, out),
-                Type::Vec(_) | Type::Opt(_) | Type::Res(_, _) | Type::Map(_, _)
+                Type::Vec(_) | Type::Chan(_) | Type::Opt(_) | Type::Res(_, _) | Type::Map(_, _)
                     if CGen::uses_user_type(ty) =>
                 {
                     out.push(cg.c_type(ty));
@@ -1958,7 +3033,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         }
                     }
                     TypeDeclItem::Compound(c_idx) => match &compound_generics[c_idx] {
-                        Type::Vec(inner) => {
+                        Type::Vec(inner) | Type::Chan(inner) => {
                             collect_direct_c_deps(self, inner, &mut raw);
                             let opt_ty = Type::Opt(inner.clone());
                             collect_direct_c_deps(self, &opt_ty, &mut raw);
@@ -2232,6 +3307,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
         // 4c. #[derive(Json)] / @derive(Json) serializers and depth-bounded decoders
         self.emit_json_derives();
+        self.emit_eq_clone_debug_derives();
 
         let pqc_insert_pos = self.out.len();
 
@@ -2488,6 +3564,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
     fn is_immortal_str_expr(&self, kind: &ExprKind) -> bool {
         match kind {
             ExprKind::Str(_) => true,
+            ExprKind::FStr(parts) => {
+                parts.is_empty()
+                    || (parts.len() == 1 && matches!(parts[0], FStrPart::Literal(_)))
+            }
             ExprKind::Ident(name) => self.is_immortal_str_name(name),
             _ => false,
         }
@@ -2830,8 +3910,29 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
+    fn mock_restore_str(entries: &[MockRestoreEntry], pad: &str) -> String {
+        let mut s = String::new();
+        for e in entries.iter().rev() {
+            s.push_str(&format!(
+                "{}isurus_mock_{}_fn = {};\n{}isurus_mock_{}_env = {};\n",
+                pad, e.op_name, e.prev_fn_var, pad, e.op_name, e.prev_env_var
+            ));
+        }
+        s
+    }
+
     fn emit_dec_to_depth(&mut self, target_depth: usize, indent: usize) {
         let pad = "    ".repeat(indent);
+        for entries in self.mock_stack.iter().rev() {
+            for e in entries.iter().rev() {
+                if e.rc_depth >= target_depth {
+                    self.out.push_str(&format!(
+                        "{pad}isurus_mock_{}_fn = {};\n{pad}isurus_mock_{}_env = {};\n",
+                        e.op_name, e.prev_fn_var, e.op_name, e.prev_env_var
+                    ));
+                }
+            }
+        }
         for (sname, depth) in self.scope_stack.iter().rev() {
             if *depth >= target_depth {
                 self.out
@@ -3122,64 +4223,222 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
             Stmt::For {
                 var,
+                val_var,
                 iter,
                 invariant: _,
                 body,
                 span,
             } => {
-                let mut prelude = String::new();
-                self.begin_temp_drops();
-                let iter_c = self.emit_expr(iter, f, indent, &mut prelude);
-                self.out.push_str(&prelude);
-                let vec_ty = self
-                    .type_info
-                    .expr_types
-                    .get(&iter.span)
-                    .cloned()
-                    .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
-                let elem_ty = self
-                    .type_info
-                    .for_elem_types
-                    .get(span)
-                    .cloned()
-                    .unwrap_or(Type::I64);
-                let vec_c = self.c_type(&vec_ty);
-                let elem_c = self.c_type(&elem_ty);
-                let vtmp = self.fresh_tmp("vec");
-                let idx_tmp = self.fresh_tmp("idx");
-                self.out.push_str(&format!("{}{{\n", pad));
-                self.out
-                    .push_str(&format!("{}    {} {} = {};\n", pad, vec_c, vtmp, iter_c));
-                self.out.push_str(&format!(
-                    "{}    for (int64_t {} = 0; {} < {}_len({}); {}++) {{\n",
-                    pad, idx_tmp, idx_tmp, vec_c, vtmp, idx_tmp
-                ));
-                self.out.push_str(&format!(
-                    "{}        {} {} = {}_at({}, {});\n",
-                    pad, elem_c, var, vec_c, vtmp, idx_tmp
-                ));
-                // The scope owns a temporary vector, so leaving the loop early releases it.
-                let mut iter_scope = Vec::new();
-                if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&vec_ty) {
-                    iter_scope.push((vtmp.clone(), vec_c.clone()));
+                if let ExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } = &iter.kind
+                {
+                    let mut prelude = String::new();
+                    self.begin_temp_drops();
+                    let start_c = self.emit_expr(start, f, indent, &mut prelude);
+                    let end_c = self.emit_expr(end, f, indent, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let stmp = self.fresh_tmp("rstart");
+                    let etmp = self.fresh_tmp("rend");
+                    self.out.push_str(&format!("{}{{\n", pad));
+                    self.out
+                        .push_str(&format!("{}    int64_t {} = {};\n", pad, stmp, start_c));
+                    self.out
+                        .push_str(&format!("{}    int64_t {} = {};\n", pad, etmp, end_c));
+                    if *inclusive {
+                        let dtmp = self.fresh_tmp("rdone");
+                        self.out
+                            .push_str(&format!("{}    if ({} <= {}) {{\n", pad, stmp, etmp));
+                        self.out.push_str(&format!(
+                            "{}        for (int64_t {} = {}, {} = 0; !{}; {} = ({} == {}), {} = ({} ? {} : {} + 1)) {{\n",
+                            pad, var, stmp, dtmp, dtmp, dtmp, var, etmp, var, dtmp, var, var
+                        ));
+                        self.loop_rc_depths.push(self.rc_scopes.len());
+                        self.rc_scopes.push(Vec::new());
+                        self.zeroize_scopes.push(Vec::new());
+                        for s in body {
+                            self.emit_stmt(s, f, indent + 3);
+                        }
+                        self.emit_dec_top_scope(indent + 3);
+                        self.loop_rc_depths.pop();
+                        self.out.push_str(&format!("{}        }}\n", pad));
+                        self.out.push_str(&format!("{}    }}\n", pad));
+                    } else {
+                        self.out.push_str(&format!(
+                            "{}    for (int64_t {} = {}; {} < {}; {}++) {{\n",
+                            pad, var, stmp, var, etmp, var
+                        ));
+                        self.loop_rc_depths.push(self.rc_scopes.len());
+                        self.rc_scopes.push(Vec::new());
+                        self.zeroize_scopes.push(Vec::new());
+                        for s in body {
+                            self.emit_stmt(s, f, indent + 2);
+                        }
+                        self.emit_dec_top_scope(indent + 2);
+                        self.loop_rc_depths.pop();
+                        self.out.push_str(&format!("{}    }}\n", pad));
+                    }
+                    self.out.push_str(&format!("{}}}\n", pad));
+                    self.end_temp_drops(indent);
+                } else {
+                    let mut prelude = String::new();
+                    self.begin_temp_drops();
+                    let iter_c = self.emit_expr(iter, f, indent, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let iter_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&iter.span)
+                        .cloned()
+                        .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+                    match &iter_ty {
+                        Type::Bytes(n) => {
+                            let bytes_c = self.c_type(&iter_ty);
+                            let btmp = self.fresh_tmp("bytes");
+                            let idx_tmp = self.fresh_tmp("idx");
+                            self.out.push_str(&format!("{}{{\n", pad));
+                            self.out.push_str(&format!(
+                                "{}    {} {} = {};\n",
+                                pad, bytes_c, btmp, iter_c
+                            ));
+                            self.out.push_str(&format!(
+                                "{}    for (int64_t {} = 0; {} < {}; {}++) {{\n",
+                                pad, idx_tmp, idx_tmp, n, idx_tmp
+                            ));
+                            self.out.push_str(&format!(
+                                "{}        uint8_t {} = {}.data[{}];\n",
+                                pad, var, btmp, idx_tmp
+                            ));
+                            self.loop_rc_depths.push(self.rc_scopes.len());
+                            self.rc_scopes.push(Vec::new());
+                            self.zeroize_scopes.push(Vec::new());
+                            for s in body {
+                                self.emit_stmt(s, f, indent + 2);
+                            }
+                            self.emit_dec_top_scope(indent + 2);
+                            self.loop_rc_depths.pop();
+                            self.out.push_str(&format!("{}    }}\n", pad));
+                            self.out.push_str(&format!("{}}}\n", pad));
+                            self.end_temp_drops(indent);
+                        }
+                        Type::Map(k, v) => {
+                            let map_c = self.c_type(&iter_ty);
+                            let key_c = self.c_type(k);
+                            let mtmp = self.fresh_tmp("map");
+                            let idx_tmp = self.fresh_tmp("idx");
+                            self.out.push_str(&format!("{}{{\n", pad));
+                            self.out.push_str(&format!(
+                                "{}    {} {} = {};\n",
+                                pad, map_c, mtmp, iter_c
+                            ));
+                            self.out.push_str(&format!(
+                                "{}    for (int64_t {} = 0; {} < {}->len; {}++) {{\n",
+                                pad, idx_tmp, idx_tmp, mtmp, idx_tmp
+                            ));
+                            self.out.push_str(&format!(
+                                "{}        {} {} = {}->entries[{}].key;\n",
+                                pad, key_c, var, mtmp, idx_tmp
+                            ));
+                            if let Some(vv) = val_var {
+                                let val_ty = self
+                                    .type_info
+                                    .for_val_types
+                                    .get(span)
+                                    .cloned()
+                                    .unwrap_or_else(|| (**v).clone());
+                                let val_c = self.c_type(&val_ty);
+                                self.out.push_str(&format!(
+                                    "{}        {} {} = {}->entries[{}].val;\n",
+                                    pad, val_c, vv, mtmp, idx_tmp
+                                ));
+                            }
+                            let mut iter_scope = Vec::new();
+                            if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&iter_ty)
+                            {
+                                iter_scope.push((mtmp.clone(), map_c.clone()));
+                            }
+                            self.rc_scopes.push(iter_scope);
+                            self.zeroize_scopes.push(Vec::new());
+                            self.loop_rc_depths.push(self.rc_scopes.len());
+                            self.borrowed_bindings
+                                .push((var.clone(), self.rc_scopes.len()));
+                            if let Some(vv) = val_var {
+                                self.borrowed_bindings
+                                    .push((vv.clone(), self.rc_scopes.len()));
+                            }
+                            self.rc_scopes.push(Vec::new());
+                            self.zeroize_scopes.push(Vec::new());
+                            for s in body {
+                                self.emit_stmt(s, f, indent + 2);
+                            }
+                            self.emit_dec_top_scope(indent + 2);
+                            if val_var.is_some() {
+                                self.borrowed_bindings.pop();
+                            }
+                            self.borrowed_bindings.pop();
+                            self.loop_rc_depths.pop();
+                            self.out.push_str(&format!("{}    }}\n", pad));
+                            self.emit_dec_top_scope(indent + 1);
+                            self.out.push_str(&format!("{}}}\n", pad));
+                            self.end_temp_drops(indent);
+                        }
+                        _ => {
+                            let elem_ty = self
+                                .type_info
+                                .for_elem_types
+                                .get(span)
+                                .cloned()
+                                .unwrap_or(Type::I64);
+                            let vec_c = self.c_type(&iter_ty);
+                            let elem_c = self.c_type(&elem_ty);
+                            let vtmp = self.fresh_tmp("vec");
+                            let idx_tmp = self.fresh_tmp("idx");
+                            self.out.push_str(&format!("{}{{\n", pad));
+                            self.out.push_str(&format!(
+                                "{}    {} {} = {};\n",
+                                pad, vec_c, vtmp, iter_c
+                            ));
+                            self.out.push_str(&format!(
+                                "{}    for (int64_t {} = 0; {} < {}_len({}); {}++) {{\n",
+                                pad, idx_tmp, idx_tmp, vec_c, vtmp, idx_tmp
+                            ));
+                            let at_fn = if matches!(iter_ty, Type::Vec(_)) {
+                                "at_unchecked"
+                            } else {
+                                "at"
+                            };
+                            self.out.push_str(&format!(
+                                "{}        {} {} = {}_{}({}, {});\n",
+                                pad, elem_c, var, vec_c, at_fn, vtmp, idx_tmp
+                            ));
+                            // The scope owns a temporary vector, so leaving the loop early releases it.
+                            let mut iter_scope = Vec::new();
+                            if !Self::is_borrowed_alias(&iter.kind) && self.is_managed_ty(&iter_ty)
+                            {
+                                iter_scope.push((vtmp.clone(), vec_c.clone()));
+                            }
+                            self.rc_scopes.push(iter_scope);
+                            self.zeroize_scopes.push(Vec::new());
+                            self.loop_rc_depths.push(self.rc_scopes.len());
+                            self.borrowed_bindings
+                                .push((var.clone(), self.rc_scopes.len()));
+                            self.rc_scopes.push(Vec::new());
+                            self.zeroize_scopes.push(Vec::new());
+                            for s in body {
+                                self.emit_stmt(s, f, indent + 2);
+                            }
+                            self.emit_dec_top_scope(indent + 2);
+                            self.borrowed_bindings.pop();
+                            self.loop_rc_depths.pop();
+                            self.out.push_str(&format!("{}    }}\n", pad));
+                            self.emit_dec_top_scope(indent + 1);
+                            self.out.push_str(&format!("{}}}\n", pad));
+                            self.end_temp_drops(indent);
+                        }
+                    }
                 }
-                self.rc_scopes.push(iter_scope);
-                self.zeroize_scopes.push(Vec::new());
-                self.loop_rc_depths.push(self.rc_scopes.len());
-                self.borrowed_bindings
-                    .push((var.clone(), self.rc_scopes.len()));
-                self.rc_scopes.push(Vec::new());
-                self.zeroize_scopes.push(Vec::new());
-                for s in body {
-                    self.emit_stmt(s, f, indent + 2);
-                }
-                self.emit_dec_top_scope(indent + 2);
-                self.borrowed_bindings.pop();
-                self.loop_rc_depths.pop();
-                self.out.push_str(&format!("{}    }}\n", pad));
-                self.emit_dec_top_scope(indent + 1);
-                self.out.push_str(&format!("{}}}\n", pad));
-                self.end_temp_drops(indent);
             }
             Stmt::Match {
                 scrutinee, arms, ..
@@ -3275,53 +4534,105 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             }
             Stmt::Mock { handlers, body, .. } => {
                 self.out.push_str(&format!("{}{{\n", pad));
-                let mut frame = Vec::new();
-                for h in handlers {
-                    if let Some((_, params, ret)) = crate::checker::mock_op_spec(&h.op_name) {
-                        let fn_ty = Type::Fn(params, Box::new(ret), Vec::new());
-                        let fn_ct = self.c_type(&fn_ty);
-                        let prev_active = self.fresh_tmp("mock_prev_active");
-                        let prev_fn = self.fresh_tmp("mock_prev_fn");
-                        let mut prelude = String::new();
-                        let h_expr = self.emit_expr(&h.handler, f, indent + 1, &mut prelude);
-                        self.out.push_str(&prelude);
-                        self.out.push_str(&format!(
-                            "{}    bool {} = __isurus_mock_active_{};\n",
-                            pad, prev_active, h.op_name
-                        ));
-                        self.out.push_str(&format!(
-                            "{}    {} {} = __isurus_mock_fn_{};\n",
-                            pad, fn_ct, prev_fn, h.op_name
-                        ));
-                        self.out.push_str(&format!(
-                            "{}    __isurus_mock_fn_{} = {};\n",
-                            pad, h.op_name, h_expr
-                        ));
-                        self.out.push_str(&format!(
-                            "{}    __isurus_mock_active_{} = true;\n",
-                            pad, h.op_name
-                        ));
-                        frame.push((h.op_name.clone(), prev_active, prev_fn));
-                    }
-                }
-                self.mock_restore_stack.push(frame.clone());
+                let inner_pad = "    ".repeat(indent + 1);
+                let rc_depth = self.rc_scopes.len();
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
+                let mut restore_entries = Vec::new();
+                for h in handlers {
+                    let prev_fn_var = self.fresh_tmp("mock_prev_fn");
+                    let prev_env_var = self.fresh_tmp("mock_prev_env");
+                    let h_var = self.fresh_tmp("mock_h");
+                    let (fn_ty, prev_fn_decl) = match h.op_name.as_str() {
+                        "clock_now_ms" => (
+                            Type::Fn(vec![], Box::new(Type::I64), Vec::new()),
+                            format!(
+                                "{}int64_t (*{})(void*) = isurus_mock_clock_now_ms_fn;\n",
+                                inner_pad, prev_fn_var
+                            ),
+                        ),
+                        "fs_read" | "http_get" => (
+                            Type::Fn(
+                                vec![Type::Str],
+                                Box::new(Type::Res(Box::new(Type::Str), Box::new(Type::Str))),
+                                Vec::new(),
+                            ),
+                            format!(
+                                "{}isurus_mock_fn_t {} = isurus_mock_{}_fn;\n",
+                                inner_pad, prev_fn_var, h.op_name
+                            ),
+                        ),
+                        "env_get" => (
+                            Type::Fn(
+                                vec![Type::Str],
+                                Box::new(Type::Opt(Box::new(Type::Str))),
+                                Vec::new(),
+                            ),
+                            format!(
+                                "{}isurus_mock_fn_t {} = isurus_mock_env_get_fn;\n",
+                                inner_pad, prev_fn_var
+                            ),
+                        ),
+                        "csprng_u64" => (
+                            Type::Fn(vec![], Box::new(Type::U64), Vec::new()),
+                            format!(
+                                "{}isurus_mock_fn_t {} = isurus_mock_csprng_u64_fn;\n",
+                                inner_pad, prev_fn_var
+                            ),
+                        ),
+                        _ => continue,
+                    };
+                    let fn_ct = self.c_type(&fn_ty);
+                    let mut prelude = String::new();
+                    self.begin_temp_drops();
+                    let hc = self.emit_expr(&h.handler, f, indent + 1, &mut prelude);
+                    self.out.push_str(&prelude);
+                    let h_init = if Self::is_borrowed_alias(&h.handler.kind) {
+                        format!("{}_inc({})", fn_ct, hc)
+                    } else {
+                        hc
+                    };
+                    self.out.push_str(&format!("{}{} {} = {};\n", inner_pad, fn_ct, h_var, h_init));
+                    self.end_temp_drops(indent + 1);
+                    if let Some(top_rc) = self.rc_scopes.last_mut() {
+                        top_rc.push((h_var.clone(), fn_ct));
+                    }
+                    self.out.push_str(&prev_fn_decl);
+                    self.out.push_str(&format!(
+                        "{}void* {} = isurus_mock_{}_env;\n",
+                        inner_pad, prev_env_var, h.op_name
+                    ));
+                    if h.op_name == "clock_now_ms" {
+                        self.out.push_str(&format!(
+                            "{}isurus_mock_clock_now_ms_fn = {}.fn;\n",
+                            inner_pad, h_var
+                        ));
+                    } else {
+                        self.out.push_str(&format!(
+                            "{}isurus_mock_{}_fn = (isurus_mock_fn_t){}.fn;\n",
+                            inner_pad, h.op_name, h_var
+                        ));
+                    }
+                    self.out.push_str(&format!(
+                        "{}isurus_mock_{}_env = {}.env;\n",
+                        inner_pad, h.op_name, h_var
+                    ));
+                    restore_entries.push(MockRestoreEntry {
+                        op_name: h.op_name.clone(),
+                        prev_fn_var,
+                        prev_env_var,
+                        rc_depth,
+                    });
+                }
+                self.mock_stack.push(restore_entries);
                 for s in body {
                     self.emit_stmt(s, f, indent + 1);
                 }
-                self.emit_dec_top_scope(indent + 1);
-                self.mock_restore_stack.pop();
-                for (op, prev_active, prev_fn) in frame.into_iter().rev() {
-                    self.out.push_str(&format!(
-                        "{}    __isurus_mock_active_{} = {};\n",
-                        pad, op, prev_active
-                    ));
-                    self.out.push_str(&format!(
-                        "{}    __isurus_mock_fn_{} = {};\n",
-                        pad, op, prev_fn
-                    ));
+                if let Some(entries) = self.mock_stack.pop() {
+                    let rstr = Self::mock_restore_str(&entries, &inner_pad);
+                    self.out.push_str(&rstr);
                 }
+                self.emit_dec_top_scope(indent + 1);
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::Spawn { callee, args, .. } => {
@@ -3529,6 +4840,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         ));
                     }
                     self.end_temp_drops(indent + 1);
+                    for entries in self.mock_stack.iter().rev() {
+                        let rstr = Self::mock_restore_str(entries, &format!("{}    ", pad));
+                        self.out.push_str(&rstr);
+                    }
                     for (sv, _) in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                     }
@@ -3541,6 +4856,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     self.out.push_str(&format!("{}}}\n", pad));
                 }
                 None => {
+                    for entries in self.mock_stack.iter().rev() {
+                        let rstr = Self::mock_restore_str(entries, &pad);
+                        self.out.push_str(&rstr);
+                    }
                     for (sv, _) in self.scope_stack.clone().into_iter().rev() {
                         self.out.push_str(&format!("{}isurus_scope_join(&{});\n", pad, sv));
                     }
@@ -3817,6 +5136,75 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
+    fn emit_fstr(
+        &mut self,
+        parts: &[FStrPart],
+        f: &FnDecl,
+        indent: usize,
+        prelude: &mut String,
+    ) -> String {
+        let pad = "    ".repeat(indent);
+        let sb = self.fresh_tmp("sb");
+        prelude.push_str(&format!("{pad}isurus_strbuf {sb} = isurus_strbuf_new();\n"));
+        for part in parts {
+            match part {
+                FStrPart::Literal(s) => {
+                    if !s.is_empty() {
+                        let esc = c_escape(s);
+                        let len = s.len();
+                        prelude.push_str(&format!(
+                            "{pad}if (isurus_strbuf_push(&{sb}, \"{esc}\", {len}u) != 0) isurus_oom();\n"
+                        ));
+                    }
+                }
+                FStrPart::Expr(e) => {
+                    let raw_c = self.emit_expr(e, f, indent, prelude);
+                    let val_c = self.maybe_materialize_temp(e, raw_c, indent, prelude);
+                    let ty = self.type_info.expr_types.get(&e.span).cloned();
+                    match ty {
+                        Some(Type::Str) => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_cstr(&{sb}, {val_c}) != 0) isurus_oom();\n"
+                            ));
+                        }
+                        Some(Type::I64) => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_i64(&{sb}, {val_c}) != 0) isurus_oom();\n"
+                            ));
+                        }
+                        Some(Type::U8) | Some(Type::U32) | Some(Type::U64) => {
+                            let tmp = self.fresh_tmp("fstr_u");
+                            prelude.push_str(&format!(
+                                "{pad}{{ char {tmp}[32]; int {tmp}_n = snprintf({tmp}, sizeof({tmp}), \"%llu\", (unsigned long long)({val_c})); if ({tmp}_n > 0 && isurus_strbuf_push(&{sb}, {tmp}, (size_t){tmp}_n) != 0) isurus_oom(); }}\n"
+                            ));
+                        }
+                        Some(Type::F32) | Some(Type::F64) => {
+                            let tmp = self.fresh_tmp("fstr_f");
+                            prelude.push_str(&format!(
+                                "{pad}{{ char {tmp}[64]; int {tmp}_n = snprintf({tmp}, sizeof({tmp}), \"%.17g\", (double)({val_c})); if ({tmp}_n > 0 && isurus_strbuf_push(&{sb}, {tmp}, (size_t){tmp}_n) != 0) isurus_oom(); }}\n"
+                            ));
+                        }
+                        Some(Type::Bool) => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_cstr(&{sb}, ({val_c}) ? \"true\" : \"false\") != 0) isurus_oom();\n"
+                            ));
+                        }
+                        _ => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_i64(&{sb}, (int64_t)({val_c})) != 0) isurus_oom();\n"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let out = self.fresh_tmp("fstr");
+        prelude.push_str(&format!(
+            "{pad}isurus_str {out} = isurus_strbuf_finish_own(&{sb});\n{pad}isurus_strbuf_free(&{sb});\n"
+        ));
+        out
+    }
+
     fn emit_expr(
         &mut self,
         expr: &Expr,
@@ -3848,6 +5236,19 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             },
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
+            ExprKind::FStr(parts) => {
+                if parts.is_empty() {
+                    "\"\"".to_string()
+                } else if parts.len() == 1 {
+                    if let FStrPart::Literal(s) = &parts[0] {
+                        format!("\"{}\"", c_escape(s))
+                    } else {
+                        self.emit_fstr(parts, f, indent, prelude)
+                    }
+                } else {
+                    self.emit_fstr(parts, f, indent, prelude)
+                }
+            }
             ExprKind::Ident(s) => {
                 if let Some(builtin) = self.pqc_builtin(s, f) {
                     let wname = format!("isurus_fnwrap_{s}");
@@ -3935,6 +5336,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
                 {
+                    if self.range_plan.can_elide_overflow(expr.span) {
+                        return format!("(-({}))", inner_c);
+                    }
                     return format!("isurus_i64_neg({})", inner_c);
                 }
                 if *op == UnaryOp::BitNot {
@@ -4070,8 +5474,124 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         | "hwkey_pubkey"
                         | "ai_infer_retry"
                         | "pqc_kem_decap"
+                        | "chan_new"
+                        | "chan_send"
+                        | "chan_try_send"
+                        | "chan_recv"
+                        | "chan_try_recv"
+                        | "chan_close"
+                        | "chan_len"
+                        | "mono_now_ms"
+                        | "mono_now_ns"
+                        | "cancel_new"
+                        | "cancel_trigger"
+                        | "cancel_is_cancelled"
+                        | "cancel_remaining_ms"
+                        | "cancel_free"
+                        | "timer_new"
+                        | "timer_schedule"
+                        | "timer_cancel"
+                        | "timer_next_timeout_ms"
+                        | "timer_pop_expired"
+                        | "timer_close"
                 )
                     && !self.module.functions.iter().any(|fun| fun.name == *callee);
+                if is_intrinsic && callee == "chan_new" {
+                    let ch_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&expr.span)
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("1");
+                    return format!("{c_ty}_new({a0})");
+                }
+                if is_intrinsic && matches!(callee.as_str(), "chan_send" | "chan_try_send") {
+                    let ch_ty = args
+                        .first()
+                        .and_then(|a| self.type_info.expr_types.get(&a.span))
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    let method = if callee == "chan_send" { "send" } else { "try_send" };
+                    return format!("{c_ty}_{method}({a0}, {a1})");
+                }
+                if is_intrinsic
+                    && matches!(
+                        callee.as_str(),
+                        "chan_recv" | "chan_try_recv" | "chan_close" | "chan_len"
+                    )
+                {
+                    let ch_ty = args
+                        .first()
+                        .and_then(|a| self.type_info.expr_types.get(&a.span))
+                        .cloned()
+                        .unwrap_or_else(|| Type::Chan(Box::new(Type::I64)));
+                    let c_ty = self.c_type(&ch_ty);
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("NULL");
+                    let method = match callee.as_str() {
+                        "chan_recv" => "recv",
+                        "chan_try_recv" => "try_recv",
+                        "chan_close" => "close",
+                        _ => "len",
+                    };
+                    return format!("{c_ty}_{method}({a0})");
+                }
+                if is_intrinsic && callee == "mono_now_ms" {
+                    return "isurus_mono_now_ms()".to_string();
+                }
+                if is_intrinsic && callee == "mono_now_ns" {
+                    return "isurus_mono_now_ns()".to_string();
+                }
+                if is_intrinsic && callee == "cancel_new" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("((int64_t)(intptr_t)isurus_cancel_new({a0}))");
+                }
+                if is_intrinsic && callee == "cancel_trigger" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_cancel_trigger((isurus_cancel_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "cancel_is_cancelled" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("(isurus_cancel_is_cancelled((const isurus_cancel_t*)(intptr_t)({a0})) != 0)");
+                }
+                if is_intrinsic && callee == "cancel_remaining_ms" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_cancel_remaining_ms((const isurus_cancel_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "cancel_free" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_cancel_free((isurus_cancel_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "timer_new" {
+                    return "((int64_t)(intptr_t)isurus_timer_new())".to_string();
+                }
+                if is_intrinsic && callee == "timer_schedule" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_schedule((isurus_timer_t*)(intptr_t)({a0}), {a1})");
+                }
+                if is_intrinsic && callee == "timer_cancel" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_cancel((isurus_timer_t*)(intptr_t)({a0}), {a1})");
+                }
+                if is_intrinsic && callee == "timer_next_timeout_ms" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("-1");
+                    return format!("isurus_timer_next_timeout_ms((isurus_timer_t*)(intptr_t)({a0}), {a1})");
+                }
+                if is_intrinsic && callee == "timer_pop_expired" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_pop_expired((isurus_timer_t*)(intptr_t)({a0}))");
+                }
+                if is_intrinsic && callee == "timer_close" {
+                    let a0 = ac.first().map(|s| s.as_str()).unwrap_or("0");
+                    return format!("isurus_timer_close((isurus_timer_t*)(intptr_t)({a0}))");
+                }
                 if is_intrinsic && callee == "crypto_blake2b" {
                     let pad = "    ".repeat(indent);
                     let tmp = self.fresh_tmp("b2b");
@@ -4534,7 +6054,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "args_get" => "isurus_stdlib_args_get".to_string(),
                     "clock_now_ms" => "isurus_clock_now_ms".to_string(),
                     "sleep_ms" => "isurus_sleep_ms".to_string(),
-                    "csprng_u64" => "isurus_raw_csprng_u64".to_string(),
+                    "csprng_u64" => "isurus_csprng_u64".to_string(),
                     "pqc_kem_keygen" => "isurus_pqc_kem_keygen".to_string(),
                     "pqc_kem_encap" => "isurus_pqc_kem_encap".to_string(),
                     "pqc_sign" => "isurus_pqc_sign".to_string(),
@@ -4627,6 +6147,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "http_status_reason" => "isurus_http_status_reason".to_string(),
                     "http_format_response" => "isurus_http_format_response".to_string(),
                     "http_format_response_ka" => "isurus_http_format_response_ka".to_string(),
+                    "http_decode_chunked" => "isurus_stdlib_http_decode_chunked".to_string(),
+                    "h2_is_preface" => "isurus_h2_is_preface_str".to_string(),
+                    "h2_frame_type" => "isurus_h2_frame_type_hex".to_string(),
                     "ws_is_upgrade" => "isurus_ws_is_upgrade".to_string(),
                     "ws_upgrade_response" => "isurus_stdlib_ws_upgrade_response".to_string(),
                     "tarpit_new" => "isurus_tarpit_new".to_string(),
@@ -4979,7 +6502,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
                 let oc = self.emit_expr(object, f, indent, prelude);
                 let ic = self.emit_expr(index, f, indent, prelude);
-                if matches!(obj_ty, Type::Tensor(_, _)) {
+                if matches!(obj_ty, Type::Vec(_)) && self.range_plan.can_elide_bounds(expr.span) {
+                    format!("{}_at_unchecked({}, {})", self.c_type(&obj_ty), oc, ic)
+                } else if matches!(obj_ty, Type::Bytes(_))
+                    && self.range_plan.can_elide_bounds(expr.span)
+                {
+                    format!("({}).data[{}]", oc, ic)
+                } else if matches!(obj_ty, Type::Tensor(_, _)) {
                     format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
                 } else {
                     format!("{}_at({}, {})", self.c_type(&obj_ty), oc, ic)
@@ -5099,6 +6628,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
                 // Collect scope joins, zeroize, RC dec, and frame pop for early return
                 let mut dec_lines = String::new();
+                for entries in self.mock_stack.iter().rev() {
+                    dec_lines.push_str(&Self::mock_restore_str(entries, &format!("{}    ", pad)));
+                }
                 for (sv, _) in self.scope_stack.iter().rev() {
                     dec_lines.push_str(&format!("{}    isurus_scope_join(&{});\n", pad, sv));
                 }
@@ -5217,6 +6749,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
                 let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
                 let saved_scopes = std::mem::take(&mut self.scope_stack);
+                let saved_mocks = std::mem::take(&mut self.mock_stack);
                 let saved_temps = std::mem::take(&mut self.temp_drops);
                 let saved_fn_locals = std::mem::take(&mut self.fn_locals);
                 let saved_bindings = std::mem::take(&mut self.borrowed_bindings);
@@ -5285,6 +6818,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.zeroize_scopes = saved_z;
                 self.loop_rc_depths = saved_loop_rc;
                 self.scope_stack = saved_scopes;
+                self.mock_stack = saved_mocks;
                 self.temp_drops = saved_temps;
                 self.fn_locals = saved_fn_locals;
                 self.borrowed_bindings = saved_bindings;
@@ -5390,6 +6924,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 }
                 rtmp
             }
+            ExprKind::Range { .. } => "0".to_string(),
         }
     }
 
@@ -5404,7 +6939,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
     fn emit_integer_builtin_name(&self, name: &str) -> String {
         if matches!(
             name,
-            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_listen_addr" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_del" | "reactor_poll" | "reactor_poll_events" | "reactor_last_events" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
+            "print_u8" | "print_u32" | "print_u64" | "arena_mark" | "arena_reset" | "signal_trap_int" | "signal_interrupted" | "str_ends_with" | "json_escape" | "utf8_char_count" | "regex_match" | "time_format_iso8601" | "tcp_listen" | "tcp_listen_addr" | "tcp_accept_timeout" | "tcp_close" | "io_poll_sleep_ms" | "http_set_sock_timeouts" | "reactor_new" | "reactor_add" | "reactor_mod" | "reactor_del" | "reactor_poll" | "reactor_poll_events" | "reactor_last_events" | "reactor_close" | "hwkey_close" | "deception_alert" | "deception_pow_verify" | "u8_to_i64" | "u32_to_i64"
                 | "u64_to_i64" | "i64_to_u64" | "human_approve" | "autonomy_budget_check"
         ) && !self.module.functions.iter().any(|fun| fun.name == name)
         {
@@ -5547,13 +7082,13 @@ impl<'a> CGen<'a> {
                 "clock_now_ms" => "return isurus_clock_now_ms();".to_string(),
                 "clock_now_s" => "return isurus_clock_now_s();".to_string(),
                 "clock_now_ns" => "return isurus_clock_now_ns();".to_string(),
-                "env_get" => "isurus_str v = isurus_raw_env_get(__a0); return v ? isurus_opt_str_some(v) : isurus_opt_str_none();".to_string(),
-                "fs_read" => "char* b = isurus_raw_fs_read(__a0); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\");".to_string(),
+                "env_get" => "if (isurus_mock_env_get_fn != NULL) { return ((isurus_opt_str (*)(void*, isurus_str))isurus_mock_env_get_fn)(isurus_mock_env_get_env, __a0); } isurus_str v = isurus_raw_env_get(__a0); return v ? isurus_opt_str_some(v) : isurus_opt_str_none();".to_string(),
+                "fs_read" => "if (isurus_mock_fs_read_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_fs_read_fn)(isurus_mock_fs_read_env, __a0); } char* b = isurus_raw_fs_read(__a0); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"fs_read failed\");".to_string(),
                 "fs_write" => "int64_t n = isurus_raw_fs_write(__a0, __a1); return n >= 0 ? isurus_res_i64_str_ok(n) : isurus_res_i64_str_err(\"fs_write failed\");".to_string(),
-                "http_get" => "char* b = isurus_raw_http_get(__a0); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\");".to_string(),
+                "http_get" => "if (isurus_mock_http_get_fn != NULL) { return ((isurus_res_str_str (*)(void*, isurus_str))isurus_mock_http_get_fn)(isurus_mock_http_get_env, __a0); } char* b = isurus_raw_http_get(__a0); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_get failed\");".to_string(),
                 "http_post" => "char* b = isurus_raw_http_post(__a0, __a1); return b ? isurus_res_str_str_ok(b) : isurus_res_str_str_err(\"http_post failed\");".to_string(),
                 "print" => "isurus_print(__a0);".to_string(),
-                "csprng_u64" => "return isurus_raw_csprng_u64();".to_string(),
+                "csprng_u64" => "return isurus_csprng_u64();".to_string(),
                 _ => continue,
             };
             if ret == Type::Unit {

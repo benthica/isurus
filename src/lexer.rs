@@ -8,6 +8,7 @@ pub enum TokenKind {
     UInt(u64),
     Float(String),
     Str(String),
+    FStr(String),
 
     // Keywords
     Mod,
@@ -49,6 +50,8 @@ pub enum TokenKind {
     Comma,
     Colon,
     Dot,
+    DotDot,   // ..
+    DotDotEq, // ..=
     Question, // ?
     Arrow,    // ->
     FatArrow, // =>
@@ -308,6 +311,210 @@ pub fn tokenize_with_comments(
             continue;
         }
 
+        // F-string literal: f"..."
+        if ch == 'f' && i + 1 < chars.len() && chars[i + 1] == '"' {
+            i += 2;
+            col += 2;
+            let mut raw = String::new();
+            let mut depth: usize = 0;
+            let mut closed = false;
+            while i < chars.len() {
+                let c = chars[i];
+                if depth == 0 {
+                    if c == '"' {
+                        i += 1;
+                        col += 1;
+                        closed = true;
+                        break;
+                    }
+                    if c == '{' {
+                        if i + 1 < chars.len() && chars[i + 1] == '{' {
+                            raw.push_str("{{");
+                            i += 2;
+                            col += 2;
+                            continue;
+                        }
+                        depth = 1;
+                        raw.push('{');
+                        i += 1;
+                        col += 1;
+                        continue;
+                    }
+                    if c == '}' {
+                        if i + 1 < chars.len() && chars[i + 1] == '}' {
+                            raw.push_str("}}");
+                            i += 2;
+                            col += 2;
+                            continue;
+                        }
+                        raw.push('}');
+                        i += 1;
+                        col += 1;
+                        continue;
+                    }
+                    if c == '\\' && i + 1 < chars.len() {
+                        let next = chars[i + 1];
+                        match next {
+                            'n' => raw.push('\n'),
+                            'r' => raw.push('\r'),
+                            't' => raw.push('\t'),
+                            '"' => raw.push('"'),
+                            '\\' => raw.push('\\'),
+                            'x' => {
+                                let esc_line = line;
+                                let esc_col = col;
+                                if i + 3 >= chars.len() {
+                                    diags.push(Diagnostic::new(
+                                        "E101_LEX_ERROR",
+                                        file,
+                                        esc_line,
+                                        esc_col,
+                                        "incomplete hex escape sequence '\\xNN'",
+                                    ));
+                                    i += 2;
+                                    col += 2;
+                                    continue;
+                                }
+                                let h1 = chars[i + 2];
+                                let h2 = chars[i + 3];
+                                match (h1.to_digit(16), h2.to_digit(16)) {
+                                    (Some(d1), Some(d2)) => {
+                                        let byte = ((d1 << 4) | d2) as u8;
+                                        if (0x01..=0x7f).contains(&byte) {
+                                            raw.push(byte as char);
+                                        } else {
+                                            diags.push(Diagnostic::new(
+                                                "E101_LEX_ERROR",
+                                                file,
+                                                esc_line,
+                                                esc_col,
+                                                format!(
+                                                    "hex escape '\\x{}{}' out of allowed ASCII range 0x01..=0x7f",
+                                                    h1, h2
+                                                ),
+                                            ));
+                                        }
+                                        i += 4;
+                                        col += 4;
+                                    }
+                                    _ => {
+                                        diags.push(Diagnostic::new(
+                                            "E101_LEX_ERROR",
+                                            file,
+                                            esc_line,
+                                            esc_col,
+                                            "invalid or incomplete hex escape sequence '\\xNN'",
+                                        ));
+                                        if h1 == '"' || h1 == '\n' {
+                                            i += 2;
+                                            col += 2;
+                                        } else if h2 == '"' || h2 == '\n' {
+                                            i += 3;
+                                            col += 3;
+                                        } else {
+                                            i += 4;
+                                            col += 4;
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            other => raw.push(other),
+                        }
+                        i += 2;
+                        col += 2;
+                        continue;
+                    }
+                    if c == '\n' {
+                        line += 1;
+                        col = 1;
+                    } else {
+                        col += 1;
+                    }
+                    raw.push(c);
+                    i += 1;
+                } else {
+                    if c == '"' {
+                        raw.push('"');
+                        i += 1;
+                        col += 1;
+                        while i < chars.len() {
+                            let sc = chars[i];
+                            if sc == '\\' && i + 1 < chars.len() {
+                                raw.push(sc);
+                                raw.push(chars[i + 1]);
+                                if chars[i + 1] == '\n' {
+                                    line += 1;
+                                    col = 1;
+                                } else {
+                                    col += 2;
+                                }
+                                i += 2;
+                                continue;
+                            }
+                            if sc == '\n' {
+                                line += 1;
+                                col = 1;
+                            } else {
+                                col += 1;
+                            }
+                            raw.push(sc);
+                            i += 1;
+                            if sc == '"' {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if c == '{' {
+                        depth += 1;
+                        raw.push('{');
+                        i += 1;
+                        col += 1;
+                        continue;
+                    }
+                    if c == '}' {
+                        depth -= 1;
+                        raw.push('}');
+                        i += 1;
+                        col += 1;
+                        continue;
+                    }
+                    if c == '\n' {
+                        line += 1;
+                        col = 1;
+                    } else {
+                        col += 1;
+                    }
+                    raw.push(c);
+                    i += 1;
+                }
+            }
+            if !closed {
+                diags.push(Diagnostic::new(
+                    "E101_LEX_ERROR",
+                    file,
+                    span.line,
+                    span.col,
+                    "unterminated f-string literal",
+                ));
+            } else if depth > 0 {
+                diags.push(Diagnostic::new(
+                    "E101_LEX_ERROR",
+                    file,
+                    span.line,
+                    span.col,
+                    "unclosed '{' in f-string literal",
+                ));
+            } else {
+                tokens.push(Token {
+                    kind: TokenKind::FStr(raw),
+                    span,
+                });
+            }
+            continue;
+        }
+
         // Identifier / keyword
         if ch.is_ascii_alphabetic() || ch == '_' {
             let mut ident = String::new();
@@ -348,6 +555,26 @@ pub fn tokenize_with_comments(
                 _ => TokenKind::Ident(ident),
             };
             tokens.push(Token { kind, span });
+            continue;
+        }
+
+        // Range operators (..= and ..)
+        if ch == '.' && i + 1 < chars.len() && chars[i + 1] == '.' {
+            if i + 2 < chars.len() && chars[i + 2] == '=' {
+                tokens.push(Token {
+                    kind: TokenKind::DotDotEq,
+                    span,
+                });
+                i += 3;
+                col += 3;
+                continue;
+            }
+            tokens.push(Token {
+                kind: TokenKind::DotDot,
+                span,
+            });
+            i += 2;
+            col += 2;
             continue;
         }
 

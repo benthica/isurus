@@ -8,7 +8,7 @@
 use crate::manifest::{DependencySpec, Manifest};
 use crate::pkg;
 use crate::sha256::{sha256_hex, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,230 @@ pub fn cache_dir(project_root: &Path) -> PathBuf {
 
 pub fn modules_dir(project_root: &Path) -> PathBuf {
     cache_dir(project_root).join("modules")
+}
+
+pub fn mod_cache_dir(project_root: &Path) -> PathBuf {
+    project_root.join(".isr").join("mod_cache")
+}
+
+pub fn mod_meta_path(project_root: &Path, source_hash: &str) -> PathBuf {
+    mod_cache_dir(project_root).join(format!("{}.meta", source_hash))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModCacheMeta {
+    pub module_name: String,
+    pub source_hash: String,
+    pub pub_fns: usize,
+    pub pub_structs: usize,
+    pub pub_enums: usize,
+    pub capabilities: Vec<String>,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheDirStats {
+    pub entries: usize,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheStats {
+    pub total_entries: usize,
+    pub total_bytes: u64,
+    pub rt_cache: CacheDirStats,
+    pub build_cache: CacheDirStats,
+    pub mod_cache: CacheDirStats,
+    pub ast_hits: usize,
+    pub ast_misses: usize,
+    pub check_hits: usize,
+    pub disk_ifaces: usize,
+    pub disk_checks: usize,
+}
+
+pub fn compute_mod_cache_hash(src: &str) -> String {
+    let normalized = src.replace("\r\n", "\n");
+    let mut h = Sha256::new();
+    feed(&mut h, "compiler", env!("CARGO_PKG_VERSION").as_bytes());
+    feed(&mut h, "src", normalized.as_bytes());
+    sha256_hex(&h.finalize())
+}
+
+pub fn read_mod_cache_meta(path: &Path) -> Option<ModCacheMeta> {
+    let text = fs::read_to_string(path).ok()?;
+    let mut module_name = String::new();
+    let mut source_hash = String::new();
+    let mut pub_fns = 0usize;
+    let mut pub_structs = 0usize;
+    let mut pub_enums = 0usize;
+    let mut capabilities = Vec::new();
+    let mut timestamp = 0u64;
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            match k.trim() {
+                "module" => module_name = v.trim().to_string(),
+                "source_hash" => source_hash = v.trim().to_string(),
+                "pub_fns" => pub_fns = v.trim().parse().unwrap_or(0),
+                "pub_structs" => pub_structs = v.trim().parse().unwrap_or(0),
+                "pub_enums" => pub_enums = v.trim().parse().unwrap_or(0),
+                "capabilities" => {
+                    capabilities = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+                "timestamp" => timestamp = v.trim().parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    if source_hash.is_empty() {
+        return None;
+    }
+    Some(ModCacheMeta {
+        module_name,
+        source_hash,
+        pub_fns,
+        pub_structs,
+        pub_enums,
+        capabilities,
+        timestamp,
+    })
+}
+
+#[allow(dead_code)]
+pub fn get_mod_cache_meta(project_root: &Path, source_hash: &str) -> Option<ModCacheMeta> {
+    read_mod_cache_meta(&mod_meta_path(project_root, source_hash))
+}
+
+pub fn store_mod_cache_meta(
+    project_root: &Path,
+    source_hash: &str,
+    module: &crate::ast::Module,
+) -> Option<ModCacheMeta> {
+    let dir = mod_cache_dir(project_root);
+    fs::create_dir_all(&dir).ok()?;
+    let meta_path = mod_meta_path(project_root, source_hash);
+    if meta_path.is_file() {
+        if let Some(existing) = read_mod_cache_meta(&meta_path) {
+            return Some(existing);
+        }
+    }
+    let mut caps = BTreeSet::new();
+    for f in &module.functions {
+        for u in &f.uses {
+            caps.insert(u.clone());
+        }
+    }
+    let meta = ModCacheMeta {
+        module_name: module.name.clone(),
+        source_hash: source_hash.to_string(),
+        pub_fns: module.functions.iter().filter(|f| f.is_pub).count(),
+        pub_structs: module.structs.iter().filter(|s| s.is_pub).count(),
+        pub_enums: module.enums.iter().filter(|e| e.is_pub).count(),
+        capabilities: caps.into_iter().collect(),
+        timestamp: now_unix_secs(),
+    };
+    let content = format!(
+        "module={}\nsource_hash={}\npub_fns={}\npub_structs={}\npub_enums={}\ncapabilities={}\ntimestamp={}\n",
+        meta.module_name,
+        meta.source_hash,
+        meta.pub_fns,
+        meta.pub_structs,
+        meta.pub_enums,
+        meta.capabilities.join(","),
+        meta.timestamp
+    );
+    let tmp = dir.join(format!("{}.tmp-{}", source_hash, std::process::id()));
+    if fs::write(&tmp, content.as_bytes()).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    if fs::rename(&tmp, &meta_path).is_err() {
+        let _ = fs::remove_file(&meta_path);
+        if fs::rename(&tmp, &meta_path).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return None;
+        }
+    }
+    Some(meta)
+}
+
+pub fn record_mod_cache_tree(project_root: &Path, root_file: &Path) {
+    let Ok(tree) = pkg::collect_module_tree(root_file) else {
+        return;
+    };
+    for (k, bytes) in &tree {
+        let s = String::from_utf8_lossy(bytes);
+        let mh = compute_mod_cache_hash(&s);
+        if mod_meta_path(project_root, &mh).is_file() {
+            continue;
+        }
+        if let Ok(toks) = crate::lexer::tokenize(k, &s) {
+            if let Ok(m) = crate::parser::parse_module(k, &toks) {
+                let _ = store_mod_cache_meta(project_root, &mh, &m);
+            }
+        }
+    }
+}
+
+fn dir_file_stats(dir: &Path, ext_filter: Option<&str>) -> CacheDirStats {
+    let mut stats = CacheDirStats::default();
+    let Ok(rd) = fs::read_dir(dir) else {
+        return stats;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if let Some(ext) = ext_filter {
+            if path.extension().and_then(|e| e.to_str()) != Some(ext) {
+                continue;
+            }
+        }
+        stats.entries += 1;
+        stats.bytes += meta.len();
+    }
+    stats
+}
+
+pub fn cache_stats(manifest_dir: &Path) -> CacheStats {
+    let rt_cache = dir_file_stats(&crate::cc::rt_cache_dir(), None);
+    let build_cache = dir_file_stats(&cache_dir(manifest_dir), Some("bin"));
+    let mod_cache = dir_file_stats(&mod_cache_dir(manifest_dir), Some("meta"));
+    let total_entries = rt_cache.entries + build_cache.entries + mod_cache.entries;
+    let total_bytes = rt_cache.bytes + build_cache.bytes + mod_cache.bytes;
+    let st = module_stats();
+    let mod_dir = modules_dir(manifest_dir);
+    let (mut disk_ifaces, mut disk_checks) = (0usize, 0usize);
+    if let Ok(rd) = fs::read_dir(&mod_dir) {
+        for e in rd.flatten() {
+            if let Some(n) = e.file_name().to_str() {
+                if n.ends_with(".iface") {
+                    disk_ifaces += 1;
+                } else if n.ends_with(".check") {
+                    disk_checks += 1;
+                }
+            }
+        }
+    }
+    CacheStats {
+        total_entries,
+        total_bytes,
+        rt_cache,
+        build_cache,
+        mod_cache,
+        ast_hits: st.ast_hits,
+        ast_misses: st.ast_misses,
+        check_hits: st.check_hits,
+        disk_ifaces,
+        disk_checks,
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -635,9 +859,10 @@ struct CacheEntry {
     path: PathBuf,
     size: u64,
     last_used_secs: u64,
+    is_mod_cache: bool,
 }
 
-/// Garbage-collects `.isr/cache/` under `project_root`.
+/// Garbage-collects `.isr/cache/` and `.isr/mod_cache/` under `project_root`.
 ///
 /// - Acquires `.gc.lock` atomically (reaping locks older than 3600s).
 /// - Protects entries whose 16-hex prefix appears in any `*.isr_hash` sidecar
@@ -655,60 +880,104 @@ pub fn gc(
     dry_run: bool,
 ) -> Result<GcReport, String> {
     let dir = cache_dir(project_root);
-    if !dir.is_dir() {
+    let mdir = mod_cache_dir(project_root);
+    if !dir.is_dir() && !mdir.is_dir() {
         return Ok(GcReport {
             dry_run,
             ..Default::default()
         });
     }
     let now = now_unix_secs();
+    let lock_dir = if dir.is_dir() { &dir } else { &mdir };
     let _lock = if dry_run {
         None
     } else {
-        Some(acquire_gc_lock(&dir, now)?)
+        Some(acquire_gc_lock(lock_dir, now)?)
     };
 
     let protected = collect_protected_prefixes(project_root);
     let mut leased: HashSet<String> = HashSet::new();
     let mut bin_entries: Vec<CacheEntry> = Vec::new();
-    let mut stale_files: Vec<(PathBuf, u64)> = Vec::new();
+    let mut mod_entries: Vec<CacheEntry> = Vec::new();
+    let mut stale_files: Vec<(PathBuf, u64, PathBuf)> = Vec::new();
 
-    let rd = fs::read_dir(&dir)
-        .map_err(|e| format!("failed to read cache dir {}: {}", dir.display(), e))?;
-    for entry in rd.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
-        if !meta.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if name == ".gc.lock" {
-            continue;
-        }
-        if name.contains(".tmp-") {
-            if is_stale_marker(&path, now) {
-                stale_files.push((path, meta.len()));
+    if dir.is_dir() {
+        let rd = fs::read_dir(&dir)
+            .map_err(|e| format!("failed to read cache dir {}: {}", dir.display(), e))?;
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+            if !meta.is_file() {
+                continue;
             }
-            continue;
-        }
-        if let Some((fp, _pid)) = name.split_once(".use-") {
-            if is_stale_marker(&path, now) {
-                stale_files.push((path, meta.len()));
-            } else {
-                leased.insert(fp.to_string());
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if name == ".gc.lock" {
+                continue;
             }
-            continue;
+            if name.contains(".tmp-") {
+                if is_stale_marker(&path, now) {
+                    stale_files.push((path, meta.len(), dir.clone()));
+                }
+                continue;
+            }
+            if let Some((fp, _pid)) = name.split_once(".use-") {
+                if is_stale_marker(&path, now) {
+                    stale_files.push((path, meta.len(), dir.clone()));
+                } else {
+                    leased.insert(fp.to_string());
+                }
+                continue;
+            }
+            if let Some(fp) = name.strip_suffix(".bin") {
+                let last_used_secs = read_atime_secs(project_root, fp, &path);
+                bin_entries.push(CacheEntry {
+                    fingerprint: fp.to_string(),
+                    path,
+                    size: meta.len(),
+                    last_used_secs,
+                    is_mod_cache: false,
+                });
+            }
         }
-        if let Some(fp) = name.strip_suffix(".bin") {
-            let last_used_secs = read_atime_secs(project_root, fp, &path);
-            bin_entries.push(CacheEntry {
-                fingerprint: fp.to_string(),
-                path,
-                size: meta.len(),
-                last_used_secs,
-            });
+    }
+
+    if mdir.is_dir() {
+        let rd = fs::read_dir(&mdir)
+            .map_err(|e| format!("failed to read mod_cache dir {}: {}", mdir.display(), e))?;
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if name == ".gc.lock" {
+                continue;
+            }
+            if name.contains(".tmp-") {
+                if is_stale_marker(&path, now) {
+                    stale_files.push((path, meta.len(), mdir.clone()));
+                }
+                continue;
+            }
+            if let Some(hash) = name.strip_suffix(".meta") {
+                let last_used_secs = read_mod_cache_meta(&path)
+                    .map(|m| m.timestamp)
+                    .filter(|&ts| ts > 0)
+                    .or_else(|| file_mtime_secs(&path))
+                    .unwrap_or(0);
+                mod_entries.push(CacheEntry {
+                    fingerprint: hash.to_string(),
+                    path,
+                    size: meta.len(),
+                    last_used_secs,
+                    is_mod_cache: true,
+                });
+            }
         }
     }
 
@@ -717,13 +986,13 @@ pub fn gc(
         ..Default::default()
     };
 
-    for (stale_path, _size) in &stale_files {
+    for (stale_path, _size, parent_dir) in &stale_files {
         if !dry_run {
             let tag = stale_path
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("stale");
-            let _ = atomic_unlink(&dir, stale_path, tag);
+            let _ = atomic_unlink(parent_dir, stale_path, tag);
         }
         report.reaped_stale += 1;
     }
@@ -748,6 +1017,7 @@ pub fn gc(
             evictable.push(entry);
         }
     }
+    evictable.extend(mod_entries);
 
     evictable.sort_by(|a, b| (a.last_used_secs, &a.fingerprint).cmp(&(b.last_used_secs, &b.fingerprint)));
 
@@ -757,7 +1027,7 @@ pub fn gc(
 
     for entry in evictable {
         if let Some(c) = cutoff {
-            if entry.last_used_secs < c {
+            if max_age_days == Some(0) || entry.last_used_secs < c {
                 report.evicted_age += 1;
                 report.freed_bytes += entry.size;
                 evicted.push(entry);
@@ -783,15 +1053,21 @@ pub fn gc(
         }
         report.kept += 1;
         report.remaining_bytes += entry.size;
-        surviving_fps.insert(entry.fingerprint);
+        if !entry.is_mod_cache {
+            surviving_fps.insert(entry.fingerprint);
+        }
     }
 
     if !dry_run {
         for entry in &evicted {
-            atomic_unlink(&dir, &entry.path, &entry.fingerprint)?;
-            let ap = atime_path(project_root, &entry.fingerprint);
-            if ap.exists() {
-                let _ = fs::remove_file(&ap);
+            if entry.is_mod_cache {
+                atomic_unlink(&mdir, &entry.path, &entry.fingerprint)?;
+            } else {
+                atomic_unlink(&dir, &entry.path, &entry.fingerprint)?;
+                let ap = atime_path(project_root, &entry.fingerprint);
+                if ap.exists() {
+                    let _ = fs::remove_file(&ap);
+                }
             }
         }
     }
@@ -1036,6 +1312,61 @@ mod tests {
         assert!(try_hit_module_check(&root, &dep_key_after_body_edit));
         let st = module_stats();
         assert!(st.check_hits >= 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_cache_meta_store_read_and_stats() {
+        let root = temp_project("mod_meta");
+        let src_lf = "mod demo\npub struct Point { x: i64, y: i64 }\npub enum Color { Red, Blue }\npub fn greet() uses [IO] { print(\"hi\") }\n";
+        let src_crlf = src_lf.replace('\n', "\r\n");
+        let h1 = compute_mod_cache_hash(src_lf);
+        let h2 = compute_mod_cache_hash(&src_crlf);
+        assert_eq!(h1, h2, "normalized line endings must produce identical hash");
+
+        let toks = crate::lexer::tokenize("demo.isr", src_lf).unwrap();
+        let m = crate::parser::parse_module("demo.isr", &toks).unwrap();
+        let stored = store_mod_cache_meta(&root, &h1, &m).unwrap();
+        assert_eq!(stored.module_name, "demo");
+        assert_eq!(stored.pub_fns, 1);
+        assert_eq!(stored.pub_structs, 1);
+        assert_eq!(stored.pub_enums, 1);
+        assert_eq!(stored.capabilities, vec!["IO".to_string()]);
+
+        let loaded = get_mod_cache_meta(&root, &h1).unwrap();
+        assert_eq!(loaded, stored);
+
+        let stats = cache_stats(&root);
+        assert_eq!(stats.mod_cache.entries, 1);
+        assert!(stats.mod_cache.bytes > 0);
+        assert!(stats.total_entries >= 1);
+        assert!(stats.total_bytes >= stats.mod_cache.bytes);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gc_cleans_mod_cache_with_max_age_and_dry_run() {
+        let root = temp_project("mod_gc");
+        let src = "mod m\npub fn f() -> i64 { return 1 }\n";
+        let h = compute_mod_cache_hash(src);
+        let toks = crate::lexer::tokenize("m.isr", src).unwrap();
+        let m = crate::parser::parse_module("m.isr", &toks).unwrap();
+        store_mod_cache_meta(&root, &h, &m).unwrap();
+
+        let meta_path = mod_meta_path(&root, &h);
+        assert!(meta_path.is_file());
+
+        let dry = gc(&root, None, Some(0), true).unwrap();
+        assert!(dry.dry_run);
+        assert_eq!(dry.evicted_age, 1);
+        assert!(meta_path.is_file(), "dry-run must not delete .meta");
+
+        let real = gc(&root, None, Some(0), false).unwrap();
+        assert!(!real.dry_run);
+        assert_eq!(real.evicted_age, 1);
+        assert!(!meta_path.is_file(), "max-age-days 0 must evict .meta");
 
         let _ = fs::remove_dir_all(&root);
     }

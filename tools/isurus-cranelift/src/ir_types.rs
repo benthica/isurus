@@ -177,12 +177,19 @@ pub enum YdirExpr {
     #[serde(rename = "ident")]
     Ident { name: String },
     #[serde(rename = "unary")]
-    Unary { op: String, expr: Box<YdirExpr> },
+    Unary {
+        op: String,
+        expr: Box<YdirExpr>,
+        #[serde(default)]
+        elide_overflow: bool,
+    },
     #[serde(rename = "binary")]
     Binary {
         op: String,
         left: Box<YdirExpr>,
         right: Box<YdirExpr>,
+        #[serde(default)]
+        elide_overflow: bool,
     },
     #[serde(rename = "call")]
     Call { callee: String, args: Vec<YdirExpr> },
@@ -212,6 +219,8 @@ pub enum YdirExpr {
     Index {
         object: Box<YdirExpr>,
         index: Box<YdirExpr>,
+        #[serde(default)]
+        elide_bounds: bool,
     },
     #[serde(rename = "vec_lit")]
     VecLit { elems: Vec<YdirExpr> },
@@ -423,7 +432,7 @@ fn validate_expr(expr: &YdirExpr, fn_name: &str) -> Result<(), String> {
             validate_expr(left, fn_name)?;
             validate_expr(right, fn_name)
         }
-        YdirExpr::Index { object, index } => {
+        YdirExpr::Index { object, index, .. } => {
             validate_expr(object, fn_name)?;
             validate_expr(index, fn_name)
         }

@@ -27,6 +27,7 @@ fn subst_type(ty: &Type, subst: &HashMap<String, Type>) -> Type {
             Box::new(subst_type(err, subst)),
         ),
         Type::Vec(inner) => Type::Vec(Box::new(subst_type(inner, subst))),
+        Type::Chan(inner) => Type::Chan(Box::new(subst_type(inner, subst))),
         Type::Map(k, v) => Type::Map(
             Box::new(subst_type(k, subst)),
             Box::new(subst_type(v, subst)),
@@ -81,6 +82,7 @@ fn unify_type(
             unify_type(a2, b2, tp_set, mangled_origin, subst);
         }
         (Type::Vec(a), Type::Vec(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
+        (Type::Chan(a), Type::Chan(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
         (Type::Map(k1, v1), Type::Map(k2, v2)) => {
             unify_type(k1, k2, tp_set, mangled_origin, subst);
             unify_type(v1, v2, tp_set, mangled_origin, subst);
@@ -152,6 +154,10 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
             *key_ty = subst_type(key_ty, subst);
             *val_ty = subst_type(val_ty, subst);
         }
+        ExprKind::Range { start, end, .. } => {
+            subst_expr(start, subst);
+            subst_expr(end, subst);
+        }
         ExprKind::OptSome(inner)
         | ExprKind::ResOk(inner)
         | ExprKind::ResErr(inner)
@@ -177,6 +183,13 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
             for arm in arms {
                 subst_pattern(&mut arm.pattern, subst);
                 subst_expr(&mut arm.expr, subst);
+            }
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    subst_expr(e, subst);
+                }
             }
         }
         ExprKind::Int(_)
@@ -241,9 +254,7 @@ fn subst_stmt(stmt: &mut Stmt, subst: &HashMap<String, Type>) {
                 subst_stmt(s, subst);
             }
         }
-        Stmt::Mock {
-            handlers, body, ..
-        } => {
+        Stmt::Mock { handlers, body, .. } => {
             for h in handlers {
                 subst_expr(&mut h.handler, subst);
             }
@@ -341,7 +352,28 @@ impl MonoCtx {
                 Box::new(ret_ty.clone()),
                 uses.clone(),
             )),
-            ExprKind::Call { callee, .. } => self.fn_rets.get(callee).cloned(),
+            ExprKind::Call { callee, .. } => self.fn_rets.get(callee).cloned().or_else(|| {
+                if let Some(prefix) = callee.strip_suffix("_clone") {
+                    if self.mangled_origin.contains_key(prefix) {
+                        return Some(Type::Named(prefix.to_string()));
+                    }
+                }
+                if let Some(prefix) = callee.strip_suffix("_from_json") {
+                    if self.mangled_origin.contains_key(prefix) {
+                        return Some(Type::Res(
+                            Box::new(Type::Named(prefix.to_string())),
+                            Box::new(Type::Str),
+                        ));
+                    }
+                }
+                if callee.ends_with("_to_json") || callee.ends_with("_debug") {
+                    return Some(Type::Str);
+                }
+                if callee.ends_with("_eq") {
+                    return Some(Type::Bool);
+                }
+                None
+            }),
             ExprKind::Unary { expr: inner, .. } => self.infer_quick_type(inner, env),
             ExprKind::Binary { op, left, .. } => match op {
                 BinOp::Eq
@@ -404,7 +436,7 @@ impl MonoCtx {
             name: mangled.clone(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
-            derives: Vec::new(),
+            derives: gen_s.derives.clone(),
             fields,
             span: gen_s.span,
         });
@@ -459,6 +491,7 @@ impl MonoCtx {
             name: mangled.clone(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: gen_e.derives.clone(),
             variants,
             span: gen_e.span,
         });
@@ -491,6 +524,7 @@ impl MonoCtx {
                 Box::new(self.resolve_type(err)),
             ),
             Type::Vec(inner) => Type::Vec(Box::new(self.resolve_type(inner))),
+            Type::Chan(inner) => Type::Chan(Box::new(self.resolve_type(inner))),
             Type::Map(k, v) => Type::Map(
                 Box::new(self.resolve_type(k)),
                 Box::new(self.resolve_type(v)),
@@ -550,6 +584,58 @@ impl MonoCtx {
             }
             _ => {}
         }
+    }
+
+    fn try_rewrite_generic_derive_call(
+        &mut self,
+        callee: &mut String,
+        args: &[Expr],
+        env: &HashMap<String, Type>,
+        expected_ty: Option<&Type>,
+    ) {
+        let suffixes = ["_to_json", "_from_json", "_eq", "_clone", "_debug"];
+        let Some((orig_name, suffix)) = suffixes.iter().find_map(|sfx| {
+            callee
+                .strip_suffix(sfx)
+                .map(|orig| (orig.to_string(), *sfx))
+        }) else {
+            return;
+        };
+        let is_gen_struct = self.generic_structs.contains_key(&orig_name);
+        let is_gen_enum = self.generic_enums.contains_key(&orig_name);
+        if !is_gen_struct && !is_gen_enum {
+            return;
+        }
+        let target_ty = if suffix == "_from_json" {
+            match expected_ty {
+                Some(Type::Res(ok_ty, _)) => Some(self.resolve_type(ok_ty)),
+                _ => None,
+            }
+        } else {
+            args.first()
+                .and_then(|a| self.infer_quick_type(a, env))
+                .map(|t| self.resolve_type(&t))
+        };
+        let Some(Type::Named(mangled)) = target_ty else {
+            return;
+        };
+        let matches_orig = self
+            .mangled_origin
+            .get(&mangled)
+            .is_some_and(|(orig, _)| orig == &orig_name);
+        if !matches_orig {
+            return;
+        }
+        let new_callee = format!("{}{}", mangled, suffix);
+        let ret_ty = match suffix {
+            "_to_json" | "_debug" => Type::Str,
+            "_eq" => Type::Bool,
+            "_clone" => Type::Named(mangled.clone()),
+            "_from_json" => Type::Res(Box::new(Type::Named(mangled.clone())), Box::new(Type::Str)),
+            _ => unreachable!(),
+        };
+        self.fn_rets.insert(new_callee.clone(), ret_ty);
+        *callee = new_callee;
     }
 
     fn rewrite_expr(&mut self, expr: &mut Expr, env: &HashMap<String, Type>, expected_ty: Option<&Type>) {
@@ -630,6 +716,8 @@ impl MonoCtx {
                             self.depth -= 1;
                         }
                     }
+                } else {
+                    self.try_rewrite_generic_derive_call(callee, args, env, expected_ty);
                 }
             }
             ExprKind::StructLit {
@@ -734,6 +822,10 @@ impl MonoCtx {
                 *key_ty = self.resolve_type(key_ty);
                 *val_ty = self.resolve_type(val_ty);
             }
+            ExprKind::Range { start, end, .. } => {
+                self.rewrite_expr(start, env, None);
+                self.rewrite_expr(end, env, None);
+            }
             ExprKind::OptSome(inner)
             | ExprKind::ResOk(inner)
             | ExprKind::ResErr(inner)
@@ -764,6 +856,13 @@ impl MonoCtx {
                     let mut ea = env.clone();
                     self.rewrite_pattern(&mut arm.pattern, scr_ty.as_ref(), &mut ea);
                     self.rewrite_expr(&mut arm.expr, &ea, expected_ty);
+                }
+            }
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        self.rewrite_expr(e, env, None);
+                    }
                 }
             }
             ExprKind::Int(_)
@@ -852,9 +951,7 @@ impl MonoCtx {
                     self.rewrite_stmt(s, &mut eb, fn_ret_ty);
                 }
             }
-            Stmt::Mock {
-                handlers, body, ..
-            } => {
+            Stmt::Mock { handlers, body, .. } => {
                 for h in handlers {
                     self.rewrite_expr(&mut h.handler, env, None);
                 }
@@ -910,6 +1007,7 @@ pub fn monomorphize_module(module: &mut Module) {
 
     let mut generic_enums = HashMap::new();
     let mut concrete_enums = Vec::new();
+    let mut deferred_derived_enums = Vec::new();
     let mut enum_variants = HashMap::new();
     for e in module.enums.drain(..) {
         if e.type_params.is_empty() {
@@ -920,6 +1018,11 @@ pub fn monomorphize_module(module: &mut Module) {
             enum_variants.insert(e.name.clone(), vmap);
             concrete_enums.push(e);
         } else {
+            if !e.derives.is_empty() {
+                // Keep generic enums with #[derive(...)] so checker::check_and_register_derives
+                // can emit E202_TYPE_MISMATCH / E201_UNKNOWN_SYMBOL after monomorphization.
+                deferred_derived_enums.push(e.clone());
+            }
             generic_enums.insert(e.name.clone(), e);
         }
     }
@@ -1029,9 +1132,14 @@ pub fn monomorphize_module(module: &mut Module) {
         worklist.append(&mut ctx.queue);
     }
 
+    deferred_derived_generics
+        .retain(|s| !ctx.mangled_origin.values().any(|(orig, _)| orig == &s.name));
+    deferred_derived_enums
+        .retain(|e| !ctx.mangled_origin.values().any(|(orig, _)| orig == &e.name));
     concrete_structs.append(&mut ctx.out_structs);
     concrete_structs.append(&mut deferred_derived_generics);
     concrete_enums.append(&mut ctx.out_enums);
+    concrete_enums.append(&mut deferred_derived_enums);
     module.structs = concrete_structs;
     module.enums = concrete_enums;
     module.functions = out;

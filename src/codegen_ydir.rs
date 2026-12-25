@@ -1,10 +1,41 @@
 #![allow(dead_code)]
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, FnDecl, Module, Pattern, Stmt, Type, UnaryOp,
+    BinOp, Expr, ExprKind, FStrPart, FnDecl, Module, Pattern, Stmt, Type, UnaryOp,
 };
 use crate::checker::TypeInfo;
 use crate::diag::json_escape;
+use crate::range_opt::{self, RangePlan};
+use std::cell::RefCell;
+
+thread_local! {
+    static ACTIVE_RANGE_PLAN: RefCell<Option<RangePlan>> = const { RefCell::new(None) };
+}
+
+struct RangePlanGuard;
+impl Drop for RangePlanGuard {
+    fn drop(&mut self) {
+        ACTIVE_RANGE_PLAN.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+fn can_elide_ovf(span: crate::ast::Span) -> bool {
+    ACTIVE_RANGE_PLAN.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(false, |p| p.can_elide_overflow(span))
+    })
+}
+
+fn can_elide_bnd(span: crate::ast::Span) -> bool {
+    ACTIVE_RANGE_PLAN.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(false, |p| p.can_elide_bounds(span))
+    })
+}
 
 /// Isurus Dev IR schema version emitted by this module.
 pub const YDIR_VERSION: u32 = 1;
@@ -125,6 +156,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Uncertain(inner)
         | Type::Opt(inner)
         | Type::Vec(inner)
+        | Type::Chan(inner)
         | Type::Tensor(inner, _) => type_fallback_reason(inner),
         Type::Res(ok, err) => type_fallback_reason(ok).or_else(|| type_fallback_reason(err)),
         Type::Map(k, v) => type_fallback_reason(k).or_else(|| type_fallback_reason(v)),
@@ -187,7 +219,7 @@ fn stmt_fallback_reason(stmt: &Stmt) -> Option<String> {
                 .find_map(|arm| arm.body.iter().find_map(stmt_fallback_reason))
         }),
         Stmt::Scope { body, .. } => body.iter().find_map(stmt_fallback_reason),
-        Stmt::Mock { .. } => Some("mock block is not supported in YDIR".to_string()),
+        Stmt::Mock { .. } => Some("mock block".to_string()),
         Stmt::Spawn { args, .. } => args.iter().find_map(expr_fallback_reason),
         Stmt::Return { value, .. } => value.as_ref().and_then(expr_fallback_reason),
         Stmt::Continue { .. } | Stmt::Break { .. } => None,
@@ -204,6 +236,10 @@ fn expr_fallback_reason(expr: &Expr) -> Option<String> {
         | ExprKind::Str(_)
         | ExprKind::Ident(_)
         | ExprKind::OptNone => None,
+        ExprKind::FStr(parts) => parts.iter().find_map(|p| match p {
+            FStrPart::Literal(_) => None,
+            FStrPart::Expr(e) => expr_fallback_reason(e),
+        }),
         ExprKind::Unary { expr, .. }
         | ExprKind::FieldAccess { object: expr, .. }
         | ExprKind::OptSome(expr)
@@ -233,6 +269,9 @@ fn expr_fallback_reason(expr: &Expr) -> Option<String> {
         ExprKind::MapLit { key_ty, val_ty } => type_fallback_reason(key_ty)
             .or_else(|| type_fallback_reason(val_ty))
             .map(|kind| format!("map literal uses {}", kind)),
+        ExprKind::Range { start, end, .. } => {
+            expr_fallback_reason(start).or_else(|| expr_fallback_reason(end))
+        }
         ExprKind::MatchExpr { scrutinee, arms } => expr_fallback_reason(scrutinee)
             .or_else(|| arms.iter().find_map(|a| expr_fallback_reason(&a.expr))),
         ExprKind::Closure {
@@ -308,6 +347,11 @@ pub fn emit_ydir_json(module: &Module, type_info: &TypeInfo) -> Result<String, Y
         ));
     }
 
+    let _guard = RangePlanGuard;
+    ACTIVE_RANGE_PLAN.with(|cell| {
+        *cell.borrow_mut() = Some(range_opt::analyze_module(module));
+    });
+
     let mut fns_json = Vec::with_capacity(module.functions.len());
     for f in &module.functions {
         fns_json.push(emit_fn(f, type_info)?);
@@ -382,6 +426,7 @@ fn ydir_type_name(ty: &Type) -> Result<String, YdirError> {
         Type::Ptr => Ok("ptr".to_string()),
         Type::Named(name) => Ok(name.clone()),
         Type::Vec(inner) => Ok(format!("vec[{}]", ydir_type_name(inner)?)),
+        Type::Chan(inner) => Ok(format!("chan[{}]", ydir_type_name(inner)?)),
         Type::Map(k, v) => Ok(format!("map[{},{}]", ydir_type_name(k)?, ydir_type_name(v)?)),
         Type::Opt(inner) => Ok(format!("opt[{}]", ydir_type_name(inner)?)),
         Type::Res(ok, err) => Ok(format!("res[{},{}]", ydir_type_name(ok)?, ydir_type_name(err)?)),
@@ -589,20 +634,38 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
         }
         ExprKind::Bool(b) => Ok(format!("{{\"kind\":\"bool\",\"value\":{}}}", b)),
         ExprKind::Str(s) => Ok(format!("{{\"kind\":\"str\",\"value\":\"{}\"}}", json_escape(s))),
+        ExprKind::FStr(parts) => {
+            let mut items = Vec::with_capacity(parts.len());
+            for part in parts {
+                match part {
+                    FStrPart::Literal(s) => items.push(format!(
+                        "{{\"kind\":\"literal\",\"value\":\"{}\"}}",
+                        json_escape(s)
+                    )),
+                    FStrPart::Expr(e) => items.push(format!(
+                        "{{\"kind\":\"expr\",\"expr\":{}}}",
+                        emit_expr(e)?
+                    )),
+                }
+            }
+            Ok(format!("{{\"kind\":\"fstr\",\"parts\":[{}]}}", items.join(",")))
+        }
         ExprKind::Ident(name) => Ok(format!(
             "{{\"kind\":\"ident\",\"name\":\"{}\"}}",
             json_escape(name)
         )),
-        ExprKind::Unary { op, expr } => Ok(format!(
-            "{{\"kind\":\"unary\",\"op\":\"{}\",\"expr\":{}}}",
+        ExprKind::Unary { op, expr: inner } => Ok(format!(
+            "{{\"kind\":\"unary\",\"op\":\"{}\",\"expr\":{},\"elide_overflow\":{}}}",
             unary_op_symbol(*op),
-            emit_expr(expr)?
+            emit_expr(inner)?,
+            can_elide_ovf(expr.span)
         )),
         ExprKind::Binary { op, left, right } => Ok(format!(
-            "{{\"kind\":\"binary\",\"op\":\"{}\",\"left\":{},\"right\":{}}}",
+            "{{\"kind\":\"binary\",\"op\":\"{}\",\"left\":{},\"right\":{},\"elide_overflow\":{}}}",
             bin_op_symbol(*op),
             emit_expr(left)?,
-            emit_expr(right)?
+            emit_expr(right)?,
+            can_elide_ovf(expr.span)
         )),
         ExprKind::Call { callee, args } => {
             let mut args_json = Vec::with_capacity(args.len());
@@ -669,9 +732,10 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
             ))
         }
         ExprKind::Index { object, index } => Ok(format!(
-            "{{\"kind\":\"index\",\"object\":{},\"index\":{}}}",
+            "{{\"kind\":\"index\",\"object\":{},\"index\":{},\"elide_bounds\":{}}}",
             emit_expr(object)?,
-            emit_expr(index)?
+            emit_expr(index)?,
+            can_elide_bnd(expr.span)
         )),
         ExprKind::VecLit { elems, .. } => {
             let mut elems_json = Vec::with_capacity(elems.len());
@@ -684,6 +748,7 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
             ))
         }
         ExprKind::MapLit { .. } => Ok("{\"kind\":\"map_lit\"}".to_string()),
+        ExprKind::Range { .. } => Err(YdirError::Unsupported("range".to_string())),
         ExprKind::OptSome(inner) => Ok(format!(
             "{{\"kind\":\"opt_some\",\"value\":{}}}",
             emit_expr(inner)?

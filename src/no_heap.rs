@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use crate::ast::{
-    EnumDecl, Expr, ExprKind, FnDecl, Module, Stmt, StructDecl, Type,
+    EnumDecl, Expr, ExprKind, FStrPart, FnDecl, Module, Stmt, StructDecl, Type,
 };
 use crate::checker::TypeInfo;
 use crate::diag::Diagnostic;
@@ -50,6 +50,7 @@ const KNOWN_HEAP_BUILTINS: &[&str] = &[
     "http_status_reason",
     "http_format_response",
     "http_format_response_ka",
+    "http_decode_chunked",
     "ws_accept_key",
     "ws_encode_text_frame",
     "ws_decode_frame",
@@ -108,6 +109,7 @@ fn type_heap_reason_inner(
         | Type::Bytes(_) => None,
         Type::Str => Some("`str` is heap/RC-allocated".to_string()),
         Type::Vec(_) => Some(format!("`{}` is a heap/RC dynamic list", ty.display())),
+        Type::Chan(_) => Some(format!("`{}` is a heap/RC bounded channel", ty.display())),
         Type::Map(_, _) => Some(format!("`{}` is a heap/RC dynamic map", ty.display())),
         Type::Fn(_, _, _) => Some(format!(
             "`{}` is a heap/RC closure or function value",
@@ -356,9 +358,7 @@ impl<'a> NoHeapChecker<'a> {
                     self.check_stmt(fn_name, s);
                 }
             }
-            Stmt::Mock {
-                handlers, body, ..
-            } => {
+            Stmt::Mock { handlers, body, .. } => {
                 for h in handlers {
                     self.check_expr(fn_name, &h.handler);
                 }
@@ -406,6 +406,25 @@ impl<'a> NoHeapChecker<'a> {
                     ),
                     "use fixed-size `bytes[N]`, integer status codes, or handle strings outside `#[no_heap]`",
                 );
+            }
+            ExprKind::FStr(parts) => {
+                let has_expr = parts.iter().any(|p| matches!(p, FStrPart::Expr(_)));
+                if has_expr {
+                    self.emit(
+                        span.line,
+                        span.col,
+                        format!(
+                            "#[no_heap] function `{}` allocates heap/RC interpolated f-string",
+                            fn_name
+                        ),
+                        "use fixed-size `bytes[N]`, integer status codes, or handle f-strings outside `#[no_heap]`",
+                    );
+                }
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        self.check_expr(fn_name, e);
+                    }
+                }
             }
             ExprKind::VecLit { .. } => {
                 self.emit(
@@ -562,7 +581,8 @@ impl<'a> NoHeapChecker<'a> {
             | ExprKind::Try(inner) => {
                 self.check_expr(fn_name, inner);
             }
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Binary { left, right, .. }
+            | ExprKind::Range { start: left, end: right, .. } => {
                 self.check_expr(fn_name, left);
                 self.check_expr(fn_name, right);
             }

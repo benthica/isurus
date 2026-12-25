@@ -1,0 +1,7 @@
+[package]
+name = "html_safe"
+version = "0.1.0"
+entry = "lib.isr"
+
+[policy]
+allow = []

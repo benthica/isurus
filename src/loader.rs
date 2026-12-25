@@ -1,4 +1,4 @@
-use crate::ast::{EnumDecl, Expr, ExprKind, FnDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
+use crate::ast::{EnumDecl, Expr, ExprKind, FStrPart, FnDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
 use crate::diag::Diagnostic;
 use crate::lexer;
 use crate::lockfile::LockedDep;
@@ -96,6 +96,22 @@ fn make_binding(root: PathBuf, aliases: BTreeMap<String, PathBuf>) -> PackageBin
 #[allow(dead_code)]
 pub fn load_module_dag(root_path: &str) -> Result<Module, Vec<Diagnostic>> {
     load_module_dag_with_context(root_path, None)
+}
+
+/// Best-effort discovery of all `.isr` files in the module DAG starting at `root_path`.
+/// Always includes `root_path` itself even if parsing fails.
+pub fn collect_module_files(root_path: &str, ctx: Option<&LoadContext>) -> Vec<PathBuf> {
+    let root = PathBuf::from(root_path);
+    let mut visiting: Vec<PathBuf> = Vec::new();
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut loaded: Vec<(PathBuf, Module)> = Vec::new();
+    let mut diags: Vec<Diagnostic> = Vec::new();
+
+    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut diags);
+    visited.insert(canonical_or_raw(&root));
+    let mut out: Vec<PathBuf> = visited.into_iter().collect();
+    out.sort();
+    out
 }
 
 pub fn load_module_dag_with_context(
@@ -379,26 +395,19 @@ fn dfs_load(
         }
     };
 
-    let src_hash = crate::cache::compute_module_source_hash(&path_str, &src);
-    let module = if let Some((cached_mod, _iface_hash)) = crate::cache::get_cached_ast(&src_hash) {
-        cached_mod
-    } else {
-        let tokens = match lexer::tokenize(&path_str, &src) {
-            Ok(t) => t,
-            Err(mut d) => {
-                diags.append(&mut d);
-                return;
-            }
-        };
-        let parsed = match parser::parse_module(&path_str, &tokens) {
-            Ok(m) => m,
-            Err(mut d) => {
-                diags.append(&mut d);
-                return;
-            }
-        };
-        let _ = crate::cache::put_cached_ast(None, &src_hash, &parsed);
-        parsed
+    let tokens = match lexer::tokenize(&path_str, &src) {
+        Ok(t) => t,
+        Err(mut d) => {
+            diags.append(&mut d);
+            return;
+        }
+    };
+    let module = match parser::parse_module(&path_str, &tokens) {
+        Ok(m) => m,
+        Err(mut d) => {
+            diags.append(&mut d);
+            return;
+        }
     };
 
     visiting.push(key.clone());
@@ -613,6 +622,7 @@ fn rewrite_type(ty: &mut Type, map: &RenameMap) {
         }
         Type::Opt(inner)
         | Type::Vec(inner)
+        | Type::Chan(inner)
         | Type::Tensor(inner, _)
         | Type::Secret(inner)
         | Type::Untrusted(inner)
@@ -716,9 +726,7 @@ fn rewrite_stmt(stmt: &mut Stmt, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
             }
         }
         Stmt::Scope { body, .. } => rewrite_block(body, map, scopes),
-        Stmt::Mock {
-            handlers, body, ..
-        } => {
+        Stmt::Mock { handlers, body, .. } => {
             for h in handlers {
                 rewrite_expr(&mut h.handler, map, scopes);
             }
@@ -845,6 +853,10 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
             rewrite_type(key_ty, map);
             rewrite_type(val_ty, map);
         }
+        ExprKind::Range { start, end, .. } => {
+            rewrite_expr(start, map, scopes);
+            rewrite_expr(end, map, scopes);
+        }
         ExprKind::MatchExpr { scrutinee, arms } => {
             rewrite_expr(scrutinee, map, scopes);
             for arm in arms {
@@ -868,6 +880,13 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
                 rewrite_stmt(s, map, scopes);
             }
             scopes.pop();
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    rewrite_expr(e, map, scopes);
+                }
+            }
         }
         ExprKind::Int(_)
         | ExprKind::UInt(_)

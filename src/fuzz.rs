@@ -9,7 +9,14 @@ use std::process::Command;
 fn is_fuzzable_param(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::Bool | Type::Str
+        Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Str
     )
 }
 
@@ -19,6 +26,8 @@ fn c_param_type(ty: &Type) -> &'static str {
         Type::U8 => "uint8_t",
         Type::U32 => "uint32_t",
         Type::U64 => "uint64_t",
+        Type::F32 => "float",
+        Type::F64 => "double",
         Type::Bool => "bool",
         Type::Str => "isurus_str",
         _ => "int64_t",
@@ -34,8 +43,7 @@ fn is_fuzzable_fn(f: &FnDecl) -> bool {
 }
 
 /// Emits a self-contained C99 fuzz harness that tests every pure contracted function
-/// with edge-case + PRNG inputs, filtering by `pre`, catching `post` failures via setjmp/longjmp,
-/// and shrinking counterexamples via multi-pass delta-debugging / binary search.
+/// with edge-case + PRNG inputs, filtering by `pre` and catching `post` failures via setjmp/longjmp.
 pub fn emit_fuzz_c(module: &Module, type_info: &TypeInfo, iters: usize) -> (String, usize) {
     // Strip `main` from emitted module so the fuzz harness provides its own `int main(void)`
     let mut stripped = module.clone();
@@ -87,25 +95,38 @@ static int64_t __isurus_fuzz_i64(int iter) {
     return r;
 }
 
-static uint64_t __isurus_fuzz_u64(int iter) {
-    static const uint64_t edges[] = {
-        0ULL, 1ULL, 2ULL, 10ULL, 42ULL, 100ULL, 255ULL,
-        1024ULL, 65535ULL, 65536ULL, 1000000ULL
-    };
-    int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
-    if (iter < n_edges) return edges[iter];
-    return __isurus_rng_next() % 200001ULL;
-}
-
-static uint32_t __isurus_fuzz_u32(int iter) {
-    return (uint32_t)__isurus_fuzz_u64(iter);
-}
-
 static uint8_t __isurus_fuzz_u8(int iter) {
     static const uint8_t edges[] = { 0, 1, 2, 10, 42, 100, 127, 128, 255 };
     int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
     if (iter < n_edges) return edges[iter];
-    return (uint8_t)(__isurus_rng_next() & 0xffULL);
+    return (uint8_t)(__isurus_rng_next() & 0xFFULL);
+}
+
+static uint32_t __isurus_fuzz_u32(int iter) {
+    static const uint32_t edges[] = { 0, 1, 2, 10, 42, 100, 1024, 65535, 65536, 1000000 };
+    int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
+    if (iter < n_edges) return edges[iter];
+    return (uint32_t)(__isurus_rng_next() % 1000001ULL);
+}
+
+static uint64_t __isurus_fuzz_u64(int iter) {
+    static const uint64_t edges[] = { 0, 1, 2, 10, 42, 100, 1024, 65535, 65536, 1000000 };
+    int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
+    if (iter < n_edges) return edges[iter];
+    return __isurus_rng_next() % 1000001ULL;
+}
+
+static double __isurus_fuzz_f64(int iter) {
+    static const double edges[] = {
+        0.0, 1.0, -1.0, 0.5, -0.5, 2.0, -2.0, 10.0, -10.0, 100.0, -100.0, 1024.0, -1024.0
+    };
+    int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
+    if (iter < n_edges) return edges[iter];
+    return ((double)(int64_t)(__isurus_rng_next() % 200001ULL) - 100000.0) / 100.0;
+}
+
+static float __isurus_fuzz_f32(int iter) {
+    return (float)__isurus_fuzz_f64(iter);
 }
 
 static bool __isurus_fuzz_bool(int iter) {
@@ -122,20 +143,19 @@ static isurus_str __isurus_fuzz_str(int iter) {
 }
 "#);
 
-    for (t_idx, f) in targets.iter().enumerate() {
-        let params_sig: Vec<String> = f
+    for f in &targets {
+        let sig_params: Vec<String> = f
             .params
             .iter()
             .enumerate()
-            .map(|(i, p)| format!("{} __p{}", c_param_type(&p.ty), i))
+            .map(|(idx, p)| format!("{} __p{}", c_param_type(&p.ty), idx))
             .collect();
-        let call_args: Vec<String> = (0..f.params.len()).map(|i| format!("__p{}", i)).collect();
+        let call_args: Vec<String> = (0..f.params.len()).map(|idx| format!("__p{}", idx)).collect();
         harness.push_str(&format!(
-            "static int __isurus_fuzz_try_{}({}) {{\n",
-            t_idx,
-            params_sig.join(", ")
+            "static int __isurus_probe_{}({}, const char** out_expr, int* out_line) {{\n",
+            f.name,
+            sig_params.join(", ")
         ));
-        harness.push_str("    __isurus_fuzz_fail_kind = NULL;\n");
         harness.push_str("    if (setjmp(__isurus_fuzz_jmp) == 0) {\n");
         harness.push_str(&format!(
             "        (void)isurus_fn_{}({});\n",
@@ -143,16 +163,24 @@ static isurus_str __isurus_fuzz_str(int iter) {
             call_args.join(", ")
         ));
         harness.push_str("        return 0;\n");
+        harness.push_str("    } else {\n");
+        harness.push_str("        if (__isurus_fuzz_fail_kind && strcmp(__isurus_fuzz_fail_kind, \"pre\") == 0) {\n");
+        harness.push_str("            return 1;\n");
+        harness.push_str("        }\n");
+        harness.push_str("        if (out_expr) *out_expr = __isurus_fuzz_fail_expr ? __isurus_fuzz_fail_expr : \"\";\n");
+        harness.push_str("        if (out_line) *out_line = __isurus_fuzz_fail_line;\n");
+        harness.push_str("        return 2;\n");
         harness.push_str("    }\n");
-        harness.push_str("    return (__isurus_fuzz_fail_kind && strcmp(__isurus_fuzz_fail_kind, \"post\") == 0) ? 1 : 0;\n");
-        harness.push_str("}\n");
+        harness.push_str("}\n\n");
     }
 
-    harness.push_str(
-        "\nint main(void) {\n    int total_passed = 0;\n    int total_skipped_pre = 0;\n    int total_failed = 0;\n",
-    );
+    harness.push_str(r#"int main(void) {
+    int total_passed = 0;
+    int total_skipped_pre = 0;
+    int total_failed = 0;
+"#);
 
-    for (t_idx, f) in targets.iter().enumerate() {
+    for f in &targets {
         harness.push_str(&format!("    /* Fuzz target: {} */\n", f.name));
         harness.push_str(&format!(
             "    for (int __i = 0; __i < {}; __i++) {{\n",
@@ -178,6 +206,14 @@ static isurus_str __isurus_fuzz_str(int iter) {
                     "        uint64_t {} = __isurus_fuzz_u64(__i + {});\n",
                     aname, idx
                 )),
+                Type::F32 => harness.push_str(&format!(
+                    "        float {} = __isurus_fuzz_f32(__i + {});\n",
+                    aname, idx
+                )),
+                Type::F64 => harness.push_str(&format!(
+                    "        double {} = __isurus_fuzz_f64(__i + {});\n",
+                    aname, idx
+                )),
                 Type::Bool => harness.push_str(&format!(
                     "        bool {} = __isurus_fuzz_bool(__i + {});\n",
                     aname, idx
@@ -190,171 +226,290 @@ static isurus_str __isurus_fuzz_str(int iter) {
             }
             arg_names.push(aname);
         }
-        let args_csv = arg_names.join(", ");
-        harness.push_str("        if (setjmp(__isurus_fuzz_jmp) == 0) {\n");
+        let arg_list = arg_names.join(", ");
+        harness.push_str("        const char* __fail_expr = \"\";\n");
+        harness.push_str("        int __fail_line = 0;\n");
         harness.push_str(&format!(
-            "            (void)isurus_fn_{}({});\n",
-            f.name, args_csv
+            "        int __probe_res = __isurus_probe_{}({}, &__fail_expr, &__fail_line);\n",
+            f.name, arg_list
         ));
+        harness.push_str("        if (__probe_res == 0) {\n");
         harness.push_str("            total_passed++;\n");
+        harness.push_str("        } else if (__probe_res == 1) {\n");
+        harness.push_str("            total_skipped_pre++;\n");
         harness.push_str("        } else {\n");
-        harness.push_str("            if (__isurus_fuzz_fail_kind && strcmp(__isurus_fuzz_fail_kind, \"pre\") == 0) {\n");
-        harness.push_str("                total_skipped_pre++;\n");
-        harness.push_str("            } else {\n");
-        harness.push_str("                total_failed++;\n");
-        harness.push_str("                const char* __fail_expr = __isurus_fuzz_fail_expr ? __isurus_fuzz_fail_expr : \"\";\n");
-        harness.push_str("                int __fail_line = __isurus_fuzz_fail_line;\n");
-        harness.push_str("                int __shrink_steps = 0;\n");
+        harness.push_str("            total_failed++;\n");
+        harness.push_str("            int __shrink_steps = 0;\n");
+        harness.push_str("            int __shrink_budget = 64;\n");
 
-        harness.push_str("                for (int __pass = 0; __pass < 4; __pass++) {\n");
-        harness.push_str("                    int __changed = 0;\n");
+        // Allocate owned buffers for Str params so we can mutate & free after printing
+        for (idx, p) in f.params.iter().enumerate() {
+            if matches!(p.ty, Type::Str) {
+                harness.push_str(&format!("            char* __sbuf_{} = NULL;\n", idx));
+            }
+        }
+
+        // Shrink each parameter in order
         for (idx, p) in f.params.iter().enumerate() {
             let aname = format!("__a{}", idx);
-            let try_call = |cand: &str| -> String {
-                let mut call_ps = arg_names.clone();
-                call_ps[idx] = cand.to_string();
-                format!("__isurus_fuzz_try_{}({})", t_idx, call_ps.join(", "))
-            };
             match p.ty {
                 Type::I64 => {
-                    let try_zero = try_call("0");
-                    let try_neg = try_call(&format!("-{}", aname));
-                    let try_mid = try_call("__mid");
-                    let try_nudge = try_call("__nudge");
                     harness.push_str(&format!(
-                        r#"                    if ({aname} != 0 && {try_zero}) {{
-                        {aname} = 0; __shrink_steps++; __changed = 1;
-                    }} else {{
-                        if ({aname} < 0 && {aname} != INT64_MIN && {try_neg}) {{
-                            {aname} = -{aname}; __shrink_steps++; __changed = 1;
-                        }}
-                        int64_t __lo = 0, __hi = {aname};
-                        for (int __s = 0; __s < 32 && __lo != __hi; __s++) {{
-                            int64_t __mid = __lo + (__hi - __lo) / 2;
-                            if (__mid == __hi) break;
-                            if ({try_mid}) {{
-                                {aname} = __mid; __hi = __mid; __shrink_steps++; __changed = 1;
-                            }} else {{
-                                __lo = __mid;
-                            }}
-                        }}
-                        if ({aname} != 0) {{
-                            int64_t __nudge = {aname} > 0 ? {aname} - 1 : {aname} + 1;
-                            if ({try_nudge}) {{
-                                {aname} = __nudge; __shrink_steps++; __changed = 1;
-                            }}
-                        }}
-                    }}
-"#
+                        "            if ({aname} != 0 && __shrink_budget > 0) {{\n\
+                         \x20               int64_t __orig = {aname};\n\
+                         \x20               bool __done_q = false;\n\
+                         \x20               int64_t __qs[3] = {{ 0, 1, -1 }};\n\
+                         \x20               for (int __qi = 0; __qi < 3 && __shrink_budget > 0; __qi++) {{\n\
+                         \x20                   int64_t __c = __qs[__qi];\n\
+                         \x20                   if (__c == {aname}) continue;\n\
+                         \x20                   if ((__c < 0 && __orig > 0) || (__c > 0 && __orig < 0)) continue;\n\
+                         \x20                   {aname} = __c;\n\
+                         \x20                   __shrink_budget--;\n\
+                         \x20                   if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                       __shrink_steps++;\n\
+                         \x20                       __done_q = true;\n\
+                         \x20                       break;\n\
+                         \x20                   }} else {{\n\
+                         \x20                       {aname} = __orig;\n\
+                         \x20                   }}\n\
+                         \x20               }}\n\
+                         \x20               if (!__done_q && {aname} != 0) {{\n\
+                         \x20                   int64_t __lo = 0;\n\
+                         \x20                   int64_t __hi = {aname};\n\
+                         \x20                   while (__shrink_budget > 0) {{\n\
+                         \x20                       int64_t __mid = __lo / 2 + __hi / 2 + ((__lo % 2 + __hi % 2) / 2);\n\
+                         \x20                       if (__mid == __lo || __mid == __hi) break;\n\
+                         \x20                       {aname} = __mid;\n\
+                         \x20                       __shrink_budget--;\n\
+                         \x20                       if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                           __hi = __mid;\n\
+                         \x20                           __shrink_steps++;\n\
+                         \x20                       }} else {{\n\
+                         \x20                           {aname} = __hi;\n\
+                         \x20                           __lo = __mid;\n\
+                         \x20                       }}\n\
+                         \x20                   }}\n\
+                         \x20               }}\n\
+                         \x20           }}\n",
+                        aname = aname,
+                        fn = f.name,
+                        args = arg_list
                     ));
                 }
                 Type::U8 | Type::U32 | Type::U64 => {
-                    let ct = c_param_type(&p.ty);
-                    let try_zero = try_call("0");
-                    let try_mid = try_call(&format!("({})__mid", ct));
-                    let try_nudge = try_call(&format!("({})({} - 1)", ct, aname));
+                    let cty = c_param_type(&p.ty);
                     harness.push_str(&format!(
-                        r#"                    if ({aname} != 0 && {try_zero}) {{
-                        {aname} = 0; __shrink_steps++; __changed = 1;
-                    }} else if ({aname} > 0) {{
-                        uint64_t __lo = 0, __hi = (uint64_t){aname};
-                        for (int __s = 0; __s < 32 && __lo < __hi; __s++) {{
-                            uint64_t __mid = __lo + (__hi - __lo) / 2;
-                            if (__mid == __hi) break;
-                            if ({try_mid}) {{
-                                {aname} = ({ct})__mid; __hi = __mid; __shrink_steps++; __changed = 1;
-                            }} else {{
-                                __lo = __mid + 1;
-                            }}
-                        }}
-                        if ({aname} > 0 && {try_nudge}) {{
-                            {aname} = ({ct})({aname} - 1); __shrink_steps++; __changed = 1;
-                        }}
-                    }}
-"#
+                        "            if ({aname} != 0 && __shrink_budget > 0) {{\n\
+                         \x20               uint64_t __orig = (uint64_t){aname};\n\
+                         \x20               bool __done_q = false;\n\
+                         \x20               uint64_t __qs[2] = {{ 0, 1 }};\n\
+                         \x20               for (int __qi = 0; __qi < 2 && __shrink_budget > 0; __qi++) {{\n\
+                         \x20                   uint64_t __c = __qs[__qi];\n\
+                         \x20                   if (__c >= __orig) continue;\n\
+                         \x20                   {aname} = ({cty})__c;\n\
+                         \x20                   __shrink_budget--;\n\
+                         \x20                   if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                       __shrink_steps++;\n\
+                         \x20                       __done_q = true;\n\
+                         \x20                       break;\n\
+                         \x20                   }} else {{\n\
+                         \x20                       {aname} = ({cty})__orig;\n\
+                         \x20                   }}\n\
+                         \x20               }}\n\
+                         \x20               if (!__done_q && {aname} != 0) {{\n\
+                         \x20                   uint64_t __lo = 0;\n\
+                         \x20                   uint64_t __hi = (uint64_t){aname};\n\
+                         \x20                   while (__shrink_budget > 0) {{\n\
+                         \x20                       uint64_t __mid = __lo + (__hi - __lo) / 2;\n\
+                         \x20                       if (__mid == __lo || __mid == __hi) break;\n\
+                         \x20                       {aname} = ({cty})__mid;\n\
+                         \x20                       __shrink_budget--;\n\
+                         \x20                       if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                           __hi = __mid;\n\
+                         \x20                           __shrink_steps++;\n\
+                         \x20                       }} else {{\n\
+                         \x20                           {aname} = ({cty})__hi;\n\
+                         \x20                           __lo = __mid;\n\
+                         \x20                       }}\n\
+                         \x20                   }}\n\
+                         \x20               }}\n\
+                         \x20           }}\n",
+                        aname = aname,
+                        cty = cty,
+                        fn = f.name,
+                        args = arg_list
+                    ));
+                }
+                Type::F32 | Type::F64 => {
+                    let cty = c_param_type(&p.ty);
+                    harness.push_str(&format!(
+                        "            if ({aname} != ({cty})0.0 && __shrink_budget > 0) {{\n\
+                         \x20               {cty} __orig = {aname};\n\
+                         \x20               bool __done_q = false;\n\
+                         \x20               double __qs[3] = {{ 0.0, 1.0, -1.0 }};\n\
+                         \x20               for (int __qi = 0; __qi < 3 && __shrink_budget > 0; __qi++) {{\n\
+                         \x20                   {cty} __c = ({cty})__qs[__qi];\n\
+                         \x20                   if (__c == {aname}) continue;\n\
+                         \x20                   {aname} = __c;\n\
+                         \x20                   __shrink_budget--;\n\
+                         \x20                   if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                       __shrink_steps++;\n\
+                         \x20                       __done_q = true;\n\
+                         \x20                       break;\n\
+                         \x20                   }} else {{\n\
+                         \x20                       {aname} = __orig;\n\
+                         \x20                   }}\n\
+                         \x20               }}\n\
+                         \x20               if (!__done_q) {{\n\
+                         \x20                   for (int __hi = 0; __hi < 16 && __shrink_budget > 0; __hi++) {{\n\
+                         \x20                       {cty} __prev = {aname};\n\
+                         \x20                       {cty} __half = ({cty})((double)__prev / 2.0);\n\
+                         \x20                       if (__half == __prev) break;\n\
+                         \x20                       {aname} = __half;\n\
+                         \x20                       __shrink_budget--;\n\
+                         \x20                       if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                           __shrink_steps++;\n\
+                         \x20                       }} else {{\n\
+                         \x20                           {aname} = __prev;\n\
+                         \x20                           break;\n\
+                         \x20                       }}\n\
+                         \x20                   }}\n\
+                         \x20               }}\n\
+                         \x20           }}\n",
+                        aname = aname,
+                        cty = cty,
+                        fn = f.name,
+                        args = arg_list
                     ));
                 }
                 Type::Bool => {
-                    let try_false = try_call("false");
                     harness.push_str(&format!(
-                        "                    if ({aname} && {try_false}) {{ {aname} = false; __shrink_steps++; __changed = 1; }}\n"
+                        "            if ({aname} && __shrink_budget > 0) {{\n\
+                         \x20               {aname} = false;\n\
+                         \x20               __shrink_budget--;\n\
+                         \x20               if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                   __shrink_steps++;\n\
+                         \x20               }} else {{\n\
+                         \x20                   {aname} = true;\n\
+                         \x20               }}\n\
+                         \x20           }}\n",
+                        aname = aname,
+                        fn = f.name,
+                        args = arg_list
                     ));
                 }
                 Type::Str => {
-                    let try_empty = try_call("\"\"");
-                    let try_buf = try_call("__sbuf");
                     harness.push_str(&format!(
-                        r#"                    if ({aname}[0] != '\0') {{
-                        static char __best_s_{idx}[256];
-                        char __sbuf[256];
-                        size_t __slen = strlen({aname});
-                        if (__slen > 255) __slen = 255;
-                        memcpy(__sbuf, {aname}, __slen);
-                        __sbuf[__slen] = '\0';
-                        if ({try_empty}) {{
-                            __best_s_{idx}[0] = '\0';
-                            {aname} = __best_s_{idx};
-                            __shrink_steps++; __changed = 1;
-                        }} else {{
-                            while (__slen > 1) {{
-                                size_t __half = __slen / 2;
-                                char __saved = __sbuf[__half];
-                                __sbuf[__half] = '\0';
-                                if ({try_buf}) {{
-                                    __slen = __half; __shrink_steps++; __changed = 1;
-                                    continue;
-                                }}
-                                __sbuf[__half] = __saved;
-                                __sbuf[__slen - 1] = '\0';
-                                if ({try_buf}) {{
-                                    __slen--; __shrink_steps++; __changed = 1;
-                                    continue;
-                                }}
-                                __sbuf[__slen - 1] = __saved;
-                                break;
-                            }}
-                            memcpy(__best_s_{idx}, __sbuf, __slen + 1);
-                            {aname} = __best_s_{idx};
-                        }}
-                    }}
-"#
+                        "            if ({aname}[0] != '\\0' && __shrink_budget > 0) {{\n\
+                         \x20               size_t __slen = strlen({aname});\n\
+                         \x20               __sbuf_{idx} = (char*)malloc(__slen + 1);\n\
+                         \x20               if (__sbuf_{idx}) {{\n\
+                         \x20                   memcpy(__sbuf_{idx}, {aname}, __slen + 1);\n\
+                         \x20                   char* __ptrs_{idx}[128];\n\
+                         \x20                   int __ptrs_n_{idx} = 0;\n\
+                         \x20                   isurus_str __orig_s = {aname};\n\
+                         \x20                   {aname} = \"\";\n\
+                         \x20                   __shrink_budget--;\n\
+                         \x20                   if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                       __shrink_steps++;\n\
+                         \x20                   }} else {{\n\
+                         \x20                       {aname} = __sbuf_{idx};\n\
+                         \x20                       size_t __lo = 0;\n\
+                         \x20                       size_t __hi = __slen;\n\
+                         \x20                       while (__hi - __lo > 1 && __shrink_budget > 0) {{\n\
+                         \x20                           size_t __mid = __lo + (__hi - __lo) / 2;\n\
+                         \x20                           char* __cand = (char*)malloc(__mid + 1);\n\
+                         \x20                           if (!__cand) break;\n\
+                         \x20                           memcpy(__cand, __sbuf_{idx}, __mid);\n\
+                         \x20                           __cand[__mid] = '\\0';\n\
+                         \x20                           {aname} = __cand;\n\
+                         \x20                           __shrink_budget--;\n\
+                         \x20                           if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                               if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __sbuf_{idx};\n\
+                         \x20                               __sbuf_{idx} = __cand;\n\
+                         \x20                               __hi = __mid;\n\
+                         \x20                               __shrink_steps++;\n\
+                         \x20                           }} else {{\n\
+                         \x20                               if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __cand;\n\
+                         \x20                               {aname} = __sbuf_{idx};\n\
+                         \x20                               __lo = __mid;\n\
+                         \x20                           }}\n\
+                         \x20                       }}\n\
+                         \x20                       for (size_t __k = 0; __k < __hi && __shrink_budget > 0; __k++) {{\n\
+                         \x20                           if (__sbuf_{idx}[__k] != 'a') {{\n\
+                         \x20                               char* __cand = (char*)malloc(__hi + 1);\n\
+                         \x20                               if (!__cand) break;\n\
+                         \x20                               memcpy(__cand, __sbuf_{idx}, __hi + 1);\n\
+                         \x20                               __cand[__k] = 'a';\n\
+                         \x20                               {aname} = __cand;\n\
+                         \x20                               __shrink_budget--;\n\
+                         \x20                               if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                                   if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __sbuf_{idx};\n\
+                         \x20                                   __sbuf_{idx} = __cand;\n\
+                         \x20                                   __shrink_steps++;\n\
+                         \x20                               }} else {{\n\
+                         \x20                                   if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __cand;\n\
+                         \x20                                   {aname} = __sbuf_{idx};\n\
+                         \x20                               }}\n\
+                         \x20                           }}\n\
+                         \x20                       }}\n\
+                         \x20                   }}\n\
+                         \x20                   for (int __pi = 0; __pi < __ptrs_n_{idx}; __pi++) free(__ptrs_{idx}[__pi]);\n\
+                         \x20                   (void)__orig_s;\n\
+                         \x20               }}\n\
+                         \x20           }}\n",
+                        idx = idx,
+                        aname = aname,
+                        fn = f.name,
+                        args = arg_list
                     ));
                 }
                 _ => {}
             }
         }
-        harness.push_str("                    if (!__changed) break;\n");
-        harness.push_str("                }\n");
 
         harness.push_str(&format!(
-            "                printf(\"COUNTEREXAMPLE|{}|%s|%d|%d|\", __fail_expr, __fail_line, __shrink_steps);\n",
+            "            printf(\"COUNTEREXAMPLE|{}|%s|%d|\", __fail_expr, __fail_line);\n",
             f.name
         ));
         for (idx, p) in f.params.iter().enumerate() {
             let sep = if idx + 1 < f.params.len() { ", " } else { "" };
             match p.ty {
                 Type::I64 => harness.push_str(&format!(
-                    "                printf(\"{}=%lld{}\", (long long)__a{});\n",
+                    "            printf(\"{}=%lld{}\", (long long)__a{});\n",
                     p.name, sep, idx
                 )),
-                Type::U8 | Type::U32 | Type::U64 => harness.push_str(&format!(
-                    "                printf(\"{}=%llu{}\", (unsigned long long)__a{});\n",
+                Type::U8 | Type::U32 => harness.push_str(&format!(
+                    "            printf(\"{}=%u{}\", (unsigned int)__a{});\n",
+                    p.name, sep, idx
+                )),
+                Type::U64 => harness.push_str(&format!(
+                    "            printf(\"{}=%llu{}\", (unsigned long long)__a{});\n",
+                    p.name, sep, idx
+                )),
+                Type::F32 | Type::F64 => harness.push_str(&format!(
+                    "            printf(\"{}=%.6g{}\", (double)__a{});\n",
                     p.name, sep, idx
                 )),
                 Type::Bool => harness.push_str(&format!(
-                    "                printf(\"{}=%s{}\", __a{} ? \"true\" : \"false\");\n",
+                    "            printf(\"{}=%s{}\", __a{} ? \"true\" : \"false\");\n",
                     p.name, sep, idx
                 )),
                 Type::Str => harness.push_str(&format!(
-                    "                printf(\"{}=\\\"%s\\\"{}\", __a{});\n",
+                    "            printf(\"{}=\\\"%s\\\"{}\", __a{});\n",
                     p.name, sep, idx
                 )),
                 _ => {}
             }
         }
-        harness.push_str("                printf(\"\\n\");\n");
-        harness.push_str("                break;\n");
-        harness.push_str("            }\n");
+        harness.push_str("            printf(\"\\n\");\n");
+        harness.push_str("            printf(\"SHRINK_STEPS|%d\\n\", __shrink_steps);\n");
+        for (idx, p) in f.params.iter().enumerate() {
+            if matches!(p.ty, Type::Str) {
+                harness.push_str(&format!("            free(__sbuf_{});\n", idx));
+            }
+        }
+        harness.push_str("            break;\n");
         harness.push_str("        }\n");
         harness.push_str("    }\n");
     }
@@ -375,7 +530,7 @@ pub struct FuzzReport {
     pub passed: usize,
     pub skipped_pre: usize,
     pub failed: usize,
-    pub counterexamples: Vec<(String, String, usize, String)>,
+    pub counterexamples: Vec<(String, String, usize, String)>, // (fn, expr, line, args)
     pub shrink_steps: Vec<usize>,
 }
 
@@ -385,8 +540,8 @@ impl FuzzReport {
             "FUZZ: targets={}, passed={}, skipped_pre={}, failed={}\n",
             self.targets, self.passed, self.skipped_pre, self.failed
         );
-        for (i, (fname, expr, line, args)) in self.counterexamples.iter().enumerate() {
-            let steps = self.shrink_steps.get(i).copied().unwrap_or(0);
+        for (idx, (fname, expr, line, args)) in self.counterexamples.iter().enumerate() {
+            let steps = self.shrink_steps.get(idx).copied().unwrap_or(0);
             if steps > 0 {
                 out.push_str(&format!(
                     "  [FAIL] {}({}) violated post-contract '{}' (line {}, shrunk in {} steps)\n",
@@ -407,10 +562,10 @@ impl FuzzReport {
             .counterexamples
             .iter()
             .enumerate()
-            .map(|(i, (fname, expr, line, args))| {
-                let steps = self.shrink_steps.get(i).copied().unwrap_or(0);
+            .map(|(idx, (fname, expr, line, args))| {
+                let steps = self.shrink_steps.get(idx).copied().unwrap_or(0);
                 format!(
-                    "{{\"function\":\"{}\",\"args\":\"{}\",\"violated_post\":\"{}\",\"line\":{},\"shrink_steps\":{}}}",
+                    "{{\"function\":\"{}\",\"args\":\"{}\",\"violated_post\":\"{}\",\"line\":{},\"shrunk_steps\":{}}}",
                     json_escape(fname),
                     json_escape(args),
                     json_escape(expr),
@@ -464,26 +619,19 @@ pub fn run_fuzz(
 
     for line in stdout.lines() {
         if let Some(rest) = line.strip_prefix("COUNTEREXAMPLE|") {
-            let parts: Vec<&str> = rest.splitn(5, '|').collect();
-            if parts.len() == 5 {
+            let parts: Vec<&str> = rest.splitn(4, '|').collect();
+            if parts.len() == 4 {
                 counterexamples.push((
                     parts[0].to_string(),
                     parts[1].to_string(),
                     parts[2].parse().unwrap_or(0),
-                    parts[4].to_string(),
+                    parts[3].to_string(),
                 ));
-                shrink_steps.push(parts[3].parse().unwrap_or(0));
-            } else {
-                let parts4: Vec<&str> = rest.splitn(4, '|').collect();
-                if parts4.len() == 4 {
-                    counterexamples.push((
-                        parts4[0].to_string(),
-                        parts4[1].to_string(),
-                        parts4[2].parse().unwrap_or(0),
-                        parts4[3].to_string(),
-                    ));
-                    shrink_steps.push(0);
-                }
+                shrink_steps.push(0);
+            }
+        } else if let Some(rest) = line.strip_prefix("SHRINK_STEPS|") {
+            if let Some(last) = shrink_steps.last_mut() {
+                *last = rest.trim().parse().unwrap_or(0);
             }
         } else if let Some(rest) = line.strip_prefix("SUMMARY|") {
             let parts: Vec<&str> = rest.split('|').collect();
