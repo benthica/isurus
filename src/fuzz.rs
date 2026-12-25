@@ -405,6 +405,8 @@ static isurus_str __isurus_fuzz_str(int iter) {
                          \x20               __sbuf_{idx} = (char*)malloc(__slen + 1);\n\
                          \x20               if (__sbuf_{idx}) {{\n\
                          \x20                   memcpy(__sbuf_{idx}, {aname}, __slen + 1);\n\
+                         \x20                   char* __ptrs_{idx}[128];\n\
+                         \x20                   int __ptrs_n_{idx} = 0;\n\
                          \x20                   isurus_str __orig_s = {aname};\n\
                          \x20                   {aname} = \"\";\n\
                          \x20                   __shrink_budget--;\n\
@@ -416,36 +418,43 @@ static isurus_str __isurus_fuzz_str(int iter) {
                          \x20                       size_t __hi = __slen;\n\
                          \x20                       while (__hi - __lo > 1 && __shrink_budget > 0) {{\n\
                          \x20                           size_t __mid = __lo + (__hi - __lo) / 2;\n\
-                         \x20                           char __saved = __sbuf_{idx}[__mid];\n\
-                         \x20                           __sbuf_{idx}[__mid] = '\\0';\n\
-                         \x20                           isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
+                         \x20                           char* __cand = (char*)malloc(__mid + 1);\n\
+                         \x20                           if (!__cand) break;\n\
+                         \x20                           memcpy(__cand, __sbuf_{idx}, __mid);\n\
+                         \x20                           __cand[__mid] = '\\0';\n\
+                         \x20                           {aname} = __cand;\n\
                          \x20                           __shrink_budget--;\n\
                          \x20                           if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                               if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __sbuf_{idx};\n\
+                         \x20                               __sbuf_{idx} = __cand;\n\
                          \x20                               __hi = __mid;\n\
                          \x20                               __shrink_steps++;\n\
                          \x20                           }} else {{\n\
-                         \x20                               __sbuf_{idx}[__mid] = __saved;\n\
-                         \x20                               isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
+                         \x20                               if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __cand;\n\
+                         \x20                               {aname} = __sbuf_{idx};\n\
                          \x20                               __lo = __mid;\n\
                          \x20                           }}\n\
                          \x20                       }}\n\
-                         \x20                       __sbuf_{idx}[__hi] = '\\0';\n\
-                         \x20                       isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
                          \x20                       for (size_t __k = 0; __k < __hi && __shrink_budget > 0; __k++) {{\n\
                          \x20                           if (__sbuf_{idx}[__k] != 'a') {{\n\
-                         \x20                               char __oc = __sbuf_{idx}[__k];\n\
-                         \x20                               __sbuf_{idx}[__k] = 'a';\n\
-                         \x20                               isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
+                         \x20                               char* __cand = (char*)malloc(__hi + 1);\n\
+                         \x20                               if (!__cand) break;\n\
+                         \x20                               memcpy(__cand, __sbuf_{idx}, __hi + 1);\n\
+                         \x20                               __cand[__k] = 'a';\n\
+                         \x20                               {aname} = __cand;\n\
                          \x20                               __shrink_budget--;\n\
                          \x20                               if (__isurus_probe_{fn}({args}, &__fail_expr, &__fail_line) == 2) {{\n\
+                         \x20                                   if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __sbuf_{idx};\n\
+                         \x20                                   __sbuf_{idx} = __cand;\n\
                          \x20                                   __shrink_steps++;\n\
                          \x20                               }} else {{\n\
-                         \x20                                   __sbuf_{idx}[__k] = __oc;\n\
-                         \x20                                   isurus_str_rc_lock(); isurus_str_rc_bump_len_gen(); isurus_str_rc_unlock();\n\
+                         \x20                                   if (__ptrs_n_{idx} < 128) __ptrs_{idx}[__ptrs_n_{idx}++] = __cand;\n\
+                         \x20                                   {aname} = __sbuf_{idx};\n\
                          \x20                               }}\n\
                          \x20                           }}\n\
                          \x20                       }}\n\
                          \x20                   }}\n\
+                         \x20                   for (int __pi = 0; __pi < __ptrs_n_{idx}; __pi++) free(__ptrs_{idx}[__pi]);\n\
                          \x20                   (void)__orig_s;\n\
                          \x20               }}\n\
                          \x20           }}\n",
