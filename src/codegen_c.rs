@@ -2495,6 +2495,40 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
+    /// `&&` / `||` evaluate the right operand only when needed. Its prelude (owned temporaries
+    /// and their drops) therefore runs inside a guarded block instead of before the expression.
+    fn emit_short_circuit(
+        &mut self,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+        f: &FnDecl,
+        indent: usize,
+        prelude: &mut String,
+    ) -> String {
+        let lc = self.emit_expr(left, f, indent, prelude);
+        self.begin_temp_drops();
+        let mut rhs_prelude = String::new();
+        let rc = self.emit_expr(right, f, indent + 1, &mut rhs_prelude);
+        if rhs_prelude.is_empty() && self.temp_drops.last().is_some_and(Vec::is_empty) {
+            self.temp_drops.pop();
+            return format!("({} {} {})", lc, op.symbol(), rc);
+        }
+        let pad = "    ".repeat(indent);
+        let res = self.fresh_tmp("sc");
+        let guard = if op == BinOp::And {
+            res.clone()
+        } else {
+            format!("!{res}")
+        };
+        prelude.push_str(&format!("{pad}bool {res} = {lc};\n{pad}if ({guard}) {{\n"));
+        prelude.push_str(&rhs_prelude);
+        prelude.push_str(&format!("{pad}    {res} = {rc};\n"));
+        self.emit_temp_drops_into(prelude, indent + 1);
+        prelude.push_str(&format!("{pad}}}\n"));
+        res
+    }
+
     fn maybe_materialize_temp(
         &mut self,
         expr: &Expr,
@@ -2514,7 +2548,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 | Type::Untrusted(_)
                 | Type::Canary(_)
                 | Type::Uncertain(_) => true,
-                Type::Named(name) => self.enums.contains_key(name),
+                Type::Vec(_) | Type::Map(_, _) => true,
+                Type::Named(name) => {
+                    self.enums.contains_key(name) || self.structs.contains_key(name)
+                }
                 _ => false,
             })
             .filter(|ty| self.is_managed_ty(ty))
@@ -3308,6 +3345,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.trampolines.push_str(&tdef);
 
                 // Emit heap-allocated args and isurus_scope_spawn call
+                // Temporaries inside argument expressions die after the spawn call. Top-level managed
+                // arguments are not registered: the trampoline already owns and releases them.
+                self.begin_temp_drops();
                 let mut prelude = String::new();
                 let mut eval_args = Vec::new();
                 for (a, owned) in args.iter().zip(&owned_args) {
@@ -3332,6 +3372,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "{}isurus_scope_spawn(&{}, {}, {});\n",
                     pad, scope_var, tid, ap
                 ));
+                self.end_temp_drops(indent);
             }
             Stmt::Continue { .. } => {
                 if let Some(&depth) = self.loop_rc_depths.last() {
@@ -3840,6 +3881,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     UnaryOp::BitNot => "~",
                 };
                 format!("({}{})", sym, inner_c)
+            }
+            ExprKind::Binary { op, left, right } if matches!(op, BinOp::And | BinOp::Or) => {
+                self.emit_short_circuit(*op, left, right, f, indent, prelude)
             }
             ExprKind::Binary { op, left, right } => {
                 let lc = self.emit_expr(left, f, indent, prelude);
@@ -4577,6 +4621,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             },
             ExprKind::FieldAccess { object, field } => {
                 let oc = self.emit_expr(object, f, indent, prelude);
+                let oc = self.maybe_materialize_temp(object, oc, indent, prelude);
                 format!("({}).{}", oc, field)
             }
             ExprKind::MethodCall {
