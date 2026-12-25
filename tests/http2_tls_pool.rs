@@ -38,12 +38,12 @@ fn c99_chunked_http2_and_tls_fail_closed_unit_tests() {
 
     let c_src = format!(
         r#"
+#include "{runtime_h}"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "{runtime_h}"
 
 static void test_chunked_decoder(void) {{
     char* out = NULL;
@@ -193,10 +193,10 @@ fn c99_tls_mock_loopback_shim_compiles_and_passes() {
     let c_src = format!(
         r#"
 #define ISURUS_TLS_MOCK_LOOPBACK 1
+#include "{runtime_h}"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "{runtime_h}"
 
 int main(void) {{
     /* Remote host still fails closed even in mock mode */
