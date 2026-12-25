@@ -1,6 +1,6 @@
 # api_gateway_kit
 
-Zero-capability (`allow = []`) pure integration package composing the Phase A + B packages from `/tmp/isurus_320/packages/`:
+Zero-capability (`allow = []`) pure integration package composing the Phase A + B packages from [`packages/`](../../packages/):
 
 - `otel_trace` — W3C `traceparent` parsing and deterministic child span derivation
 - `auth_claims` — JWT claims validation (`alg`, `iss`, `aud`, `exp`, `nbf`) and RBAC role/scope matching
@@ -24,8 +24,8 @@ Zero-capability (`allow = []`) pure integration package composing the Phase A + 
 ## Verification
 
 ```sh
-/tmp/isurus_320/target/release/isurus lock
-/tmp/isurus_320/target/release/isurus check
-/tmp/isurus_320/target/release/isurus audit
-/tmp/isurus_320/target/release/isurus test
+isurus lock
+isurus check
+isurus audit
+isurus test
 ```
