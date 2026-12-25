@@ -5,6 +5,15 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 
 ## [Unreleased]
 
+### Added
+- Packages `jsonrpc`, `yaml`, `md` and `diff`. None needs a capability.
+- `examples/agent_tools`: a tool server that does no damage when an agent obeys a poisoned document.
+
+### Fixed
+- `isurus fmt` removed parentheses that change the meaning of an expression, such as `a && (b || c)` and `x - (y - z)`. Contract messages and `isurus doc` had the same problem.
+- `isurus fmt` silently deleted comments, closure bodies, traits and impls. It now leaves such a file unchanged and exits with 1. The MCP tool `isurus_fmt` returns an error, and the language server returns no edits.
+- `isurus test` printed `failed=0` when a test stopped the whole process. It now reports that test as failed and counts the tests that did not run.
+
 Post-`v3.2.0` changes on `main` (`c738dd4..f13342a`, PRs #146–#166):
 
 ### Waves G–S (PRs #154–#166)

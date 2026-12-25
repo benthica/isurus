@@ -179,7 +179,7 @@ AUDIT DIFF report -> report (risks: 2, total changes: 2)
 
 In CI, add `--autonomy-gate`. It exits with 0 if the change adds no capabilities and weakens no contracts, and 2 if a person should look.
 
-More programs are in [`examples/`](examples/), including an [MCP firewall](examples/mcp_firewall/README.md) and an [API service](examples/api_service_kit/README.md).
+More programs are in [`examples/`](examples/), including [agent tools that stay harmless when the agent is fooled](examples/agent_tools/README.md), an [MCP firewall](examples/mcp_firewall/README.md) and an [API service](examples/api_service_kit/README.md).
 
 ## Use it with an AI agent
 
@@ -205,7 +205,7 @@ Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect t
 | `isurus test`, `isurus fuzz` | Run `test_*` functions, or search for inputs that break contracts |
 | `isurus prove` | Try to prove contracts for all inputs (needs [Z3](https://github.com/Z3Prover/z3)) |
 | `isurus audit` | Summarize capabilities and contracts, compare versions or export SARIF |
-| `isurus fmt` | Format code |
+| `isurus fmt` | Format code (refuses files with comments for now) |
 | `isurus lock`, `isurus fetch` | Pin dependencies, or restore them |
 | `isurus run --record`, `isurus replay` | Record a run, then replay it offline |
 | `isurus emit-c` | Print the generated C |
@@ -221,6 +221,7 @@ The [`packages/`](packages/) folder has more than 70 libraries. Most need no cap
 |---|---|
 | HTTP | [`http_router`](packages/http_router/), [`http_client`](packages/http_client/), [`http_guard`](packages/http_guard/), [`http_problem`](packages/http_problem/), [`content_negotiation`](packages/content_negotiation/), [`cookie_policy`](packages/cookie_policy/), [`url_query`](packages/url_query/), [`openapi`](packages/openapi/) |
 | Databases | [`ffi_sqlite`](packages/ffi_sqlite/), [`ffi_postgres`](packages/ffi_postgres/), [`sql_builder`](packages/sql_builder/), [`db_pool`](packages/db_pool/), [`db_tx`](packages/db_tx/), [`db_migrate`](packages/db_migrate/), [`redis_client`](packages/redis_client/), [`redis_cache`](packages/redis_cache/) |
+| Agent tools and text | [`jsonrpc`](packages/jsonrpc/), [`yaml`](packages/yaml/), [`md`](packages/md/), [`diff`](packages/diff/) |
 | Data and configuration | [`json_codec`](packages/json_codec/), [`json_snapshot`](packages/json_snapshot/), [`env_config`](packages/env_config/), [`pagination`](packages/pagination/), [`feature_flags`](packages/feature_flags/) |
 | Sign-in and access | [`jwt_policy`](packages/jwt_policy/), [`auth_claims`](packages/auth_claims/), [`oauth_scope`](packages/oauth_scope/), [`api_key_policy`](packages/api_key_policy/), [`password_policy`](packages/password_policy/), [`csrf_policy`](packages/csrf_policy/), [`tenant_isolation`](packages/tenant_isolation/) |
 | Safety checks | [`url_ssrf_guard`](packages/url_ssrf_guard/), [`path_traversal_guard`](packages/path_traversal_guard/), [`sql_guard`](packages/sql_guard/), [`graphql_guard`](packages/graphql_guard/), [`cors_policy`](packages/cors_policy/), [`csp_headers`](packages/csp_headers/), [`log_redaction`](packages/log_redaction/) |
