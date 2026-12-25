@@ -65,7 +65,20 @@ cargo install --locked --git https://github.com/benthica/isurus --tag v3.2.0 isu
 
 ## Homebrew และ Scoop
 
-[Homebrew tap](https://github.com/benthica/homebrew-tap) และ [Scoop bucket](https://github.com/benthica/scoop-bucket) ยังไม่ได้อัปเดตเป็น 3.2.0 ทั้งสองยังชี้ไปที่ไฟล์ของ 2.7.0 ซึ่งดาวน์โหลดไม่ได้แล้ว โปรดใช้วิธีด้านบนแทน
+[Homebrew tap](https://github.com/benthica/homebrew-tap) ใช้ได้บน macOS และ Linux:
+
+```sh
+brew install benthica/tap/isurus
+```
+
+[Scoop bucket](https://github.com/benthica/scoop-bucket) ใช้ได้บน Windows x64:
+
+```powershell
+scoop bucket add benthica https://github.com/benthica/scoop-bucket
+scoop install isurus
+```
+
+ทั้งสองวิธีไม่ได้ติดตั้ง C compiler ให้
 
 ## WinGet สำหรับ Windows x64
 

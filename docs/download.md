@@ -64,7 +64,20 @@ Pin the action to this commit. The `v1` tag is older and cannot install 3.2.0.
 
 ## Homebrew and Scoop
 
-The [Homebrew tap](https://github.com/benthica/homebrew-tap) and [Scoop bucket](https://github.com/benthica/scoop-bucket) have not been updated to 3.2.0. They still point to 2.7.0 downloads that are no longer available, so use one of the methods above.
+The [Homebrew tap](https://github.com/benthica/homebrew-tap) works on macOS and Linux:
+
+```sh
+brew install benthica/tap/isurus
+```
+
+The [Scoop bucket](https://github.com/benthica/scoop-bucket) works on Windows x64:
+
+```powershell
+scoop bucket add benthica https://github.com/benthica/scoop-bucket
+scoop install isurus
+```
+
+Neither installs a C compiler.
 
 ## WinGet on Windows x64
 
