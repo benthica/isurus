@@ -206,6 +206,7 @@ pub struct EnumDecl {
     pub name: String,
     pub type_params: Vec<String>,
     pub type_param_bounds: Vec<(String, Vec<String>)>,
+    pub derives: Vec<String>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }

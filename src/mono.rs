@@ -460,6 +460,7 @@ impl MonoCtx {
             name: mangled.clone(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
+            derives: Vec::new(),
             variants,
             span: gen_e.span,
         });
@@ -911,6 +912,7 @@ pub fn monomorphize_module(module: &mut Module) {
 
     let mut generic_enums = HashMap::new();
     let mut concrete_enums = Vec::new();
+    let mut deferred_derived_enums = Vec::new();
     let mut enum_variants = HashMap::new();
     for e in module.enums.drain(..) {
         if e.type_params.is_empty() {
@@ -921,6 +923,11 @@ pub fn monomorphize_module(module: &mut Module) {
             enum_variants.insert(e.name.clone(), vmap);
             concrete_enums.push(e);
         } else {
+            if !e.derives.is_empty() {
+                // Keep generic enums with #[derive(...)] so checker::check_and_register_derives
+                // can emit E202_TYPE_MISMATCH / E201_UNKNOWN_SYMBOL after monomorphization.
+                deferred_derived_enums.push(e.clone());
+            }
             generic_enums.insert(e.name.clone(), e);
         }
     }
@@ -1033,6 +1040,7 @@ pub fn monomorphize_module(module: &mut Module) {
     concrete_structs.append(&mut ctx.out_structs);
     concrete_structs.append(&mut deferred_derived_generics);
     concrete_enums.append(&mut ctx.out_enums);
+    concrete_enums.append(&mut deferred_derived_enums);
     module.structs = concrete_structs;
     module.enums = concrete_enums;
     module.functions = out;

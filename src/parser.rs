@@ -151,16 +151,13 @@ impl<'a> Parser<'a> {
                     }
                 }
                 TokenKind::Enum => {
-                    if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
-                    }
-                    if let Some(e) = self.parse_enum(is_pub, span) {
+                    if let Some(e) = self.parse_enum(is_pub, attrs.derives, span) {
                         enums.push(e);
                     }
                 }
                 TokenKind::Ident(ref s) if s == "extern" => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
                     if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, span) {
@@ -169,7 +166,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Ident(ref s) if s == "trait" => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
                     if let Some(t) = self.parse_trait(is_pub, span) {
@@ -178,7 +175,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Ident(ref s) if s == "impl" => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
                     if let Some(im) = self.parse_impl(span) {
@@ -187,7 +184,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Fn => {
                     if !attrs.derives.is_empty() {
-                        self.err(span, "#[derive(...)] is only supported on struct declarations");
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, span) {
                         functions.push(f);
@@ -278,7 +275,7 @@ impl<'a> Parser<'a> {
             let mspan = self.peek().span;
             let attrs = self.parse_item_attrs();
             if !attrs.derives.is_empty() {
-                self.err(mspan, "#[derive(...)] is only supported on struct declarations");
+                self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
             if let Some(m) = self.parse_fn(true, true, attrs.is_no_heap, mspan) {
                 methods.push(m);
@@ -300,7 +297,7 @@ impl<'a> Parser<'a> {
             let mspan = self.peek().span;
             let attrs = self.parse_item_attrs();
             if !attrs.derives.is_empty() {
-                self.err(mspan, "#[derive(...)] is only supported on struct declarations");
+                self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
             if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, mspan) {
                 methods.push(m);
@@ -434,7 +431,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_enum(&mut self, is_pub: bool, span: Span) -> Option<EnumDecl> {
+    fn parse_enum(&mut self, is_pub: bool, derives: Vec<String>, span: Span) -> Option<EnumDecl> {
         self.expect(TokenKind::Enum, "'enum'");
         let (name, _) = self.expect_ident("enum name")?;
         let (type_params, type_param_bounds) = self.parse_type_params();
@@ -467,6 +464,7 @@ impl<'a> Parser<'a> {
             name,
             type_params,
             type_param_bounds,
+            derives,
             variants,
             span,
         })

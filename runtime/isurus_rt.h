@@ -7190,6 +7190,77 @@ static inline int isurus_jx_arr_next(isurus_jx_arr_cur* c, const char** vs, cons
     return 1;
 }
 
+/* Iterate the key/value pairs of a validated JSON object range [s, e).
+ * Usage: init with isurus_jx_obj_begin, then call isurus_jx_obj_next until it
+ * returns 0 (end) or -1 (malformed). Each 1 fills key and value token ranges. */
+typedef struct {
+    const char* p;
+    const char* e;
+    int started;
+    int done;
+} isurus_jx_obj_cur;
+
+static inline int isurus_jx_obj_begin(const char* s, const char* e, isurus_jx_obj_cur* c) {
+    if (!s || !e || !c || s >= e) return 0;
+    c->p = s;
+    c->e = e;
+    c->started = 0;
+    c->done = 0;
+    return 1;
+}
+
+static inline int isurus_jx_obj_next(
+    isurus_jx_obj_cur* c,
+    const char** ks,
+    const char** ke,
+    const char** vs,
+    const char** ve
+) {
+    isurus_jx_cur cur;
+    if (!c || !ks || !ke || !vs || !ve || c->p > c->e) return -1;
+    if (c->done) return 0;
+    cur.p = c->p;
+    cur.depth = 0;
+    cur.err = 0;
+    isurus_jx_skip_ws(&cur);
+    if (!c->started) {
+        if (cur.p >= c->e || *cur.p != '{') return -1;
+        cur.p++;
+        c->started = 1;
+        isurus_jx_skip_ws(&cur);
+        if (cur.p < c->e && *cur.p == '}') {
+            c->p = cur.p + 1;
+            c->done = 1;
+            return 0;
+        }
+    } else {
+        if (cur.p < c->e && *cur.p == ',') {
+            cur.p++;
+            isurus_jx_skip_ws(&cur);
+        } else if (cur.p < c->e && *cur.p == '}') {
+            c->p = cur.p + 1;
+            c->done = 1;
+            return 0;
+        } else {
+            return -1;
+        }
+    }
+    if (cur.p >= c->e || *cur.p != '"') return -1;
+    *ks = cur.p;
+    if (!isurus_jx_string(&cur) || cur.p > c->e) return -1;
+    *ke = cur.p;
+    isurus_jx_skip_ws(&cur);
+    if (cur.p >= c->e || *cur.p != ':') return -1;
+    cur.p++;
+    isurus_jx_skip_ws(&cur);
+    if (cur.p >= c->e) return -1;
+    *vs = cur.p;
+    if (!isurus_jx_value(&cur) || cur.p > c->e) return -1;
+    *ve = cur.p;
+    c->p = cur.p;
+    return 1;
+}
+
 /* Find a top-level object member. Assumes valid JSON; returns value token range. */
 static inline int isurus_jx_obj_find(const char* json, const char* key, const char** vs_out, const char** ve_out) {
     isurus_jx_cur c;
@@ -7272,6 +7343,23 @@ static inline int isurus_jx_range_i64(const char* s, const char* e, int64_t* out
     } else {
         *out = (int64_t)acc;
     }
+    return 1;
+}
+
+static inline int isurus_jx_range_u64(const char* s, const char* e, uint64_t* out) {
+    const char* p = s;
+    uint64_t acc = 0;
+    if (!s || !e || !out || s >= e) return 0;
+    if (*p < '0' || *p > '9') return 0;
+    if (*p == '0' && p + 1 < e) return 0; /* leading zero, fraction, or exponent */
+    for (; p < e; p++) {
+        uint64_t d;
+        if (*p < '0' || *p > '9') return 0;
+        d = (uint64_t)(*p - '0');
+        if (acc > (UINT64_MAX - d) / 10ULL) return 0;
+        acc = acc * 10ULL + d;
+    }
+    *out = acc;
     return 1;
 }
 
@@ -9184,6 +9272,16 @@ static inline int isurus_strbuf_push_i64(isurus_strbuf* sb, int64_t n) {
         u /= 10ULL;
     } while (u != 0ULL);
     if (neg) tmp[--pos] = '-';
+    return isurus_strbuf_push(sb, tmp + pos, sizeof(tmp) - pos);
+}
+
+static inline int isurus_strbuf_push_u64(isurus_strbuf* sb, uint64_t v) {
+    char tmp[32];
+    size_t pos = sizeof(tmp);
+    do {
+        tmp[--pos] = (char)('0' + (v % 10ULL));
+        v /= 10ULL;
+    } while (v != 0ULL);
     return isurus_strbuf_push(sb, tmp + pos, sizeof(tmp) - pos);
 }
 

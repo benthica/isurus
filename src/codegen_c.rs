@@ -878,7 +878,7 @@ impl<'a> CGen<'a> {
         s: &StructDecl,
         visited: &mut HashSet<String>,
     ) -> bool {
-        if !visited.insert(s.name.clone()) {
+        if !visited.insert(format!("struct:{}", s.name)) {
             return true;
         }
         if s.is_linear || !s.type_params.is_empty() || !s.derives.iter().any(|d| d == "Json") {
@@ -889,17 +889,55 @@ impl<'a> CGen<'a> {
             .all(|f| self.json_field_supported(&f.ty, visited))
     }
 
+    fn is_json_derive_mvp_enum(&self, e: &EnumDecl) -> bool {
+        let mut visited = HashSet::new();
+        self.is_json_derive_mvp_enum_inner(e, &mut visited)
+    }
+
+    fn is_json_derive_mvp_enum_inner(
+        &self,
+        e: &EnumDecl,
+        visited: &mut HashSet<String>,
+    ) -> bool {
+        if !visited.insert(format!("enum:{}", e.name)) {
+            return true;
+        }
+        if !e.type_params.is_empty() || !e.derives.iter().any(|d| d == "Json") {
+            return false;
+        }
+        e.variants.iter().all(|v| {
+            v.payload
+                .as_ref()
+                .is_none_or(|ty| self.json_field_supported(ty, visited))
+        })
+    }
+
     fn json_field_supported(&self, ty: &Type, visited: &mut HashSet<String>) -> bool {
         match ty {
-            Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
-            Type::Named(n) => match self.structs.get(n) {
-                Some(sub) => self.is_json_derive_mvp_struct_inner(sub, visited),
-                None => false,
-            },
+            Type::I64
+            | Type::U8
+            | Type::U32
+            | Type::U64
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Str => true,
+            Type::Named(n) => {
+                if let Some(sub) = self.structs.get(n) {
+                    self.is_json_derive_mvp_struct_inner(sub, visited)
+                } else if let Some(en) = self.enums.get(n) {
+                    self.is_json_derive_mvp_enum_inner(en, visited)
+                } else {
+                    false
+                }
+            }
             Type::Opt(inner) => {
                 !matches!(inner.as_ref(), Type::Opt(_)) && self.json_field_supported(inner, visited)
             }
             Type::Vec(inner) => self.json_field_supported(inner, visited),
+            Type::Map(key, val) => {
+                matches!(key.as_ref(), Type::Str) && self.json_field_supported(val, visited)
+            }
             _ => false,
         }
     }
@@ -908,6 +946,9 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 => self.out.push_str(&format!(
                 "    if (isurus_strbuf_push_i64(sb, {expr}) != 0) return -1;\n"
+            )),
+            Type::U8 | Type::U32 | Type::U64 => self.out.push_str(&format!(
+                "    if (isurus_strbuf_push_u64(sb, (uint64_t)({expr})) != 0) return -1;\n"
             )),
             Type::Str => self.out.push_str(&format!(
                 "    if (isurus_strbuf_push_json_str(sb, {expr}) != 0) return -1;\n"
@@ -919,6 +960,24 @@ impl<'a> CGen<'a> {
                 );
                 self.out.push_str(
                     "        if (isurus_strbuf_push(sb, \"false\", 5u) != 0) return -1;\n    }\n",
+                );
+            }
+            Type::F32 => {
+                self.out.push_str(&format!(
+                    "    if (isurus_json_isfinite((double)({expr}))) {{\n"
+                ));
+                self.out.push_str("        char fbuf[48];\n");
+                self.out.push_str(&format!(
+                    "        int fn = snprintf(fbuf, sizeof(fbuf), \"%.9g\", (double)({expr}));\n"
+                ));
+                self.out.push_str(
+                    "        if (fn < 0 || (size_t)fn >= sizeof(fbuf)) return -1;\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, fbuf, (size_t)fn) != 0) return -1;\n    } else {\n",
+                );
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n    }\n",
                 );
             }
             Type::F64 => {
@@ -939,9 +998,17 @@ impl<'a> CGen<'a> {
                     "        if (isurus_strbuf_push(sb, \"null\", 4u) != 0) return -1;\n    }\n",
                 );
             }
-            Type::Named(sub) => self.out.push_str(&format!(
-                "    if (isurus_struct_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
-            )),
+            Type::Named(sub) => {
+                if self.enums.contains_key(sub) {
+                    self.out.push_str(&format!(
+                        "    if (isurus_enum_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
+                    ));
+                } else {
+                    self.out.push_str(&format!(
+                        "    if (isurus_struct_{sub}_write_json(sb, {expr}) != 0) return -1;\n"
+                    ));
+                }
+            }
             Type::Opt(inner) => {
                 self.out.push_str(&format!("    if (({expr}).is_some) {{\n"));
                 self.emit_json_encode(inner, &format!("({expr}).value"));
@@ -965,7 +1032,29 @@ impl<'a> CGen<'a> {
                     "    }\n    if (isurus_strbuf_push(sb, \"]\", 1u) != 0) return -1;\n",
                 );
             }
-            _ => unreachable!("filtered by is_json_derive_mvp_struct"),
+            Type::Map(key, val) if matches!(key.as_ref(), Type::Str) => {
+                let idx = self.fresh_tmp("i");
+                self.out.push_str(
+                    "    if (isurus_strbuf_push(sb, \"{\", 1u) != 0) return -1;\n",
+                );
+                self.out.push_str(&format!(
+                    "    for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if ({idx} > 0) {{ if (isurus_strbuf_push(sb, \",\", 1u) != 0) return -1; }}\n"
+                ));
+                self.out.push_str(&format!(
+                    "        if (isurus_strbuf_push_json_str(sb, ({expr})->entries[{idx}].key) != 0) return -1;\n"
+                ));
+                self.out.push_str(
+                    "        if (isurus_strbuf_push(sb, \":\", 1u) != 0) return -1;\n",
+                );
+                self.emit_json_encode(val, &format!("({expr})->entries[{idx}].val"));
+                self.out.push_str(
+                    "    }\n    if (isurus_strbuf_push(sb, \"}\", 1u) != 0) return -1;\n",
+                );
+            }
+            _ => unreachable!("filtered by is_json_derive_mvp_struct/enum"),
         }
     }
 
@@ -983,6 +1072,40 @@ impl<'a> CGen<'a> {
             Type::I64 => self.out.push_str(&format!(
                 "    if (!isurus_jx_range_i64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
             )),
+            Type::U8 => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        uint64_t {tmp}_u = 0;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_range_u64({vs}, {ve}, &{tmp}_u) || {tmp}_u > 255ULL) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = (uint8_t){tmp}_u;\n"));
+                self.out.push_str("    }\n");
+            }
+            Type::U32 => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        uint64_t {tmp}_u = 0;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_range_u64({vs}, {ve}, &{tmp}_u) || {tmp}_u > 4294967295ULL) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = (uint32_t){tmp}_u;\n"));
+                self.out.push_str("    }\n");
+            }
+            Type::U64 => self.out.push_str(&format!(
+                "    if (!isurus_jx_range_u64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+            )),
+            Type::F32 => {
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        double {tmp}_d = 0.0;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_range_f64({vs}, {ve}, &{tmp}_d)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        float {tmp}_f = (float){tmp}_d;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_json_isfinite((double){tmp}_f)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = {tmp}_f;\n"));
+                self.out.push_str("    }\n");
+            }
             Type::F64 => self.out.push_str(&format!(
                 "    if (!isurus_jx_range_f64({vs}, {ve}, &{target})) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
             )),
@@ -1011,9 +1134,16 @@ impl<'a> CGen<'a> {
                 ));
             }
             Type::Named(sub) => {
-                self.out.push_str(&format!(
-                    "    if ({vs} >= {ve} || *{vs} != '{{') {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
-                ));
+                let is_enum = self.enums.contains_key(sub);
+                if is_enum {
+                    self.out.push_str(&format!(
+                        "    if ({vs} >= {ve} || (*{vs} != '\"' && *{vs} != '{{')) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                    ));
+                } else {
+                    self.out.push_str(&format!(
+                        "    if ({vs} >= {ve} || *{vs} != '{{') {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                    ));
+                }
                 self.out.push_str("    {\n");
                 self.out.push_str(&format!(
                     "        size_t {tmp}_sub_len = (size_t)({ve} - {vs});\n"
@@ -1028,8 +1158,9 @@ impl<'a> CGen<'a> {
                 self.out.push_str(&format!(
                     "        {tmp}_sub_buf[{tmp}_sub_len] = '\\0';\n"
                 ));
+                let fn_prefix = if is_enum { "isurus_enum" } else { "isurus_struct" };
                 self.out.push_str(&format!(
-                    "        isurus_res_{sub}_str {tmp}_sub_res = isurus_struct_{sub}_from_json_depth({tmp}_sub_buf, {depth});\n"
+                    "        isurus_res_{sub}_str {tmp}_sub_res = {fn_prefix}_{sub}_from_json_depth({tmp}_sub_buf, {depth});\n"
                 ));
                 self.out.push_str(&format!("        free({tmp}_sub_buf);\n"));
                 self.out.push_str(&format!(
@@ -1101,7 +1232,59 @@ impl<'a> CGen<'a> {
                 ));
                 self.out.push_str("    }\n");
             }
-            _ => unreachable!("filtered by is_json_derive_mvp_struct"),
+            Type::Map(key, val) if matches!(key.as_ref(), Type::Str) => {
+                let mct = self.c_type(ty);
+                let vct = self.c_type(val);
+                self.out.push_str("    {\n");
+                self.out.push_str(&format!("        isurus_jx_obj_cur {tmp}_obj;\n"));
+                self.out.push_str(&format!(
+                    "        if (!isurus_jx_obj_begin({vs}, {ve}, &{tmp}_obj)) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str(&format!("        {target} = {mct}_new();\n"));
+                self.out.push_str(&format!(
+                    "        const char* {tmp}_ks = NULL;\n        const char* {tmp}_ke = NULL;\n        const char* {tmp}_mvs = NULL;\n        const char* {tmp}_mve = NULL;\n        int {tmp}_rc = 0;\n"
+                ));
+                self.out.push_str(&format!(
+                    "        while (({tmp}_rc = isurus_jx_obj_next(&{tmp}_obj, &{tmp}_ks, &{tmp}_ke, &{tmp}_mvs, &{tmp}_mve)) == 1) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "            isurus_str {tmp}_key = isurus_str_own(isurus_jx_decode_string({tmp}_ks, {tmp}_ke));\n"
+                ));
+                self.out.push_str(&format!(
+                    "            {vct} {tmp}_val;\n            memset(&{tmp}_val, 0, sizeof({tmp}_val));\n"
+                ));
+                self.out.push_str(&format!(
+                    "            {target} = {mct}_set({target}, {tmp}_key, {tmp}_val);\n"
+                ));
+                self.out.push_str(&format!(
+                    "            int64_t {tmp}_idx = ({target})->len - 1;\n"
+                ));
+                self.out.push_str(&format!(
+                    "            for (int64_t {tmp}_j = 0; {tmp}_j < ({target})->len; {tmp}_j++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "                if (strcmp(({target})->entries[{tmp}_j].key, {tmp}_key) == 0) {{ {tmp}_idx = {tmp}_j; break; }}\n"
+                ));
+                self.out.push_str("            }\n");
+                self.out.push_str(&format!(
+                    "            isurus_str_dec({tmp}_key);\n"
+                ));
+                self.emit_json_decode(
+                    val,
+                    &format!("({target})->entries[{tmp}_idx].val"),
+                    label,
+                    &format!("{tmp}_mvs"),
+                    &format!("{tmp}_mve"),
+                    depth,
+                    &format!("{tmp}_mv"),
+                );
+                self.out.push_str("        }\n");
+                self.out.push_str(&format!(
+                    "        if ({tmp}_rc != 0) {{ err_msg = \"invalid type for field: {label}\"; goto fail; }}\n"
+                ));
+                self.out.push_str("    }\n");
+            }
+            _ => unreachable!("filtered by is_json_derive_mvp_struct/enum"),
         }
     }
 
@@ -1113,7 +1296,14 @@ impl<'a> CGen<'a> {
             .filter(|s| self.is_json_derive_mvp_struct(s))
             .cloned()
             .collect();
-        if json_structs.is_empty() {
+        let json_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_json_derive_mvp_enum(e))
+            .cloned()
+            .collect();
+        if json_structs.is_empty() && json_enums.is_empty() {
             return;
         }
 
@@ -1162,6 +1352,24 @@ impl<'a> CGen<'a> {
             self.out.push_str(&format!(
                 "static inline {res_ct} isurus_fn_{name}_from_json(isurus_str raw);\n",
                 name = s.name,
+            ));
+        }
+        for e in &json_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            let res_ct = format!("isurus_res_{}_str", e.name);
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_json(isurus_strbuf* sb, {ct} v);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_to_json({ct} v);\n",
+                name = e.name,
+            ));
+            self.out.push_str(&format!(
+                "static inline {res_ct} {ct}_from_json_depth(const char* raw, int depth);\n",
+            ));
+            self.out.push_str(&format!(
+                "static inline {res_ct} isurus_fn_{name}_from_json(isurus_str raw);\n",
+                name = e.name,
             ));
         }
         self.out.push('\n');
@@ -1284,6 +1492,180 @@ impl<'a> CGen<'a> {
             ));
             self.out.push_str("}\n\n");
         }
+
+        for e in &json_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            let res_ct = format!("isurus_res_{}_str", e.name);
+            let has_payload_variants = e.variants.iter().any(|v| v.payload.is_some());
+
+            // Encoder: isurus_enum_<E>_write_json
+            self.out.push_str(&format!(
+                "static inline int {ct}_write_json(isurus_strbuf* sb, {ct} v) {{\n"
+            ));
+            self.out.push_str("    switch (v.tag) {\n");
+            for v in &e.variants {
+                let vname = &v.name;
+                self.out.push_str(&format!(
+                    "        case ISURUS_TAG_{}_{vname}: {{\n",
+                    e.name
+                ));
+                if let Some(pty) = &v.payload {
+                    self.out.push_str(
+                        "            if (isurus_strbuf_push(sb, \"{\", 1u) != 0) return -1;\n",
+                    );
+                    self.out.push_str(&format!(
+                        "            if (isurus_strbuf_push_json_str(sb, \"{vname}\") != 0) return -1;\n"
+                    ));
+                    self.out.push_str(
+                        "            if (isurus_strbuf_push(sb, \":\", 1u) != 0) return -1;\n",
+                    );
+                    self.emit_json_encode(pty, &format!("v.data.{vname}"));
+                    self.out.push_str(
+                        "            return isurus_strbuf_push(sb, \"}\", 1u);\n",
+                    );
+                } else {
+                    self.out.push_str(&format!(
+                        "            return isurus_strbuf_push_json_str(sb, \"{vname}\");\n"
+                    ));
+                }
+                self.out.push_str("        }\n");
+            }
+            self.out.push_str("        default: return -1;\n");
+            self.out.push_str("    }\n}\n");
+
+            // Top-level encoder: isurus_fn_<E>_to_json
+            self.out.push_str(&format!(
+                "static inline isurus_str isurus_fn_{name}_to_json({ct} v) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    isurus_strbuf sb = isurus_strbuf_new();\n");
+            self.out.push_str(&format!(
+                "    if ({ct}_write_json(&sb, v) != 0) {{\n"
+            ));
+            self.out.push_str("        isurus_strbuf_free(&sb);\n");
+            self.out.push_str("        isurus_oom();\n");
+            self.out.push_str("    }\n");
+            self.out.push_str("    isurus_str out = isurus_strbuf_finish_own(&sb);\n");
+            self.out.push_str("    isurus_strbuf_free(&sb);\n");
+            self.out.push_str("    return out;\n");
+            self.out.push_str("}\n");
+
+            // Depth-bounded decoder: isurus_enum_<E>_from_json_depth
+            self.out.push_str(&format!(
+                "static inline {res_ct} {ct}_from_json_depth(const char* raw, int depth) {{\n"
+            ));
+            self.out.push_str(&format!(
+                "    if (depth >= ISURUS_MAX_JSON_DEPTH) return {res_ct}_err(\"json nesting depth exceeded\");\n"
+            ));
+            self.out.push_str("    const char* p = raw;\n");
+            self.out.push_str(
+                "    while (*p == ' ' || *p == '\\t' || *p == '\\r' || *p == '\\n') p++;\n",
+            );
+            self.out.push_str(&format!("    {ct} out;\n"));
+            self.out.push_str("    memset(&out, 0, sizeof(out));\n");
+            if has_payload_variants {
+                self.out.push_str("    const char* err_msg = \"invalid json\";\n");
+            }
+            self.out.push_str("    if (*p == '\"') {\n");
+            self.out.push_str(
+                "        isurus_jx_cur cur;\n        cur.p = p;\n        cur.depth = 0;\n        cur.err = 0;\n",
+            );
+            self.out.push_str(&format!(
+                "        if (!isurus_jx_string(&cur)) return {res_ct}_err(\"invalid json\");\n"
+            ));
+            self.out.push_str("        char* vname = isurus_jx_decode_string(p, cur.p);\n");
+            for v in e.variants.iter().filter(|v| v.payload.is_none()) {
+                let vname = &v.name;
+                self.out.push_str(&format!(
+                    "        if (strcmp(vname, \"{vname}\") == 0) {{\n"
+                ));
+                self.out.push_str("            free(vname);\n");
+                self.out.push_str(&format!(
+                    "            out.tag = ISURUS_TAG_{}_{vname};\n",
+                    e.name
+                ));
+                self.out.push_str(&format!("            return {res_ct}_ok(out);\n"));
+                self.out.push_str("        }\n");
+            }
+            self.out.push_str("        free(vname);\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"unknown enum variant\");\n"
+            ));
+            self.out.push_str("    } else if (*p == '{') {\n");
+            self.out.push_str("        isurus_jx_obj_cur obj;\n");
+            self.out.push_str(&format!(
+                "        if (!isurus_jx_obj_begin(p, p + strlen(p), &obj)) return {res_ct}_err(\"invalid json\");\n"
+            ));
+            self.out.push_str(
+                "        const char* ks = NULL;\n        const char* ke = NULL;\n        const char* vs = NULL;\n        const char* ve = NULL;\n",
+            );
+            self.out.push_str(&format!(
+                "        if (isurus_jx_obj_next(&obj, &ks, &ke, &vs, &ve) != 1) return {res_ct}_err(\"expected enum variant object\");\n"
+            ));
+            self.out.push_str(
+                "        const char* ks2 = NULL;\n        const char* ke2 = NULL;\n        const char* vs2 = NULL;\n        const char* ve2 = NULL;\n",
+            );
+            self.out.push_str("        int rc2 = isurus_jx_obj_next(&obj, &ks2, &ke2, &vs2, &ve2);\n");
+            self.out.push_str(&format!(
+                "        if (rc2 != 0) return {res_ct}_err(\"expected single-key object for enum\");\n"
+            ));
+            self.out.push_str("        char* vname = isurus_jx_decode_string(ks, ke);\n");
+            for v in e.variants.iter().filter(|v| v.payload.is_some()) {
+                let vname = &v.name;
+                let pty = v.payload.as_ref().expect("filtered payload");
+                self.out.push_str(&format!(
+                    "        if (strcmp(vname, \"{vname}\") == 0) {{\n"
+                ));
+                self.out.push_str("            free(vname);\n");
+                self.out.push_str(&format!(
+                    "            out.tag = ISURUS_TAG_{}_{vname};\n",
+                    e.name
+                ));
+                self.emit_json_decode(
+                    pty,
+                    &format!("out.data.{vname}"),
+                    vname,
+                    "vs",
+                    "ve",
+                    "depth + 1",
+                    &format!("v{vname}"),
+                );
+                self.out.push_str(&format!("            return {res_ct}_ok(out);\n"));
+                self.out.push_str("        }\n");
+            }
+            self.out.push_str("        free(vname);\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"unknown enum variant\");\n"
+            ));
+            self.out.push_str("    } else {\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"expected enum json string or object\");\n"
+            ));
+            self.out.push_str("    }\n");
+            if has_payload_variants {
+                self.out.push_str("fail:\n");
+                if self.named_has_rc(&e.name) {
+                    self.out.push_str(&format!("    {ct}_dec(out);\n"));
+                }
+                self.out.push_str(&format!("    return {res_ct}_err(err_msg);\n"));
+            }
+            self.out.push_str("}\n");
+
+            // Top-level decoder: isurus_fn_<E>_from_json
+            self.out.push_str(&format!(
+                "static inline {res_ct} isurus_fn_{name}_from_json(isurus_str raw) {{\n",
+                name = e.name,
+            ));
+            self.out.push_str("    if (!raw || !isurus_raw_json_is_valid(raw)) {\n");
+            self.out.push_str(&format!(
+                "        return {res_ct}_err(\"invalid json\");\n"
+            ));
+            self.out.push_str("    }\n");
+            self.out.push_str(&format!(
+                "    return {ct}_from_json_depth(raw, 0);\n"
+            ));
+            self.out.push_str("}\n\n");
+        }
     }
 
     fn collect_types(&self) -> (Vec<Type>, Vec<Type>) {
@@ -1387,6 +1769,10 @@ impl<'a> CGen<'a> {
                 if let Some(t) = &v.payload {
                     visit(t, &mut seen, &mut ordered);
                 }
+            }
+            if e.type_params.is_empty() && e.derives.iter().any(|d| d == "Json") {
+                let res_ty = Type::Res(Box::new(Type::Named(e.name.clone())), Box::new(Type::Str));
+                visit(&res_ty, &mut seen, &mut ordered);
             }
         }
         for f in &self.module.functions {

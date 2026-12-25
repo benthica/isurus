@@ -1741,7 +1741,7 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         );
     }
 
-    check_and_register_derives(file, module, &structs, &mut fns, &mut diags);
+    check_and_register_derives(file, module, &structs, &enums, &mut fns, &mut diags);
 
     // Type + capability check each function body and contracts
     // Collect and validate static traits & impls (E229, E230, E231)
@@ -2055,17 +2055,36 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     CheckResult { diags, type_info }
 }
 
-fn is_json_field_type(ty: &Type, structs: &HashMap<String, &StructDecl>) -> bool {
+fn is_json_field_type(
+    ty: &Type,
+    structs: &HashMap<String, &StructDecl>,
+    enums: &HashMap<String, &EnumDecl>,
+) -> bool {
     match ty {
-        Type::I64 | Type::F64 | Type::Bool | Type::Str => true,
-        Type::Named(n) => structs
-            .get(n)
-            .is_some_and(|st| st.derives.iter().any(|d| d == "Json")),
+        Type::I64
+        | Type::U8
+        | Type::U32
+        | Type::U64
+        | Type::F32
+        | Type::F64
+        | Type::Bool
+        | Type::Str => true,
+        Type::Named(n) => {
+            structs
+                .get(n)
+                .is_some_and(|st| st.derives.iter().any(|d| d == "Json"))
+                || enums
+                    .get(n)
+                    .is_some_and(|en| en.derives.iter().any(|d| d == "Json"))
+        }
         // opt[opt[T]] is ambiguous in JSON (null cannot distinguish None from Some(None)).
         Type::Opt(inner) => {
-            !matches!(inner.as_ref(), Type::Opt(_)) && is_json_field_type(inner, structs)
+            !matches!(inner.as_ref(), Type::Opt(_)) && is_json_field_type(inner, structs, enums)
         }
-        Type::Vec(inner) => is_json_field_type(inner, structs),
+        Type::Vec(inner) => is_json_field_type(inner, structs, enums),
+        Type::Map(key, val) => {
+            matches!(key.as_ref(), Type::Str) && is_json_field_type(val, structs, enums)
+        }
         _ => false,
     }
 }
@@ -2074,6 +2093,7 @@ fn check_and_register_derives(
     file: &str,
     module: &Module,
     structs: &HashMap<String, &StructDecl>,
+    enums: &HashMap<String, &EnumDecl>,
     fns: &mut HashMap<String, FnSig>,
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -2130,7 +2150,7 @@ fn check_and_register_derives(
             ));
         }
         for f in &s.fields {
-            if !is_json_field_type(&f.ty, structs) {
+            if !is_json_field_type(&f.ty, structs, enums) {
                 valid = false;
                 let msg = if matches!(f.ty, Type::Secret(_)) {
                     format!(
@@ -2141,7 +2161,7 @@ fn check_and_register_derives(
                     )
                 } else {
                     format!(
-                        "#[derive(Json)] field '{}.{}' has unsupported type '{}' (supported: i64, f64, bool, str, opt[T], vec[T], and nested #[derive(Json)] structs)",
+                        "#[derive(Json)] field '{}.{}' has unsupported type '{}' (supported: i64, u8, u32, u64, f32, f64, bool, str, opt[T], vec[T], map[str, V], and nested #[derive(Json)] structs/enums)",
                         s.name,
                         f.name,
                         f.ty.display()
@@ -2202,6 +2222,128 @@ fn check_and_register_derives(
                     params: vec![Type::Str],
                     ret: Type::Res(
                         Box::new(Type::Named(s.name.clone())),
+                        Box::new(Type::Str),
+                    ),
+                    uses: vec![],
+                },
+            );
+        }
+    }
+
+    for e in &module.enums {
+        if e.derives.is_empty() {
+            continue;
+        }
+        let mut has_json = false;
+        for d in &e.derives {
+            if d == "Json" {
+                has_json = true;
+            } else {
+                diags.push(
+                    Diagnostic::new(
+                        "E201_UNKNOWN_SYMBOL",
+                        file,
+                        e.span.line,
+                        e.span.col,
+                        format!("unknown derive '{}' on enum '{}'", d, e.name),
+                    )
+                    .with_patch("supported derives: Json"),
+                );
+            }
+        }
+        if !has_json {
+            continue;
+        }
+
+        let mut valid = true;
+        if !e.type_params.is_empty() {
+            valid = false;
+            diags.push(Diagnostic::new(
+                "E202_TYPE_MISMATCH",
+                file,
+                e.span.line,
+                e.span.col,
+                format!(
+                    "#[derive(Json)] is not supported on generic enum '{}'",
+                    e.name
+                ),
+            ));
+        }
+        for v in &e.variants {
+            if let Some(pty) = &v.payload {
+                if !is_json_field_type(pty, structs, enums) {
+                    valid = false;
+                    let msg = if matches!(pty, Type::Secret(_)) {
+                        format!(
+                            "#[derive(Json)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-serialized)",
+                            e.name,
+                            v.name,
+                            pty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Json)] variant '{}.{}' has unsupported type '{}' (supported: i64, u8, u32, u64, f32, f64, bool, str, opt[T], vec[T], map[str, V], and nested #[derive(Json)] structs/enums)",
+                            e.name,
+                            v.name,
+                            pty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new(
+                        "E202_TYPE_MISMATCH",
+                        file,
+                        v.span.line,
+                        v.span.col,
+                        msg,
+                    ));
+                }
+            }
+        }
+        if !valid {
+            continue;
+        }
+
+        let to_json_name = format!("{}_to_json", e.name);
+        if fns.contains_key(&to_json_name) {
+            diags.push(Diagnostic::new(
+                "E263_SYMBOL_CONFLICT",
+                file,
+                e.span.line,
+                e.span.col,
+                format!(
+                    "derived function '{}' conflicts with an existing function",
+                    to_json_name
+                ),
+            ));
+        } else {
+            fns.insert(
+                to_json_name,
+                FnSig {
+                    params: vec![Type::Named(e.name.clone())],
+                    ret: Type::Str,
+                    uses: vec![],
+                },
+            );
+        }
+
+        let from_json_name = format!("{}_from_json", e.name);
+        if fns.contains_key(&from_json_name) {
+            diags.push(Diagnostic::new(
+                "E263_SYMBOL_CONFLICT",
+                file,
+                e.span.line,
+                e.span.col,
+                format!(
+                    "derived function '{}' conflicts with an existing function",
+                    from_json_name
+                ),
+            ));
+        } else {
+            fns.insert(
+                from_json_name,
+                FnSig {
+                    params: vec![Type::Str],
+                    ret: Type::Res(
+                        Box::new(Type::Named(e.name.clone())),
                         Box::new(Type::Str),
                     ),
                     uses: vec![],
