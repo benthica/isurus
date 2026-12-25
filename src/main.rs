@@ -80,6 +80,7 @@ fn print_usage() {
     eprintln!("  isurus run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus dev [--watch | --no-watch | --once] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--debounce-ms <N>] [--max-reloads <N>] [<file.isr>] [-- <args...>]");
     eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
+    eprintln!("  isurus cache stats [--manifest <isurus.toml>] [--json]");
     eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
 }
 
@@ -212,6 +213,9 @@ fn compile_to_bin(
         });
     let cache_path = out_path.with_extension("isurus_hash");
     let final_out = cc::target_exe_path(out_path, target);
+    if cache_enabled {
+        cache::record_mod_cache_tree(&project_root, Path::new(src_path));
+    }
     if let Some(fp) = &fingerprint {
         if cache::try_hit(&project_root, fp, &final_out) {
             let _ = fs::write(&cache_path, &fp[..16]);
@@ -2727,7 +2731,9 @@ fn main() {
                         .map(|d| d.to_path_buf())
                         .unwrap_or_else(|| PathBuf::from("."))
                 });
-            let check_cache_key = if !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0") {
+            let cache_enabled = !parsed.no_cache
+                && !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
+            let check_cache_key = if cache_enabled {
                 if let Ok(tree) = pkg::collect_module_tree(Path::new(&path)) {
                     let pol_hdr = build_policy_header(&pol);
                     let mut root_hash = String::new();
@@ -2735,12 +2741,27 @@ fn main() {
                     for (k, bytes) in &tree {
                         let s = String::from_utf8_lossy(bytes);
                         let sh = cache::compute_module_source_hash(k, &s);
+                        let mod_hash = cache::compute_mod_cache_hash(&s);
+                        let need_meta = !cache::mod_meta_path(&project_root, &mod_hash).is_file();
                         if root_hash.is_empty() {
                             root_hash = sh;
-                        } else if let Some((_, ih)) = cache::get_cached_ast(&sh) {
+                            if need_meta {
+                                if let Ok(toks) = lexer::tokenize(k, &s) {
+                                    if let Ok(m) = parser::parse_module(k, &toks) {
+                                        let _ = cache::store_mod_cache_meta(&project_root, &mod_hash, &m);
+                                    }
+                                }
+                            }
+                        } else if let Some((cached_m, ih)) = cache::get_cached_ast(&sh) {
+                            if need_meta {
+                                let _ = cache::store_mod_cache_meta(&project_root, &mod_hash, &cached_m);
+                            }
                             dep_ifaces.push(ih);
                         } else if let Ok(toks) = lexer::tokenize(k, &s) {
                             if let Ok(m) = parser::parse_module(k, &toks) {
+                                if need_meta {
+                                    let _ = cache::store_mod_cache_meta(&project_root, &mod_hash, &m);
+                                }
                                 let ih = cache::put_cached_ast(Some(&project_root), &sh, &m);
                                 dep_ifaces.push(ih);
                             } else {
@@ -3509,24 +3530,72 @@ fn main() {
         }
         "cache" => {
             if args.get(2).map(String::as_str) == Some("stats") {
-                let st = cache::module_stats();
-                let mod_dir = cache::modules_dir(Path::new("."));
-                let (mut iface_cnt, mut check_cnt) = (0usize, 0usize);
-                if let Ok(rd) = fs::read_dir(&mod_dir) {
-                    for e in rd.flatten() {
-                        if let Some(n) = e.file_name().to_str() {
-                            if n.ends_with(".iface") {
-                                iface_cnt += 1;
-                            } else if n.ends_with(".check") {
-                                check_cnt += 1;
+                let mut manifest_opt: Option<String> = None;
+                let mut json_mode = false;
+                let mut i = 3;
+                while i < args.len() {
+                    match args[i].as_str() {
+                        "--manifest" => {
+                            i += 1;
+                            if i >= args.len() {
+                                eprintln!("isurus cache stats: --manifest requires a path");
+                                exit(1);
                             }
+                            manifest_opt = Some(args[i].clone());
+                        }
+                        "--json" => json_mode = true,
+                        other => {
+                            eprintln!("isurus cache stats: unknown argument '{}'", other);
+                            exit(1);
                         }
                     }
+                    i += 1;
                 }
-                println!(
-                    "isurus cache stats: ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
-                    st.ast_hits, st.ast_misses, st.check_hits, iface_cnt, check_cnt
-                );
+                let project_root = if let Some(mp) = manifest_opt {
+                    Path::new(&mp)
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| PathBuf::from("."))
+                } else {
+                    PathBuf::from(".")
+                };
+                let stats = cache::cache_stats(&project_root);
+                if json_mode {
+                    println!(
+                        "{{\"total_entries\":{},\"total_bytes\":{},\"rt_cache\":{{\"entries\":{},\"bytes\":{}}},\"build_cache\":{{\"entries\":{},\"bytes\":{}}},\"mod_cache\":{{\"entries\":{},\"bytes\":{}}},\"ast_hits\":{},\"ast_misses\":{},\"check_hits\":{},\"disk_ifaces\":{},\"disk_checks\":{}}}",
+                        stats.total_entries,
+                        stats.total_bytes,
+                        stats.rt_cache.entries,
+                        stats.rt_cache.bytes,
+                        stats.build_cache.entries,
+                        stats.build_cache.bytes,
+                        stats.mod_cache.entries,
+                        stats.mod_cache.bytes,
+                        stats.ast_hits,
+                        stats.ast_misses,
+                        stats.check_hits,
+                        stats.disk_ifaces,
+                        stats.disk_checks
+                    );
+                } else {
+                    println!(
+                        "isurus cache stats: total_entries={} total_bytes={} rt_cache={}/{}B build_cache={}/{}B mod_cache={}/{}B ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
+                        stats.total_entries,
+                        stats.total_bytes,
+                        stats.rt_cache.entries,
+                        stats.rt_cache.bytes,
+                        stats.build_cache.entries,
+                        stats.build_cache.bytes,
+                        stats.mod_cache.entries,
+                        stats.mod_cache.bytes,
+                        stats.ast_hits,
+                        stats.ast_misses,
+                        stats.check_hits,
+                        stats.disk_ifaces,
+                        stats.disk_checks
+                    );
+                }
                 return;
             }
             if args.get(2).map(String::as_str) != Some("gc") {

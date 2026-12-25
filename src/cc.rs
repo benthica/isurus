@@ -586,7 +586,7 @@ pub fn compile_c_target(
     compile_c_target_with_rt(src_c, out_path, opt, target, None)
 }
 
-fn rt_cache_dir() -> PathBuf {
+pub(crate) fn rt_cache_dir() -> PathBuf {
     #[cfg(windows)]
     {
         if let Ok(local) = env::var("LOCALAPPDATA") {
