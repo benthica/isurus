@@ -107,19 +107,21 @@ static void isurus_test_contract_fail(const char* kind, const char* fn_name, con
 #define isurus_contract_fail isurus_test_contract_fail
 "#;
 
+    let has_mocks = codegen_c::module_has_mock(&stripped);
     let mut base_c = codegen_c::emit_with_hook(&stripped, type_info, test_hook);
 
     let mut runner = String::from("\nint main(void) {\n    isurus_assert_fail_hook = isurus_test_assert_fail;\n");
     for t in &tests {
+        let reset_call = if has_mocks { "    isurus_reset_mocks();\n" } else { "" };
         if matches!(t.ret_ty, Type::Bool) {
             runner.push_str(&format!(
-                "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        if (isurus_fn_{}()) {{\n            printf(\"ISURUS_TEST_PASS|{}\\n\");\n        }} else {{\n            printf(\"ISURUS_TEST_FAIL|{}|returned false\\n\");\n        }}\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
-                t.name, t.name, t.name, t.name
+                "{}    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        if (isurus_fn_{}()) {{\n            printf(\"ISURUS_TEST_PASS|{}\\n\");\n        }} else {{\n            printf(\"ISURUS_TEST_FAIL|{}|returned false\\n\");\n        }}\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
+                reset_call, t.name, t.name, t.name, t.name
             ));
         } else {
             runner.push_str(&format!(
-                "    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        isurus_fn_{}();\n        printf(\"ISURUS_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
-                t.name, t.name, t.name
+                "{}    __ur_test_err[0] = '\\0';\n    if (setjmp(__ur_test_jmp) == 0) {{\n        isurus_fn_{}();\n        printf(\"ISURUS_TEST_PASS|{}\\n\");\n    }} else {{\n        printf(\"ISURUS_TEST_FAIL|{}|%s\\n\", __ur_test_err);\n    }}\n    fflush(stdout);\n",
+                reset_call, t.name, t.name, t.name
             ));
         }
     }

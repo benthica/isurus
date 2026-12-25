@@ -514,6 +514,35 @@ impl<'a> Printer<'a> {
             Stmt::Scope { body, .. } => {
                 self.block_stmt(out, indent, span, "scope {", body);
             }
+            Stmt::Mock {
+                capability,
+                handlers,
+                body,
+                ..
+            } => {
+                let mut hdr = String::from("mock");
+                if let Some(cap) = capability {
+                    hdr.push(' ');
+                    hdr.push_str(cap);
+                }
+                hdr.push_str(" {");
+                self.emit(out, indent, span.line, &hdr);
+                for h in handlers {
+                    let val = self.value(&h.handler, indent + 1);
+                    self.emit(
+                        out,
+                        indent + 1,
+                        h.span.line,
+                        &format!("{}: {},", h.op_name, val),
+                    );
+                }
+                let close = body
+                    .first()
+                    .map(|s| stmt_span(s).line.saturating_sub(1))
+                    .unwrap_or(span.line);
+                self.open(out, indent, close, "} {");
+                self.write_block(body, indent + 1, close + body.len(), out);
+            }
             Stmt::Spawn { callee, args, .. } => {
                 let mut parts = Vec::new();
                 for arg in args {
@@ -714,6 +743,7 @@ fn stmt_span(stmt: &Stmt) -> Span {
         | Stmt::For { span, .. }
         | Stmt::Match { span, .. }
         | Stmt::Scope { span, .. }
+        | Stmt::Mock { span, .. }
         | Stmt::Spawn { span, .. }
         | Stmt::Return { span, .. }
         | Stmt::Continue { span }

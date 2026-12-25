@@ -9,7 +9,7 @@ homepage = "https://benthica.github.io/isurus/"
 readme = "README.md"
 keywords = ["compiler", "language", "capabilities", "cli", "mcp"]
 categories = ["compilers", "command-line-utilities"]
-include = ["build.rs", "src/**", "runtime/**", "examples/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
+include = ["build.rs", "src/**", "runtime/**", "examples/**", "!**/.isr/**", "tests/**", "README.md", "SPEC.md", "LICENSE", "Cargo.lock"]
 
 [[bin]]
 name = "isurus"

@@ -395,19 +395,26 @@ fn dfs_load(
         }
     };
 
-    let tokens = match lexer::tokenize(&path_str, &src) {
-        Ok(t) => t,
-        Err(mut d) => {
-            diags.append(&mut d);
-            return;
-        }
-    };
-    let module = match parser::parse_module(&path_str, &tokens) {
-        Ok(m) => m,
-        Err(mut d) => {
-            diags.append(&mut d);
-            return;
-        }
+    let src_hash = crate::cache::compute_module_source_hash(&path_str, &src);
+    let module = if let Some((cached_mod, _iface_hash)) = crate::cache::get_cached_ast(&src_hash) {
+        cached_mod
+    } else {
+        let tokens = match lexer::tokenize(&path_str, &src) {
+            Ok(t) => t,
+            Err(mut d) => {
+                diags.append(&mut d);
+                return;
+            }
+        };
+        let parsed = match parser::parse_module(&path_str, &tokens) {
+            Ok(m) => m,
+            Err(mut d) => {
+                diags.append(&mut d);
+                return;
+            }
+        };
+        let _ = crate::cache::put_cached_ast(None, &src_hash, &parsed);
+        parsed
     };
 
     visiting.push(key.clone());
@@ -726,6 +733,14 @@ fn rewrite_stmt(stmt: &mut Stmt, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
             }
         }
         Stmt::Scope { body, .. } => rewrite_block(body, map, scopes),
+        Stmt::Mock {
+            handlers, body, ..
+        } => {
+            for h in handlers {
+                rewrite_expr(&mut h.handler, map, scopes);
+            }
+            rewrite_block(body, map, scopes);
+        }
         Stmt::Spawn { callee, args, .. } => {
             if !is_shadowed(callee, scopes) {
                 if let Some(new_f) = map.fns.get(callee) {

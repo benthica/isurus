@@ -2715,8 +2715,63 @@ fn main() {
                     }
                 }
             }
+            let project_root = manifest_opt
+                .as_ref()
+                .and_then(|_| resolve_manifest_path(&parsed))
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or_else(|| {
+                    Path::new(&path)
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .map(|d| d.to_path_buf())
+                        .unwrap_or_else(|| PathBuf::from("."))
+                });
+            let check_cache_key = if !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0") {
+                if let Ok(tree) = pkg::collect_module_tree(Path::new(&path)) {
+                    let pol_hdr = build_policy_header(&pol);
+                    let mut root_hash = String::new();
+                    let mut dep_ifaces = Vec::new();
+                    for (k, bytes) in &tree {
+                        let s = String::from_utf8_lossy(bytes);
+                        let sh = cache::compute_module_source_hash(k, &s);
+                        if root_hash.is_empty() {
+                            root_hash = sh;
+                        } else if let Some((_, ih)) = cache::get_cached_ast(&sh) {
+                            dep_ifaces.push(ih);
+                        } else if let Ok(toks) = lexer::tokenize(k, &s) {
+                            if let Ok(m) = parser::parse_module(k, &toks) {
+                                let ih = cache::put_cached_ast(Some(&project_root), &sh, &m);
+                                dep_ifaces.push(ih);
+                            } else {
+                                dep_ifaces.push(sh);
+                            }
+                        } else {
+                            dep_ifaces.push(sh);
+                        }
+                    }
+                    Some(cache::compute_module_check_key(&root_hash, &dep_ifaces, &pol_hdr))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(ref ck) = check_cache_key {
+                if cache::try_hit_module_check(&project_root, ck) {
+                    if parsed.ai_mode {
+                        println!("{}", diag::format_json_report(&[]));
+                    } else {
+                        println!("ok: {} (cached)", path);
+                    }
+                    return;
+                }
+            }
             match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                 Ok(_) => {
+                    if let Some(ref ck) = check_cache_key {
+                        cache::store_module_check(&project_root, ck, true);
+                    }
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else {
@@ -3453,6 +3508,27 @@ fn main() {
             }
         }
         "cache" => {
+            if args.get(2).map(String::as_str) == Some("stats") {
+                let st = cache::module_stats();
+                let mod_dir = cache::modules_dir(Path::new("."));
+                let (mut iface_cnt, mut check_cnt) = (0usize, 0usize);
+                if let Ok(rd) = fs::read_dir(&mod_dir) {
+                    for e in rd.flatten() {
+                        if let Some(n) = e.file_name().to_str() {
+                            if n.ends_with(".iface") {
+                                iface_cnt += 1;
+                            } else if n.ends_with(".check") {
+                                check_cnt += 1;
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "isurus cache stats: ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
+                    st.ast_hits, st.ast_misses, st.check_hits, iface_cnt, check_cnt
+                );
+                return;
+            }
             if args.get(2).map(String::as_str) != Some("gc") {
                 print_usage();
                 exit(1);

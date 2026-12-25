@@ -755,7 +755,10 @@ fn collect_assigned_vars(stmts: &[Stmt], out: &mut HashSet<String>) {
                 collect_assigned_vars(then_body, out);
                 collect_assigned_vars(else_body, out);
             }
-            Stmt::While { body, .. } | Stmt::For { body, .. } | Stmt::Scope { body, .. } => {
+            Stmt::While { body, .. }
+            | Stmt::For { body, .. }
+            | Stmt::Scope { body, .. }
+            | Stmt::Mock { body, .. } => {
                 collect_assigned_vars(body, out);
             }
             Stmt::Match { arms, .. } => {
@@ -997,7 +1000,7 @@ fn analyze_stmt(
             }
             joined
         }
-        Stmt::Scope { body, .. } => analyze_block(body, state, plan, record),
+        Stmt::Scope { body, .. } | Stmt::Mock { body, .. } => analyze_block(body, state, plan, record),
         Stmt::Spawn { args, .. } => {
             if record {
                 let mut p = Some(&mut *plan);

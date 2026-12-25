@@ -219,6 +219,7 @@ fn stmt_fallback_reason(stmt: &Stmt) -> Option<String> {
                 .find_map(|arm| arm.body.iter().find_map(stmt_fallback_reason))
         }),
         Stmt::Scope { body, .. } => body.iter().find_map(stmt_fallback_reason),
+        Stmt::Mock { .. } => Some("mock block is not supported in YDIR".to_string()),
         Stmt::Spawn { args, .. } => args.iter().find_map(expr_fallback_reason),
         Stmt::Return { value, .. } => value.as_ref().and_then(expr_fallback_reason),
         Stmt::Continue { .. } | Stmt::Break { .. } => None,
@@ -606,6 +607,7 @@ fn emit_stmt(stmt: &Stmt, type_info: &TypeInfo) -> Result<String, YdirError> {
         }
         Stmt::Expr { expr, .. } => Ok(format!("{{\"op\":\"expr\",\"value\":{}}}", emit_expr(expr)?)),
         Stmt::Scope { .. } => Err(YdirError::Unsupported("scope block".to_string())),
+        Stmt::Mock { .. } => Err(YdirError::Unsupported("mock block".to_string())),
         Stmt::Spawn { .. } => Err(YdirError::Unsupported("spawn statement".to_string())),
     }
 }

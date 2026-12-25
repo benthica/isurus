@@ -1153,6 +1153,42 @@ impl<'a> Parser<'a> {
                 self.advance();
                 Some(Stmt::Break { span: sp })
             }
+            TokenKind::Ident(name) if name == "mock" && self.looks_like_mock() => {
+                self.advance();
+                let capability = if self.peek().kind != TokenKind::LBrace {
+                    self.parse_capability()
+                } else {
+                    None
+                };
+                self.expect(TokenKind::LBrace, "'{' after mock");
+                let mut handlers = Vec::new();
+                while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                    let hsp = self.peek().span;
+                    let (op_name, _) = self.expect_ident("mock operation name")?;
+                    self.expect(TokenKind::Colon, "':' after mock operation name");
+                    let handler = self.parse_expr()?;
+                    handlers.push(MockHandler {
+                        op_name,
+                        handler,
+                        span: hsp,
+                    });
+                    if self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                    } else if !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                        let err_sp = self.peek().span;
+                        self.err(err_sp, "expected ',' or '}' after mock handler");
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBrace, "'}' after mock handlers");
+                let body = self.parse_block().unwrap_or_default();
+                Some(Stmt::Mock {
+                    capability,
+                    handlers,
+                    body,
+                    span: sp,
+                })
+            }
             TokenKind::Ident(name) if self.peek_next().kind == TokenKind::Eq => {
                 self.advance();
                 self.advance();
@@ -1186,6 +1222,18 @@ impl<'a> Parser<'a> {
                 let expr = self.parse_expr()?;
                 Some(Stmt::Expr { expr, span: sp })
             }
+        }
+    }
+
+    fn looks_like_mock(&self) -> bool {
+        match &self.peek_next().kind {
+            TokenKind::LBrace => true,
+            TokenKind::Ident(cap) => cap
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_uppercase())
+                .unwrap_or(false),
+            _ => false,
         }
     }
 

@@ -8507,3 +8507,263 @@ pub fn main() uses [IO] {
         expected
     );
 }
+
+#[test]
+fn mock_capability_handlers_discharge_and_restore_in_tests() {
+    let dir = std::env::temp_dir().join(format!("isurus_mock_caps_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let src = dir.join("mock_test.isr");
+    std::fs::write(
+        &src,
+        r#"mod mock_test
+
+fn read_stamp() -> i64 uses [Clock] {
+    return clock_now_ms()
+}
+
+fn load_greeting() -> str uses [Env, FS.Read] {
+    let who: str = match env_get("WHO") {
+        Some(v) => v,
+        None => "world",
+    }
+    let prefix: str = match fs_read("/nonexistent/mocked.txt") {
+        Ok(s) => s,
+        Err(_) => "err",
+    }
+    return str_concat(prefix, who)
+}
+
+fn random_token() -> u64 uses [Crypto.Rng] {
+    return csprng_u64()
+}
+
+fn test_mock_clock_and_nested_restore() {
+    mock Clock {
+        clock_now_ms: fn() -> i64 {
+            return 1700000000000
+        },
+    } {
+        assert_eq(read_stamp(), 1700000000000)
+        mock Clock {
+            clock_now_ms: fn() -> i64 {
+                return 42
+            },
+        } {
+            assert_eq(read_stamp(), 42)
+        }
+        assert_eq(read_stamp(), 1700000000000)
+    }
+}
+
+fn test_mock_multi_cap_and_capture() {
+    let expected_rng: u64 = 99999
+    mock {
+        env_get: fn(k: str) -> opt[str] {
+            if str_eq(k, "WHO") {
+                return Some("isurus")
+            }
+            return None
+        },
+        fs_read: fn(p: str) -> res[str, str] {
+            return Ok("hi-")
+        },
+        csprng_u64: fn() -> u64 {
+            return expected_rng
+        },
+    } {
+        assert(str_eq(load_greeting(), "hi-isurus"))
+        assert(random_token() == 99999)
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let test_run = Command::new(isurus_bin())
+        .args(["test", src.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        test_run.status.success(),
+        "isurus test failed:\nstdout:\n{}\nstderr:\n{}",
+        stdout_norm(&test_run),
+        String::from_utf8_lossy(&test_run.stderr)
+    );
+    let out = stdout_norm(&test_run);
+    assert!(out.contains("passed=2, failed=0"), "unexpected test output:\n{}", out);
+
+    // Unmocked capability inside mock block must still be rejected by static capability checker.
+    let bad = dir.join("mock_bad.isr");
+    std::fs::write(
+        &bad,
+        r#"mod mock_bad
+
+fn needs_net() -> res[str, str] uses [Net.Http] {
+    return http_get("http://example.com")
+}
+
+fn test_unmocked_net() {
+    mock Clock {
+        clock_now_ms: fn() -> i64 {
+            return 1
+        },
+    } {
+        let _r = needs_net()
+    }
+}
+"#,
+    )
+    .unwrap();
+    let bad_chk = Command::new(isurus_bin())
+        .args(["check", bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!bad_chk.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_chk.stderr).contains("E204_MISSING_CAPABILITY"),
+        "expected E204_MISSING_CAPABILITY, got:\n{}",
+        String::from_utf8_lossy(&bad_chk.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fuzzer_shrinks_counterexamples_to_minimal_inputs() {
+    let dir = std::env::temp_dir().join(format!("isurus_fuzz_shrink_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let src = dir.join("shrink.isr");
+    std::fs::write(
+        &src,
+        r#"mod shrink_test
+
+pub fn bounded_double(x: i64) -> i64
+    pre x >= 0
+    post(r) => r < 1000
+{
+    return x * 2
+}
+
+pub fn non_empty_len(s: str) -> i64
+    pre str_len(s) >= 2
+    post(r) => r > 10
+{
+    return str_len(s)
+}
+"#,
+    )
+    .unwrap();
+
+    let fuzz_ai = Command::new(isurus_bin())
+        .args(["fuzz", "--ai", "--iters", "200", src.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!fuzz_ai.status.success(), "expected fuzz to find counterexamples");
+    let json = stdout_norm(&fuzz_ai);
+    // bounded_double(x) fails for x >= 500; first failing edge is 1024 -> shrinks to minimal x=500!
+    assert!(
+        json.contains("\"args\":\"x=500\""),
+        "expected x=1024 to shrink to minimal x=500, got:\n{}",
+        json
+    );
+    assert!(
+        json.contains("\"shrink_steps\":"),
+        "expected shrink_steps in JSON, got:\n{}",
+        json
+    );
+    // non_empty_len(s) fails for any str of len >= 2; shrinks to len=2!
+    assert!(
+        json.contains("bounded_double") && json.contains("non_empty_len"),
+        "expected both targets in JSON, got:\n{}",
+        json
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn per_module_cache_early_cutoff_and_stats() {
+    let dir = std::env::temp_dir().join(format!("isurus_mod_cache_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let dep = dir.join("math.isr");
+    let main = dir.join("main.isr");
+    std::fs::write(
+        &dep,
+        "mod math\npub fn add(a: i64, b: i64) -> i64 { return a + b }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "mod main\nimport math\npub fn main() uses [IO] { print_i64(add(20, 22)) }\n",
+    )
+    .unwrap();
+
+    let c1 = Command::new(isurus_bin())
+        .current_dir(&dir)
+        .args(["check", "main.isr"])
+        .output()
+        .unwrap();
+    assert!(c1.status.success(), "c1 stderr:\n{}", String::from_utf8_lossy(&c1.stderr));
+    assert!(stdout_norm(&c1).contains("ok: main.isr"), "{}", stdout_norm(&c1));
+
+    // Second check hits per-module check cache.
+    let c2 = Command::new(isurus_bin())
+        .current_dir(&dir)
+        .args(["check", "main.isr"])
+        .output()
+        .unwrap();
+    assert!(c2.status.success());
+    assert!(stdout_norm(&c2).contains("ok: main.isr (cached)"), "{}", stdout_norm(&c2));
+
+    // Edit math.isr body only (pub signature unchanged) -> early cutoff preserves check cache hit!
+    std::fs::write(
+        &dep,
+        "mod math\npub fn add(a: i64, b: i64) -> i64 {\n    let res = a + b\n    return res\n}\n",
+    )
+    .unwrap();
+    let c3 = Command::new(isurus_bin())
+        .current_dir(&dir)
+        .args(["check", "main.isr"])
+        .output()
+        .unwrap();
+    assert!(c3.status.success());
+    assert!(
+        stdout_norm(&c3).contains("ok: main.isr (cached)"),
+        "expected early cutoff cache hit after body-only edit, got:\n{}",
+        stdout_norm(&c3)
+    );
+
+    // Edit math.isr pub signature -> invalidates cache and triggers re-check.
+    std::fs::write(
+        &dep,
+        "mod math\npub fn add(a: i64, b: i64, c: i64) -> i64 { return a + b + c }\n",
+    )
+    .unwrap();
+    let c4 = Command::new(isurus_bin())
+        .current_dir(&dir)
+        .args(["check", "main.isr"])
+        .output()
+        .unwrap();
+    assert!(!c4.status.success(), "expected arity mismatch after pub signature change");
+
+    let stats = Command::new(isurus_bin())
+        .current_dir(&dir)
+        .args(["cache", "stats"])
+        .output()
+        .unwrap();
+    assert!(stats.status.success());
+    assert!(
+        stdout_norm(&stats).contains("isurus cache stats:"),
+        "{}",
+        stdout_norm(&stats)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
