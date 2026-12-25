@@ -24,6 +24,190 @@ pub fn cache_dir(project_root: &Path) -> PathBuf {
     project_root.join(".isr").join("cache")
 }
 
+pub fn modules_dir(project_root: &Path) -> PathBuf {
+    cache_dir(project_root).join("modules")
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModuleCacheStats {
+    pub ast_hits: usize,
+    pub ast_misses: usize,
+    pub check_hits: usize,
+}
+
+static MOD_AST_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static MOD_AST_MISSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static MOD_CHECK_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+static AST_MEM_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (crate::ast::Module, String)>>,
+> = std::sync::OnceLock::new();
+
+pub fn module_stats() -> ModuleCacheStats {
+    ModuleCacheStats {
+        ast_hits: MOD_AST_HITS.load(Ordering::Relaxed),
+        ast_misses: MOD_AST_MISSES.load(Ordering::Relaxed),
+        check_hits: MOD_CHECK_HITS.load(Ordering::Relaxed),
+    }
+}
+
+#[allow(dead_code)]
+pub fn reset_module_stats() {
+    MOD_AST_HITS.store(0, Ordering::Relaxed);
+    MOD_AST_MISSES.store(0, Ordering::Relaxed);
+    MOD_CHECK_HITS.store(0, Ordering::Relaxed);
+}
+
+pub fn compute_module_source_hash(path_str: &str, src: &str) -> String {
+    let mut h = Sha256::new();
+    feed(&mut h, "compiler", env!("CARGO_PKG_VERSION").as_bytes());
+    feed(&mut h, "path", path_str.as_bytes());
+    feed(&mut h, "src", src.as_bytes());
+    sha256_hex(&h.finalize())
+}
+
+/// Computes a deterministic SHA-256 hash of a module's public interface
+/// (imports, pub structs, pub enums, pub traits, pub fn signatures, capabilities, and contracts),
+/// intentionally excluding function bodies so body-only edits trigger early cutoff.
+pub fn compute_module_iface_hash(module: &crate::ast::Module) -> String {
+    let mut h = Sha256::new();
+    for imp in &module.imports {
+        feed(&mut h, "imp", imp.name.as_bytes());
+    }
+    for s in &module.structs {
+        if !s.is_pub {
+            continue;
+        }
+        feed(&mut h, "pub_struct", s.name.as_bytes());
+        feed(&mut h, "linear", if s.is_linear { b"1" } else { b"0" });
+        for tp in &s.type_params {
+            feed(&mut h, "tp", tp.as_bytes());
+        }
+        for f in &s.fields {
+            feed(&mut h, "field", f.name.as_bytes());
+            feed(&mut h, "fty", f.ty.display().as_bytes());
+        }
+    }
+    for e in &module.enums {
+        if !e.is_pub {
+            continue;
+        }
+        feed(&mut h, "pub_enum", e.name.as_bytes());
+        for tp in &e.type_params {
+            feed(&mut h, "tp", tp.as_bytes());
+        }
+        for v in &e.variants {
+            feed(&mut h, "var", v.name.as_bytes());
+            if let Some(p) = &v.payload {
+                feed(&mut h, "vty", p.display().as_bytes());
+            }
+        }
+    }
+    for tr in &module.traits {
+        if !tr.is_pub {
+            continue;
+        }
+        feed(&mut h, "pub_trait", tr.name.as_bytes());
+        for m in &tr.methods {
+            feed(&mut h, "tm", m.name.as_bytes());
+            feed(&mut h, "tret", m.ret_ty.display().as_bytes());
+        }
+    }
+    for f in &module.functions {
+        if !f.is_pub {
+            continue;
+        }
+        feed(&mut h, "pub_fn", f.name.as_bytes());
+        for tp in &f.type_params {
+            feed(&mut h, "tp", tp.as_bytes());
+        }
+        for p in &f.params {
+            feed(&mut h, "p", p.name.as_bytes());
+            feed(&mut h, "pty", p.ty.display().as_bytes());
+        }
+        feed(&mut h, "ret", f.ret_ty.display().as_bytes());
+        for u in &f.uses {
+            feed(&mut h, "uses", u.as_bytes());
+        }
+        for pre in &f.pre {
+            feed(&mut h, "pre", pre.raw.as_bytes());
+        }
+        for post in &f.post {
+            feed(&mut h, "post", post.raw.as_bytes());
+        }
+    }
+    sha256_hex(&h.finalize())
+}
+
+pub fn get_cached_ast(source_hash: &str) -> Option<(crate::ast::Module, String)> {
+    let cache = AST_MEM_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let guard = cache.lock().ok()?;
+    if let Some(hit) = guard.get(source_hash) {
+        MOD_AST_HITS.fetch_add(1, Ordering::Relaxed);
+        return Some(hit.clone());
+    }
+    MOD_AST_MISSES.fetch_add(1, Ordering::Relaxed);
+    None
+}
+
+pub fn put_cached_ast(
+    project_root: Option<&Path>,
+    source_hash: &str,
+    module: &crate::ast::Module,
+) -> String {
+    let iface_hash = compute_module_iface_hash(module);
+    if let Some(root) = project_root {
+        let dir = modules_dir(root);
+        if fs::create_dir_all(&dir).is_ok() {
+            let iface_path = dir.join(format!("{}.iface", source_hash));
+            let _ = fs::write(&iface_path, format!("iface={}\n", iface_hash));
+        }
+    }
+    let cache = AST_MEM_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 2048 {
+            guard.clear();
+        }
+        guard.insert(source_hash.to_string(), (module.clone(), iface_hash.clone()));
+    }
+    iface_hash
+}
+
+pub fn compute_module_check_key(
+    root_source_hash: &str,
+    dep_iface_hashes: &[String],
+    policy_hdr: &str,
+) -> String {
+    let mut h = Sha256::new();
+    feed(&mut h, "compiler", env!("CARGO_PKG_VERSION").as_bytes());
+    feed(&mut h, "root", root_source_hash.as_bytes());
+    for ih in dep_iface_hashes {
+        feed(&mut h, "dep_iface", ih.as_bytes());
+    }
+    feed(&mut h, "policy", policy_hdr.as_bytes());
+    sha256_hex(&h.finalize())
+}
+
+pub fn try_hit_module_check(project_root: &Path, check_key: &str) -> bool {
+    let p = modules_dir(project_root).join(format!("{}.check", check_key));
+    if fs::read_to_string(&p).map(|s| s.trim() == "ok").unwrap_or(false) {
+        MOD_CHECK_HITS.fetch_add(1, Ordering::Relaxed);
+        return true;
+    }
+    false
+}
+
+pub fn store_module_check(project_root: &Path, check_key: &str, ok: bool) {
+    if !ok {
+        return;
+    }
+    let dir = modules_dir(project_root);
+    if fs::create_dir_all(&dir).is_ok() {
+        let p = dir.join(format!("{}.check", check_key));
+        let _ = fs::write(&p, "ok\n");
+    }
+}
+
 pub fn atime_dir(project_root: &Path) -> PathBuf {
     cache_dir(project_root).join(".atime")
 }
@@ -819,6 +1003,39 @@ mod tests {
         assert!(try_hit(&root, &key, &hit_out));
         assert!(atime_path(&root, &key).is_file());
         assert_eq!(fs::read(&hit_out).unwrap(), b"artifact");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn per_module_cache_early_cutoff_on_body_edit() {
+        let root = temp_project("mod_cache");
+        reset_module_stats();
+        let src_v1 = "mod math\npub fn add(a: i64, b: i64) -> i64 { return a + b }\n";
+        let src_v2_body_only = "mod math\npub fn add(a: i64, b: i64) -> i64 {\n    let s = a + b\n    return s\n}\n";
+        let src_v3_sig_change = "mod math\npub fn add(a: i64, b: i64, c: i64) -> i64 { return a + b + c }\n";
+
+        let t1 = crate::lexer::tokenize("math.isr", src_v1).unwrap();
+        let m1 = crate::parser::parse_module("math.isr", &t1).unwrap();
+        let t2 = crate::lexer::tokenize("math.isr", src_v2_body_only).unwrap();
+        let m2 = crate::parser::parse_module("math.isr", &t2).unwrap();
+        let t3 = crate::lexer::tokenize("math.isr", src_v3_sig_change).unwrap();
+        let m3 = crate::parser::parse_module("math.isr", &t3).unwrap();
+
+        let ih1 = compute_module_iface_hash(&m1);
+        let ih2 = compute_module_iface_hash(&m2);
+        let ih3 = compute_module_iface_hash(&m3);
+        assert_eq!(ih1, ih2);
+        assert_ne!(ih1, ih3);
+
+        let dep_key = compute_module_check_key("root_src_hash", &[ih1.clone()], "");
+        let dep_key_after_body_edit = compute_module_check_key("root_src_hash", &[ih2], "");
+        assert_eq!(dep_key, dep_key_after_body_edit);
+
+        store_module_check(&root, &dep_key, true);
+        assert!(try_hit_module_check(&root, &dep_key_after_body_edit));
+        let st = module_stats();
+        assert!(st.check_hits >= 1);
 
         let _ = fs::remove_dir_all(&root);
     }
