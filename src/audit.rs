@@ -502,7 +502,7 @@ fn count_declassify_expr(expr: &crate::ast::Expr) -> usize {
     }
 }
 
-fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
+pub(crate) fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
     use crate::ast::Stmt;
     match stmt {
         Stmt::Let { value, .. } | Stmt::Assign { value, .. } | Stmt::FieldAssign { value, .. } => {
@@ -534,7 +534,7 @@ fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
     }
 }
 
-fn has_secret_ty(ty: &crate::ast::Type) -> bool {
+pub(crate) fn has_secret_ty(ty: &crate::ast::Type) -> bool {
     use crate::ast::Type;
     match ty {
         Type::Secret(_) => true,

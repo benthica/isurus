@@ -193,7 +193,7 @@ Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect t
 }
 ```
 
-`isurus check --ai` and `isurus test --ai` print JSON. `isurus context <file> <function>` prints only the signatures and contracts an agent needs to work on one function.
+`isurus check --ai` and `isurus test --ai` print JSON. `isurus context <file> <function>` prints only the signatures and contracts an agent needs to work on one function. `isurus attest <file.isr>` records the source SHA-256, capability surface, contracts, properties and secret-boundary metrics in a deterministic `isurus.attest/v1` document; pass `--key <file>` to sign it with ML-DSA-65 and `isurus attest --verify <file.attest> <file.isr>` to verify both the signature and the source digest.
 
 ## Commands
 
@@ -205,6 +205,7 @@ Give your agent the [Isurus skill](.agents/skills/isurus/SKILL.md), or connect t
 | `isurus test`, `isurus fuzz` | Run `test_*` functions, or search for inputs that break contracts |
 | `isurus prove` | Try to prove contracts for all inputs (needs [Z3](https://github.com/Z3Prover/z3)) |
 | `isurus audit` | Summarize capabilities and contracts, compare versions or export SARIF |
+| `isurus attest` | Emit a deterministic, optionally ML-DSA-65-signed attestation of source digest, capabilities, contracts and secret boundaries (`--verify` checks it) |
 | `isurus fmt` | Format code, keeping comments, closures, traits, impls and attributes |
 | `isurus lock`, `isurus fetch` | Pin dependencies, or restore them |
 | `isurus run --record`, `isurus replay` | Record a run, then replay it offline |

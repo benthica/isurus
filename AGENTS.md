@@ -12,7 +12,7 @@
    - Keep `#define _DARWIN_C_SOURCE` before system includes on macOS so `arc4random_buf` remains visible under `_POSIX_C_SOURCE 200809L`.
    - Avoid `/tmp` hardcoding or Unix-only shell commands (`printf`, `true`, `uname`) in tests and examples; normalize `\r\n` when comparing stdout or checking `isurus fmt --check`.
    - Avoid declaring `extern fn` against C stdlib functions whose parameter/return widths differ between LP64 and LLP64 in cross-OS tests; prefer fixed-width signatures such as `fabs(f64) -> f64`.
-4. **Backward-compatible language & schemas**: Preserve `SPEC.md` syntax, capability names, JSON diagnostic schema (`--ai`), SARIF 2.1.0 output (`isurus audit --sarif`), LSP methods, and all **12 MCP tool contracts**.
+4. **Backward-compatible language & schemas**: Preserve `SPEC.md` syntax, capability names, JSON diagnostic schema (`--ai`), SARIF 2.1.0 output (`isurus audit --sarif`), LSP methods, and all **16 MCP tool contracts**.
 5. **Security, taint, and capability boundaries**:
    - All side effects must remain statically capability-gated: `IO`, `FS.Read`, `FS.Write`, `Net.Http`, `Net.Https`, `Net.Listen`, `Env`, `Clock`, `Proc`, `FFI`, `Crypto.Rng`, `Crypto.KeyStore`, `Crypto.HardwareKey`, `Deception.Alert`, `Deception.Tarpit`.
    - All runtime policy guards (`allow_hosts`, `allow_paths`, `allow_cmds`, `allow_env`) must enforce allowlists without shell injection.
@@ -32,7 +32,7 @@
 | `src/mono.rs`, `src/codegen_c.rs`, `src/cc.rs` | Generic monomorphization, ISO C99 codegen (`#line` source maps, `isurus_zeroize`, `isurus_secret_barrier`, `--debug`, `--hardened`), and cross-OS C compiler driver |
 | `src/pqc.rs` | Embedded post-quantum cryptography bindings (`ML-KEM-768`, `X-Wing` hybrid KEM, `ML-DSA-65`) |
 | `src/fmt.rs`, `src/audit.rs`, `src/tester.rs`, `src/fuzz.rs` | Canonical formatter, human/diff/SARIF auditor, `test_*` runner, contract fuzzer |
-| `src/lsp.rs`, `src/mcp.rs` | LSP server (`isurus lsp`) and **12-tool** JSON-RPC MCP server (`isurus mcp`) |
+| `src/lsp.rs`, `src/mcp.rs` | LSP server (`isurus lsp`) and **16-tool** JSON-RPC MCP server (`isurus mcp`) |
 | `runtime/isurus_rt.h`, `runtime/isurus_mlkem.h`, `runtime/isurus_mldsa.h`, `runtime/isurus_xwing.h` | Self-contained cross-platform C99 runtime (checked ints, CSPRNG, `ct_eq`, `isurus_zeroize`, `isurus_secret_barrier`, Perceus RC incl. dynamic `str`, WebSocket frames, streaming stdout, native `HardwareKey`, HTTP/TLS, PQC, policy guards) |
 | `tests/` | Integration (`tests/integration.rs`), standalone runtime (`tests/installed.rs`), and PQC conformance suites (`tests/mlkem.rs`, `tests/mldsa.rs`) |
 | `examples/`, `docs/`, `ROADMAP.md`, `SPEC.md` | Canonical `.isr` examples, EN/TH website (`docs/` + `/th/`), roadmap tracking, and language spec |
@@ -63,8 +63,8 @@ rm -f /tmp/isurus_strict.c /tmp/isurus_strict
 ## Using `isurus` as an AI Agent
 
 - **CLI**: `isurus check --ai`, `isurus test --ai`, `isurus fuzz --ai`, `isurus prove --emit-smt2`, `isurus audit --sarif`, `isurus fmt --check`, `isurus build --debug`, `isurus build --hardened`
-- **MCP Server (`isurus mcp`)**: exposes **12 tools** over stdio JSON-RPC:
-  `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_fmt`, `isurus_emit_c`, `isurus_run`, `isurus_prove`, `isurus_context_pack`, `isurus_replay`, `isurus_trace_diff`
+- **MCP Server (`isurus mcp`)**: exposes **16 tools** over stdio JSON-RPC:
+  `isurus_check`, `isurus_audit`, `isurus_audit_diff`, `isurus_fuzz`, `isurus_test`, `isurus_attest`, `isurus_fmt`, `isurus_emit_c`, `isurus_run`, `isurus_context_pack`, `isurus_prove`, `isurus_replay`, `isurus_trace_diff`, `isurus_bindgen_preview`, `isurus_audit_capabilities`, `isurus_wgsl_preview`
 
 ## Git & Pull Request Workflow
 

@@ -1,4 +1,5 @@
 mod ast;
+mod attest;
 mod audit;
 mod bindgen;
 mod cache;
@@ -67,6 +68,8 @@ fn print_usage() {
     eprintln!("  isurus check [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
     eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
+    eprintln!("  isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]");
+    eprintln!("  isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
     eprintln!("  isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
     eprintln!("  isurus context <file.isr> [<fn_name>]");
     eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
@@ -1839,6 +1842,170 @@ fn load_caps_from_record(path_str: &str) -> Result<Vec<String>, String> {
     Ok(rec.capabilities.unwrap_or_default())
 }
 
+fn cmd_attest(args: &[String]) -> i32 {
+    let mut key_opt: Option<String> = None;
+    let mut out_opt: Option<String> = None;
+    let mut verify_opt: Option<String> = None;
+    let mut allow_unsigned = false;
+    let mut ai_mode = false;
+    let mut positional: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--key" if i + 1 < args.len() => {
+                key_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--out" | "-o" if i + 1 < args.len() => {
+                out_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--verify" if i + 1 < args.len() => {
+                verify_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--allow-unsigned" => allow_unsigned = true,
+            "--ai" => ai_mode = true,
+            other if is_unknown_flag(other) => {
+                eprintln!("unknown flag '{}' for isurus attest", other);
+                return 2;
+            }
+            other => positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    if let Some(att_path) = verify_opt {
+        if positional.len() > 1 {
+            eprintln!("usage: isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
+            return 1;
+        }
+        let text = match fs::read_to_string(&att_path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("failed to read attestation '{}': {}", att_path, e);
+                return 1;
+            }
+        };
+        let source_bytes = match positional.first() {
+            Some(src_path) => match fs::read(src_path) {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    eprintln!("failed to read source '{}': {}", src_path, e);
+                    return 1;
+                }
+            },
+            None => None,
+        };
+        return match attest::verify_text(&text, source_bytes.as_deref(), allow_unsigned) {
+            Ok(rep) => {
+                if ai_mode {
+                    println!("{}", rep.to_json());
+                } else {
+                    let sig = if rep.signed {
+                        format!(
+                            "ML-DSA-65 ({})",
+                            rep.key_fingerprint.as_deref().unwrap_or("")
+                        )
+                    } else {
+                        "unsigned (allowed)".to_string()
+                    };
+                    let src = if rep.source_checked {
+                        "source digest verified"
+                    } else {
+                        "source digest not checked"
+                    };
+                    println!(
+                        "attestation: ok (module {}, {}, {})",
+                        rep.module, src, sig
+                    );
+                }
+                0
+            }
+            Err(e) => {
+                if ai_mode {
+                    println!("{{\"ok\":false,\"error\":\"{}\"}}", diag::json_escape(&e));
+                } else {
+                    eprintln!("attestation verification failed: {}", e);
+                }
+                1
+            }
+        };
+    }
+
+    if positional.len() != 1 {
+        eprintln!("usage: isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]");
+        eprintln!("       isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
+        return 1;
+    }
+    let src_path = &positional[0];
+    let bytes = match fs::read(src_path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("failed to read source '{}': {}", src_path, e);
+            return 1;
+        }
+    };
+    let (module, _ti) = match load_and_check_with_policy_ctx(
+        src_path,
+        &policy::CapabilityPolicy::default(),
+        None,
+    ) {
+        Ok(v) => v,
+        Err(diags) => {
+            for d in &diags {
+                eprintln!("{}", d.format_human());
+            }
+            return 1;
+        }
+    };
+    let mut att = attest::build_attestation(&module, &bytes);
+    let key_path = key_opt.or_else(|| env::var("ISURUS_SIGNING_KEY").ok());
+    let rendered = match key_path {
+        Some(kp) => {
+            let key = match publish::load_key(Path::new(&kp)) {
+                Ok(k) => k,
+                Err(e) => {
+                    eprintln!("{}", e);
+                    return 1;
+                }
+            };
+            match att.sign(&key) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("failed to sign attestation: {}", e);
+                    return 1;
+                }
+            }
+        }
+        None => att.render(),
+    };
+    if let Some(out) = out_opt.as_ref() {
+        if let Err(e) = fs::write(out, &rendered) {
+            eprintln!("failed to write attestation '{}': {}", out, e);
+            return 1;
+        }
+    }
+    if ai_mode {
+        println!("{}", att.to_json());
+    } else if let Some(out) = out_opt.as_ref() {
+        println!(
+            "attested {} -> {} ({})",
+            src_path,
+            out,
+            if att.signature.is_some() {
+                "ML-DSA-65 signed"
+            } else {
+                "unsigned"
+            }
+        );
+    } else {
+        print!("{}", rendered);
+    }
+    0
+}
+
 fn cmd_cap_diff(args: &[String]) -> i32 {
     let mut old_opt: Option<String> = None;
     let mut new_opt: Option<String> = None;
@@ -2332,6 +2499,9 @@ fn main() {
         }
         "cap-diff" => {
             exit(cmd_cap_diff(&args[2..]));
+        }
+        "attest" => {
+            exit(cmd_attest(&args[2..]));
         }
         "repl" => {
             exit(cmd_repl(&args[2..]));
