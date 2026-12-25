@@ -75,6 +75,7 @@ fn print_usage() {
     eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
     eprintln!("  isurus build [--debug | -g] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
     eprintln!("  isurus run [--debug | -g] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus repl [--script <file>] [--jit | --backend <auto|cranelift|c99>]");
     eprintln!("  isurus emit-c [--debug] [--hardened] <file.isr>");
     eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wgsl> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
     eprintln!("  isurus run [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
@@ -2332,6 +2333,9 @@ fn main() {
         "cap-diff" => {
             exit(cmd_cap_diff(&args[2..]));
         }
+        "repl" => {
+            exit(cmd_repl(&args[2..]));
+        }
         "doctor" => {
             exit(cmd_doctor(&args[2..]));
         }
@@ -3720,6 +3724,405 @@ fn main() {
             exit(1);
         }
     }
+}
+
+struct ReplSession {
+    top_items: Vec<String>,
+    body_stmts: Vec<String>,
+}
+
+impl ReplSession {
+    fn new() -> Self {
+        Self {
+            top_items: Vec::new(),
+            body_stmts: Vec::new(),
+        }
+    }
+
+    fn build_source(&self, extra_top: Option<&str>, extra_body: Option<&str>) -> String {
+        let mut src = String::from("mod repl\n");
+        for item in &self.top_items {
+            src.push_str(item);
+            src.push('\n');
+        }
+        if let Some(t) = extra_top {
+            src.push_str(t);
+            src.push('\n');
+        }
+        src.push_str("pub fn main() uses [IO] {\n");
+        for stmt in &self.body_stmts {
+            src.push_str("    ");
+            src.push_str(stmt);
+            src.push('\n');
+        }
+        if let Some(b) = extra_body {
+            src.push_str("    ");
+            src.push_str(b);
+            src.push('\n');
+        }
+        src.push_str("}\n");
+        src
+    }
+}
+
+fn repl_check_source(src: &str) -> Result<(ast::Module, checker::TypeInfo), Vec<diag::Diagnostic>> {
+    let tokens = lexer::tokenize("<repl>", src)?;
+    let mut module = parser::parse_module("<repl>", &tokens)?;
+    if !module.imports.is_empty() {
+        let tmp_isr = env::temp_dir().join(format!("isurus_repl_imp_{}.isr", std::process::id()));
+        if let Err(e) = fs::write(&tmp_isr, src) {
+            return Err(vec![diag::Diagnostic::new(
+                "E001_IO_ERROR",
+                "<repl>",
+                0,
+                0,
+                format!("failed to write temp repl file: {}", e),
+            )]);
+        }
+        let res = load_and_check_ctx(&tmp_isr.to_string_lossy(), None);
+        let _ = fs::remove_file(&tmp_isr);
+        return res;
+    }
+    mono::monomorphize_module(&mut module);
+    let res = checker::check_module("<repl>", &module);
+    if res.diags.is_empty() {
+        Ok((module, res.type_info))
+    } else {
+        Err(res.diags)
+    }
+}
+
+fn repl_eval_module(
+    module: &ast::Module,
+    type_info: &checker::TypeInfo,
+    backend: Backend,
+) -> Result<String, String> {
+    if backend != Backend::C99 && codegen_ydir::needs_c99_fallback(module).is_none() {
+        if let Ok(ydir_json) = codegen_ydir::emit_ydir_json(module, type_info) {
+            if let Some(helper) = find_isurus_cranelift() {
+                use std::io::Write;
+                use std::process::Stdio;
+                if let Ok(mut child) = Command::new(&helper)
+                    .args(["--run", "--entry", "main", "-"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(ydir_json.as_bytes());
+                    }
+                    if let Ok(out) = child.wait_with_output() {
+                        if out.status.code() != Some(codegen_ydir::UNSUPPORTED_EXIT_CODE) {
+                            if out.status.success() {
+                                return Ok(String::from_utf8_lossy(&out.stdout).to_string());
+                            } else {
+                                return Err(String::from_utf8_lossy(&out.stderr).to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if backend == Backend::Cranelift {
+            return Err("cranelift backend unavailable for this expression".to_string());
+        }
+    }
+
+    let c_code = codegen_c::emit_c_with_options(module, type_info, false, false);
+    let pid = std::process::id();
+    let tmp_c = env::temp_dir().join(format!("isurus_repl_{}.c", pid));
+    let tmp_bin = cc::exe_path(&env::temp_dir().join(format!("isurus_repl_{}", pid)));
+    let opt = cc::OptLevel::O1;
+    let rt_obj = cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, None);
+    let final_c = if rt_obj.is_some() {
+        let user_code = c_code
+            .split("#pragma clang diagnostic push")
+            .nth(1)
+            .unwrap_or(&c_code);
+        let needs_os = user_code.contains("isurus_scope")
+            || user_code.contains("isurus_tcp_")
+            || user_code.contains("isurus_reactor_")
+            || user_code.contains("isurus_raw_fs_")
+            || user_code.contains("isurus_raw_proc_")
+            || user_code.contains("isurus_signal_")
+            || user_code.contains("isurus_chan_")
+            || user_code.contains("isurus_cancel_")
+            || user_code.contains("isurus_timer_")
+            || user_code.contains("isurus_tarpit_");
+        let mut hdr = String::from("#define ISURUS_RT_USE_OBJ 1\n");
+        if needs_os {
+            hdr.push_str("#define ISURUS_NEEDS_OS_HEADERS 1\n");
+        }
+        format!("{}{}", hdr, c_code)
+    } else {
+        c_code
+    };
+    if let Err(e) = fs::write(&tmp_c, final_c) {
+        return Err(format!("failed to write temp C file: {}", e));
+    }
+    let compiled = cc::compile_c_target_with_rt(&tmp_c, &tmp_bin, opt, None, rt_obj.as_deref());
+    let _ = fs::remove_file(&tmp_c);
+    let bin_path = match compiled {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_bin);
+            return Err(format!("C compile error: {}", e));
+        }
+    };
+    let output = Command::new(&bin_path).output();
+    let _ = fs::remove_file(&bin_path);
+    match output {
+        Ok(out) => {
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).to_string())
+            } else {
+                let err_msg = String::from_utf8_lossy(&out.stderr).to_string();
+                if err_msg.is_empty() {
+                    Err(format!("process exited with code {}", out.status.code().unwrap_or(1)))
+                } else {
+                    Err(err_msg)
+                }
+            }
+        }
+        Err(e) => Err(format!("failed to run binary: {}", e)),
+    }
+}
+
+fn is_repl_top_level(line: &str) -> bool {
+    let prefixes = [
+        "fn ", "pub fn ", "struct ", "pub struct ", "enum ", "pub enum ",
+        "trait ", "pub trait ", "impl ", "import ",
+    ];
+    prefixes.iter().any(|p| line.starts_with(p))
+}
+
+fn cmd_repl(args: &[String]) -> i32 {
+    use std::io::{BufRead, IsTerminal, Write};
+
+    let mut script_path: Option<String> = None;
+    let mut backend = Backend::Auto;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--script" if i + 1 < args.len() => {
+                script_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--jit" => {
+                backend = Backend::Cranelift;
+                i += 1;
+            }
+            "--backend" if i + 1 < args.len() => {
+                match parse_backend(&args[i + 1]) {
+                    Ok(b) => backend = b,
+                    Err(msg) => {
+                        eprintln!("{}", msg);
+                        return 1;
+                    }
+                }
+                i += 2;
+            }
+            other => {
+                eprintln!("unknown repl option '{}'", other);
+                return 1;
+            }
+        }
+    }
+
+    let lines: Vec<String> = if let Some(ref path) = script_path {
+        match fs::read_to_string(path) {
+            Ok(content) => content.lines().map(|l| l.to_string()).collect(),
+            Err(e) => {
+                eprintln!("failed to read script '{}': {}", path, e);
+                return 1;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    let is_interactive = script_path.is_none() && std::io::stdin().is_terminal();
+    if is_interactive {
+        println!(
+            "Isurus REPL v{} — type :help for commands, :quit to exit",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    let mut session = ReplSession::new();
+    let stdin = std::io::stdin();
+    let mut stdin_lines = stdin.lock().lines();
+    let mut script_idx = 0usize;
+
+    loop {
+        let raw_line = if script_path.is_some() {
+            if script_idx >= lines.len() {
+                break;
+            }
+            let l = lines[script_idx].clone();
+            script_idx += 1;
+            l
+        } else {
+            if is_interactive {
+                print!(">>> ");
+                let _ = std::io::stdout().flush();
+            }
+            match stdin_lines.next() {
+                Some(Ok(l)) => l,
+                Some(Err(e)) => {
+                    eprintln!("repl read error: {}", e);
+                    return 1;
+                }
+                None => break,
+            }
+        };
+
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed == ":quit" || trimmed == ":exit" {
+            break;
+        }
+        if trimmed == ":help" {
+            println!("Isurus REPL commands:");
+            println!("  :help         Show this help");
+            println!("  :type <expr>  Show inferred type of an expression");
+            println!("  :clear        Reset session bindings and definitions");
+            println!("  :quit, :exit  Exit the REPL");
+            continue;
+        }
+        if trimmed == ":clear" {
+            session.top_items.clear();
+            session.body_stmts.clear();
+            println!("Session cleared.");
+            continue;
+        }
+        if trimmed == ":type" || trimmed.starts_with(":type ") || trimmed.starts_with(":t ") {
+            let expr_str = if let Some(rest) = trimmed.strip_prefix(":type") {
+                rest.trim()
+            } else {
+                trimmed.strip_prefix(":t").unwrap_or("").trim()
+            };
+            if expr_str.is_empty() {
+                eprintln!("usage: :type <expr>");
+                continue;
+            }
+            let probe_stmt = format!("let __repl_type_probe = {}", expr_str);
+            let src = session.build_source(None, Some(&probe_stmt));
+            match repl_check_source(&src) {
+                Ok((module, type_info)) => {
+                    let ty_opt = module
+                        .functions
+                        .iter()
+                        .find(|f| f.name == "main")
+                        .and_then(|f| f.body.last())
+                        .and_then(|stmt| match stmt {
+                            ast::Stmt::Let { value, span, .. } => type_info
+                                .expr_types
+                                .get(&value.span)
+                                .or_else(|| type_info.let_types.get(span)),
+                            _ => None,
+                        });
+                    match ty_opt {
+                        Some(ty) => println!("{}", ty.display()),
+                        None => eprintln!("could not infer type for '{}'", expr_str),
+                    }
+                }
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                }
+            }
+            continue;
+        }
+
+        if is_repl_top_level(trimmed) {
+            let src = session.build_source(Some(trimmed), None);
+            match repl_check_source(&src) {
+                Ok(_) => session.top_items.push(trimmed.to_string()),
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                }
+            }
+            continue;
+        }
+
+        let src = session.build_source(None, Some(trimmed));
+        match repl_check_source(&src) {
+            Ok((module, type_info)) => {
+                let last_expr_ty = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name == "main")
+                    .and_then(|f| f.body.last())
+                    .and_then(|stmt| match stmt {
+                        ast::Stmt::Expr { expr, .. } => {
+                            Some(type_info.expr_types.get(&expr.span).cloned())
+                        }
+                        _ => None,
+                    });
+
+                match last_expr_ty {
+                    Some(ty_opt) => {
+                        let wrapped = match ty_opt.as_ref() {
+                            Some(ast::Type::I64) => format!("print_i64({})", trimmed),
+                            Some(ast::Type::U8 | ast::Type::U32 | ast::Type::U64) => {
+                                format!("print_i64(({}) as i64)", trimmed)
+                            }
+                            Some(ast::Type::F64) => format!("print_f64({})", trimmed),
+                            Some(ast::Type::F32) => format!("print_f32({})", trimmed),
+                            Some(ast::Type::Bool) => format!("print_bool({})", trimmed),
+                            Some(ast::Type::Str) => format!("print({})", trimmed),
+                            _ => trimmed.to_string(),
+                        };
+                        let eval_src = session.build_source(None, Some(&wrapped));
+                        match repl_check_source(&eval_src) {
+                            Ok((eval_mod, eval_ti)) => {
+                                match repl_eval_module(&eval_mod, &eval_ti, backend) {
+                                    Ok(out) => {
+                                        if !out.is_empty() {
+                                            print!("{}", out);
+                                            let _ = std::io::stdout().flush();
+                                        }
+                                    }
+                                    Err(err) => eprintln!("repl runtime error: {}", err),
+                                }
+                            }
+                            Err(diags) => {
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        match repl_eval_module(&module, &type_info, backend) {
+                            Ok(out) => {
+                                if !out.is_empty() {
+                                    print!("{}", out);
+                                    let _ = std::io::stdout().flush();
+                                }
+                                session.body_stmts.push(trimmed.to_string());
+                            }
+                            Err(err) => eprintln!("repl runtime error: {}", err),
+                        }
+                    }
+                }
+            }
+            Err(diags) => {
+                for d in &diags {
+                    eprintln!("{}", d.format_human());
+                }
+            }
+        }
+    }
+
+    0
 }
 
 #[cfg(test)]
