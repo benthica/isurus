@@ -183,6 +183,13 @@ fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
                 subst_expr(&mut arm.expr, subst);
             }
         }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    subst_expr(e, subst);
+                }
+            }
+        }
         ExprKind::Int(_)
         | ExprKind::UInt(_)
         | ExprKind::Float(_)
@@ -762,6 +769,13 @@ impl MonoCtx {
                     let mut ea = env.clone();
                     self.rewrite_pattern(&mut arm.pattern, scr_ty.as_ref(), &mut ea);
                     self.rewrite_expr(&mut arm.expr, &ea, expected_ty);
+                }
+            }
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        self.rewrite_expr(e, env, None);
+                    }
                 }
             }
             ExprKind::Int(_)

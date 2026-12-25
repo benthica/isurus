@@ -1,4 +1,4 @@
-use crate::ast::{EnumDecl, Expr, ExprKind, FnDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
+use crate::ast::{EnumDecl, Expr, ExprKind, FStrPart, FnDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
 use crate::diag::Diagnostic;
 use crate::lexer;
 use crate::lockfile::LockedDep;
@@ -857,6 +857,13 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
                 rewrite_stmt(s, map, scopes);
             }
             scopes.pop();
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    rewrite_expr(e, map, scopes);
+                }
+            }
         }
         ExprKind::Int(_)
         | ExprKind::UInt(_)

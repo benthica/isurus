@@ -595,7 +595,7 @@ impl<'a> Emitter<'a> {
                     uses.join(", ")
                 ),
             )),
-            ExprKind::Str(_) => Err(WgslError::new(
+            ExprKind::Str(_) | ExprKind::FStr(_) => Err(WgslError::new(
                 "E403_GPU_UNSUPPORTED_TYPE",
                 self.fn_name,
                 expr.span.line,

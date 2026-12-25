@@ -1,4 +1,4 @@
-use crate::ast::{FnDecl, Module};
+use crate::ast::{FStrPart, FnDecl, Module};
 use crate::diag::json_escape;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -486,6 +486,13 @@ fn count_declassify_expr(expr: &crate::ast::Expr) -> usize {
         ExprKind::Unary { expr: e, .. } | ExprKind::Try(e) | ExprKind::OptSome(e) | ExprKind::ResOk(e) | ExprKind::ResErr(e) | ExprKind::FieldAccess { object: e, .. } => count_declassify_expr(e),
         ExprKind::Index { object, index } => count_declassify_expr(object) + count_declassify_expr(index),
         ExprKind::VecLit { elems, .. } => elems.iter().map(count_declassify_expr).sum(),
+        ExprKind::FStr(parts) => parts
+            .iter()
+            .filter_map(|p| match p {
+                FStrPart::Expr(e) => Some(count_declassify_expr(e)),
+                FStrPart::Literal(_) => None,
+            })
+            .sum(),
         ExprKind::StructLit { fields, .. } => fields.iter().map(|(_, e)| count_declassify_expr(e)).sum(),
         ExprKind::Closure { body, .. } => body.iter().map(count_declassify_stmt).sum(),
         ExprKind::MatchExpr { scrutinee, arms } => {

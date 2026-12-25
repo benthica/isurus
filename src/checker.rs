@@ -3594,6 +3594,46 @@ impl<'a> FnChecker<'a> {
             }),
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Str(_) => Some(Type::Str),
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        if let Some(ty) = self.check_expr(e, None) {
+                            match &ty {
+                                Type::Secret(_) => {
+                                    self.err_patch(
+                                        e.span,
+                                        "E216_SECRET_LEAK",
+                                        format!(
+                                            "cannot interpolate secret value of type {} in f-string (potential secret leak)",
+                                            ty.display()
+                                        ),
+                                        "explicitly call declassify(...) only if revealing this secret is intended",
+                                    );
+                                }
+                                Type::Str
+                                | Type::I64
+                                | Type::U8
+                                | Type::U32
+                                | Type::U64
+                                | Type::F32
+                                | Type::F64
+                                | Type::Bool => {}
+                                _ => {
+                                    self.err(
+                                        e.span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "cannot interpolate value of type {} in f-string; expected str, i64, u8, u32, u64, f32, f64, or bool",
+                                            ty.display()
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(Type::Str)
+            }
             ExprKind::Ident(name) => {
                 if let Some(info) = self.lookup_var(name) {
                     if self.is_linear_type(&info.ty) {

@@ -9239,6 +9239,11 @@ static inline int isurus_strbuf_push_json_str(isurus_strbuf* sb, const char* s) 
     return 0;
 }
 
+static inline int isurus_strbuf_push_cstr(isurus_strbuf* sb, const char* s) {
+    if (!s) return 0;
+    return isurus_strbuf_push(sb, s, strlen(s));
+}
+
 static inline char* isurus_strbuf_finish_own(const isurus_strbuf* sb) {
     if (!sb || sb->magic != ISURUS_STRBUF_MAGIC) return NULL;
     if (sb->len == SIZE_MAX) return NULL;

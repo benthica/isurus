@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use crate::ast::{
-    EnumDecl, Expr, ExprKind, FnDecl, Module, Stmt, StructDecl, Type,
+    EnumDecl, Expr, ExprKind, FStrPart, FnDecl, Module, Stmt, StructDecl, Type,
 };
 use crate::checker::TypeInfo;
 use crate::diag::Diagnostic;
@@ -396,6 +396,25 @@ impl<'a> NoHeapChecker<'a> {
                     ),
                     "use fixed-size `bytes[N]`, integer status codes, or handle strings outside `#[no_heap]`",
                 );
+            }
+            ExprKind::FStr(parts) => {
+                let has_expr = parts.iter().any(|p| matches!(p, FStrPart::Expr(_)));
+                if has_expr {
+                    self.emit(
+                        span.line,
+                        span.col,
+                        format!(
+                            "#[no_heap] function `{}` allocates heap/RC interpolated f-string",
+                            fn_name
+                        ),
+                        "use fixed-size `bytes[N]`, integer status codes, or handle f-strings outside `#[no_heap]`",
+                    );
+                }
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        self.check_expr(fn_name, e);
+                    }
+                }
             }
             ExprKind::VecLit { .. } => {
                 self.emit(

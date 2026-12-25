@@ -427,12 +427,19 @@ pub struct Expr {
 }
 
 #[derive(Debug, Clone)]
+pub enum FStrPart {
+    Literal(String),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i64),
     UInt(u64),
     Float(String),
     Bool(bool),
     Str(String),
+    FStr(Vec<FStrPart>),
     Ident(String),
     Unary {
         op: UnaryOp,

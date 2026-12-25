@@ -803,6 +803,13 @@ impl<'a> EscapeCtx<'a> {
                     self.mark_var_escaped(&fv);
                 }
             }
+            ExprKind::FStr(parts) => {
+                for part in parts {
+                    if let FStrPart::Expr(e) = part {
+                        self.visit_expr(e, false);
+                    }
+                }
+            }
             ExprKind::Int(_)
             | ExprKind::UInt(_)
             | ExprKind::Float(_)
@@ -969,6 +976,13 @@ fn collect_free_vars_in_expr(
         ExprKind::VecLit { elems, .. } => {
             for e in elems {
                 collect_free_vars_in_expr(e, bound, free);
+            }
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    collect_free_vars_in_expr(e, bound, free);
+                }
             }
         }
         ExprKind::MatchExpr { scrutinee, arms } => {
@@ -1155,6 +1169,13 @@ fn collect_loop_hints_in_expr(
         ExprKind::VecLit { elems, .. } => {
             for e in elems {
                 collect_loop_hints_in_expr(fn_name, e, borrowed_params, in_loop, seen, hints);
+            }
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    collect_loop_hints_in_expr(fn_name, e, borrowed_params, in_loop, seen, hints);
+                }
             }
         }
         ExprKind::MatchExpr { scrutinee, arms } => {
@@ -1565,6 +1586,13 @@ fn collect_used_vars_in_expr(expr: &Expr, out: &mut HashSet<String>) {
         ExprKind::VecLit { elems, .. } => {
             for e in elems {
                 collect_used_vars_in_expr(e, out);
+            }
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    collect_used_vars_in_expr(e, out);
+                }
             }
         }
         ExprKind::MatchExpr { scrutinee, arms } => {

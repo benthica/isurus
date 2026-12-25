@@ -1587,6 +1587,116 @@ impl<'a> Parser<'a> {
                     span: tok.span,
                 })
             }
+            TokenKind::FStr(raw) => {
+                self.advance();
+                let chars: Vec<char> = raw.chars().collect();
+                let mut parts = Vec::new();
+                let mut lit = String::new();
+                let mut idx = 0;
+                while idx < chars.len() {
+                    if chars[idx] == '{' {
+                        if idx + 1 < chars.len() && chars[idx + 1] == '{' {
+                            lit.push('{');
+                            idx += 2;
+                            continue;
+                        }
+                        if !lit.is_empty() {
+                            parts.push(FStrPart::Literal(std::mem::take(&mut lit)));
+                        }
+                        idx += 1;
+                        let expr_start = idx;
+                        let mut depth = 1usize;
+                        while idx < chars.len() && depth > 0 {
+                            if chars[idx] == '"' {
+                                idx += 1;
+                                while idx < chars.len() {
+                                    if chars[idx] == '\\' && idx + 1 < chars.len() {
+                                        idx += 2;
+                                        continue;
+                                    }
+                                    let done = chars[idx] == '"';
+                                    idx += 1;
+                                    if done {
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                            if chars[idx] == '{' {
+                                depth += 1;
+                                idx += 1;
+                            } else if chars[idx] == '}' {
+                                depth -= 1;
+                                if depth > 0 {
+                                    idx += 1;
+                                }
+                            } else {
+                                idx += 1;
+                            }
+                        }
+                        if depth != 0 {
+                            self.err(tok.span, "unclosed '{' in f-string");
+                            return None;
+                        }
+                        let expr_src: String = chars[expr_start..idx].iter().collect();
+                        idx += 1;
+                        if expr_src.trim().is_empty() {
+                            self.err(tok.span, "empty '{}' expression in f-string");
+                            return None;
+                        }
+                        let mut sub_tokens = match crate::lexer::tokenize(&self.file, &expr_src) {
+                            Ok(t) => t,
+                            Err(mut ds) => {
+                                self.diags.append(&mut ds);
+                                return None;
+                            }
+                        };
+                        for t in &mut sub_tokens {
+                            if t.span.line == 1 {
+                                t.span.col = tok.span.col + 2 + expr_start + t.span.col - 1;
+                            }
+                            t.span.line = tok.span.line + t.span.line - 1;
+                        }
+                        let mut sub_parser = Parser {
+                            file: self.file.clone(),
+                            tokens: &sub_tokens,
+                            pos: 0,
+                            diags: Vec::new(),
+                            no_struct_lit: false,
+                        };
+                        let expr = sub_parser.parse_expr();
+                        if !sub_parser.diags.is_empty() {
+                            self.diags.append(&mut sub_parser.diags);
+                            return None;
+                        }
+                        let expr = expr?;
+                        if !matches!(sub_parser.peek().kind, TokenKind::Eof) {
+                            let sp = sub_parser.peek().span;
+                            self.err(sp, "unexpected trailing tokens in f-string expression");
+                            return None;
+                        }
+                        parts.push(FStrPart::Expr(expr));
+                    } else if chars[idx] == '}' {
+                        if idx + 1 < chars.len() && chars[idx + 1] == '}' {
+                            lit.push('}');
+                            idx += 2;
+                            continue;
+                        }
+                        self.err(tok.span, "single '}' in f-string; use '}}' for a literal brace");
+                        return None;
+                    } else {
+                        lit.push(chars[idx]);
+                        idx += 1;
+                    }
+                }
+                if !lit.is_empty() {
+                    parts.push(FStrPart::Literal(lit));
+                }
+                Some(Expr {
+                    kind: ExprKind::FStr(parts),
+                    span: tok.span,
+                })
+            }
             TokenKind::Some => {
                 self.advance();
                 self.expect(TokenKind::LParen, "'(' after Some");
@@ -1938,6 +2048,24 @@ pub fn expr_to_string(expr: &Expr) -> String {
         ExprKind::Float(f) => f.clone(),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("\"{}\"", escape_str(s)),
+        ExprKind::FStr(parts) => {
+            let mut out = String::from("f\"");
+            for part in parts {
+                match part {
+                    FStrPart::Literal(s) => {
+                        let esc = escape_str(s).replace('{', "{{").replace('}', "}}");
+                        out.push_str(&esc);
+                    }
+                    FStrPart::Expr(e) => {
+                        out.push('{');
+                        out.push_str(&expr_to_string(e));
+                        out.push('}');
+                    }
+                }
+            }
+            out.push('"');
+            out
+        }
         ExprKind::Ident(s) => s.clone(),
         ExprKind::Unary { op, expr } => {
             let sym = match op {

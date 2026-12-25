@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, FnDecl, Module, Pattern, Stmt, Type, UnaryOp,
+    BinOp, Expr, ExprKind, FStrPart, FnDecl, Module, Pattern, Stmt, Type, UnaryOp,
 };
 use crate::checker::TypeInfo;
 use crate::diag::json_escape;
@@ -203,6 +203,10 @@ fn expr_fallback_reason(expr: &Expr) -> Option<String> {
         | ExprKind::Str(_)
         | ExprKind::Ident(_)
         | ExprKind::OptNone => None,
+        ExprKind::FStr(parts) => parts.iter().find_map(|p| match p {
+            FStrPart::Literal(_) => None,
+            FStrPart::Expr(e) => expr_fallback_reason(e),
+        }),
         ExprKind::Unary { expr, .. }
         | ExprKind::FieldAccess { object: expr, .. }
         | ExprKind::OptSome(expr)
@@ -590,6 +594,22 @@ fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
         }
         ExprKind::Bool(b) => Ok(format!("{{\"kind\":\"bool\",\"value\":{}}}", b)),
         ExprKind::Str(s) => Ok(format!("{{\"kind\":\"str\",\"value\":\"{}\"}}", json_escape(s))),
+        ExprKind::FStr(parts) => {
+            let mut items = Vec::with_capacity(parts.len());
+            for part in parts {
+                match part {
+                    FStrPart::Literal(s) => items.push(format!(
+                        "{{\"kind\":\"literal\",\"value\":\"{}\"}}",
+                        json_escape(s)
+                    )),
+                    FStrPart::Expr(e) => items.push(format!(
+                        "{{\"kind\":\"expr\",\"expr\":{}}}",
+                        emit_expr(e)?
+                    )),
+                }
+            }
+            Ok(format!("{{\"kind\":\"fstr\",\"parts\":[{}]}}", items.join(",")))
+        }
         ExprKind::Ident(name) => Ok(format!(
             "{{\"kind\":\"ident\",\"name\":\"{}\"}}",
             json_escape(name)

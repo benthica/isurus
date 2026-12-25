@@ -554,6 +554,10 @@ impl<'a> CGen<'a> {
             | ExprKind::Str(_)
             | ExprKind::Ident(_)
             | ExprKind::OptNone => true,
+            ExprKind::FStr(parts) => {
+                parts.is_empty()
+                    || (parts.len() == 1 && matches!(parts[0], FStrPart::Literal(_)))
+            }
             ExprKind::Unary { op, expr: inner } => {
                 if *op == UnaryOp::Neg
                     && matches!(self.type_info.expr_types.get(&inner.span), Some(Type::I64))
@@ -2472,6 +2476,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
     fn is_immortal_str_expr(&self, kind: &ExprKind) -> bool {
         match kind {
             ExprKind::Str(_) => true,
+            ExprKind::FStr(parts) => {
+                parts.is_empty()
+                    || (parts.len() == 1 && matches!(parts[0], FStrPart::Literal(_)))
+            }
             ExprKind::Ident(name) => self.is_immortal_str_name(name),
             _ => false,
         }
@@ -3901,6 +3909,75 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
+    fn emit_fstr(
+        &mut self,
+        parts: &[FStrPart],
+        f: &FnDecl,
+        indent: usize,
+        prelude: &mut String,
+    ) -> String {
+        let pad = "    ".repeat(indent);
+        let sb = self.fresh_tmp("sb");
+        prelude.push_str(&format!("{pad}isurus_strbuf {sb} = isurus_strbuf_new();\n"));
+        for part in parts {
+            match part {
+                FStrPart::Literal(s) => {
+                    if !s.is_empty() {
+                        let esc = c_escape(s);
+                        let len = s.len();
+                        prelude.push_str(&format!(
+                            "{pad}if (isurus_strbuf_push(&{sb}, \"{esc}\", {len}u) != 0) isurus_oom();\n"
+                        ));
+                    }
+                }
+                FStrPart::Expr(e) => {
+                    let raw_c = self.emit_expr(e, f, indent, prelude);
+                    let val_c = self.maybe_materialize_temp(e, raw_c, indent, prelude);
+                    let ty = self.type_info.expr_types.get(&e.span).cloned();
+                    match ty {
+                        Some(Type::Str) => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_cstr(&{sb}, {val_c}) != 0) isurus_oom();\n"
+                            ));
+                        }
+                        Some(Type::I64) => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_i64(&{sb}, {val_c}) != 0) isurus_oom();\n"
+                            ));
+                        }
+                        Some(Type::U8) | Some(Type::U32) | Some(Type::U64) => {
+                            let tmp = self.fresh_tmp("fstr_u");
+                            prelude.push_str(&format!(
+                                "{pad}{{ char {tmp}[32]; int {tmp}_n = snprintf({tmp}, sizeof({tmp}), \"%llu\", (unsigned long long)({val_c})); if ({tmp}_n > 0 && isurus_strbuf_push(&{sb}, {tmp}, (size_t){tmp}_n) != 0) isurus_oom(); }}\n"
+                            ));
+                        }
+                        Some(Type::F32) | Some(Type::F64) => {
+                            let tmp = self.fresh_tmp("fstr_f");
+                            prelude.push_str(&format!(
+                                "{pad}{{ char {tmp}[64]; int {tmp}_n = snprintf({tmp}, sizeof({tmp}), \"%.17g\", (double)({val_c})); if ({tmp}_n > 0 && isurus_strbuf_push(&{sb}, {tmp}, (size_t){tmp}_n) != 0) isurus_oom(); }}\n"
+                            ));
+                        }
+                        Some(Type::Bool) => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_cstr(&{sb}, ({val_c}) ? \"true\" : \"false\") != 0) isurus_oom();\n"
+                            ));
+                        }
+                        _ => {
+                            prelude.push_str(&format!(
+                                "{pad}if (isurus_strbuf_push_i64(&{sb}, (int64_t)({val_c})) != 0) isurus_oom();\n"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let out = self.fresh_tmp("fstr");
+        prelude.push_str(&format!(
+            "{pad}isurus_str {out} = isurus_strbuf_finish_own(&{sb});\n{pad}isurus_strbuf_free(&{sb});\n"
+        ));
+        out
+    }
+
     fn emit_expr(
         &mut self,
         expr: &Expr,
@@ -3932,6 +4009,19 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             },
             ExprKind::Bool(b) => if *b { "true" } else { "false" }.to_string(),
             ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
+            ExprKind::FStr(parts) => {
+                if parts.is_empty() {
+                    "\"\"".to_string()
+                } else if parts.len() == 1 {
+                    if let FStrPart::Literal(s) = &parts[0] {
+                        format!("\"{}\"", c_escape(s))
+                    } else {
+                        self.emit_fstr(parts, f, indent, prelude)
+                    }
+                } else {
+                    self.emit_fstr(parts, f, indent, prelude)
+                }
+            }
             ExprKind::Ident(s) => {
                 if let Some(builtin) = self.pqc_builtin(s, f) {
                     let wname = format!("isurus_fnwrap_{s}");
