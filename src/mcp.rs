@@ -413,8 +413,10 @@ fn handle_tool_call(name: &str, args: &JsonVal) -> String {
                 Ok(m) => m,
                 Err(diags) => return tool_result(&format_json_report(&diags), true),
             };
-            let formatted = fmt::format_module(&module);
-            tool_result(&formatted, false)
+            match fmt::format_source(&src, &module) {
+                Ok(formatted) => tool_result(&formatted, false),
+                Err(reason) => tool_result(&format!("not formatted: {}", reason), true),
+            }
         }
         "isurus_fuzz" => {
             let iters = args

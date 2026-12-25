@@ -19,7 +19,7 @@
 ## 3. CLI & MCP Commands
 ```text
 isurus mcp                                              # JSON-RPC 2.0 stdio MCP server (7 tools)
-isurus fmt [--check | --stdout] <file.isr>
+isurus fmt [--check | --stdout] <file.isr>   # refuses files it can't format without losing code or comments
 isurus check [--ai] [--allow <caps>] [--deny <caps>] <file.isr>
 isurus audit <file.isr>
 isurus audit --diff [--ai] <old.isr> <new.isr>

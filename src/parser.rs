@@ -1868,6 +1868,38 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
     }
 }
 
+fn parenthesized(expr: &Expr) -> String {
+    format!("({})", expr_to_string(expr))
+}
+
+/// Prints an operand of a binary or unary operator that binds with `prec`.
+fn operand_to_string(expr: &Expr, prec: u8, is_right: bool) -> String {
+    let needs_parens = match &expr.kind {
+        // Every binary operator is left-associative.
+        ExprKind::Binary { op, .. } => {
+            op.precedence() < prec || (is_right && op.precedence() == prec)
+        }
+        ExprKind::MatchExpr { .. } | ExprKind::Closure { .. } => true,
+        _ => false,
+    };
+    if needs_parens {
+        parenthesized(expr)
+    } else {
+        expr_to_string(expr)
+    }
+}
+
+/// Prints the expression before a `.field`, `.method()`, `[index]` or `?`.
+fn postfix_base_to_string(expr: &Expr) -> String {
+    match &expr.kind {
+        ExprKind::Binary { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::MatchExpr { .. }
+        | ExprKind::Closure { .. } => parenthesized(expr),
+        _ => expr_to_string(expr),
+    }
+}
+
 pub fn expr_to_string(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Int(n) => n.to_string(),
@@ -1882,14 +1914,14 @@ pub fn expr_to_string(expr: &Expr) -> String {
                 UnaryOp::Not => "!",
                 UnaryOp::BitNot => "~",
             };
-            format!("{}{}", sym, expr_to_string(expr))
+            format!("{}{}", sym, operand_to_string(expr, u8::MAX, false))
         }
         ExprKind::Binary { op, left, right } => {
             format!(
                 "{} {} {}",
-                expr_to_string(left),
+                operand_to_string(left, op.precedence(), false),
                 op.symbol(),
-                expr_to_string(right)
+                operand_to_string(right, op.precedence(), true)
             )
         }
         ExprKind::Call { callee, args } => {
@@ -1931,7 +1963,7 @@ pub fn expr_to_string(expr: &Expr) -> String {
             }
         }
         ExprKind::FieldAccess { object, field } => {
-            format!("{}.{}", expr_to_string(object), field)
+            format!("{}.{}", postfix_base_to_string(object), field)
         }
         ExprKind::MethodCall {
             receiver,
@@ -1939,10 +1971,10 @@ pub fn expr_to_string(expr: &Expr) -> String {
             args,
         } => {
             let a: Vec<String> = args.iter().map(expr_to_string).collect();
-            format!("{}.{}({})", expr_to_string(receiver), method, a.join(", "))
+            format!("{}.{}({})", postfix_base_to_string(receiver), method, a.join(", "))
         }
         ExprKind::Index { object, index } => {
-            format!("{}[{}]", expr_to_string(object), expr_to_string(index))
+            format!("{}[{}]", postfix_base_to_string(object), expr_to_string(index))
         }
         ExprKind::VecLit { elem_ty, elems } => {
             if elems.is_empty() {
@@ -1958,7 +1990,7 @@ pub fn expr_to_string(expr: &Expr) -> String {
         ExprKind::OptNone => "None".to_string(),
         ExprKind::ResOk(inner) => format!("Ok({})", expr_to_string(inner)),
         ExprKind::ResErr(inner) => format!("Err({})", expr_to_string(inner)),
-        ExprKind::Try(inner) => format!("{}?", expr_to_string(inner)),
+        ExprKind::Try(inner) => format!("{}?", postfix_base_to_string(inner)),
         ExprKind::Closure { params, ret_ty, .. } => {
             let ps: Vec<String> = params.iter().map(|p| format!("{}: {}", p.name, p.ty.display())).collect();
             format!("fn({}) -> {} {{ ... }}", ps.join(", "), ret_ty.display())
