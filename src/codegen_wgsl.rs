@@ -326,7 +326,7 @@ impl<'a> Emitter<'a> {
                 var,
                 val_var: _,
                 iter,
-                invariant: _,
+                invariants: _,
                 body,
                 span,
             } => {
@@ -897,7 +897,7 @@ mod tests {
                     var: "i".to_string(),
                     val_var: None,
                     iter: call("range", vec![uint(0), ident("n")]),
-                    invariant: None,
+                    invariants: Vec::new(),
                     body: vec![Stmt::Assign {
                         name: "acc".to_string(),
                         value: bin(
@@ -1013,7 +1013,7 @@ mod tests {
                             var: "p".to_string(),
                             val_var: None,
                             iter: call("range", vec![uint(0), ident("k")]),
-                            invariant: None,
+                            invariants: Vec::new(),
                             body: vec![Stmt::Assign {
                                 name: "sum".to_string(),
                                 value: bin(

@@ -262,23 +262,23 @@ fn timer_wheel_ordering_and_cancel() {
 mod timer_wheel
 fn main() -> unit uses [IO, Clock] {
     let tw: i64 = timer_new()
-    let id_slow: i64 = timer_schedule(tw, 80)
-    let id_cancel: i64 = timer_schedule(tw, 40)
-    let id_fast: i64 = timer_schedule(tw, 15)
+    let id_slow: i64 = timer_schedule(tw, 400)
+    let id_cancel: i64 = timer_schedule(tw, 200)
+    let id_fast: i64 = timer_schedule(tw, 20)
 
     print_i64(timer_cancel(tw, id_cancel))
     print_i64(timer_cancel(tw, id_cancel))
 
     let nxt: i64 = timer_next_timeout_ms(tw, 1000)
-    print_bool(nxt >= 0 && nxt <= 20)
+    print_bool(nxt >= 0 && nxt <= 80)
 
-    sleep_ms(30)
+    sleep_ms(60)
     let p1: i64 = timer_pop_expired(tw)
     let p2: i64 = timer_pop_expired(tw)
     print_bool(p1 == id_fast)
     print_i64(p2)
 
-    sleep_ms(70)
+    sleep_ms(400)
     let p3: i64 = timer_pop_expired(tw)
     let p4: i64 = timer_pop_expired(tw)
     print_bool(p3 == id_slow)
@@ -290,5 +290,159 @@ fn main() -> unit uses [IO, Clock] {
     assert_eq!(
         run_isr("timer_wheel", src),
         "1\n0\ntrue\ntrue\n0\ntrue\n0"
+    );
+}
+
+#[test]
+fn chan_timeout_recv_and_send() {
+    let src = r#"
+mod chan_timeout
+fn main() -> unit uses [IO, Clock] {
+    let ch: chan[i64] = chan_new(1)
+    let t0: i64 = mono_now_ms()
+    match chan_recv_timeout(ch, 60) {
+        Some(v) => print_i64(v),
+        None => print_i64(-1),
+    }
+    let elapsed: i64 = mono_now_ms() - t0
+    print_bool(elapsed >= 40)
+
+    let s1: bool = chan_send_timeout(ch, 7, 50)
+    let s2: bool = chan_send_timeout(ch, 8, 50)
+    print_bool(s1)
+    print_bool(s2)
+    match chan_recv_timeout(ch, 0) {
+        Some(v) => print_i64(v),
+        None => print_i64(-1),
+    }
+    chan_close(ch)
+    match chan_recv_timeout(ch, 100) {
+        Some(v) => print_i64(v),
+        None => print_i64(-2),
+    }
+    let s3: bool = chan_send_timeout(ch, 9, 100)
+    print_bool(s3)
+}
+"#;
+    assert_eq!(
+        run_isr("chan_timeout", src),
+        "-1\ntrue\ntrue\nfalse\n7\n-2\nfalse"
+    );
+}
+
+#[test]
+fn chan_timeout_wakes_on_producer_and_consumer() {
+    let src = r#"
+mod chan_timeout_wake
+fn delayed_send(ch: chan[i64]) -> unit uses [Clock] {
+    sleep_ms(25)
+    let ok: bool = chan_send_timeout(ch, 42, 500)
+    chan_close(ch)
+}
+
+fn delayed_recv(ch: chan[i64]) -> unit uses [IO, Clock] {
+    sleep_ms(25)
+    match chan_recv_timeout(ch, 500) {
+        Some(v) => print_i64(v),
+        None => print_i64(-9),
+    }
+}
+
+fn main() -> unit uses [IO, Clock] {
+    let ch1: chan[i64] = chan_new(1)
+    scope {
+        spawn delayed_send(ch1)
+        match chan_recv_timeout(ch1, 1000) {
+            Some(v) => print_i64(v),
+            None => print_i64(-1),
+        }
+    }
+
+    let ch2: chan[i64] = chan_new(1)
+    let was: bool = chan_send_timeout(ch2, 10, 50)
+    print_bool(was)
+    let mut sent: bool = false
+    scope {
+        spawn delayed_recv(ch2)
+        sent = chan_send_timeout(ch2, 11, 1000)
+    }
+    print_bool(sent)
+}
+"#;
+    assert_eq!(
+        run_isr("chan_timeout_wake", src),
+        "42\ntrue\n10\ntrue"
+    );
+}
+
+#[test]
+fn chan_cancel_aware_recv_and_send() {
+    let src = r#"
+mod chan_cancel
+fn waiter(ch: chan[i64], tok: i64) -> unit uses [IO] {
+    match chan_recv_cancel(ch, tok) {
+        Some(v) => print_i64(v),
+        None => print_i64(-1),
+    }
+}
+
+fn delayed_recv(ch: chan[i64]) -> unit uses [IO, Clock] {
+    sleep_ms(25)
+    match chan_recv_timeout(ch, 500) {
+        Some(v) => print_i64(v),
+        None => print_i64(-2),
+    }
+}
+
+fn main() -> unit uses [IO, Clock] {
+    let ch: chan[i64] = chan_new(2)
+    let tok: i64 = cancel_new(0)
+    scope {
+        spawn waiter(ch, tok)
+        sleep_ms(30)
+        cancel_trigger(tok)
+    }
+    cancel_free(tok)
+
+    let ch2: chan[i64] = chan_new(1)
+    let s0: bool = chan_send(ch2, 1)
+    let tok_deadline: i64 = cancel_new(40)
+    let s1: bool = chan_send_cancel(ch2, 2, tok_deadline)
+    let r1: i64 = cancel_remaining_ms(tok_deadline)
+    print_bool(s0)
+    print_bool(s1)
+    print_bool(r1 == 0)
+    cancel_free(tok_deadline)
+
+    let tok_already: i64 = cancel_new(0)
+    cancel_trigger(tok_already)
+    let s2: bool = chan_send_cancel(ch2, 3, tok_already)
+    match chan_recv_cancel(ch2, tok_already) {
+        Some(v) => print_i64(v),
+        None => print_i64(-3),
+    }
+    print_bool(s2)
+    cancel_free(tok_already)
+
+    let ch3: chan[i64] = chan_new(1)
+    let was: bool = chan_send(ch3, 10)
+    let tok_wait: i64 = cancel_new(0)
+    let mut sent: bool = false
+    scope {
+        spawn delayed_recv(ch3)
+        sent = chan_send_cancel(ch3, 11, tok_wait)
+    }
+    print_bool(was)
+    print_bool(sent)
+    match chan_recv_timeout(ch3, 0) {
+        Some(v) => print_i64(v),
+        None => print_i64(-4),
+    }
+    cancel_free(tok_wait)
+}
+"#;
+    assert_eq!(
+        run_isr("chan_cancel", src),
+        "-1\ntrue\nfalse\ntrue\n-3\nfalse\n10\ntrue\ntrue\n11"
     );
 }

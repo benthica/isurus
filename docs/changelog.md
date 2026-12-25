@@ -8,6 +8,12 @@ title: Changelog
 
 All releases are tagged on [GitHub Releases](https://github.com/benthica/isurus/releases).
 
+## Unreleased
+
+- Channel timeout/cancel-aware operations (`chan_send_timeout`, `chan_recv_timeout`, `chan_send_cancel`, `chan_recv_cancel`) with type-checked `i64` timeout/cancel handles across Linux, macOS, and Windows.
+- Multiple `invariant` clauses per loop and inductive SMT-LIB2 proofs for integer range `for` loops (`a..b` / `a..=b`) in `isurus prove`.
+- Zero-capability HTTP packages: `sse` (Server-Sent Events formatter/parser), `multipart` (`multipart/form-data` upload parser), and `session_manage` (HMAC-signed session tokens, rotation, and `__Host-` cookie helpers; only uses `Crypto.Rng` for ID generation).
+
 ## v2.8.0
 
 ### Wave 2 (`68204bb`, PR #111) — Hardening, encoders, backend routing, cache GC, target matrix & signed yank

@@ -1122,7 +1122,7 @@ mod tests {
                         },
                         span: s(2, 0),
                     },
-                    invariant: None,
+                    invariants: Vec::new(),
                     body: vec![Stmt::Assign {
                         name: "i".to_string(),
                         value: Expr {
@@ -1191,7 +1191,7 @@ mod tests {
                         },
                         span: s(12, 0),
                     },
-                    invariant: None,
+                    invariants: Vec::new(),
                     body: vec![Stmt::Assign {
                         name: "i".to_string(),
                         value: Expr {
@@ -1281,7 +1281,7 @@ mod tests {
                 },
                 Stmt::While {
                     cond: bin(BinOp::Le, id("i", s(22, 1)), id("n", s(22, 2)), s(22, 0)),
-                    invariant: None,
+                    invariants: Vec::new(),
                     body: vec![Stmt::Assign {
                         name: "i".to_string(),
                         value: bin(BinOp::Add, id("i", s(23, 1)), lit(1, s(23, 2)), inc_span),
@@ -1449,7 +1449,7 @@ mod tests {
                         },
                         s(50, 4),
                     ),
-                    invariant: None,
+                    invariants: Vec::new(),
                     body: vec![
                         Stmt::Let {
                             mutable: false,

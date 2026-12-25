@@ -1972,7 +1972,7 @@ mod tests {
                     },
                     span: sp(3, 1),
                 },
-                invariant: None,
+                invariants: Vec::new(),
                 body: vec![Stmt::Expr {
                     expr: Expr {
                         kind: ExprKind::Call {

@@ -79,6 +79,28 @@ scope {
 
 `spawn` is valid only inside a lexical `scope { ... }` (`E209_SPAWN_OUTSIDE_SCOPE`) and rejects non-`Send` Perceus RC handles (`vec[T]`, `map[K, V]`) at compile time (`E215_NON_SEND_SPAWN_ARG`). All spawned native threads (POSIX pthreads / Win32 threads) join before exiting the scope.
 
+Channels (`chan[T]`) support timeout and cancel-aware operations in addition to `chan_send`, `chan_try_send`, `chan_recv`, `chan_try_recv`, `chan_close`, and `chan_len`:
+
+- `chan_send_timeout(c, v, timeout_ms) -> bool` and `chan_recv_timeout(c, timeout_ms) -> opt[T]`: `timeout_ms < 0` blocks forever, `0` is a non-blocking attempt; timeout, closed channel, or an empty closed channel returns `false`/`None`.
+- `chan_send_cancel(c, v, cancel_handle) -> bool` and `chan_recv_cancel(c, cancel_handle) -> opt[T]`: pass a raw `i64` handle from `cancel_new(...)`; cancelling or reaching the token deadline returns `false`/`None`.
+
+Cancellation triggers do not directly wake a channel wait; the runtime polls with bounded timed waits (up to 50 ms) and re-checks cancellation. A zero handle means no cancellation.
+
+## Loop invariants and `isurus prove`
+
+Loops accept one or more `invariant <expr>` clauses, either repeated or comma-separated:
+
+```isurus
+for x in 0..n
+    invariant acc >= 0
+    invariant x >= 0, x <= n
+{
+    acc = acc + 1
+}
+```
+
+Every invariant must have type `bool` (`E202_TYPE_MISMATCH`) and must not depend on `secret[T]` (`E217_SECRET_IN_CONTROL_FLOW`). `isurus prove` emits inductive SMT-LIB2 obligations (`base_case`, `inductive_step`, `exit_condition`) for a single top-level `while` loop or integer range `for` loop (`a..b` / `a..=b`) with invariants; `--emit-smt2` prints them without needing Z3. Nested loops, non-range `for` loops, and unannotated loops are not inductively proved, and inductive proofs establish partial correctness only (no termination check).
+
 ## Capability-gated standard library
 
 | Function | Signature | Capability |

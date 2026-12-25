@@ -184,7 +184,7 @@ Existing integer literals in the `i64` range still default to `i64` without an u
 
 ## v2.5 Deterministic Record & Replay, `uncertain[T]`, Capability Ratchet & Formal Prover
 
-- **Formal Contract Prover (`isurus prove`)**: `isurus prove [--emit-smt2 | --ai] [--fn <name>] <file.isr>` and 10th MCP tool `isurus_prove` translate pure integer/boolean `pre`/`post` contracts into SMT-LIB2 (`QF_NIA`) and optionally discharge them with `z3`.
+- **Formal Contract Prover (`isurus prove`)**: `isurus prove [--emit-smt2 | --ai] [--fn <name>] <file.isr>` and 10th MCP tool `isurus_prove` translate pure integer/boolean `pre`/`post` contracts into SMT-LIB2 (`QF_NIA`) and optionally discharge them with `z3`. Single top-level `while` loops and integer range `for` loops with one or more `invariant` clauses are reduced to inductive obligations (`base_case`, `inductive_step`, `exit_condition`) instead of loop havoc; non-range `for` loops, nested loops, and unannotated loops remain conservative.
 - **Deterministic Capability-Boundary Record & Replay**:
   - `isurus run --record <trace.ytrace> <file.isr>` records every non-deterministic capability boundary (`Clock` via `clock_now_ms`, `Crypto.Rng` via `csprng_u64`, and `AI.Infer` via `ai_infer`/`ai_infer_retry`) into a line-delimited `.ytrace` file.
   - `isurus replay <trace.ytrace> <file.isr>` replays the recorded boundary responses offline at zero API cost; sequence or capability mismatches abort with exit code `107`.
@@ -282,6 +282,16 @@ Existing integer literals in the `i64` range still default to `i64` without an u
     - Interpolating a `secret[T]` expression is rejected with `E216_SECRET_LEAK` to prevent accidental secret leakage into formatted strings.
     - Interpolating unsupported types (such as `untrusted[T]`, structs, enums, or collections) is rejected with `E202_TYPE_MISMATCH`.
     - Non-literal `f"..."` expressions inside `#[no_heap]` functions are rejected with `E262_NO_HEAP_VIOLATION`.
+
+## Channels, Cancellation & Loop Invariants (v3.2.x Additions)
+
+- **Channel timeout and cancel-aware operations** (`runtime/isurus_rt.h`, `src/checker.rs`, `src/codegen_c.rs`; type-checked intrinsics, no extra capability):
+  - `chan_send_timeout(ch: chan[T], value: T, timeout_ms: i64) -> bool` waits up to `timeout_ms` milliseconds for space; returns `false` on timeout, closed channel, or overflow-safe expiry.
+  - `chan_recv_timeout(ch: chan[T], timeout_ms: i64) -> opt[T]` waits up to `timeout_ms` milliseconds for an element; returns `None` on timeout or closed/empty channel.
+  - `chan_send_cancel(ch: chan[T], value: T, cancel: i64) -> bool` and `chan_recv_cancel(ch: chan[T], cancel: i64) -> opt[T]` accept a raw cancel-token handle created by `cancel_new(...)` and abort with `false`/`None` when cancelled, deadline-expired, or the channel is closed/empty. A zero handle means no cancellation; callers are responsible for passing valid handles created by `cancel_new`.
+  - Timeout semantics: `timeout_ms < 0` blocks indefinitely, `0` is a non-blocking attempt; `chan_send`, `chan_try_send`, `chan_recv`, `chan_try_recv`, `chan_close`, and `chan_len` are unchanged.
+- **Multiple `invariant` clauses** (`src/ast.rs`, `src/parser.rs`, `src/fmt.rs`, `src/checker.rs`): a loop may declare repeated `invariant` clauses (`invariant A invariant B`) or comma-separated expressions (`invariant A, B`); all are conjoined, formatted back one clause per invariant, type-checked as `bool`, and rejected with `E217_SECRET_IN_CONTROL_FLOW` if secret-tainted.
+- **Range-loop inductive proofs** (`src/prove.rs`): `for x in a..b invariant ...` and `for x in a..=b invariant ...` are modeled with the loop variable bound to `a` on entry, guard `(< x b)` / `(<= x b)`, synthesized increment `(+ x 1)` after the body, and exit assertion `(not guard)`. `for x in vec invariant ...`, nested loops, and unannotated loops are not inductively proved and fall back to conservative behavior. Inductive proofs show partial correctness only (no termination measure) and require Z3 to discharge; `--emit-smt2` works without Z3.
 
 ## `#[derive(Json)]` / `@derive(Json)`
 
