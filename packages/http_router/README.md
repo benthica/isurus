@@ -80,10 +80,29 @@ let wrapped = apply_middleware(mw, get_user, req)
 | `reactor_tarpit_step(handle: i64) -> i64` | Advance the tarpit state machine by one tick. |
 | `reactor_tarpit_stop(handle: i64) -> unit` | Close and release the tarpit handle. |
 
+## Pure Production Route Matcher & Middleware Policy (`uses []`)
+
+| Function | Description |
+| --- | --- |
+| `normalize_route_path(path: str) -> str` | Strip query/fragment, ensure leading `/`, collapse trailing `/` (except root). |
+| `split_path_segments(path: str) -> vec[str]` | Split a normalized path into non-empty segments. |
+| `match_route_pattern(pattern: str, path: str) -> RouteMatch` | Pure matcher supporting static paths, `:param` extraction, and trailing `*wildcard` capture. |
+| `route_param_get(params: vec[RouteParam], name: str) -> opt[str]` | Look up an extracted path parameter by name. |
+| `build_allow_header(specs: vec[RouteSpec], path: str) -> str` | Compute the deduplicated comma-separated `Allow` header value for a path. |
+| `route_match_dispatch(specs: vec[RouteSpec], method: str, path: str) -> RouteDispatchResult` | Dispatch method+path with `200`, `405` (with `Allow` header), or `404`. |
+| `format_method_not_allowed_response(allow_header: str) -> str` | Format an `HTTP/1.1 405 Method Not Allowed` response including `Allow`. |
+| `is_valid_request_id(req_id: str) -> bool` | Validate request IDs (`1..=128` chars, ASCII `[A-Za-z0-9._:-]`). |
+| `sanitize_request_id(candidate: str, fallback: str) -> str` | Return `candidate` if valid, otherwise `fallback` if valid, else `""`. |
+| `default_security_header_policy() -> SecurityHeaderPolicy` | Baseline HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, `nosniff`, and CSP policy. |
+| `format_security_response_headers(policy: SecurityHeaderPolicy) -> str` | Format CRLF-delimited security headers, omitting unsafe CR/LF values. |
+| `timeout_policy_new(default_ms, min_ms, max_ms) -> TimeoutPolicy` | Construct a normalized timeout budget policy. |
+| `clamp_timeout_budget_ms(requested_ms: i64, policy: TimeoutPolicy) -> i64` | Clamp a requested timeout budget into `[min_ms, max_ms]`, using `default_ms` for `<= 0`. |
+
 ## Verification
 
 ```sh
 isurus check --manifest isurus.toml lib.isr
+isurus fmt --check lib.isr test_http_router.isr
 isurus audit --manifest isurus.toml lib.isr
 isurus test --manifest isurus.toml test_http_router.isr
 ```

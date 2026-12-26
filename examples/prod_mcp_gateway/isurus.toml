@@ -14,7 +14,7 @@ allow = ["IO", "Net.Listen", "FS.Read", "FS.Write", "Clock", "Env"]
 deny = ["Proc", "Net.Http", "Net.Https", "FFI"]
 allow_hosts = ["127.0.0.1", "localhost"]
 allow_paths = ["./data", "./data/audit.jsonl", "./data/audit.db", "/var/lib/isurus-gateway", "/var/lib/isurus-gateway/audit.jsonl", "/var/lib/isurus-gateway/audit.db"]
-allow_env = ["GATEWAY_HOST", "GATEWAY_PORT", "GATEWAY_MAX_REQUESTS", "GATEWAY_RATE_CAPACITY", "GATEWAY_RATE_REFILL_PER_SEC", "GATEWAY_AUDIT_PATH", "GATEWAY_JWT_ISS", "GATEWAY_JWT_AUD", "GATEWAY_LOG_LEVEL"]
+allow_env = ["GATEWAY_HOST", "GATEWAY_PORT", "GATEWAY_MAX_REQUESTS", "GATEWAY_RATE_CAPACITY", "GATEWAY_RATE_REFILL_PER_SEC", "GATEWAY_AUDIT_PATH", "GATEWAY_JWT_ISS", "GATEWAY_JWT_AUD", "GATEWAY_JWT_SECRET", "GATEWAY_LOG_LEVEL"]
 allow_cmds = []
 
 [ai]

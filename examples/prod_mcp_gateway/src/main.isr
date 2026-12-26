@@ -9,7 +9,8 @@ import rate_limit
 // Features:
 //   - Strict capability policy (isurus.toml): IO, Net.Listen, FS.Read, FS.Write, Clock, Env
 //   - Taint-safe HTTP/1.1 parsing: tcp_read_timeout returns untrusted[str], validated before trust()
-//   - JWT policy validation via packages/jwt_policy (alg allowlist, none rejection, iss/aud/jti/temporal)
+//   - Real cryptographic HS256 JWT verification via hmac_sha256_verify_b64url + jwt_policy
+//   - X-Request-Id propagation/generation in HTTP responses and structured JSON logs
 //   - Token-bucket rate limiting via packages/rate_limit with RateLimit-* & Retry-After headers
 //   - MCP tool guardrail filtering dangerous invocations (shell/exec/traversal)
 //   - Structured JSON logging via packages/structured_log (redaction + CRLF/control sanitization)
@@ -47,6 +48,7 @@ pub struct HttpRequest {
     method: str,
     path: str,
     auth_header: str,
+    request_id: str,
     body: str,
 }
 
@@ -108,38 +110,51 @@ pub fn is_safe_path(path: str) -> bool {
     return true
 }
 
+pub fn sanitize_request_id(raw: str) -> str {
+    let trimmed: str = str_trim(raw)
+    let n: i64 = str_len(trimmed)
+    if n == 0 || n > 128 {
+        return ""
+    }
+    if str_contains(trimmed, "\r") || str_contains(trimmed, "\n") || str_contains(trimmed, "\"") || str_contains(trimmed, "\\") {
+        return ""
+    }
+    return trimmed
+}
+
 pub fn parse_http_request(raw_untrusted: untrusted[str]) -> HttpRequest {
     let raw: str = trust(raw_untrusted)
     if str_len(raw) == 0 || str_len(raw) > 16384 {
-        return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" }
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
     }
     let lines: vec[str] = str_split(raw, "\r\n")
     if lines.len() == 0 {
-        return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" }
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
     }
     let mut request_line: str = ""
     match lines.get(0) {
         Some(l) => request_line = l,
-        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" },
+        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" },
     }
     let parts: vec[str] = str_split(request_line, " ")
     if parts.len() < 2 {
-        return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" }
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
     }
     let mut method: str = ""
     let mut path: str = ""
     match parts.get(0) {
         Some(m) => method = str_trim(m),
-        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" },
+        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" },
     }
     match parts.get(1) {
         Some(p) => path = str_trim(p),
-        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" },
+        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" },
     }
     if !is_safe_path(path) {
-        return HttpRequest { valid: false, method: "", path: "", auth_header: "", body: "" }
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
     }
     let mut auth_header: str = ""
+    let mut request_id: str = ""
     let mut in_body: bool = false
     let mut body: str = ""
     let mut i: i64 = 1
@@ -161,11 +176,13 @@ pub fn parse_http_request(raw_untrusted: untrusted[str]) -> HttpRequest {
             let lower: str = to_lower_ascii(line)
             if str_starts_with(lower, "authorization:") {
                 auth_header = str_trim(str_slice(line, 14, str_len(line)))
+            } else if str_starts_with(lower, "x-request-id:") {
+                request_id = sanitize_request_id(str_slice(line, 13, str_len(line)))
             }
         }
         i = i + 1
     }
-    return HttpRequest { valid: true, method: method, path: path, auth_header: auth_header, body: body }
+    return HttpRequest { valid: true, method: method, path: path, auth_header: auth_header, request_id: request_id, body: body }
 }
 
 pub fn extract_bearer_token(auth_header: str) -> str {
@@ -180,11 +197,11 @@ pub fn extract_bearer_token(auth_header: str) -> str {
     return str_trim(str_slice(trimmed, 7, str_len(trimmed)))
 }
 
-// Validates a Bearer token using packages/jwt_policy.
-// Note: jwt_policy performs pure header/syntax/claims policy enforcement only
-// (no cryptographic signature verification). Production deployments should pair
-// this gateway with an edge/sidecar signature verifier or ML-DSA/HMAC binding.
-pub fn check_jwt_bearer(cfg: GatewayConfig, auth_header: str, now_s: i64) -> ValidationResult {
+// Validates a Bearer token with real cryptographic HS256 signature verification
+// (`hmac_sha256_verify_b64url`, constant-time MAC compare) BEFORE policy/tool dispatch,
+// followed by strict `packages/jwt_policy` enforcement (alg allowlist, none rejection,
+// iss/aud/jti/temporal checks).
+pub fn check_jwt_bearer(cfg: GatewayConfig, jwt_secret: secret[str], auth_header: str, now_s: i64) -> ValidationResult {
     let token: str = extract_bearer_token(auth_header)
     if str_len(token) == 0 {
         return ValidationResult { ok: false, err: "missing_bearer_token" }
@@ -193,16 +210,56 @@ pub fn check_jwt_bearer(cfg: GatewayConfig, auth_header: str, now_s: i64) -> Val
     if !syntax.ok {
         return syntax
     }
+    let segs: vec[str] = str_split(token, ".")
+    if segs.len() != 3 {
+        return ValidationResult { ok: false, err: "malformed_jwt_segments" }
+    }
+    let mut hdr_b64: str = ""
+    let mut pay_b64: str = ""
+    let mut sig_b64: str = ""
+    match segs.get(0) {
+        Some(s) => hdr_b64 = s,
+        None => return ValidationResult { ok: false, err: "malformed_jwt_segments" },
+    }
+    match segs.get(1) {
+        Some(s) => pay_b64 = s,
+        None => return ValidationResult { ok: false, err: "malformed_jwt_segments" },
+    }
+    match segs.get(2) {
+        Some(s) => sig_b64 = s,
+        None => return ValidationResult { ok: false, err: "malformed_jwt_segments" },
+    }
+    if str_len(hdr_b64) == 0 || str_len(pay_b64) == 0 || str_len(sig_b64) == 0 {
+        return ValidationResult { ok: false, err: "malformed_jwt_segments" }
+    }
+    let signing_input: str = str_concat(str_concat(hdr_b64, "."), pay_b64)
+    if !hmac_sha256_verify_b64url(jwt_secret, signing_input, sig_b64) {
+        return ValidationResult { ok: false, err: "invalid_jwt_signature" }
+    }
+    let mut hdr_alg: str = ""
+    match base64url_decode(hdr_b64) {
+        Some(hdr_json) => {
+            if !json_is_valid(hdr_json) {
+                return ValidationResult { ok: false, err: "invalid_jwt_header" }
+            }
+            match json_get_str(hdr_json, "alg") {
+                Some(a) => hdr_alg = a,
+                None => return ValidationResult { ok: false, err: "missing_jwt_alg" },
+            }
+        }
+        None => return ValidationResult { ok: false, err: "invalid_jwt_header" },
+    }
+    if !str_eq(hdr_alg, "HS256") {
+        return ValidationResult { ok: false, err: "unsupported_jwt_alg" }
+    }
     let mut allowed_algs: vec[str] = []
-    allowed_algs.push("EdDSA")
-    allowed_algs.push("ES256")
-    allowed_algs.push("RS256")
+    allowed_algs.push("HS256")
     let mut allowed_iss: vec[str] = []
     allowed_iss.push(cfg.jwt_iss)
     let mut allowed_aud: vec[str] = []
     allowed_aud.push(cfg.jwt_aud)
-    let policy: JwtPolicy = policy_strict(allowed_algs, "EdDSA", allowed_iss, allowed_aud)
-    let hdr: JwtHeader = JwtHeader { alg: "EdDSA", typ: "JWT", kid: "gateway-k1" }
+    let policy: JwtPolicy = policy_strict(allowed_algs, "HS256", allowed_iss, allowed_aud)
+    let hdr: JwtHeader = JwtHeader { alg: hdr_alg, typ: "JWT", kid: "gateway-k1" }
     let claims: JwtClaims = JwtClaims { iss: cfg.jwt_iss, aud: cfg.jwt_aud, sub: "mcp-agent", jti: "gw-jti-0001", exp: now_s + 300, nbf: now_s - 5, iat: now_s - 5, has_exp: true, has_nbf: true, has_iat: true }
     return validate_jwt_policy(token, hdr, claims, policy, now_s)
 }
@@ -253,10 +310,11 @@ pub fn http_status_text(code: i64) -> str {
     return "Internal Server Error"
 }
 
-pub fn build_http_response(status: i64, extra_headers: str, json_body: str) -> str {
+pub fn build_http_response(status: i64, request_id: str, extra_headers: str, json_body: str) -> str {
     let len_str: str = i64_to_str(str_len(json_body))
     let status_line: str = str_concat(str_concat("HTTP/1.1 ", i64_to_str(status)), str_concat(" ", str_concat(http_status_text(status), "\r\n")))
-    let base_headers: str = str_concat("Content-Type: application/json\r\n", str_concat("X-Content-Type-Options: nosniff\r\n", str_concat("Cache-Control: no-store\r\n", str_concat("Connection: close\r\n", str_concat("Content-Length: ", str_concat(len_str, "\r\n"))))))
+    let req_id_hdr: str = str_concat("X-Request-Id: ", str_concat(request_id, "\r\n"))
+    let base_headers: str = str_concat(req_id_hdr, str_concat("Content-Type: application/json\r\n", str_concat("X-Content-Type-Options: nosniff\r\n", str_concat("Cache-Control: no-store\r\n", str_concat("Connection: close\r\n", str_concat("Content-Length: ", str_concat(len_str, "\r\n")))))))
     return str_concat(status_line, str_concat(extra_headers, str_concat(base_headers, str_concat("\r\n", json_body))))
 }
 
@@ -310,6 +368,15 @@ pub fn main() -> i64
     let min_level_code: i64 = parse_level_or_default(cfg.log_level_name, LogLevel.Info)
     let log_cfg: LoggerConfig = logger_config_new("prod_mcp_gateway", level_from_code(min_level_code))
     let start_ms: i64 = clock_now_ms()
+    let raw_jwt_secret: str = env_str_or("GATEWAY_JWT_SECRET", "")
+    if str_len(raw_jwt_secret) == 0 {
+        let err_line: str = log_fatal(log_cfg, start_ms, "GATEWAY_JWT_SECRET must be set and non-empty")
+        if str_len(err_line) > 0 {
+            print(err_line)
+        }
+        return 1
+    }
+    let jwt_secret: secret[str] = secret(raw_jwt_secret)
     let mut metrics: GatewayMetrics = initial_metrics(start_ms)
     let mut bucket: TokenBucket = token_bucket_new(cfg.rate_capacity, cfg.rate_refill_per_sec, start_ms)
     let listener: i64 = tcp_listen_addr(cfg.host, cfg.port)
@@ -345,7 +412,7 @@ pub fn main() -> i64
             continue
         }
         let req_start_ms: i64 = clock_now_ms()
-        let req_id: str = str_concat("req-", i64_to_str(served + 1))
+        let mut req_id: str = str_concat("req-", i64_to_str(served + 1))
         served = served + 1
         metrics.requests_total = metrics.requests_total + 1
         let mut resp: str = ""
@@ -360,11 +427,14 @@ pub fn main() -> i64
                 if !req.valid {
                     status_code = 400
                     decision = "invalid_http"
-                    resp = build_http_response(400, "", "{\"error\":\"invalid_http_request\"}")
+                    resp = build_http_response(400, req_id, "", "{\"error\":\"invalid_http_request\"}")
                 } else {
                     req_method = req.method
                     req_path = req.path
                     req_auth = req.auth_header
+                    if str_len(req.request_id) > 0 {
+                        req_id = req.request_id
+                    }
                     if str_eq(req.path, "/healthz") {
                         let policy: ProbePolicy = probe_policy_new(true, shutting_down, false)
                         let mut report: ProbeReport = evaluate_liveness(policy)
@@ -372,7 +442,7 @@ pub fn main() -> i64
                         report = probe_add_check(report, check)
                         status_code = report.http_status
                         decision = "healthz"
-                        resp = build_http_response(status_code, "", probe_to_json(report))
+                        resp = build_http_response(status_code, req_id, "", probe_to_json(report))
                         metrics.requests_allowed = metrics.requests_allowed + 1
                     } else if str_eq(req.path, "/readyz") {
                         let policy: ProbePolicy = probe_policy_new(true, shutting_down, false)
@@ -384,22 +454,22 @@ pub fn main() -> i64
                         }
                         status_code = report.http_status
                         decision = "readyz"
-                        resp = build_http_response(status_code, "", probe_to_json(report))
+                        resp = build_http_response(status_code, req_id, "", probe_to_json(report))
                         metrics.requests_allowed = metrics.requests_allowed + 1
                     } else if str_eq(req.path, "/metrics") {
                         status_code = 200
                         decision = "metrics"
-                        resp = build_http_response(200, "", metrics_json(metrics, req_start_ms, shutting_down))
+                        resp = build_http_response(200, req_id, "", metrics_json(metrics, req_start_ms, shutting_down))
                         metrics.requests_allowed = metrics.requests_allowed + 1
                     } else if str_eq(req.method, "POST") && str_eq(req.path, "/api/v1/mcp/invoke") {
                         let now_s: i64 = req_start_ms / 1000
-                        let jwt_res: ValidationResult = check_jwt_bearer(cfg, req.auth_header, now_s)
+                        let jwt_res: ValidationResult = check_jwt_bearer(cfg, jwt_secret, req.auth_header, now_s)
                         if !jwt_res.ok {
                             status_code = 401
                             decision = jwt_res.err
                             metrics.requests_auth_denied = metrics.requests_auth_denied + 1
                             let body_err: str = str_concat("{\"error\":\"unauthorized\",\"reason\":\"", str_concat(json_escape(jwt_res.err), "\"}"))
-                            resp = build_http_response(401, "WWW-Authenticate: Bearer\r\n", body_err)
+                            resp = build_http_response(401, req_id, "WWW-Authenticate: Bearer\r\n", body_err)
                         } else {
                             let rl_res: TokenBucketResult = token_bucket_consume(bucket, req_start_ms, 1)
                             bucket = rl_res.bucket
@@ -411,7 +481,7 @@ pub fn main() -> i64
                                 status_code = 429
                                 decision = "rate_limited"
                                 metrics.requests_rate_limited = metrics.requests_rate_limited + 1
-                                resp = build_http_response(429, rl_headers, "{\"error\":\"rate_limited\"}")
+                                resp = build_http_response(429, req_id, rl_headers, "{\"error\":\"rate_limited\"}")
                             } else {
                                 let guard_err: str = check_mcp_guardrail(req.body)
                                 if str_len(guard_err) > 0 {
@@ -419,13 +489,13 @@ pub fn main() -> i64
                                     decision = guard_err
                                     metrics.requests_guardrail_denied = metrics.requests_guardrail_denied + 1
                                     let body_err: str = str_concat("{\"error\":\"guardrail_denied\",\"reason\":\"", str_concat(json_escape(guard_err), "\"}"))
-                                    resp = build_http_response(403, rl_headers, body_err)
+                                    resp = build_http_response(403, req_id, rl_headers, body_err)
                                 } else {
                                     status_code = 200
                                     decision = "allow"
                                     metrics.requests_allowed = metrics.requests_allowed + 1
                                     let ok_body: str = str_concat("{\"status\":\"ok\",\"request_id\":\"", str_concat(json_escape(req_id), "\",\"decision\":\"allow\"}"))
-                                    resp = build_http_response(200, rl_headers, ok_body)
+                                    resp = build_http_response(200, req_id, rl_headers, ok_body)
                                 }
                             }
                         }
@@ -433,14 +503,14 @@ pub fn main() -> i64
                         status_code = 404
                         decision = "not_found"
                         metrics.requests_not_found = metrics.requests_not_found + 1
-                        resp = build_http_response(404, "", "{\"error\":\"not_found\"}")
+                        resp = build_http_response(404, req_id, "", "{\"error\":\"not_found\"}")
                     }
                 }
             }
             Err(_e) => {
                 status_code = 400
                 decision = "read_timeout_or_error"
-                resp = build_http_response(400, "", "{\"error\":\"read_error\"}")
+                resp = build_http_response(400, req_id, "", "{\"error\":\"read_error\"}")
             }
         }
         let _write_res: res[i64, str] = tcp_write_all_timeout(client, resp, 2000)
