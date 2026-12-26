@@ -1,0 +1,38 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Isurus Native Binary (LLDB)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/${input:isurusBinary}",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "isurus: build debug"
+    },
+    {
+      "name": "Debug Isurus Native Binary (GDB)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/${input:isurusBinary}",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "setupCommands": [
+        {
+          "description": "Enable pretty-printing for gdb",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "id": "isurusBinary",
+      "type": "promptString",
+      "description": "Path to compiled Isurus native binary (e.g. examples/isurus_saas_api/isurus_saas_api)",
+      "default": "app"
+    }
+  ]
+}

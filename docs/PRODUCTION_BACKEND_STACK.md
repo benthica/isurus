@@ -208,3 +208,18 @@ isurus test --workspace --manifest isurus.toml
 | **#98** | `docs/LANGUAGE_PARITY.md`, `docs/MIGRATION_FROM_GO_RUST_PYTHON_PHP.md` | Feature parity matrix & side-by-side migration guides from Go, Rust, Python, and PHP to Isurus |
 | **#99** | `scripts/verify_all_100.sh`, `docs/WAVE10_100_TRACK_AUDIT.md` | Master local zero-CI 100-track verification runner (ALL CHECKS PASSED) + 100-track architecture audit report |
 | **#100** | `runtime/isurus_stack.h`, `tests/test_wave10_stack_coinclusion.c`, `examples/isurus_c_interop_kit/` | Unified 54-module `isurus-stack-1.1.0` SDK co-inclusion (52/52 PASS `-O2` & ASan+UBSan) + native `.isr` C-Interop Kit (3/3 `isurus test` PASS) |
+
+### Wave 11 Tracks (#101–#110) — Live TCP Drivers, Compiler Ergonomics, IDE Debugging & Modular `.isr` Packages
+
+| Track | Artifact(s) | Capabilities & Verification |
+| :--- | :--- | :--- |
+| **#101** | `runtime/isurus_pg_client.h`, `tests/test_pg_client_live.c` | Live loopback TCP PostgreSQL v3.0 wire client (Startup, Auth, SimpleQuery, Extended Parse/Bind/Execute/Sync, RowDescription/DataRow) — PASS `-O2` & ASan+UBSan |
+| **#102** | `runtime/isurus_redis_client.h`, `tests/test_redis_client_live.c` | Live loopback TCP Redis/RESP3 client (`PING`/`SET`/`GET`/`INCR`/`HSET`/`HGET`) — PASS `-O2` & ASan+UBSan |
+| **#103** | `runtime/isurus_http_client_live.h`, `tests/test_http_client_live.c` | Live loopback TCP HTTP/1.1 client (POST JSON, chunked transfer-encoding decoder, SSRF private-IP block, CRLF injection block) — PASS `-O2` & ASan+UBSan |
+| **#104** | `tools/debug/isurus_debug_launch.json`, `docs/IDE_DEBUGGING_GUIDE.md` | VS Code LLDB/GDB DWARF launch config & complete `isurus lsp` + native debugging guide |
+| **#105** | `src/checker.rs`, `src/codegen_c.rs`, `tests/vec_str_ergonomics_e2e.rs` | `vec.is_empty()`/`.first()`/`.last()`, `map.is_empty()`, `str.is_empty()`/`.starts_with()`/`.ends_with()`/`.contains()` + Perceus RC fix for borrowed container `.unwrap_or()` — 2/2 E2E + 252/252 unit tests PASS |
+| **#106** | `examples/isurus_modular_app/` | Multi-file `.isr` project (`src/models.isr` + `src/main.isr`) with `import`, `?` propagation, and `#[derive(Json)]` — `check`/`test`/`build` PASS |
+| **#107** | `packages/isurus_http_resilient/` | Pure `.isr` zero-cap resilient HTTP client policy (exponential backoff, circuit breaker, retryable status, idempotency key guard) — 4/4 PASS |
+| **#108** | `packages/isurus_config_12factor/` | Pure `.isr` zero-cap 12-Factor config parser & secret redaction — 3/3 PASS |
+| **#109** | `packages/isurus_observability/` | Pure `.isr` zero-cap W3C `traceparent` parser, PII/JWT redaction & latency histogram buckets — 3/3 PASS |
+| **#110** | `scripts/verify_all_110.sh`, `docs/PRODUCTION_BACKEND_STACK.md` | Master Wave 11 zero-CI verification script & 110-track documentation sync — ALL CHECKS PASSED |

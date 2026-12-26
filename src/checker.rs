@@ -5946,6 +5946,40 @@ impl<'a> FnChecker<'a> {
                         }
                         Some((**elem).clone())
                     }
+                    (Type::Vec(_), "is_empty") => {
+                        if !args.is_empty() {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "vec.is_empty() takes 0 arguments");
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Vec(elem), "first") | (Type::Vec(elem), "last") => {
+                        if !args.is_empty() {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", format!("vec.{}() takes 0 arguments", method));
+                        }
+                        Some(Type::Opt(elem.clone()))
+                    }
+                    (Type::Map(_, _), "is_empty") => {
+                        if !args.is_empty() {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "map.is_empty() takes 0 arguments");
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Str, "is_empty") => {
+                        if !args.is_empty() {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "str.is_empty() takes 0 arguments");
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Str, "starts_with") | (Type::Str, "ends_with") | (Type::Str, "contains") => {
+                        if args.len() != 1 {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", format!("str.{}(s) expects 1 argument", method));
+                        } else if let Some(at) = self.check_expr(&args[0], Some(&Type::Str)) {
+                            if at != Type::Str {
+                                self.err(args[0].span, "E202_TYPE_MISMATCH", format!("str.{}() expects str, got {}", method, at.display()));
+                            }
+                        }
+                        Some(Type::Bool)
+                    }
                     (Type::Res(_, _), "is_ok") => {
                         if !args.is_empty() {
                             self.err(
