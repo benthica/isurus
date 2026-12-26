@@ -6,7 +6,7 @@
  *
  * Usage:
  *   isurus-ledgerd --self-test
- *   isurus-ledgerd --port <N>
+ *   isurus-ledgerd --port <N> [--data-dir <dir>]
  *   isurus-ledgerd --help
  */
 
@@ -24,13 +24,16 @@
 
 #ifndef _WIN32
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
 
 #include "ledgerd_core.h"
+#include "ledger_disk.h"
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -262,11 +265,79 @@ static int run_self_test(void) {
 }
 
 #ifndef _WIN32
-static int run_http_server(int port) {
+
+#define LEDGERD_MAX_POLL_CLIENTS 64
+#define LEDGERD_REQ_BUF_CAP      8192U
+#define LEDGERD_RESP_BUF_CAP     5120U
+
+typedef struct {
+    int fd;
+    char req_buf[LEDGERD_REQ_BUF_CAP];
+    size_t req_len;
+    char resp_buf[LEDGERD_RESP_BUF_CAP];
+    size_t resp_len;
+    size_t resp_sent;
+    bool sending;
+} ledgerd_poll_client_t;
+
+static int ledgerd_set_nonblock(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) {
+        return -1;
+    }
+    return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+
+static size_t ledgerd_parse_content_length(const char *headers, size_t hdr_len) {
+    const char *p = headers;
+    const char *end = headers + hdr_len;
+    while (p < end) {
+        if ((size_t)(end - p) >= 15U &&
+            (p == headers || p[-1] == '\n') &&
+            (p[0] == 'C' || p[0] == 'c') &&
+            (p[1] == 'o' || p[1] == 'O') &&
+            (p[2] == 'n' || p[2] == 'N') &&
+            (p[3] == 't' || p[3] == 'T') &&
+            (p[4] == 'e' || p[4] == 'E') &&
+            (p[5] == 'n' || p[5] == 'N') &&
+            (p[6] == 't' || p[6] == 'T') &&
+            p[7] == '-' &&
+            (p[8] == 'L' || p[8] == 'l') &&
+            (p[9] == 'e' || p[9] == 'E') &&
+            (p[10] == 'n' || p[10] == 'N') &&
+            (p[11] == 'g' || p[11] == 'G') &&
+            (p[12] == 't' || p[12] == 'T') &&
+            (p[13] == 'h' || p[13] == 'H') &&
+            p[14] == ':') {
+            long long cl = strtoll(p + 15U, NULL, 10);
+            return (cl > 0) ? (size_t)cl : 0U;
+        }
+        p++;
+    }
+    return 0U;
+}
+
+static void ledgerd_client_close(ledgerd_poll_client_t *c) {
+    if (c->fd >= 0) {
+        close(c->fd);
+        c->fd = -1;
+    }
+    c->req_len = 0U;
+    c->resp_len = 0U;
+    c->resp_sent = 0U;
+    c->sending = false;
+}
+
+static int run_http_server(int port, const char *data_dir) {
     ledgerd_t svc;
+    ledger_disk_store_t store;
+    bool use_disk = (data_dir != NULL && data_dir[0] != '\0');
     int srv_fd = -1;
     int opt = 1;
     struct sockaddr_in addr;
+    ledgerd_poll_client_t clients[LEDGERD_MAX_POLL_CLIENTS];
+    struct pollfd pfds[1 + LEDGERD_MAX_POLL_CLIENTS];
+    int i;
 
     if (port <= 0 || port > 65535) {
         fprintf(stderr, "Invalid port: %d\n", port);
@@ -276,6 +347,26 @@ static int run_http_server(int port) {
         fprintf(stderr, "Failed to initialize ledgerd\n");
         return 1;
     }
+    memset(&store, 0, sizeof(store));
+    if (use_disk) {
+        if (ledger_disk_open(&store, data_dir, &svc) != 0) {
+            fprintf(stderr, "Failed to open ledger data dir: %s\n", data_dir);
+            ledgerd_destroy(&svc);
+            return 1;
+        }
+        printf("[isurus-ledgerd] Durable store ready at %s (replayed=%llu truncated=%llu bytes)\n",
+               data_dir,
+               (unsigned long long)store.wal_records_replayed,
+               (unsigned long long)store.wal_truncated_bytes);
+    }
+
+    for (i = 0; i < LEDGERD_MAX_POLL_CLIENTS; i++) {
+        clients[i].fd = -1;
+        clients[i].req_len = 0U;
+        clients[i].resp_len = 0U;
+        clients[i].resp_sent = 0U;
+        clients[i].sending = false;
+    }
 
     signal(SIGINT, ledgerd_sig_handler);
     signal(SIGTERM, ledgerd_sig_handler);
@@ -283,10 +374,12 @@ static int run_http_server(int port) {
     srv_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (srv_fd < 0) {
         perror("socket");
+        if (use_disk) ledger_disk_close(&store);
         ledgerd_destroy(&svc);
         return 1;
     }
     (void)setsockopt(srv_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    (void)ledgerd_set_nonblock(srv_fd);
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -296,78 +389,224 @@ static int run_http_server(int port) {
     if (bind(srv_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         perror("bind");
         close(srv_fd);
+        if (use_disk) ledger_disk_close(&store);
         ledgerd_destroy(&svc);
         return 1;
     }
     if (listen(srv_fd, 64) != 0) {
         perror("listen");
         close(srv_fd);
+        if (use_disk) ledger_disk_close(&store);
         ledgerd_destroy(&svc);
         return 1;
     }
 
-    printf("[isurus-ledgerd] Listening on http://127.0.0.1:%d\n", port);
+    printf("[isurus-ledgerd] Listening on http://127.0.0.1:%d (non-blocking poll)\n", port);
     fflush(stdout);
 
     while (!g_stop) {
-        int cli_fd = accept(srv_fd, NULL, NULL);
-        char req_buf[8192];
-        ssize_t n;
-        char method[16] = {0};
-        char path[256] = {0};
-        const char *body = "";
-        int status = 500;
-        const char *ctype = "application/json";
-        char resp_body[4096];
-        char resp_hdr[512];
-        int hlen;
+        int nfds = 0;
+        int pmap[1 + LEDGERD_MAX_POLL_CLIENTS];
+        int prc;
 
-        if (cli_fd < 0) {
+        pfds[nfds].fd = srv_fd;
+        pfds[nfds].events = POLLIN;
+        pfds[nfds].revents = 0;
+        pmap[nfds] = -1;
+        nfds++;
+
+        for (i = 0; i < LEDGERD_MAX_POLL_CLIENTS; i++) {
+            if (clients[i].fd >= 0) {
+                pfds[nfds].fd = clients[i].fd;
+                pfds[nfds].events = clients[i].sending ? POLLOUT : POLLIN;
+                pfds[nfds].revents = 0;
+                pmap[nfds] = i;
+                nfds++;
+            }
+        }
+
+        prc = poll(pfds, (nfds_t)nfds, 100);
+        if (prc < 0) {
             if (errno == EINTR) {
                 continue;
             }
             break;
         }
-        n = recv(cli_fd, req_buf, sizeof(req_buf) - 1U, 0);
-        if (n > 0) {
-            char *hdr_end;
-            req_buf[n] = '\0';
-            if (sscanf(req_buf, "%15s %255s", method, path) == 2) {
-                hdr_end = strstr(req_buf, "\r\n\r\n");
-                if (hdr_end) {
-                    body = hdr_end + 4;
+        if (prc == 0) {
+            continue;
+        }
+
+        /* Accept any pending connections */
+        if (pfds[0].revents & POLLIN) {
+            for (;;) {
+                int cli_fd = accept(srv_fd, NULL, NULL);
+                int slot = -1;
+                if (cli_fd < 0) {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                        break;
+                    }
+                    break;
                 }
-                (void)ledgerd_handle_http_request(
-                    &svc, method, path, body, &status, &ctype, resp_body, sizeof(resp_body)
-                );
-            } else {
-                status = 400;
-                ctype = ISURUS_JSP_PROBLEM_MEDIA_TYPE;
-                (void)ledgerd_format_problem_json(
-                    LEDGERD_ERR_INVALID_ARG, "Malformed HTTP request line", "/",
-                    resp_body, sizeof(resp_body), NULL
-                );
-            }
-            hlen = snprintf(
-                resp_hdr, sizeof(resp_hdr),
-                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-                status, ledgerd_http_reason(status), ctype, strlen(resp_body)
-            );
-            if (hlen > 0) {
-                (void)send(cli_fd, resp_hdr, (size_t)hlen, 0);
-                (void)send(cli_fd, resp_body, strlen(resp_body), 0);
+                (void)ledgerd_set_nonblock(cli_fd);
+                for (i = 0; i < LEDGERD_MAX_POLL_CLIENTS; i++) {
+                    if (clients[i].fd < 0) {
+                        slot = i;
+                        break;
+                    }
+                }
+                if (slot < 0) {
+                    close(cli_fd);
+                } else {
+                    clients[slot].fd = cli_fd;
+                    clients[slot].req_len = 0U;
+                    clients[slot].resp_len = 0U;
+                    clients[slot].resp_sent = 0U;
+                    clients[slot].sending = false;
+                }
             }
         }
-        close(cli_fd);
+
+        /* Service client sockets */
+        for (i = 1; i < nfds; i++) {
+            int idx = pmap[i];
+            ledgerd_poll_client_t *c = &clients[idx];
+            short rev = pfds[i].revents;
+
+            if (c->fd < 0) continue;
+            if (rev & (POLLERR | POLLHUP | POLLNVAL)) {
+                if (!c->sending) {
+                    ledgerd_client_close(c);
+                    continue;
+                }
+            }
+
+            if (!c->sending && (rev & POLLIN)) {
+                ssize_t n = recv(c->fd, c->req_buf + c->req_len,
+                                 LEDGERD_REQ_BUF_CAP - 1U - c->req_len, 0);
+                if (n < 0) {
+                    if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                        ledgerd_client_close(c);
+                    }
+                    continue;
+                }
+                if (n == 0) {
+                    ledgerd_client_close(c);
+                    continue;
+                }
+                c->req_len += (size_t)n;
+                c->req_buf[c->req_len] = '\0';
+
+                {
+                    char *hdr_end = strstr(c->req_buf, "\r\n\r\n");
+                    if (hdr_end != NULL || c->req_len >= LEDGERD_REQ_BUF_CAP - 1U) {
+                        size_t hdr_len = hdr_end ? (size_t)(hdr_end - c->req_buf) : c->req_len;
+                        size_t content_len = hdr_end ? ledgerd_parse_content_length(c->req_buf, hdr_len) : 0U;
+                        size_t body_off = hdr_end ? (hdr_len + 4U) : c->req_len;
+                        size_t have_body = (c->req_len > body_off) ? (c->req_len - body_off) : 0U;
+
+                        if (hdr_end != NULL && have_body < content_len &&
+                            c->req_len < LEDGERD_REQ_BUF_CAP - 1U) {
+                            /* Wait for remaining request body bytes */
+                            continue;
+                        }
+
+                        {
+                            char method[16] = {0};
+                            char path[256] = {0};
+                            const char *body = hdr_end ? (c->req_buf + body_off) : "";
+                            int status = 500;
+                            const char *ctype = "application/json";
+                            char resp_body[4096];
+                            int rlen;
+
+                            if (sscanf(c->req_buf, "%15s %255s", method, path) == 2) {
+                                size_t prev_accts = svc.ledger.account_count;
+                                size_t prev_entries = svc.ledger.entry_count;
+                                (void)ledgerd_handle_http_request(
+                                    &svc, method, path, body, &status, &ctype,
+                                    resp_body, sizeof(resp_body)
+                                );
+                                if (use_disk &&
+                                    (svc.ledger.account_count > prev_accts ||
+                                     svc.ledger.entry_count > prev_entries)) {
+                                    if (ledger_disk_sync_since(&store, &svc, prev_accts, prev_entries) != 0) {
+                                        status = 500;
+                                        ctype = ISURUS_JSP_PROBLEM_MEDIA_TYPE;
+                                        (void)ledgerd_format_problem_json(
+                                            LEDGERD_ERR_INTERNAL,
+                                            "Failed to fsync WAL journal record", path,
+                                            resp_body, sizeof(resp_body), NULL
+                                        );
+                                    }
+                                }
+                            } else {
+                                status = 400;
+                                ctype = ISURUS_JSP_PROBLEM_MEDIA_TYPE;
+                                (void)ledgerd_format_problem_json(
+                                    LEDGERD_ERR_INVALID_ARG, "Malformed HTTP request line", "/",
+                                    resp_body, sizeof(resp_body), NULL
+                                );
+                            }
+
+                            rlen = snprintf(
+                                c->resp_buf, sizeof(c->resp_buf),
+                                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\n"
+                                "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                                status, ledgerd_http_reason(status), ctype,
+                                strlen(resp_body), resp_body
+                            );
+                            if (rlen > 0 && (size_t)rlen < sizeof(c->resp_buf)) {
+                                c->resp_len = (size_t)rlen;
+                            } else if (rlen > 0) {
+                                c->resp_len = sizeof(c->resp_buf) - 1U;
+                            } else {
+                                c->resp_len = 0U;
+                            }
+                            c->resp_sent = 0U;
+                            c->sending = true;
+                        }
+                    }
+                }
+            }
+
+            if (c->sending && (rev & POLLOUT)) {
+                while (c->resp_sent < c->resp_len) {
+                    ssize_t w = send(c->fd, c->resp_buf + c->resp_sent,
+                                     c->resp_len - c->resp_sent, 0);
+                    if (w < 0) {
+                        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                            break;
+                        }
+                        if (errno == EINTR) {
+                            continue;
+                        }
+                        ledgerd_client_close(c);
+                        break;
+                    }
+                    c->resp_sent += (size_t)w;
+                }
+                if (c->fd >= 0 && c->resp_sent >= c->resp_len) {
+                    ledgerd_client_close(c);
+                }
+            }
+        }
     }
 
+    for (i = 0; i < LEDGERD_MAX_POLL_CLIENTS; i++) {
+        ledgerd_client_close(&clients[i]);
+    }
     close(srv_fd);
+    if (use_disk) {
+        (void)ledger_disk_checkpoint(&store, &svc);
+        ledger_disk_close(&store);
+    }
     ledgerd_destroy(&svc);
     return 0;
 }
 #else
-static int run_http_server(int port) {
+static int run_http_server(int port, const char *data_dir) {
     (void)port;
+    (void)data_dir;
     fprintf(stderr, "HTTP server mode is only supported on POSIX platforms\n");
     return 1;
 }
@@ -376,6 +615,7 @@ static int run_http_server(int port) {
 int main(int argc, char **argv) {
     int i;
     int port = 0;
+    const char *data_dir = NULL;
     bool self_test = false;
 
     for (i = 1; i < argc; i++) {
@@ -383,10 +623,13 @@ int main(int argc, char **argv) {
             self_test = true;
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             port = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: isurus-ledgerd [--self-test | --port <N>]\n");
-            printf("  --self-test   Run end-to-end ledger, fencing, outbox, webhook & audit checks\n");
-            printf("  --port <N>    Start HTTP/1.1 daemon on 127.0.0.1:<N>\n");
+            printf("Usage: isurus-ledgerd [--self-test | --port <N> [--data-dir <dir>]]\n");
+            printf("  --self-test       Run end-to-end ledger, fencing, outbox, webhook & audit checks\n");
+            printf("  --port <N>        Start non-blocking poll() HTTP/1.1 daemon on 127.0.0.1:<N>\n");
+            printf("  --data-dir <dir>  Persist accounts & entries with fsync() WAL + atomic snapshots\n");
             return 0;
         } else {
             fprintf(stderr, "Unknown argument: %s\n", argv[i]);
@@ -397,5 +640,5 @@ int main(int argc, char **argv) {
     if (self_test || port == 0) {
         return run_self_test();
     }
-    return run_http_server(port);
+    return run_http_server(port, data_dir);
 }

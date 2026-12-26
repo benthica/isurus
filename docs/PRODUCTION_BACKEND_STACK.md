@@ -193,3 +193,18 @@ isurus test --workspace --manifest isurus.toml
 | #88 | `examples/isurus_fullstack_app/` | Idiomatic compiled Isurus (`.isr`) microservice with `@derive(Json)`, capabilities, contracts & unit tests | `isurus check` + `isurus test` (3/3) + `isurus build` (82 KB native binary) PASS |
 | #89 | `tests/fuzz/fuzz_all_parsers.c`, `scripts/run_fuzz.sh` | 400,000-exec mutation fuzzer across 8 parsers + 111 constant-time crypto checks | 400,000 execs + static & runtime CT audit PASS (0 crashes/leaks) |
 | #90 | `bench/tcp_loadgen.c`, `bench/run_product_benchmarks.sh`, `docs/PRODUCTION_PARITY_REPORT.md` | Multi-threaded C99 HTTP/RESP3 live TCP load generator, RSS/cold-start harness & parity report | Measured `isurus-gateway` 20.4k–23.4k RPS, `isurus-kv` 79.2k–104.1k RPS |
+
+### Wave 10 Tracks (#91–#100) — 100-Track Milestone: Live TLS 1.3/mTLS, Native `.isr` Ecosystem & Full-Stack E2E
+
+| Track | Artifact(s) | Capabilities & Verification |
+| :--- | :--- | :--- |
+| **#91** | `runtime/isurus_tls_transport.h`, `tests/test_tls_transport.c` | Live TLS 1.2/1.3 + mTLS transport (`-DISURUS_TLS_OPENSSL`: ALPN `h2`, SNI, client-cert verification, atomic hot cert reload — 3/3 PASS) + zero-dep loopback mode (3/3 PASS ASan+UBSan) |
+| **#92** | `packages/isurus_stack_web/` | Pure Isurus (`.isr`) zero-capability web framework (`HttpRequest`/`HttpResponse`/`ProblemDetails`, path-traversal-safe routing, token-bucket rate limiter — 6/6 `isurus test` PASS) |
+| **#93** | `packages/isurus_stack_kv/` | Pure Isurus (`.isr`) zero-capability KV & ledger library (RESP3 builder/parser, banker's rounding, double-entry invariants, overflow-safe Jump Consistent Hash — 5/5 `isurus test` PASS) |
+| **#94** | `packages/isurus_stack_auth/` | Pure Isurus (`.isr`) zero-capability Zero-Trust Auth library (multi-tenant RBAC/ABAC, `ct_eq` constant-time equality, SSRF IPv4/IPv6 blocker, exponential backoff lockout — 6/6 `isurus test` PASS) |
+| **#95** | `products/isurus-ledgerd/ledger_disk.h`, `main.c`, `test_ledgerd.c` | Crash-safe CRC32C `fsync` disk WAL (`ledger.wal`), atomic checkpoint, immutable JSONL audit log, exact integer multi-currency FX (`USD`/`THB`/`EUR`/`JPY`), non-blocking `poll()`, `fork`+`SIGKILL` recovery (8/8 PASS ASan+UBSan) |
+| **#96** | `products/isurus-gateway/ws_sse_ext.h`, `main.c`, `test_gateway_e2e.c` | RFC 6455 WebSocket `/ws` upgrade & masked frame echo/ping-pong/close, SSE `/v1/events` with `Last-Event-ID` replay, `--tls-cert`/`--tls-key` PEM validation (11/11 self-test + 52/52 E2E PASS ASan+UBSan) |
+| **#97** | `tests/test_fullstack_products_e2e.c` | Single-TU 7-product full-stack commerce E2E (`authd` -> `gateway` -> `searchd` Thai/fuzzy/geo -> `ledgerd` -> `kv` -> `mq` -> `telemetryd` PromQL+alerts, 87/87 PASS `-O2` & ASan+UBSan) |
+| **#98** | `docs/LANGUAGE_PARITY.md`, `docs/MIGRATION_FROM_GO_RUST_PYTHON_PHP.md` | Feature parity matrix & side-by-side migration guides from Go, Rust, Python, and PHP to Isurus |
+| **#99** | `scripts/verify_all_100.sh`, `docs/WAVE10_100_TRACK_AUDIT.md` | Master local zero-CI 100-track verification runner (ALL CHECKS PASSED) + 100-track architecture audit report |
+| **#100** | `runtime/isurus_stack.h`, `tests/test_wave10_stack_coinclusion.c`, `examples/isurus_c_interop_kit/` | Unified 54-module `isurus-stack-1.1.0` SDK co-inclusion (52/52 PASS `-O2` & ASan+UBSan) + native `.isr` C-Interop Kit (3/3 `isurus test` PASS) |

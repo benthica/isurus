@@ -15,7 +15,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "ledgerd_core.h"
+#include "ledger_disk.h"
 
 static void seed_account(ledgerd_t *svc, const char *acct_id, const char *equity_id,
                          int64_t amount_minor, const char *idem_key, int64_t now_ms) {
@@ -336,6 +344,287 @@ static void test_http_router_and_rfc9457(void) {
     printf("  [PASS] test_http_router_and_rfc9457\n");
 }
 
+static void test_fx_bankers_rounding(void) {
+    ledger_fx_quote_t q;
+    int64_t out = 0;
+    uint8_t scale = 99U;
+
+    /* Supported currency minor-unit scales */
+    assert(ledger_fx_currency_scale("USD", &scale) && scale == 2U);
+    assert(ledger_fx_currency_scale("THB", &scale) && scale == 2U);
+    assert(ledger_fx_currency_scale("EUR", &scale) && scale == 2U);
+    assert(ledger_fx_currency_scale("JPY", &scale) && scale == 0U);
+    assert(!ledger_fx_currency_scale("GBP", &scale));
+    assert(ledger_fx_default_quote("USD", "GBP", &q) == LEDGERD_ERR_INVALID_ARG);
+
+    /* Exact banker's rounding (ROUND_HALF_EVEN) ties at 0.5x rate */
+    memset(&q, 0, sizeof(q));
+    memcpy(q.from_ccy, "USD", 4U);
+    memcpy(q.to_ccy, "EUR", 4U);
+    q.from_scale = 2U;
+    q.to_scale = 2U;
+    q.rate_micro = 500000ULL; /* 0.5 */
+    assert(ledger_fx_convert(1, &q, &out) == LEDGERD_OK && out == 0);   /* 0.5 -> 0 */
+    assert(ledger_fx_convert(3, &q, &out) == LEDGERD_OK && out == 2);   /* 1.5 -> 2 */
+    assert(ledger_fx_convert(5, &q, &out) == LEDGERD_OK && out == 2);   /* 2.5 -> 2 */
+    assert(ledger_fx_convert(7, &q, &out) == LEDGERD_OK && out == 4);   /* 3.5 -> 4 */
+    assert(ledger_fx_convert(-3, &q, &out) == LEDGERD_OK && out == -2); /* -1.5 -> -2 */
+    assert(ledger_fx_convert(-5, &q, &out) == LEDGERD_OK && out == -2); /* -2.5 -> -2 */
+
+    /* Cross-scale conversion: USD (scale 2) -> JPY (scale 0) at 1 USD = 150.00 JPY */
+    memset(&q, 0, sizeof(q));
+    memcpy(q.from_ccy, "USD", 4U);
+    memcpy(q.to_ccy, "JPY", 4U);
+    q.from_scale = 2U;
+    q.to_scale = 0U;
+    q.rate_micro = 150000000ULL;
+    assert(ledger_fx_convert(1000, &q, &out) == LEDGERD_OK && out == 1500); /* $10.00 -> 1500 JPY */
+    assert(ledger_fx_convert(1, &q, &out) == LEDGERD_OK && out == 2);       /* $0.01 * 150 = 1.5 -> 2 JPY */
+    assert(ledger_fx_convert(3, &q, &out) == LEDGERD_OK && out == 4);       /* $0.03 * 150 = 4.5 -> 4 JPY */
+
+    /* Default quotes across USD/THB/EUR/JPY */
+    assert(ledger_fx_default_quote("USD", "THB", &q) == LEDGERD_OK);
+    assert(ledger_fx_convert(100, &q, &out) == LEDGERD_OK && out > 3000 && out < 4000);
+    assert(ledger_fx_default_quote("EUR", "USD", &q) == LEDGERD_OK);
+    assert(ledger_fx_convert(1000, &q, &out) == LEDGERD_OK && out == 1080);
+    assert(ledger_fx_default_quote("JPY", "USD", &q) == LEDGERD_OK);
+    assert(ledger_fx_convert(1000, &q, &out) == LEDGERD_OK && out == 650);
+
+    /* Spread deduction (100 bps = 1%) */
+    memset(&q, 0, sizeof(q));
+    memcpy(q.from_ccy, "USD", 4U);
+    memcpy(q.to_ccy, "THB", 4U);
+    q.from_scale = 2U;
+    q.to_scale = 2U;
+    q.rate_micro = 35000000ULL;
+    q.spread_bps = 100;
+    assert(ledger_fx_convert(1000, &q, &out) == LEDGERD_OK && out == 34650); /* 350.00 - 1% = 346.50 */
+
+    printf("  [PASS] test_fx_bankers_rounding\n");
+}
+
+#ifndef _WIN32
+static void cleanup_test_dir(const char *dir) {
+    char path[700];
+    snprintf(path, sizeof(path), "%s/%s", dir, LEDGER_DISK_WAL_FILE);
+    (void)unlink(path);
+    snprintf(path, sizeof(path), "%s/%s", dir, LEDGER_DISK_SNAP_FILE);
+    (void)unlink(path);
+    snprintf(path, sizeof(path), "%s/%s", dir, LEDGER_DISK_SNAP_TMP_FILE);
+    (void)unlink(path);
+    snprintf(path, sizeof(path), "%s/%s", dir, LEDGER_DISK_AUDIT_FILE);
+    (void)unlink(path);
+    (void)rmdir(dir);
+}
+
+static void test_disk_journal_torn_tail_and_checkpoint(void) {
+    char dir[256];
+    ledgerd_t svc;
+    ledger_disk_store_t store;
+    ledgerd_transfer_req_t req;
+    ledgerd_transfer_res_t res;
+    isurus_ledger_leg_input_t seed_legs[2];
+    uint64_t seed_eid = 0ULL;
+    isurus_money_t bal;
+    isurus_ledger_trial_balance_t tb;
+    char audit_json[1024];
+    int fd;
+    const uint8_t garbage[19] = { 0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    struct stat st;
+
+    snprintf(dir, sizeof(dir), "/tmp/isurus_ledgerd_test_%ld_wal", (long)getpid());
+    cleanup_test_dir(dir);
+
+    /* Phase 1: Write accounts + seed + transfer + audit export */
+    assert(ledgerd_init(&svc, 64U) == LEDGERD_OK);
+    assert(ledger_disk_open(&store, dir, &svc) == 0);
+
+    assert(ledger_disk_create_account(&store, &svc, "eq:open", "Equity", ISURUS_LEDGER_EQUITY, "USD", 2, false) == LEDGERD_OK);
+    assert(ledger_disk_create_account(&store, &svc, "acct:alice", "Alice", ISURUS_LEDGER_ASSET, "USD", 2, false) == LEDGERD_OK);
+    assert(ledger_disk_create_account(&store, &svc, "acct:bob", "Bob", ISURUS_LEDGER_ASSET, "USD", 2, false) == LEDGERD_OK);
+    assert(ledger_disk_create_account(&store, &svc, "acct:fees", "Fees", ISURUS_LEDGER_ASSET, "USD", 2, false) == LEDGERD_OK);
+
+    assert(isurus_ledger_money_make(10000, "USD", 2, &seed_legs[0].amount) == ISURUS_LEDGER_OK);
+    assert(isurus_ledger_money_make(10000, "USD", 2, &seed_legs[1].amount) == ISURUS_LEDGER_OK);
+    seed_legs[0].account_id = "acct:alice";
+    seed_legs[0].side = ISURUS_LEDGER_DEBIT;
+    seed_legs[1].account_id = "eq:open";
+    seed_legs[1].side = ISURUS_LEDGER_CREDIT;
+    assert(ledger_disk_post_entry(&store, &svc, "wal-seed-1", "seed", "sys", 0ULL, 1000,
+                                  seed_legs, 2U, &seed_eid, NULL, NULL, NULL) == LEDGERD_OK);
+
+    memset(&req, 0, sizeof(req));
+    req.idempotency_key = "wal-xfer-1";
+    req.memo = "first";
+    req.from_account_id = "acct:alice";
+    req.to_account_id = "acct:bob";
+    req.fee_account_id = "acct:fees";
+    req.amount_minor = 1005;
+    req.currency = "USD";
+    req.scale = 2;
+    req.fee_bps = 250;
+    req.timestamp_ms = 1010;
+    assert(ledger_disk_transfer(&store, &svc, &req, &res) == LEDGERD_OK);
+
+    /* Export immutable hash-chained audit log */
+    assert(ledger_disk_export_audit_log(&svc, store.audit_path) == 0);
+    assert(stat(store.audit_path, &st) == 0 && st.st_size > 0);
+
+    ledger_disk_close(&store);
+    ledgerd_destroy(&svc);
+
+    /* Inject torn tail bytes into ledger.wal */
+    fd = open(store.wal_path, O_WRONLY | O_APPEND);
+    assert(fd >= 0);
+    assert(write(fd, garbage, sizeof(garbage)) == (ssize_t)sizeof(garbage));
+    (void)close(fd);
+
+    /* Phase 2: Reopen must truncate torn tail & recover exact state */
+    assert(ledgerd_init(&svc, 64U) == LEDGERD_OK);
+    assert(ledger_disk_open(&store, dir, &svc) == 0);
+    assert(store.wal_truncated_bytes == sizeof(garbage));
+    assert(ledgerd_get_balance(&svc, "acct:alice", &bal) == LEDGERD_OK && bal.amount_minor == 8995);
+    assert(ledgerd_get_balance(&svc, "acct:bob", &bal) == LEDGERD_OK && bal.amount_minor == 980);
+    assert(ledgerd_get_balance(&svc, "acct:fees", &bal) == LEDGERD_OK && bal.amount_minor == 25);
+    assert(ledgerd_audit_trial_balance(&svc, "USD", &tb, audit_json, sizeof(audit_json)) == LEDGERD_OK);
+    assert(tb.balanced && tb.assets == 10000 && tb.equity == 10000);
+
+    /* Phase 3: Atomic checkpoint snapshot + subsequent WAL delta transfer */
+    assert(ledger_disk_checkpoint(&store, &svc) == 0);
+    assert(stat(store.snap_path, &st) == 0 && st.st_size > 0);
+
+    req.idempotency_key = "wal-xfer-2";
+    req.memo = "after checkpoint";
+    req.amount_minor = 500;
+    req.fee_bps = 0;
+    req.timestamp_ms = 1020;
+    assert(ledger_disk_transfer(&store, &svc, &req, &res) == LEDGERD_OK);
+
+    ledger_disk_close(&store);
+    ledgerd_destroy(&svc);
+
+    /* Phase 4: Reopen from snapshot + WAL delta */
+    assert(ledgerd_init(&svc, 64U) == LEDGERD_OK);
+    assert(ledger_disk_open(&store, dir, &svc) == 0);
+    assert(ledgerd_get_balance(&svc, "acct:alice", &bal) == LEDGERD_OK && bal.amount_minor == 8495);
+    assert(ledgerd_get_balance(&svc, "acct:bob", &bal) == LEDGERD_OK && bal.amount_minor == 1480);
+    assert(ledgerd_get_balance(&svc, "acct:fees", &bal) == LEDGERD_OK && bal.amount_minor == 25);
+    assert(ledgerd_audit_trial_balance(&svc, "USD", &tb, audit_json, sizeof(audit_json)) == LEDGERD_OK);
+    assert(tb.balanced && tb.assets == 10000 && tb.equity == 10000);
+
+    ledger_disk_close(&store);
+    ledgerd_destroy(&svc);
+    cleanup_test_dir(dir);
+    printf("  [PASS] test_disk_journal_torn_tail_and_checkpoint\n");
+}
+
+static void test_fork_sigkill_crash_recovery(void) {
+    char dir[256];
+    int pipefd[2];
+    pid_t pid;
+    uint8_t ready = 0U;
+    int status = 0;
+    const int num_xfers = 50;
+    ledgerd_t svc;
+    ledger_disk_store_t store;
+    isurus_money_t bal;
+    isurus_ledger_trial_balance_t tb;
+    char audit_json[1024];
+
+    snprintf(dir, sizeof(dir), "/tmp/isurus_ledgerd_kill9_%ld", (long)getpid());
+    cleanup_test_dir(dir);
+
+    assert(pipe(pipefd) == 0);
+    pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Child process: create accounts, seed, commit 50 fsync'd transfers, then hang for SIGKILL */
+        int k;
+        isurus_ledger_leg_input_t seed_legs[2];
+        uint64_t seed_eid = 0ULL;
+        uint8_t sig_byte = 1U;
+        (void)close(pipefd[0]);
+
+        if (ledgerd_init(&svc, 128U) != LEDGERD_OK) _exit(2);
+        if (ledger_disk_open(&store, dir, &svc) != 0) _exit(3);
+
+        if (ledger_disk_create_account(&store, &svc, "eq:open", "Equity", ISURUS_LEDGER_EQUITY, "USD", 2, false) != LEDGERD_OK ||
+            ledger_disk_create_account(&store, &svc, "acct:alice", "Alice", ISURUS_LEDGER_ASSET, "USD", 2, false) != LEDGERD_OK ||
+            ledger_disk_create_account(&store, &svc, "acct:bob", "Bob", ISURUS_LEDGER_ASSET, "USD", 2, false) != LEDGERD_OK ||
+            ledger_disk_create_account(&store, &svc, "acct:fees", "Fees", ISURUS_LEDGER_ASSET, "USD", 2, false) != LEDGERD_OK) {
+            _exit(4);
+        }
+
+        if (isurus_ledger_money_make(100000, "USD", 2, &seed_legs[0].amount) != ISURUS_LEDGER_OK ||
+            isurus_ledger_money_make(100000, "USD", 2, &seed_legs[1].amount) != ISURUS_LEDGER_OK) {
+            _exit(5);
+        }
+        seed_legs[0].account_id = "acct:alice";
+        seed_legs[0].side = ISURUS_LEDGER_DEBIT;
+        seed_legs[1].account_id = "eq:open";
+        seed_legs[1].side = ISURUS_LEDGER_CREDIT;
+        if (ledger_disk_post_entry(&store, &svc, "k9-seed", "seed", "child", 0ULL, 5000,
+                                   seed_legs, 2U, &seed_eid, NULL, NULL, NULL) != LEDGERD_OK) {
+            _exit(6);
+        }
+
+        for (k = 0; k < num_xfers; k++) {
+            char idem[64];
+            ledgerd_transfer_req_t req;
+            ledgerd_transfer_res_t res;
+            snprintf(idem, sizeof(idem), "k9-xfer-%d", k);
+            memset(&req, 0, sizeof(req));
+            req.idempotency_key = idem;
+            req.memo = "durable";
+            req.from_account_id = "acct:alice";
+            req.to_account_id = "acct:bob";
+            req.fee_account_id = "acct:fees";
+            req.amount_minor = 1000;
+            req.currency = "USD";
+            req.scale = 2;
+            req.fee_bps = 250; /* 25 fee, 975 net */
+            req.timestamp_ms = 5100 + k;
+            if (ledger_disk_transfer(&store, &svc, &req, &res) != LEDGERD_OK) {
+                _exit(7);
+            }
+        }
+
+        /* Signal parent that all 50 transfers are fsync'd; intentionally do NOT close or checkpoint! */
+        (void)write(pipefd[1], &sig_byte, 1U);
+        (void)close(pipefd[1]);
+        for (;;) {
+            pause();
+        }
+    }
+
+    /* Parent process: wait for signal, then send SIGKILL (kill -9) */
+    (void)close(pipefd[1]);
+    assert(read(pipefd[0], &ready, 1U) == 1 && ready == 1U);
+    (void)close(pipefd[0]);
+
+    assert(kill(pid, SIGKILL) == 0);
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+
+    /* Recover in a brand-new ledgerd instance and verify 100% survival */
+    assert(ledgerd_init(&svc, 128U) == LEDGERD_OK);
+    assert(ledger_disk_open(&store, dir, &svc) == 0);
+    assert(svc.ledger.account_count == 4U);
+    assert(svc.ledger.entry_count == (size_t)(1 + num_xfers));
+    assert(ledgerd_get_balance(&svc, "acct:alice", &bal) == LEDGERD_OK && bal.amount_minor == 50000);
+    assert(ledgerd_get_balance(&svc, "acct:bob", &bal) == LEDGERD_OK && bal.amount_minor == 48750);
+    assert(ledgerd_get_balance(&svc, "acct:fees", &bal) == LEDGERD_OK && bal.amount_minor == 1250);
+    assert(ledgerd_audit_trial_balance(&svc, "USD", &tb, audit_json, sizeof(audit_json)) == LEDGERD_OK);
+    assert(tb.balanced && tb.assets == 100000 && tb.equity == 100000);
+
+    ledger_disk_close(&store);
+    ledgerd_destroy(&svc);
+    cleanup_test_dir(dir);
+    printf("  [PASS] test_fork_sigkill_crash_recovery\n");
+}
+#endif /* !_WIN32 */
+
 int main(void) {
     printf("[test_ledgerd] Starting suite...\n");
     test_accounts_and_bankers_rounding();
@@ -343,6 +632,13 @@ int main(void) {
     test_outbox_hmac_and_ssrf();
     test_concurrent_transfers_and_trial_balance();
     test_http_router_and_rfc9457();
-    printf("[test_ledgerd] ALL 5 TEST GROUPS PASSED!\n");
+    test_fx_bankers_rounding();
+#ifndef _WIN32
+    test_disk_journal_torn_tail_and_checkpoint();
+    test_fork_sigkill_crash_recovery();
+    printf("[test_ledgerd] ALL 8 TEST GROUPS PASSED!\n");
+#else
+    printf("[test_ledgerd] ALL 6 TEST GROUPS PASSED!\n");
+#endif
     return 0;
 }

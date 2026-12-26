@@ -1,0 +1,710 @@
+mod isurus_stack_web
+
+// Native Isurus Web Framework Package (`isurus_stack_web`)
+//
+// Zero-capability pure HTTP framework primitives written in Isurus (`.isr`):
+//   - Typed `HttpRequest`, `HttpResponse`, and RFC 9457 `ProblemDetails` with `#[derive(Json)]`
+//   - Path-traversal-safe route pattern matching (`/v1/items/:id`) and param extraction
+//   - Status-code response builders (`ok_json`, `bad_request`, `unauthorized`,
+//     `too_many_requests`, `not_found`, `method_not_allowed`)
+//   - Token-bucket rate-limit decision logic with formal `pre`/`post` contracts
+//   - Built-in `test_*` unit tests runnable via `isurus test`
+
+// ---------------------------------------------------------------------------
+// Core HTTP & RFC 9457 Data Types
+// ---------------------------------------------------------------------------
+
+#[derive(Json)]
+pub struct HttpRequest {
+    method: str,
+    path: str,
+    query: str,
+    headers: map[str, str],
+    body: str,
+}
+
+#[derive(Json)]
+pub struct HttpResponse {
+    status: i64,
+    content_type: str,
+    body: str,
+    headers: map[str, str],
+}
+
+#[derive(Json)]
+pub struct ProblemDetails {
+    type_uri: str,
+    title: str,
+    status: i64,
+    detail: str,
+    instance: str,
+}
+
+#[derive(Json)]
+pub struct TokenBucketState {
+    capacity: i64,
+    tokens: i64,
+    refill_per_sec: i64,
+    last_refill_ms: i64,
+}
+
+#[derive(Json)]
+pub struct RateLimitDecision {
+    allowed: bool,
+    remaining: i64,
+    retry_after_sec: i64,
+    state: TokenBucketState,
+}
+
+// ---------------------------------------------------------------------------
+// Pure #[no_heap] verified status & arithmetic helpers
+// ---------------------------------------------------------------------------
+
+#[no_heap]
+pub fn is_valid_status(status: i64) -> bool
+    uses []
+    post (ok) => ok == (status >= 100 && status <= 599)
+{
+    return status >= 100 && status <= 599
+}
+
+#[no_heap]
+pub fn is_error_status(status: i64) -> bool
+    uses []
+    pre status >= 100 && status <= 599
+    post (is_err) => is_err == (status >= 400)
+{
+    return status >= 400
+}
+
+#[no_heap]
+pub fn clamp_non_negative(v: i64) -> i64
+    uses []
+    post (out) => out >= 0
+{
+    if v < 0 {
+        return 0
+    }
+    return v
+}
+
+#[no_heap]
+pub fn ceil_ms_to_sec(ms: i64) -> i64
+    uses []
+    pre ms >= 0
+    post (sec) => sec >= 0
+{
+    if ms == 0 {
+        return 0
+    }
+    return ((ms - 1) / 1000) + 1
+}
+
+// ---------------------------------------------------------------------------
+// RFC 9457 Problem Details (`application/problem+json`)
+// ---------------------------------------------------------------------------
+
+pub fn problem_content_type() -> str
+    uses []
+{
+    return "application/problem+json"
+}
+
+pub fn json_content_type() -> str
+    uses []
+{
+    return "application/json; charset=utf-8"
+}
+
+pub fn default_problem_type() -> str
+    uses []
+{
+    return "about:blank"
+}
+
+pub fn status_title(status: i64) -> str
+    uses []
+{
+    if status == 200 {
+        return "OK"
+    }
+    if status == 201 {
+        return "Created"
+    }
+    if status == 204 {
+        return "No Content"
+    }
+    if status == 400 {
+        return "Bad Request"
+    }
+    if status == 401 {
+        return "Unauthorized"
+    }
+    if status == 403 {
+        return "Forbidden"
+    }
+    if status == 404 {
+        return "Not Found"
+    }
+    if status == 405 {
+        return "Method Not Allowed"
+    }
+    if status == 409 {
+        return "Conflict"
+    }
+    if status == 422 {
+        return "Unprocessable Content"
+    }
+    if status == 429 {
+        return "Too Many Requests"
+    }
+    if status == 500 {
+        return "Internal Server Error"
+    }
+    if status == 503 {
+        return "Service Unavailable"
+    }
+    return "HTTP Error"
+}
+
+pub fn problem_new(
+    type_uri: str,
+    title: str,
+    status: i64,
+    detail: str,
+    instance: str,
+) -> ProblemDetails
+    uses []
+{
+    let mut resolved_type = type_uri
+    if str_len(resolved_type) == 0 {
+        resolved_type = default_problem_type()
+    }
+    let mut resolved_title = title
+    if str_len(resolved_title) == 0 {
+        resolved_title = status_title(status)
+    }
+    return ProblemDetails {
+        type_uri: resolved_type,
+        title: resolved_title,
+        status: status,
+        detail: detail,
+        instance: instance,
+    }
+}
+
+// Formats ProblemDetails according to RFC 9457 canonical JSON keys (`type`,
+// `title`, `status`, and optional `detail` / `instance` when non-empty).
+pub fn problem_to_rfc9457_json(p: ProblemDetails) -> str
+    uses []
+{
+    let mut t_uri = p.type_uri
+    if str_len(t_uri) == 0 {
+        t_uri = default_problem_type()
+    }
+    let mut t_title = p.title
+    if str_len(t_title) == 0 {
+        t_title = status_title(p.status)
+    }
+    let e_type = json_escape(t_uri)
+    let e_title = json_escape(t_title)
+    let mut out = f"{{\"type\":\"{e_type}\",\"title\":\"{e_title}\",\"status\":{p.status}"
+    if str_len(p.detail) > 0 {
+        let e_detail = json_escape(p.detail)
+        out = str_concat(out, f",\"detail\":\"{e_detail}\"")
+    }
+    if str_len(p.instance) > 0 {
+        let e_instance = json_escape(p.instance)
+        out = str_concat(out, f",\"instance\":\"{e_instance}\"")
+    }
+    return str_concat(out, "}")
+}
+
+// ---------------------------------------------------------------------------
+// Response Builders
+// ---------------------------------------------------------------------------
+
+pub fn response_new(status: i64, content_type: str, body: str) -> HttpResponse
+    uses []
+{
+    let headers: map[str, str] = map[str, str]()
+    return HttpResponse {
+        status: status,
+        content_type: content_type,
+        body: body,
+        headers: headers,
+    }
+}
+
+pub fn problem_response(p: ProblemDetails) -> HttpResponse
+    uses []
+{
+    let body = problem_to_rfc9457_json(p)
+    return response_new(p.status, problem_content_type(), body)
+}
+
+pub fn ok_json(body: str) -> HttpResponse
+    uses []
+{
+    return response_new(200, json_content_type(), body)
+}
+
+pub fn created_json(body: str) -> HttpResponse
+    uses []
+{
+    return response_new(201, json_content_type(), body)
+}
+
+pub fn bad_request(detail: str, instance: str) -> HttpResponse
+    uses []
+{
+    let p = problem_new("about:blank", "Bad Request", 400, detail, instance)
+    return problem_response(p)
+}
+
+pub fn unauthorized(detail: str, instance: str) -> HttpResponse
+    uses []
+{
+    let p = problem_new("about:blank", "Unauthorized", 401, detail, instance)
+    return problem_response(p)
+}
+
+pub fn not_found(detail: str, instance: str) -> HttpResponse
+    uses []
+{
+    let p = problem_new("about:blank", "Not Found", 404, detail, instance)
+    return problem_response(p)
+}
+
+pub fn method_not_allowed(detail: str, instance: str) -> HttpResponse
+    uses []
+{
+    let p = problem_new("about:blank", "Method Not Allowed", 405, detail, instance)
+    return problem_response(p)
+}
+
+pub fn too_many_requests(detail: str, instance: str, retry_after_sec: i64) -> HttpResponse
+    uses []
+{
+    let p = problem_new("about:blank", "Too Many Requests", 429, detail, instance)
+    let mut resp = problem_response(p)
+    let safe_retry = clamp_non_negative(retry_after_sec)
+    resp.headers.set("Retry-After", i64_to_str(safe_retry))
+    return resp
+}
+
+pub fn format_response(resp: HttpResponse) -> str
+    uses []
+{
+    return http_format_response(resp.status, resp.content_type, resp.body)
+}
+
+// ---------------------------------------------------------------------------
+// Path Safety, Request Parsing & Route Pattern Matching
+// ---------------------------------------------------------------------------
+
+pub fn is_unsafe_path(path: str) -> bool
+    uses []
+{
+    if !str_starts_with(path, "/") {
+        return true
+    }
+    if str_contains(path, "..") || str_contains(path, "\\") {
+        return true
+    }
+    if str_contains(path, "%2e") || str_contains(path, "%2E") {
+        return true
+    }
+    if str_contains(path, "%2f") || str_contains(path, "%2F") {
+        return true
+    }
+    if str_contains(path, "%5c") || str_contains(path, "%5C") {
+        return true
+    }
+    if str_contains(path, "%00") {
+        return true
+    }
+    if str_contains(path, "\r") || str_contains(path, "\n") {
+        return true
+    }
+    return false
+}
+
+pub fn extract_http_body(raw_req: str) -> str
+    uses []
+{
+    let parts = str_split(raw_req, "\r\n\r\n")
+    match parts.get(1) {
+        Some(body) => return body,
+        None => return "",
+    }
+    return ""
+}
+
+pub fn parse_request(raw_req: str) -> HttpRequest
+    uses []
+{
+    let method = http_parse_method(raw_req)
+    let mut target = http_parse_path(raw_req)
+    let lines = str_split(raw_req, "\r\n")
+    match lines.get(0) {
+        Some(req_line) => {
+            let toks = str_split(req_line, " ")
+            match toks.get(1) {
+                Some(raw_target) => { target = raw_target }
+                None => {}
+            }
+        }
+        None => {}
+    }
+    let mut path = target
+    let mut query = ""
+    if str_contains(target, "?") {
+        let qparts = str_split(target, "?")
+        match qparts.get(0) {
+            Some(p) => { path = p }
+            None => { path = target }
+        }
+        match qparts.get(1) {
+            Some(q) => { query = q }
+            None => { query = "" }
+        }
+    }
+    let headers: map[str, str] = map[str, str]()
+    let body = extract_http_body(raw_req)
+    return HttpRequest {
+        method: method,
+        path: path,
+        query: query,
+        headers: headers,
+        body: body,
+    }
+}
+
+pub fn match_route(pattern: str, path: str) -> bool
+    uses []
+{
+    if is_unsafe_path(path) {
+        return false
+    }
+    return http_route_match(pattern, path)
+}
+
+pub fn route_param(pattern: str, path: str, name: str) -> opt[str]
+    uses []
+{
+    if is_unsafe_path(path) {
+        return None
+    }
+    return http_route_param(pattern, path, name)
+}
+
+pub fn match_request(req: HttpRequest, method: str, pattern: str) -> bool
+    uses []
+{
+    if !str_eq(req.method, method) {
+        return false
+    }
+    return match_route(pattern, req.path)
+}
+
+// ---------------------------------------------------------------------------
+// Token-Bucket Rate Limiter with Formal Contracts (`pre` / `post`)
+// ---------------------------------------------------------------------------
+
+#[no_heap]
+pub fn bucket_refill_tokens(capacity: i64, tokens: i64, refill_per_sec: i64, elapsed_ms: i64) -> i64
+    uses []
+    pre capacity >= 0
+    pre tokens >= 0 && tokens <= capacity
+    pre refill_per_sec >= 0 && refill_per_sec <= 1000000
+    pre elapsed_ms >= 0 && elapsed_ms <= 86400000
+    post (next_tokens) => next_tokens >= 0 && next_tokens <= capacity
+{
+    let gained = (elapsed_ms * refill_per_sec) / 1000
+    let room = capacity - tokens
+    if gained >= room {
+        return capacity
+    }
+    return tokens + gained
+}
+
+#[no_heap]
+pub fn bucket_retry_after_sec(deficit: i64, refill_per_sec: i64) -> i64
+    uses []
+    pre deficit >= 0
+    pre refill_per_sec >= 0 && refill_per_sec <= 1000000
+    post (sec) => sec >= 0
+{
+    if deficit == 0 {
+        return 0
+    }
+    if refill_per_sec == 0 {
+        return 60
+    }
+    let ms = (deficit * 1000) / refill_per_sec
+    let sec = ceil_ms_to_sec(ms)
+    if sec == 0 {
+        return 1
+    }
+    return sec
+}
+
+pub fn bucket_new(capacity: i64, refill_per_sec: i64, now_ms: i64) -> TokenBucketState
+    uses []
+    pre capacity >= 0
+    pre refill_per_sec >= 0 && refill_per_sec <= 1000000
+    post (b) => b.capacity == capacity && b.tokens == capacity && b.tokens >= 0
+{
+    return TokenBucketState {
+        capacity: capacity,
+        tokens: capacity,
+        refill_per_sec: refill_per_sec,
+        last_refill_ms: now_ms,
+    }
+}
+
+pub fn rate_limit_decide(state: TokenBucketState, now_ms: i64, cost: i64) -> RateLimitDecision
+    uses []
+    pre state.capacity >= 0
+    pre state.tokens >= 0 && state.tokens <= state.capacity
+    pre state.refill_per_sec >= 0 && state.refill_per_sec <= 1000000
+    pre cost >= 1 && cost <= 1000000
+    post (d) => d.remaining >= 0 && d.retry_after_sec >= 0 && d.state.tokens >= 0 && d.state.tokens <= state.capacity
+{
+    let mut elapsed_ms = 0
+    if now_ms > state.last_refill_ms {
+        let raw_elapsed = now_ms - state.last_refill_ms
+        if raw_elapsed > 86400000 {
+            elapsed_ms = 86400000
+        } else {
+            elapsed_ms = raw_elapsed
+        }
+    }
+    let refilled = bucket_refill_tokens(state.capacity, state.tokens, state.refill_per_sec, elapsed_ms)
+    let mut next_ts = state.last_refill_ms
+    if now_ms > next_ts {
+        next_ts = now_ms
+    }
+    if refilled >= cost {
+        let rem = refilled - cost
+        return RateLimitDecision {
+            allowed: true,
+            remaining: rem,
+            retry_after_sec: 0,
+            state: TokenBucketState {
+                capacity: state.capacity,
+                tokens: rem,
+                refill_per_sec: state.refill_per_sec,
+                last_refill_ms: next_ts,
+            },
+        }
+    }
+    let deficit = cost - refilled
+    let retry_sec = bucket_retry_after_sec(deficit, state.refill_per_sec)
+    return RateLimitDecision {
+        allowed: false,
+        remaining: refilled,
+        retry_after_sec: retry_sec,
+        state: TokenBucketState {
+            capacity: state.capacity,
+            tokens: refilled,
+            refill_per_sec: state.refill_per_sec,
+            last_refill_ms: next_ts,
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reference Router Dispatch Helper
+// ---------------------------------------------------------------------------
+
+pub fn dispatch_items_request(req: HttpRequest, bucket: TokenBucketState, now_ms: i64) -> HttpResponse
+    uses []
+{
+    if is_unsafe_path(req.path) {
+        return bad_request("invalid or unsafe request path", req.path)
+    }
+    let decision = rate_limit_decide(bucket, now_ms, 1)
+    if !decision.allowed {
+        return too_many_requests("rate limit exceeded", req.path, decision.retry_after_sec)
+    }
+    if match_route("/healthz", req.path) {
+        if str_eq(req.method, "GET") {
+            return ok_json("{\"status\":\"ok\"}")
+        }
+        return method_not_allowed("GET required for /healthz", req.path)
+    }
+    if match_route("/v1/items/:id", req.path) {
+        if !str_eq(req.method, "GET") {
+            return method_not_allowed("GET required for /v1/items/:id", req.path)
+        }
+        match route_param("/v1/items/:id", req.path, "id") {
+            Some(item_id) => {
+                let esc = json_escape(item_id)
+                return ok_json(f"{{\"id\":\"{esc}\",\"remaining\":{decision.remaining}}}")
+            }
+            None => return not_found("item id missing", req.path),
+        }
+    }
+    return not_found("route not found", req.path)
+}
+
+// ---------------------------------------------------------------------------
+// Built-in Unit Tests (run via `isurus test`)
+// ---------------------------------------------------------------------------
+
+pub fn test_route_matching_and_params() {
+    assert(match_route("/v1/items/:id", "/v1/items/abc-123"))
+    assert(!match_route("/v1/items/:id", "/v1/items"))
+    assert(!match_route("/v1/items/:id", "/v1/items/../secret"))
+    match route_param("/v1/items/:id", "/v1/items/42", "id") {
+        Some(id) => assert_str_eq(id, "42"),
+        None => assert(false),
+    }
+    match route_param("/v1/items/:id", "/v1/items/%2e%2e", "id") {
+        Some(_id) => assert(false),
+        None => assert(true),
+    }
+}
+
+pub fn test_request_parsing_and_safety() {
+    let raw = "GET /v1/items/99?expand=true HTTP/1.1\r\nHost: localhost\r\n\r\n{}"
+    let req = parse_request(raw)
+    assert_str_eq(req.method, "GET")
+    assert_str_eq(req.path, "/v1/items/99")
+    assert_str_eq(req.query, "expand=true")
+    assert_str_eq(req.body, "{}")
+    assert(match_request(req, "GET", "/v1/items/:id"))
+    assert(!match_request(req, "POST", "/v1/items/:id"))
+    assert(is_unsafe_path("/v1/../etc/passwd"))
+    assert(is_unsafe_path("relative/path"))
+    assert(!is_unsafe_path("/v1/items/99"))
+}
+
+pub fn test_json_derive_roundtrip() {
+    let mut headers: map[str, str] = map[str, str]()
+    headers.set("accept", "application/json")
+    let req = HttpRequest {
+        method: "POST",
+        path: "/v1/items/7",
+        query: "dry=1",
+        headers: headers,
+        body: "{\"name\":\"widget\"}",
+    }
+    let req_json = HttpRequest_to_json(req)
+    assert(str_contains(req_json, "\"method\":\"POST\""))
+    match HttpRequest_from_json(req_json) {
+        Ok(decoded) => {
+            assert_str_eq(decoded.method, "POST")
+            assert_str_eq(decoded.path, "/v1/items/7")
+            assert_str_eq(decoded.query, "dry=1")
+        }
+        Err(_e) => assert(false),
+    }
+
+    let p = problem_new("https://errors.example/not-found", "Not Found", 404, "missing item", "/v1/items/7")
+    let p_json = ProblemDetails_to_json(p)
+    match ProblemDetails_from_json(p_json) {
+        Ok(dp) => {
+            assert_eq(dp.status, 404)
+            assert_str_eq(dp.title, "Not Found")
+            assert_str_eq(dp.instance, "/v1/items/7")
+        }
+        Err(_e) => assert(false),
+    }
+
+    let resp = ok_json("{\"ok\":true}")
+    let resp_json = HttpResponse_to_json(resp)
+    match HttpResponse_from_json(resp_json) {
+        Ok(dr) => {
+            assert_eq(dr.status, 200)
+            assert_str_eq(dr.body, "{\"ok\":true}")
+        }
+        Err(_e) => assert(false),
+    }
+}
+
+pub fn test_status_builders_and_rfc9457() {
+    let r200 = ok_json("{\"hello\":\"world\"}")
+    assert_eq(r200.status, 200)
+    assert_str_eq(r200.content_type, "application/json; charset=utf-8")
+    assert(str_starts_with(format_response(r200), "HTTP/1.1 200 OK"))
+
+    let r400 = bad_request("bad payload", "/v1/items")
+    assert_eq(r400.status, 400)
+    assert_str_eq(r400.content_type, "application/problem+json")
+    assert(str_contains(r400.body, "\"type\":\"about:blank\""))
+    assert(str_contains(r400.body, "\"title\":\"Bad Request\""))
+    assert(str_contains(r400.body, "\"status\":400"))
+    assert(str_contains(r400.body, "\"detail\":\"bad payload\""))
+    assert(str_contains(r400.body, "\"instance\":\"/v1/items\""))
+
+    let r401 = unauthorized("missing bearer token", "/v1/items/1")
+    assert_eq(r401.status, 401)
+    assert(str_contains(r401.body, "\"title\":\"Unauthorized\""))
+
+    let r404 = not_found("item not found", "/v1/items/999")
+    assert_eq(r404.status, 404)
+    assert(str_contains(r404.body, "\"status\":404"))
+
+    let r429 = too_many_requests("quota exceeded", "/v1/items/1", 5)
+    assert_eq(r429.status, 429)
+    assert(str_contains(r429.body, "\"title\":\"Too Many Requests\""))
+    match r429.headers.get("Retry-After") {
+        Some(v) => assert_str_eq(v, "5"),
+        None => assert(false),
+    }
+
+    assert(is_valid_status(200))
+    assert(!is_valid_status(99))
+    assert(is_error_status(429))
+    assert(!is_error_status(200))
+}
+
+pub fn test_rate_limit_token_bucket() {
+    let b0 = bucket_new(2, 1, 1000)
+    assert_eq(b0.tokens, 2)
+
+    let d1 = rate_limit_decide(b0, 1000, 1)
+    assert(d1.allowed)
+    assert_eq(d1.remaining, 1)
+    assert_eq(d1.retry_after_sec, 0)
+
+    let d2 = rate_limit_decide(d1.state, 1000, 1)
+    assert(d2.allowed)
+    assert_eq(d2.remaining, 0)
+
+    let d3 = rate_limit_decide(d2.state, 1000, 1)
+    assert(!d3.allowed)
+    assert_eq(d3.remaining, 0)
+    assert_eq(d3.retry_after_sec, 1)
+
+    // After 1000ms at 1 token/sec, 1 token is refilled and request succeeds.
+    let d4 = rate_limit_decide(d3.state, 2000, 1)
+    assert(d4.allowed)
+    assert_eq(d4.remaining, 0)
+}
+
+pub fn test_demo_router_end_to_end() {
+    let full_bucket = bucket_new(5, 1, 0)
+    let req_ok = parse_request("GET /v1/items/ord-7 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    let resp_ok = dispatch_items_request(req_ok, full_bucket, 100)
+    assert_eq(resp_ok.status, 200)
+    assert(str_contains(resp_ok.body, "\"id\":\"ord-7\""))
+
+    let req_404 = parse_request("GET /v1/unknown HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    let resp_404 = dispatch_items_request(req_404, full_bucket, 100)
+    assert_eq(resp_404.status, 404)
+    assert_str_eq(resp_404.content_type, "application/problem+json")
+
+    let empty_bucket = TokenBucketState {
+        capacity: 2,
+        tokens: 0,
+        refill_per_sec: 1,
+        last_refill_ms: 1000,
+    }
+    let resp_429 = dispatch_items_request(req_ok, empty_bucket, 1000)
+    assert_eq(resp_429.status, 429)
+    assert_str_eq(resp_429.content_type, "application/problem+json")
+}

@@ -14,10 +14,10 @@ static int test_sdk_meta(void) {
     char buf[512];
     int n;
 
-    CHECK(strcmp(isurus_stack_version(), "isurus-stack-1.0.0") == 0,
+    CHECK(strcmp(isurus_stack_version(), "isurus-stack-1.1.0") == 0,
           "stack version mismatch");
-    CHECK(isurus_stack_module_count() == 53,
-          "expected 53 enabled headers (isurus_rt.h + 52 standalone)");
+    CHECK(isurus_stack_module_count() == 54,
+          "expected 54 enabled headers (isurus_rt.h + 53 standalone)");
     CHECK(isurus_stack_capabilities_json(NULL, 16) == -1,
           "capabilities_json NULL guard");
     CHECK(isurus_stack_capabilities_json(buf, 8) == -1,
@@ -25,9 +25,9 @@ static int test_sdk_meta(void) {
 
     n = isurus_stack_capabilities_json(buf, sizeof(buf));
     CHECK(n > 0 && (size_t)n < sizeof(buf), "capabilities_json succeeds");
-    CHECK(strstr(buf, "\"version\":\"isurus-stack-1.0.0\"") != NULL,
+    CHECK(strstr(buf, "\"version\":\"isurus-stack-1.1.0\"") != NULL,
           "capabilities_json has version");
-    CHECK(strstr(buf, "\"modules\":53") != NULL,
+    CHECK(strstr(buf, "\"modules\":54") != NULL,
           "capabilities_json has modules count");
     CHECK(strstr(buf, "\"network\":true") != NULL &&
           strstr(buf, "\"storage\":true") != NULL &&

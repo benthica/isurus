@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "proxy_pool.h"
+#include "ws_sse_ext.h"
 
 static int g_failures = 0;
 
@@ -301,6 +302,171 @@ static void test_live_reverse_proxy_failover(void) {
 }
 #endif
 
+static void test_ws_sse_tls_ext(void) {
+    /* 1. RFC 6455 Section 1.3 known Sec-WebSocket-Accept test vector */
+    {
+        const char *ws_key = "dGhlIHNhbXBsZSBub25jZQ==";
+        const char *expected_accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+        char accept[29];
+        char ws_req[512];
+        char ws_resp[512];
+        size_t ws_resp_len = 0u;
+
+        check(isurus_gw_ws_compute_accept(ws_key, accept) == ISURUS_WSF_OK &&
+              strcmp(accept, expected_accept) == 0,
+              "RFC 6455 Sec-WebSocket-Accept known test vector");
+
+        snprintf(ws_req, sizeof(ws_req),
+                 "GET /ws HTTP/1.1\r\n"
+                 "Host: 127.0.0.1:8080\r\n"
+                 "Upgrade: websocket\r\n"
+                 "Connection: Upgrade\r\n"
+                 "Sec-WebSocket-Key: %s\r\n"
+                 "Sec-WebSocket-Version: 13\r\n\r\n",
+                 ws_key);
+        check(isurus_gw_ws_is_upgrade_request(ws_req, strlen(ws_req)) == 1,
+              "GET /ws recognized as WebSocket upgrade request");
+        check(isurus_gw_ws_build_upgrade_response(ws_req, strlen(ws_req),
+                                                  ws_resp, sizeof(ws_resp),
+                                                  &ws_resp_len) == ISURUS_WSF_OK &&
+              strstr(ws_resp, "HTTP/1.1 101 Switching Protocols\r\n") == ws_resp &&
+              strstr(ws_resp, "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") != NULL,
+              "GET /ws -> 101 Switching Protocols with RFC 6455 Sec-WebSocket-Accept");
+    }
+
+    /* 2. Masked frame echo (TEXT, PING->PONG, PONG, CLOSE) */
+    {
+        isurus_wsf_conn conn;
+        const uint8_t mask[4] = { 0x37u, 0xFAu, 0x21u, 0x3Du };
+        const char *hello = "hello-isurus-ws";
+        uint8_t in_frame[256];
+        uint8_t out_frame[256];
+        size_t in_len = 0u, out_len = 0u, consumed = 0u;
+        isurus_wsf_event_type ev_type = ISURUS_WSF_EVENT_NONE;
+        isurus_wsf_frame_header hdr;
+
+        isurus_wsf_conn_init(&conn, ISURUS_WSF_ROLE_SERVER, ISURUS_GW_WS_MAX_FRAME);
+
+        /* Masked TEXT frame -> unmasked TEXT echo */
+        check(isurus_wsf_encode_frame(ISURUS_WSF_OP_TEXT, true, true, mask,
+                                      (const uint8_t *)hello, strlen(hello),
+                                      in_frame, sizeof(in_frame), &in_len) == ISURUS_WSF_OK,
+              "encode masked client TEXT frame");
+        check(isurus_gw_ws_echo_frame(&conn, in_frame, in_len,
+                                      out_frame, sizeof(out_frame),
+                                      &out_len, &consumed, &ev_type) == ISURUS_WSF_OK &&
+              ev_type == ISURUS_WSF_EVENT_MESSAGE &&
+              consumed == in_len &&
+              isurus_wsf_parse_frame_header(out_frame, out_len, ISURUS_WSF_ROLE_CLIENT,
+                                            ISURUS_GW_WS_MAX_FRAME, &hdr) == ISURUS_WSF_OK &&
+              !hdr.masked && hdr.opcode == ISURUS_WSF_OP_TEXT &&
+              hdr.payload_len == strlen(hello) &&
+              memcmp(out_frame + hdr.header_len, hello, strlen(hello)) == 0,
+              "masked TEXT frame echoed back unmasked");
+
+        /* Masked PING frame -> unmasked PONG with identical payload */
+        check(isurus_wsf_encode_frame(ISURUS_WSF_OP_PING, true, true, mask,
+                                      (const uint8_t *)"ping!", 5u,
+                                      in_frame, sizeof(in_frame), &in_len) == ISURUS_WSF_OK,
+              "encode masked client PING frame");
+        check(isurus_gw_ws_echo_frame(&conn, in_frame, in_len,
+                                      out_frame, sizeof(out_frame),
+                                      &out_len, &consumed, &ev_type) == ISURUS_WSF_OK &&
+              ev_type == ISURUS_WSF_EVENT_PING &&
+              isurus_wsf_parse_frame_header(out_frame, out_len, ISURUS_WSF_ROLE_CLIENT,
+                                            ISURUS_GW_WS_MAX_FRAME, &hdr) == ISURUS_WSF_OK &&
+              !hdr.masked && hdr.opcode == ISURUS_WSF_OP_PONG &&
+              hdr.payload_len == 5u &&
+              memcmp(out_frame + hdr.header_len, "ping!", 5u) == 0,
+              "masked PING frame answered with unmasked PONG");
+
+        /* Masked PONG frame -> consumed silently */
+        check(isurus_wsf_encode_frame(ISURUS_WSF_OP_PONG, true, true, mask,
+                                      (const uint8_t *)"pong", 4u,
+                                      in_frame, sizeof(in_frame), &in_len) == ISURUS_WSF_OK,
+              "encode masked client PONG frame");
+        check(isurus_gw_ws_echo_frame(&conn, in_frame, in_len,
+                                      out_frame, sizeof(out_frame),
+                                      &out_len, &consumed, &ev_type) == ISURUS_WSF_OK &&
+              ev_type == ISURUS_WSF_EVENT_PONG && out_len == 0u,
+              "masked PONG frame consumed silently");
+
+        /* Masked CLOSE frame -> unmasked CLOSE echo (1000) */
+        check(isurus_wsf_encode_close(true, mask, ISURUS_WSF_CLOSE_NORMAL, "bye",
+                                      in_frame, sizeof(in_frame), &in_len) == ISURUS_WSF_OK,
+              "encode masked client CLOSE frame");
+        check(isurus_gw_ws_echo_frame(&conn, in_frame, in_len,
+                                      out_frame, sizeof(out_frame),
+                                      &out_len, &consumed, &ev_type) == ISURUS_WSF_OK &&
+              ev_type == ISURUS_WSF_EVENT_CLOSE &&
+              conn.state == ISURUS_WSF_STATE_CLOSED &&
+              isurus_wsf_parse_frame_header(out_frame, out_len, ISURUS_WSF_ROLE_CLIENT,
+                                            ISURUS_GW_WS_MAX_FRAME, &hdr) == ISURUS_WSF_OK &&
+              !hdr.masked && hdr.opcode == ISURUS_WSF_OP_CLOSE &&
+              hdr.payload_len >= 2u &&
+              (((uint16_t)out_frame[hdr.header_len] << 8u) |
+               (uint16_t)out_frame[hdr.header_len + 1u]) == ISURUS_WSF_CLOSE_NORMAL,
+              "masked CLOSE frame answered with CLOSE 1000 echo");
+
+        isurus_wsf_conn_free(&conn);
+    }
+
+    /* 3. SSE GET /v1/events + Last-Event-ID replay */
+    {
+        isurus_gw_sse_hub_t hub;
+        char req_plain[] = "GET /v1/events HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n";
+        char req_replay[] =
+            "GET /v1/events HTTP/1.1\r\n"
+            "Host: 127.0.0.1:8080\r\n"
+            "Last-Event-ID: 1\r\n\r\n";
+        char sse_out[4096];
+        size_t sse_len = 0u;
+
+        check(isurus_gw_sse_hub_init(&hub, 16u, 16u) == ISURUS_SSE_OK,
+              "init SSE event hub");
+        check(isurus_gw_sse_hub_publish(&hub, "1", "order", "{\"id\":\"ord-1\"}", 14u, NULL, 0u) == ISURUS_SSE_OK &&
+              isurus_gw_sse_hub_publish(&hub, "2", "order", "{\"id\":\"ord-2\"}", 14u, NULL, 0u) == ISURUS_SSE_OK &&
+              isurus_gw_sse_hub_publish(&hub, "3", "alert", "{\"ok\":true}", 11u, NULL, 0u) == ISURUS_SSE_OK,
+              "publish 3 events to SSE hub");
+
+        check(isurus_gw_sse_is_events_request(req_plain, strlen(req_plain)) == 1,
+              "GET /v1/events recognized as SSE request");
+        check(isurus_gw_sse_handle_raw_request(&hub, req_plain, strlen(req_plain),
+                                               3000, sse_out, sizeof(sse_out),
+                                               &sse_len) == ISURUS_SSE_OK &&
+              strstr(sse_out, "Content-Type: text/event-stream\r\n") != NULL &&
+              strstr(sse_out, ": keepalive\n\n") != NULL,
+              "GET /v1/events returns text/event-stream with keepalive");
+
+        check(isurus_gw_sse_handle_raw_request(&hub, req_replay, strlen(req_replay),
+                                               3000, sse_out, sizeof(sse_out),
+                                               &sse_len) == ISURUS_SSE_OK &&
+              strstr(sse_out, "Content-Type: text/event-stream\r\n") != NULL &&
+              strstr(sse_out, "id: 1\n") == NULL &&
+              strstr(sse_out, "id: 2\n") != NULL &&
+              strstr(sse_out, "{\"id\":\"ord-2\"}") != NULL &&
+              strstr(sse_out, "id: 3\n") != NULL &&
+              strstr(sse_out, "event: alert\n") != NULL,
+              "GET /v1/events with Last-Event-ID: 1 replays events 2 and 3 only");
+
+        isurus_gw_sse_hub_destroy(&hub);
+    }
+
+    /* 4. Optional TLS CLI config validation */
+    {
+        isurus_gw_tls_config_t tls;
+        char err[128];
+        check(isurus_gw_tls_config_validate(&tls, NULL, NULL, err, sizeof(err)) == 0 &&
+              tls.enabled == 0,
+              "TLS config disabled when both flags omitted");
+        check(isurus_gw_tls_config_validate(&tls, "/tmp/only_cert.pem", NULL, err, sizeof(err)) != 0,
+              "TLS config rejects cert without key");
+        check(isurus_gw_tls_config_validate(&tls, "/tmp/nonexistent_cert.pem",
+                                            "/tmp/nonexistent_key.pem", err, sizeof(err)) != 0,
+              "TLS config rejects missing PEM files");
+    }
+}
+
 int main(void) {
     isurus_gw_state_t gw;
     isurus_gw_request_t req;
@@ -488,6 +654,8 @@ int main(void) {
 #ifndef _WIN32
     test_live_reverse_proxy_failover();
 #endif
+
+    test_ws_sse_tls_ext();
 
     if (g_failures > 0) {
         fprintf(stderr, "test_gateway_e2e FAILED (%d failures)\n", g_failures);

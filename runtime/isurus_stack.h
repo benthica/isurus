@@ -7,8 +7,8 @@
  * Strict ISO C99, header-only, all functions static inline, zero external
  * dependencies, no -lm required.
  *
- * Bundles isurus_rt.h plus all 52 standalone production runtime headers
- * (53 headers total). Codegen-only PQC wrapper headers that depend on
+ * Bundles isurus_rt.h plus all 53 standalone production runtime headers
+ * (54 headers total). Codegen-only PQC wrapper headers that depend on
  * generated typedefs (isurus_hybrid_sig.h, isurus_hybrid_sig_core.h,
  * isurus_mldsa.h, isurus_mlkem.h, isurus_xwing.h, isurus_xwing_core.h)
  * are intentionally excluded.
@@ -43,7 +43,7 @@
 #include "isurus_simd.h"
 #include "isurus_sketches.h"
 
-/* Network subsystem (10 headers). */
+/* Network subsystem (11 headers). */
 #ifndef ISURUS_STACK_NO_NETWORK
 #define ISURUS_STACK_HAS_NETWORK 1
 #include "isurus_dns_wire.h"
@@ -53,6 +53,7 @@
 #include "isurus_h2_proto.h"
 #include "isurus_multipart.h"
 #include "isurus_quic_h3.h"
+#include "isurus_reactor_net.h"
 #include "isurus_sse.h"
 #include "isurus_tls_server.h"
 #include "isurus_ws_full.h"
@@ -121,12 +122,12 @@
 #define ISURUS_STACK_HAS_FINTECH 0
 #endif
 
-#define ISURUS_STACK_VERSION_STR "isurus-stack-1.0.0"
+#define ISURUS_STACK_VERSION_STR "isurus-stack-1.1.0"
 
 /* Total enabled runtime headers (1 isurus_rt.h + 16 core + enabled subsystems). */
 #define ISURUS_STACK_MODULE_COUNT \
     (1 + 16 \
-     + (ISURUS_STACK_HAS_NETWORK ? 10 : 0) \
+     + (ISURUS_STACK_HAS_NETWORK ? 11 : 0) \
      + (ISURUS_STACK_HAS_STORAGE ? 9 : 0) \
      + (ISURUS_STACK_HAS_AUTH ? 7 : 0) \
      + (ISURUS_STACK_HAS_MESSAGING ? 5 : 0) \
