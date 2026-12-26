@@ -127,6 +127,18 @@ impl Type {
         matches!(self, Type::Vec(_) | Type::Chan(_) | Type::Map(_, _) | Type::Fn(_, _, _))
     }
 
+    // --- Wave 13 Track 3: Higher-Order & Closures ---
+    /// Sentinel type used for unannotated inline lambda parameters or return types
+    /// prior to type inference in the checker. Reusing `Type::Named("_")` avoids
+    /// changing exhaustive `match` arms across unrelated compiler passes.
+    pub fn infer() -> Type {
+        Type::Named("_".to_string())
+    }
+
+    pub fn is_infer(&self) -> bool {
+        matches!(self, Type::Named(n) if n == "_")
+    }
+
     /// Total number of scalar elements for a static tensor shape, if valid.
     pub fn tensor_elems(&self) -> Option<usize> {
         match self {

@@ -186,8 +186,37 @@ pub fn tree_has_symlink(root: &Path) -> Result<bool, Diagnostic> {
 }
 
 /// Content checksum for a path dependency (entry file + imported modules).
+#[allow(dead_code)]
 pub fn checksum_path_dep(entry_file: &Path) -> Result<String, Diagnostic> {
     let tree = collect_module_tree(entry_file)?;
+    Ok(hash_tree(&tree))
+}
+
+/// Content checksum for a path dependency relative to a consuming project
+/// directory. Includes the dependency's own `isurus.toml` when present and
+/// distinct from `consumer_base_dir` (so single-file deps placed inside the
+/// consumer project directory are not invalidated by edits to the consumer's
+/// manifest).
+pub fn checksum_path_dep_in_project(
+    entry_file: &Path,
+    consumer_base_dir: &Path,
+) -> Result<String, Diagnostic> {
+    let mut tree = collect_module_tree(entry_file)?;
+    let entry_dir = entry_file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let canon_entry = fs::canonicalize(entry_dir).unwrap_or_else(|_| entry_dir.to_path_buf());
+    let canon_consumer =
+        fs::canonicalize(consumer_base_dir).unwrap_or_else(|_| consumer_base_dir.to_path_buf());
+    if canon_entry != canon_consumer {
+        let dep_manifest = entry_dir.join("isurus.toml");
+        if dep_manifest.is_file() {
+            if let Ok(bytes) = fs::read(&dep_manifest) {
+                tree.insert("isurus.toml".to_string(), bytes);
+            }
+        }
+    }
     Ok(hash_tree(&tree))
 }
 

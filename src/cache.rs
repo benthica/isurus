@@ -651,6 +651,23 @@ fn feed_dir_tree(h: &mut Sha256, tag: &str, root: &Path) {
     h.update(&[0xff]);
 }
 
+fn feed_compiler_fingerprint(h: &mut Sha256, compiler_version: &str) {
+    feed(h, "compiler", compiler_version.as_bytes());
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(meta) = fs::metadata(&exe) {
+            let mut stamp = Vec::with_capacity(24);
+            stamp.extend_from_slice(&meta.len().to_le_bytes());
+            if let Ok(mtime) = meta.modified() {
+                if let Ok(dur) = mtime.duration_since(UNIX_EPOCH) {
+                    stamp.extend_from_slice(&dur.as_secs().to_le_bytes());
+                    stamp.extend_from_slice(&dur.subsec_nanos().to_le_bytes());
+                }
+            }
+            feed(h, "compiler-exe", &stamp);
+        }
+    }
+}
+
 /// Computes the build fingerprint. Returns `None` if the root source cannot be
 /// read (cache is bypassed and the compiler reports the error).
 #[allow(clippy::too_many_arguments)]
@@ -669,7 +686,7 @@ pub fn compute_fingerprint(
         return None;
     }
     let mut h = Sha256::new();
-    feed(&mut h, "compiler", compiler_version.as_bytes());
+    feed_compiler_fingerprint(&mut h, compiler_version);
     let out_norm = pkg::normalize_rel(out_path);
     feed(&mut h, "out", out_norm.as_bytes());
     feed(
@@ -700,7 +717,26 @@ pub fn compute_fingerprint(
                         base_dir.join(path)
                     };
                     feed(&mut h, "dep-name", name.as_bytes());
-                    feed_file_tree(&mut h, "dep", &full);
+                    if full.is_dir() {
+                        feed_dir_tree(&mut h, "dep-dir", &full);
+                    } else {
+                        feed_file_tree(&mut h, "dep", &full);
+                        let dep_dir = full
+                            .parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .unwrap_or_else(|| Path::new("."));
+                        let canon_dep =
+                            fs::canonicalize(dep_dir).unwrap_or_else(|_| dep_dir.to_path_buf());
+                        let canon_base =
+                            fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+                        if canon_dep != canon_base {
+                            let dep_manifest = dep_dir.join("isurus.toml");
+                            if dep_manifest.is_file() {
+                                let dm = fs::read(&dep_manifest).unwrap_or_default();
+                                feed(&mut h, "dep-manifest", &dm);
+                            }
+                        }
+                    }
                 }
             }
             feed_dir_tree(&mut h, "registry-packages", &base_dir.join(".isr").join("packages"));

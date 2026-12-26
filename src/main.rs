@@ -169,19 +169,10 @@ fn compile_to_bin(
     manifest_ctx: Option<(&Path, &manifest::Manifest)>,
     load_ctx: Option<&loader::LoadContext>,
 ) -> i32 {
-    let (module, type_info) = match load_and_check_with_policy_ctx(src_path, pol, load_ctx) {
-        Ok(m) => m,
-        Err(diags) => {
-            for d in &diags {
-                eprintln!("{}", d.format_human());
-            }
-            return 1;
-        }
-    };
-
     let pol_hdr = build_policy_header(pol);
 
-    // Incremental build cache: fingerprint all inputs before generating C.
+    // Incremental build cache: fingerprint all inputs before loading, checking,
+    // generating C, or invoking the host C compiler.
     let cache_enabled = use_cache
         && !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
     let mut flags: Vec<String> = Vec::new();
@@ -220,15 +211,26 @@ fn compile_to_bin(
         });
     let cache_path = out_path.with_extension("isurus_hash");
     let final_out = cc::target_exe_path(out_path, target);
-    if cache_enabled {
-        cache::record_mod_cache_tree(&project_root, Path::new(src_path));
-    }
     if let Some(fp) = &fingerprint {
         if cache::try_hit(&project_root, fp, &final_out) {
             let _ = fs::write(&cache_path, &fp[..16]);
             eprintln!("isurus: cached build -> {}", out_path.display());
             return 0;
         }
+    }
+
+    let (module, type_info) = match load_and_check_with_policy_ctx(src_path, pol, load_ctx) {
+        Ok(m) => m,
+        Err(diags) => {
+            for d in &diags {
+                eprintln!("{}", d.format_human());
+            }
+            return 1;
+        }
+    };
+
+    if cache_enabled {
+        cache::record_mod_cache_tree(&project_root, Path::new(src_path));
     }
 
     let mut c_code = codegen_c::emit_c_with_options(&module, &type_info, hardened, debug);
@@ -406,6 +408,7 @@ struct ParsedArgs {
     seed_opt: Option<u64>,
     seeds_opt: Option<usize>,
     no_cache: bool,
+    locked: bool,
     workspace: bool,
     positional: Vec<String>,
     pass_args: Vec<String>,
@@ -494,6 +497,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut seed_opt: Option<u64> = None;
     let mut seeds_opt: Option<usize> = None;
     let mut no_cache = false;
+    let mut locked = false;
     let mut workspace = false;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
@@ -509,6 +513,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--hardened" => hardened = true,
             "--debug" | "-g" => debug = true,
             "--no-cache" => no_cache = true,
+            "--locked" => locked = true,
             "--workspace" => workspace = true,
             "--no-manifest" => no_manifest = true,
             "--allow" if i + 1 < args.len() => {
@@ -688,6 +693,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         seed_opt,
         seeds_opt,
         no_cache,
+        locked,
         workspace,
         positional,
         pass_args,
@@ -782,17 +788,37 @@ fn resolve_manifest_path(parsed: &ParsedArgs) -> Option<PathBuf> {
     }
 }
 
-/// Verifies `isurus.lock` (when present) before `isurus build` / `isurus check` and
-/// returns the verified package import bindings for the module loader.
+/// Verifies `isurus.lock` (when present, or unconditionally when `require_lock`
+/// is true via `--locked`) before `isurus build` / `isurus check` and returns
+/// the verified package import bindings for the module loader.
 fn verify_lock_preflight(
     manifest_path: &Path,
     manifest: &manifest::Manifest,
+) -> Result<loader::LoadContext, Vec<diag::Diagnostic>> {
+    verify_lock_preflight_mode(manifest_path, manifest, false)
+}
+
+fn verify_lock_preflight_mode(
+    manifest_path: &Path,
+    manifest: &manifest::Manifest,
+    require_lock: bool,
 ) -> Result<loader::LoadContext, Vec<diag::Diagnostic>> {
     let base = manifest_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    if !base.join("isurus.lock").exists() {
+    let lock_path = base.join("isurus.lock");
+    if !lock_path.exists() {
+        if require_lock {
+            return Err(vec![diag::Diagnostic::new(
+                "E243_PKG_INVALID_LOCKFILE",
+                lock_path.to_string_lossy().as_ref(),
+                0,
+                0,
+                "isurus.lock is missing, but --locked requires a verified lockfile",
+            )
+            .with_patch("run `isurus lock` to generate isurus.lock")]);
+        }
         return Ok(loader::LoadContext::default());
     }
     let locked = lockfile::verify_lockfile(manifest_path, manifest)?;
@@ -2167,6 +2193,53 @@ fn resolve_pkg_manifest_path(manifest_opt: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("isurus.toml"))
 }
 
+fn resolve_path_dep_entry(base_dir: &Path, dep_name: &str, raw_path: &str) -> String {
+    let raw = Path::new(raw_path);
+    let full = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        base_dir.join(raw)
+    };
+    if !full.is_dir() {
+        return raw_path.to_string();
+    }
+    let dep_manifest = full.join("isurus.toml");
+    let chosen_rel = if dep_manifest.is_file() {
+        manifest::Manifest::load(&dep_manifest)
+            .ok()
+            .and_then(|m| {
+                let entry_p = full.join(&m.entry);
+                if entry_p.is_file() {
+                    Some(m.entry)
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    }
+    .or_else(|| {
+        let candidates = [
+            "lib.isr".to_string(),
+            format!("{}.isr", dep_name),
+            "src/lib.isr".to_string(),
+            "src/main.isr".to_string(),
+            "main.isr".to_string(),
+        ];
+        candidates.into_iter().find(|c| full.join(c).is_file())
+    });
+
+    if let Some(rel) = chosen_rel {
+        let base_trimmed = raw_path.trim_end_matches(['/', '\\']);
+        let rel_norm = rel.replace('\\', "/");
+        if base_trimmed.is_empty() || base_trimmed == "." {
+            return rel_norm;
+        }
+        return format!("{}/{}", base_trimmed.replace('\\', "/"), rel_norm);
+    }
+    raw_path.to_string()
+}
+
 fn cmd_add(args: &[String]) -> i32 {
     let mut name: Option<String> = None;
     let mut path_opt: Option<String> = None;
@@ -2228,10 +2301,32 @@ fn cmd_add(args: &[String]) -> i32 {
         i += 1;
     }
 
-    let Some(dep_name) = name else {
-        eprintln!("usage: isurus add <name> (--path <path> | --git <url> [--tag <t> | --branch <b> | --rev <r>] | --version <ver> [--registry <url-or-dir>]) [--manifest <isurus.toml>] [--dry-run]");
+    let Some(raw_name) = name else {
+        eprintln!("usage: isurus add <name>[@<ver>] (--path <path> | --git <url> [--tag <t> | --branch <b> | --rev <r>] | --version <ver> [--registry <url-or-dir>]) [--manifest <isurus.toml>] [--dry-run]");
         return 2;
     };
+
+    // Support `<name>@<ver>` shorthand for registry dependencies.
+    let dep_name = if let Some((n, v)) = raw_name.split_once('@') {
+        if n.is_empty() || v.is_empty() {
+            eprintln!("invalid package specifier '{}': expected <name>@<version>", raw_name);
+            return 2;
+        }
+        if path_opt.is_some() || git_opt.is_some() || version_opt.is_some() {
+            eprintln!("cannot combine '<name>@<ver>' with --path, --git, or --version");
+            return 2;
+        }
+        version_opt = Some(v.to_string());
+        n.to_string()
+    } else {
+        raw_name
+    };
+
+    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let base_dir = mp
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
 
     let has_path = path_opt.is_some();
     let has_git = git_opt.is_some();
@@ -2245,9 +2340,8 @@ fn cmd_add(args: &[String]) -> i32 {
                 eprintln!("cannot combine --path with git ref or --registry flags");
                 return 2;
             }
-            manifest::DependencySpec::Path {
-                path: path_opt.unwrap(),
-            }
+            let resolved = resolve_path_dep_entry(base_dir, &dep_name, &path_opt.unwrap());
+            manifest::DependencySpec::Path { path: resolved }
         }
         (false, true, false) => {
             if has_registry {
@@ -2297,7 +2391,6 @@ fn cmd_add(args: &[String]) -> i32 {
         }
     };
 
-    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
     let src = match fs::read_to_string(&mp) {
         Ok(s) => s,
         Err(e) => {
@@ -2326,6 +2419,31 @@ fn cmd_add(args: &[String]) -> i32 {
         rendered,
         mp.display()
     );
+
+    if let Ok(m) = manifest::Manifest::load(&mp) {
+        match lockfile::generate_lockfile(&mp, &m) {
+            Ok(locked) => {
+                println!(
+                    "locked {} dependencies in {}",
+                    locked.len(),
+                    base_dir.join("isurus.lock").display()
+                );
+            }
+            Err(diags) => {
+                if matches!(spec, manifest::DependencySpec::Path { .. }) {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    return 1;
+                }
+                eprintln!(
+                    "warning: updated {} but could not refresh isurus.lock ({})",
+                    mp.display(),
+                    diags.first().map(|d| d.message.as_str()).unwrap_or("lock failed")
+                );
+            }
+        }
+    }
     0
 }
 
@@ -2361,6 +2479,10 @@ fn cmd_remove(args: &[String]) -> i32 {
     };
 
     let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let base_dir = mp
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let src = match fs::read_to_string(&mp) {
         Ok(s) => s,
         Err(e) => {
@@ -2386,6 +2508,27 @@ fn cmd_remove(args: &[String]) -> i32 {
         return 1;
     }
     println!("removed dependency '{}' from {}", dep_name, mp.display());
+
+    let lock_path = base_dir.join("isurus.lock");
+    if lock_path.exists() {
+        if let Ok(m) = manifest::Manifest::load(&mp) {
+            match lockfile::generate_lockfile(&mp, &m) {
+                Ok(locked) => {
+                    println!(
+                        "locked {} dependencies in {}",
+                        locked.len(),
+                        lock_path.display()
+                    );
+                }
+                Err(diags) => {
+                    for d in &diags {
+                        eprintln!("{}", d.format_human());
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
     0
 }
 
@@ -3307,7 +3450,7 @@ fn main() {
             };
             let mut load_ctx = loader::LoadContext::default();
             if let (Some(mp), Some(m)) = (resolve_manifest_path(&parsed), manifest_opt.as_ref()) {
-                match verify_lock_preflight(&mp, m) {
+                match verify_lock_preflight_mode(&mp, m, parsed.locked) {
                     Ok(ctx) => load_ctx = ctx,
                     Err(diags) => {
                         print_diags(&diags, parsed.ai_mode);
@@ -4013,7 +4156,7 @@ fn main() {
             let manifest_path = resolve_manifest_path(&parsed);
             let mut load_ctx = loader::LoadContext::default();
             if let (Some(mp), Some(m)) = (manifest_path.as_deref(), manifest_opt.as_ref()) {
-                match verify_lock_preflight(mp, m) {
+                match verify_lock_preflight_mode(mp, m, parsed.locked) {
                     Ok(ctx) => load_ctx = ctx,
                     Err(diags) => {
                         print_diags(&diags, false);

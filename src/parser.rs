@@ -1877,6 +1877,60 @@ impl<'a> Parser<'a> {
                     span: tok.span,
                 })
             }
+            // --- Wave 13 Track 3: Higher-Order & Closures ---
+            // Inline lambda syntax: |x| expr, |a, b| expr, |x: T| -> U { ... }, || expr
+            TokenKind::Pipe | TokenKind::OrOr => {
+                let is_empty = tok.kind == TokenKind::OrOr;
+                self.advance();
+                let mut params = Vec::new();
+                if !is_empty {
+                    while !matches!(self.peek().kind, TokenKind::Pipe | TokenKind::Eof) {
+                        let (pname, psp) = self.expect_ident("lambda parameter name")?;
+                        let pty = if self.peek().kind == TokenKind::Colon {
+                            self.advance();
+                            self.parse_type()?
+                        } else {
+                            Type::infer()
+                        };
+                        params.push(Param {
+                            name: pname,
+                            ty: pty,
+                            span: psp,
+                        });
+                        if self.peek().kind == TokenKind::Comma {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::Pipe, "'|'");
+                }
+                let ret_ty = if self.peek().kind == TokenKind::Arrow {
+                    self.advance();
+                    self.parse_type()?
+                } else {
+                    Type::infer()
+                };
+                let body = if self.peek().kind == TokenKind::LBrace {
+                    self.parse_block()?
+                } else {
+                    let body_expr = self.parse_expr()?;
+                    let bsp = body_expr.span;
+                    vec![Stmt::Return {
+                        value: Some(body_expr),
+                        span: bsp,
+                    }]
+                };
+                Some(Expr {
+                    kind: ExprKind::Closure {
+                        params,
+                        ret_ty,
+                        uses: Vec::new(),
+                        body,
+                    },
+                    span: tok.span,
+                })
+            }
             TokenKind::Match => {
                 self.advance();
                 let scrutinee = self.parse_expr_no_struct()?;
