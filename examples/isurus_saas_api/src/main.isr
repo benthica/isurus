@@ -1,0 +1,613 @@
+mod isurus_saas_api
+
+// Production-Style Multi-Tenant SaaS Order API (`isurus_saas_api`)
+//
+// Pure Isurus (`.isr`) end-to-end reference service combining:
+//   - Typed JSON models (`#[derive(Json)]`) for orders, tenants, query plans, and RFC 9457 errors
+//   - Parameterized PostgreSQL SQL query generation (`$1, $2, ...`) with SQLi identifier allowlist
+//   - Strict multi-tenant isolation checks (cross-tenant access denied with HTTP 403 Problem Details)
+//   - RFC 9457 (`application/problem+json`) structured error responses
+//   - Formal `pre`/`post` contracts on pricing & pagination math (`#[no_heap]`)
+//   - Built-in `pub fn test_*()` unit tests and `pub fn main()` entrypoint
+
+// ---------------------------------------------------------------------------
+// Typed JSON Models (`#[derive(Json)]`)
+// ---------------------------------------------------------------------------
+
+#[derive(Json)]
+pub enum OrderStatus {
+    Pending,
+    Confirmed(i64),
+    Cancelled(str),
+}
+
+#[derive(Json)]
+pub struct SaaSOrder {
+    id: str,
+    tenant_id: str,
+    customer_email: str,
+    qty: i64,
+    unit_price_cents: i64,
+    total_cents: i64,
+    status: OrderStatus,
+}
+
+#[derive(Json)]
+pub struct QueryPlan {
+    sql: str,
+    params: vec[str],
+    param_count: i64,
+}
+
+#[derive(Json)]
+pub struct ProblemDetails {
+    type_uri: str,
+    title: str,
+    status: i64,
+    detail: str,
+    instance: str,
+}
+
+#[derive(Json)]
+pub struct ApiResponse {
+    status: i64,
+    content_type: str,
+    body: str,
+    query_sql: str,
+}
+
+// ---------------------------------------------------------------------------
+// Pure #[no_heap] Verified Domain Math
+// ---------------------------------------------------------------------------
+
+#[no_heap]
+pub fn compute_order_total(qty: i64, unit_price_cents: i64, discount_cents: i64) -> i64
+    uses []
+    pre qty >= 1 && qty <= 10000
+    pre unit_price_cents >= 0 && unit_price_cents <= 10000000
+    pre discount_cents >= 0 && discount_cents <= 10000000
+    post (total) => total >= 0
+{
+    let gross: i64 = qty * unit_price_cents
+    if discount_cents >= gross {
+        return 0
+    }
+    return gross - discount_cents
+}
+
+#[no_heap]
+pub fn is_valid_page(limit: i64, offset: i64) -> bool
+    uses []
+    post (ok) => ok == (limit >= 1 && limit <= 1000 && offset >= 0 && offset <= 1000000)
+{
+    return limit >= 1 && limit <= 1000 && offset >= 0 && offset <= 1000000
+}
+
+// ---------------------------------------------------------------------------
+// Identifier Validation & Parameterized SQL Builders (PostgreSQL $1..$N)
+// ---------------------------------------------------------------------------
+
+pub fn has_sql_injection_token(s: str) -> bool
+    uses []
+{
+    return str_contains(s, ";")
+        || str_contains(s, "--")
+        || str_contains(s, "/*")
+        || str_contains(s, "*/")
+        || str_contains(s, "'")
+        || str_contains(s, "\"")
+        || str_contains(s, "`")
+        || str_contains(s, "\\")
+        || str_contains(s, " ")
+        || str_contains(s, "\t")
+        || str_contains(s, "\r")
+        || str_contains(s, "\n")
+}
+
+fn is_ascii_alpha(ch: str) -> bool
+    uses []
+{
+    return str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", ch)
+}
+
+fn is_ascii_digit(ch: str) -> bool
+    uses []
+{
+    return str_contains("0123456789", ch)
+}
+
+pub fn is_safe_identifier(ident: str) -> bool
+    uses []
+{
+    let n = str_len(ident)
+    if n <= 0 || n > 63 {
+        return false
+    }
+    if has_sql_injection_token(ident) {
+        return false
+    }
+    let first = str_slice(ident, 0, 1)
+    if !is_ascii_alpha(first) && !str_eq(first, "_") {
+        return false
+    }
+    let mut i = 1
+    while i < n {
+        let ch = str_slice(ident, i, i + 1)
+        if !is_ascii_alpha(ch) && !is_ascii_digit(ch) && !str_eq(ch, "_") {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn is_safe_tenant_id(tenant_id: str) -> bool
+    uses []
+{
+    let n = str_len(tenant_id)
+    if n <= 0 || n > 64 {
+        return false
+    }
+    if has_sql_injection_token(tenant_id) {
+        return false
+    }
+    let mut i = 0
+    while i < n {
+        let ch = str_slice(tenant_id, i, i + 1)
+        if !is_ascii_alpha(ch) && !is_ascii_digit(ch) && !str_eq(ch, "_") && !str_eq(ch, "-") {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn sql_list_tenant_orders(tenant_id: str, limit: i64, offset: i64) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_tenant_id(tenant_id) {
+        return Err("invalid tenant_id")
+    }
+    if !is_valid_page(limit, offset) {
+        return Err("pagination out of bounds")
+    }
+    let mut params: vec[str] = vec[str]()
+    params.push(tenant_id)
+    params.push(i64_to_str(limit))
+    params.push(i64_to_str(offset))
+    let sql = "SELECT id, tenant_id, customer_email, qty, unit_price_cents, total_cents FROM orders WHERE tenant_id = $1 ORDER BY id ASC LIMIT $2 OFFSET $3"
+    return Ok(QueryPlan {
+        sql: sql,
+        params: params,
+        param_count: 3,
+    })
+}
+
+pub fn sql_get_tenant_order(tenant_id: str, order_id: str) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_tenant_id(tenant_id) {
+        return Err("invalid tenant_id")
+    }
+    if str_len(order_id) == 0 || has_sql_injection_token(order_id) {
+        return Err("invalid order_id")
+    }
+    let mut params: vec[str] = vec[str]()
+    params.push(tenant_id)
+    params.push(order_id)
+    let sql = "SELECT id, tenant_id, customer_email, qty, unit_price_cents, total_cents FROM orders WHERE tenant_id = $1 AND id = $2 LIMIT 1"
+    return Ok(QueryPlan {
+        sql: sql,
+        params: params,
+        param_count: 2,
+    })
+}
+
+pub fn sql_insert_order(order: SaaSOrder) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_tenant_id(order.tenant_id) {
+        return Err("invalid tenant_id")
+    }
+    if str_len(order.id) == 0 {
+        return Err("missing order id")
+    }
+    let mut params: vec[str] = vec[str]()
+    params.push(order.id)
+    params.push(order.tenant_id)
+    params.push(order.customer_email)
+    params.push(i64_to_str(order.qty))
+    params.push(i64_to_str(order.unit_price_cents))
+    params.push(i64_to_str(order.total_cents))
+    let sql = "INSERT INTO orders (id, tenant_id, customer_email, qty, unit_price_cents, total_cents) VALUES ($1, $2, $3, $4, $5, $6)"
+    return Ok(QueryPlan {
+        sql: sql,
+        params: params,
+        param_count: 6,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// RFC 9457 Problem Details & Tenant Isolation Guard
+// ---------------------------------------------------------------------------
+
+pub fn problem_json(status: i64, title: str, detail: str, instance: str) -> ApiResponse
+    uses []
+{
+    let p = ProblemDetails {
+        type_uri: "about:blank",
+        title: title,
+        status: status,
+        detail: detail,
+        instance: instance,
+    }
+    let e_type = json_escape(p.type_uri)
+    let e_title = json_escape(p.title)
+    let e_detail = json_escape(p.detail)
+    let e_instance = json_escape(p.instance)
+    let body = f"{{\"type\":\"{e_type}\",\"title\":\"{e_title}\",\"status\":{status},\"detail\":\"{e_detail}\",\"instance\":\"{e_instance}\"}}"
+    return ApiResponse {
+        status: status,
+        content_type: "application/problem+json",
+        body: body,
+        query_sql: "",
+    }
+}
+
+pub fn check_tenant_access(caller_tenant: str, path_tenant: str, instance: str) -> res[str, ApiResponse]
+    uses []
+{
+    if !is_safe_tenant_id(caller_tenant) {
+        return Err(problem_json(401, "Unauthorized", "missing or invalid tenant credential", instance))
+    }
+    if !is_safe_tenant_id(path_tenant) {
+        return Err(problem_json(400, "Bad Request", "invalid tenant identifier in path", instance))
+    }
+    if !str_eq(caller_tenant, path_tenant) {
+        return Err(problem_json(403, "Forbidden", "cross-tenant access denied", instance))
+    }
+    return Ok(caller_tenant)
+}
+
+pub fn is_unsafe_path(path: str) -> bool
+    uses []
+{
+    return !str_starts_with(path, "/")
+        || str_contains(path, "..")
+        || str_contains(path, "\\")
+        || str_contains(path, "%2e")
+        || str_contains(path, "%2E")
+        || str_contains(path, "%00")
+        || str_contains(path, "\r")
+        || str_contains(path, "\n")
+}
+
+// ---------------------------------------------------------------------------
+// Order Payload Validation & API Dispatch
+// ---------------------------------------------------------------------------
+
+pub fn parse_and_build_order(raw_json: str, tenant_id: str) -> res[SaaSOrder, str]
+    uses []
+{
+    let mut order_id = ""
+    match json_get(raw_json, "id") {
+        Some(v) => { order_id = str_trim(v) }
+        None => return Err("missing required field: id"),
+    }
+    if str_len(order_id) == 0 || str_len(order_id) > 64 {
+        return Err("invalid order id length")
+    }
+    let mut email = ""
+    match json_get(raw_json, "customer_email") {
+        Some(v) => { email = str_trim(v) }
+        None => return Err("missing required field: customer_email"),
+    }
+    if !str_contains(email, "@") || str_len(email) > 128 {
+        return Err("invalid customer_email")
+    }
+    let mut qty_i64: i64 = 0
+    match json_get(raw_json, "qty") {
+        Some(v) => {
+            match json_parse_i64(str_trim(v)) {
+                Ok(n) => { qty_i64 = n }
+                Err(_e) => return Err("qty must be an integer"),
+            }
+        }
+        None => return Err("missing required field: qty"),
+    }
+    if qty_i64 < 1 || qty_i64 > 10000 {
+        return Err("qty must be in 1..=10000")
+    }
+    let mut price_i64: i64 = 0
+    match json_get(raw_json, "unit_price_cents") {
+        Some(v) => {
+            match json_parse_i64(str_trim(v)) {
+                Ok(n) => { price_i64 = n }
+                Err(_e) => return Err("unit_price_cents must be an integer"),
+            }
+        }
+        None => return Err("missing required field: unit_price_cents"),
+    }
+    if price_i64 < 0 || price_i64 > 10000000 {
+        return Err("unit_price_cents out of bounds")
+    }
+    let mut discount_i64: i64 = 0
+    match json_get(raw_json, "discount_cents") {
+        Some(v) => {
+            match json_parse_i64(str_trim(v)) {
+                Ok(n) => { discount_i64 = n }
+                Err(_e) => return Err("discount_cents must be an integer"),
+            }
+        }
+        None => { discount_i64 = 0 }
+    }
+    if discount_i64 < 0 || discount_i64 > 10000000 {
+        return Err("discount_cents out of bounds")
+    }
+
+    let total = compute_order_total(qty_i64, price_i64, discount_i64)
+    return Ok(SaaSOrder {
+        id: order_id,
+        tenant_id: tenant_id,
+        customer_email: email,
+        qty: qty_i64,
+        unit_price_cents: price_i64,
+        total_cents: total,
+        status: OrderStatus.Confirmed(total),
+    })
+}
+
+pub fn handle_api_request(
+    method: str,
+    path: str,
+    caller_tenant: str,
+    body: str,
+    service_name: str,
+) -> ApiResponse
+    uses []
+{
+    if is_unsafe_path(path) {
+        return problem_json(400, "Bad Request", "invalid or unsafe request path", path)
+    }
+    if http_route_match("/healthz", path) {
+        if !str_eq(method, "GET") {
+            return problem_json(405, "Method Not Allowed", "GET required for /healthz", path)
+        }
+        let esc = json_escape(service_name)
+        return ApiResponse {
+            status: 200,
+            content_type: "application/json; charset=utf-8",
+            body: f"{{\"status\":\"ok\",\"service\":\"{esc}\"}}",
+            query_sql: "",
+        }
+    }
+    if http_route_match("/api/v1/tenants/:tenant_id/orders/:id", path) {
+        if !str_eq(method, "GET") {
+            return problem_json(405, "Method Not Allowed", "GET required for order lookup", path)
+        }
+        let mut path_tenant = ""
+        match http_route_param("/api/v1/tenants/:tenant_id/orders/:id", path, "tenant_id") {
+            Some(t) => { path_tenant = t }
+            None => return problem_json(400, "Bad Request", "tenant_id missing", path),
+        }
+        match check_tenant_access(caller_tenant, path_tenant, path) {
+            Ok(_t) => {}
+            Err(resp) => return resp,
+        }
+        let mut order_id = ""
+        match http_route_param("/api/v1/tenants/:tenant_id/orders/:id", path, "id") {
+            Some(id) => { order_id = id }
+            None => return problem_json(404, "Not Found", "order id missing", path),
+        }
+        match sql_get_tenant_order(path_tenant, order_id) {
+            Ok(plan) => {
+                let total = compute_order_total(2, 2500, 500)
+                let rec = SaaSOrder {
+                    id: order_id,
+                    tenant_id: path_tenant,
+                    customer_email: "buyer@acme.example",
+                    qty: 2,
+                    unit_price_cents: 2500,
+                    total_cents: total,
+                    status: OrderStatus.Confirmed(total),
+                }
+                return ApiResponse {
+                    status: 200,
+                    content_type: "application/json; charset=utf-8",
+                    body: SaaSOrder_to_json(rec),
+                    query_sql: plan.sql,
+                }
+            }
+            Err(err) => return problem_json(400, "Bad Request", err, path),
+        }
+    }
+    if http_route_match("/api/v1/tenants/:tenant_id/orders", path) {
+        let mut path_tenant = ""
+        match http_route_param("/api/v1/tenants/:tenant_id/orders", path, "tenant_id") {
+            Some(t) => { path_tenant = t }
+            None => return problem_json(400, "Bad Request", "tenant_id missing", path),
+        }
+        match check_tenant_access(caller_tenant, path_tenant, path) {
+            Ok(_t) => {}
+            Err(resp) => return resp,
+        }
+        if str_eq(method, "GET") {
+            match sql_list_tenant_orders(path_tenant, 25, 0) {
+                Ok(plan) => {
+                    return ApiResponse {
+                        status: 200,
+                        content_type: "application/json; charset=utf-8",
+                        body: QueryPlan_to_json(plan),
+                        query_sql: plan.sql,
+                    }
+                }
+                Err(err) => return problem_json(400, "Bad Request", err, path),
+            }
+        }
+        if str_eq(method, "POST") {
+            match parse_and_build_order(body, path_tenant) {
+                Ok(order) => {
+                    match sql_insert_order(order) {
+                        Ok(plan) => {
+                            return ApiResponse {
+                                status: 201,
+                                content_type: "application/json; charset=utf-8",
+                                body: SaaSOrder_to_json(order),
+                                query_sql: plan.sql,
+                            }
+                        }
+                        Err(err) => return problem_json(400, "Bad Request", err, path),
+                    }
+                }
+                Err(err) => return problem_json(400, "Bad Request", err, path),
+            }
+        }
+        return problem_json(405, "Method Not Allowed", "GET or POST required", path)
+    }
+    return problem_json(404, "Not Found", "route not found", path)
+}
+
+// ---------------------------------------------------------------------------
+// Built-in Unit Tests (run via `isurus test`)
+// ---------------------------------------------------------------------------
+
+pub fn test_tenant_isolation_and_rfc9457() {
+    let denied = handle_api_request(
+        "GET",
+        "/api/v1/tenants/tenant-b/orders",
+        "tenant-a",
+        "",
+        "isurus-saas-api",
+    )
+    assert_eq(denied.status, 403)
+    assert_str_eq(denied.content_type, "application/problem+json")
+    assert(str_contains(denied.body, "\"title\":\"Forbidden\""))
+    assert(str_contains(denied.body, "cross-tenant access denied"))
+
+    let unauth = handle_api_request(
+        "GET",
+        "/api/v1/tenants/tenant-a/orders",
+        "",
+        "",
+        "isurus-saas-api",
+    )
+    assert_eq(unauth.status, 401)
+    assert_str_eq(unauth.content_type, "application/problem+json")
+}
+
+pub fn test_create_order_emits_parameterized_sql() {
+    let payload = "{\"id\":\"ord-501\",\"customer_email\":\"ops@acme.io\",\"qty\":3,\"unit_price_cents\":1500,\"discount_cents\":500}"
+    let resp = handle_api_request(
+        "POST",
+        "/api/v1/tenants/acme/orders",
+        "acme",
+        payload,
+        "isurus-saas-api",
+    )
+    assert_eq(resp.status, 201)
+    assert(str_contains(resp.body, "\"id\":\"ord-501\""))
+    assert(str_contains(resp.body, "\"total_cents\":4000"))
+    assert(str_contains(resp.query_sql, "INSERT INTO orders"))
+    assert(str_contains(resp.query_sql, "$1, $2, $3, $4, $5, $6"))
+}
+
+pub fn test_list_and_get_order_sql_plans() {
+    let list_resp = handle_api_request(
+        "GET",
+        "/api/v1/tenants/acme/orders",
+        "acme",
+        "",
+        "isurus-saas-api",
+    )
+    assert_eq(list_resp.status, 200)
+    assert(str_contains(list_resp.query_sql, "WHERE tenant_id = $1"))
+    assert(str_contains(list_resp.query_sql, "LIMIT $2 OFFSET $3"))
+
+    let get_resp = handle_api_request(
+        "GET",
+        "/api/v1/tenants/acme/orders/ord-9",
+        "acme",
+        "",
+        "isurus-saas-api",
+    )
+    assert_eq(get_resp.status, 200)
+    assert(str_contains(get_resp.query_sql, "WHERE tenant_id = $1 AND id = $2"))
+    match SaaSOrder_from_json(get_resp.body) {
+        Ok(decoded) => {
+            assert_str_eq(decoded.id, "ord-9")
+            assert_str_eq(decoded.tenant_id, "acme")
+            assert_eq(decoded.total_cents, 4500)
+        }
+        Err(_e) => assert(false),
+    }
+}
+
+pub fn test_security_guards_path_traversal_and_sqli() {
+    let trav = handle_api_request(
+        "GET",
+        "/api/v1/../etc/passwd",
+        "acme",
+        "",
+        "isurus-saas-api",
+    )
+    assert_eq(trav.status, 400)
+    assert_str_eq(trav.content_type, "application/problem+json")
+
+    match sql_list_tenant_orders("acme; DROP TABLE orders;--", 10, 0) {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "invalid tenant_id")),
+    }
+
+    match sql_get_tenant_order("acme", "ord-1' OR '1'='1") {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "invalid order_id")),
+    }
+
+    assert(is_safe_identifier("orders"))
+    assert(!is_safe_identifier("orders; --"))
+    assert_eq(compute_order_total(1, 500, 999), 0)
+    assert(!is_valid_page(0, 0))
+    assert(is_valid_page(25, 0))
+}
+
+// ---------------------------------------------------------------------------
+// Entrypoint
+// ---------------------------------------------------------------------------
+
+pub fn main() -> i64
+    uses [IO, Env]
+{
+    let mut service_name = "isurus-saas-api"
+    match env_get("SAAS_API_NAME") {
+        Some(v) => {
+            let trimmed = str_trim(v)
+            if str_len(trimmed) > 0 {
+                service_name = trimmed
+            }
+        }
+        None => {}
+    }
+
+    let r_health = handle_api_request("GET", "/healthz", "acme", "", service_name)
+    assert_eq(r_health.status, 200)
+
+    let r_list = handle_api_request("GET", "/api/v1/tenants/acme/orders", "acme", "", service_name)
+    assert_eq(r_list.status, 200)
+
+    let body = "{\"id\":\"ord-1001\",\"customer_email\":\"alice@acme.io\",\"qty\":3,\"unit_price_cents\":1500,\"discount_cents\":500}"
+    let r_create = handle_api_request("POST", "/api/v1/tenants/acme/orders", "acme", body, service_name)
+    assert_eq(r_create.status, 201)
+
+    let r_cross = handle_api_request("GET", "/api/v1/tenants/globex/orders", "acme", "", service_name)
+    assert_eq(r_cross.status, 403)
+    assert_str_eq(r_cross.content_type, "application/problem+json")
+
+    let r_trav = handle_api_request("GET", "/api/v1/../etc/passwd", "acme", "", service_name)
+    assert_eq(r_trav.status, 400)
+
+    print(f"isurus_saas_api: service={service_name}")
+    print(f"isurus_saas_api: create_status={r_create.status} sql={r_create.query_sql}")
+    print(f"isurus_saas_api: cross_tenant_status={r_cross.status} content_type={r_cross.content_type}")
+    print("isurus_saas_api: all checks passed")
+    return 0
+}
