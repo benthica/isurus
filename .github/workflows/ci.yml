@@ -281,6 +281,21 @@ jobs:
           if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_heap_prof.c" ]; then
             gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -fsanitize=address,undefined -pthread -Iruntime tests/test_heap_prof.c -o /tmp/test_heap_prof && /tmp/test_heap_prof
           fi
+          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_tls_server.c" ] && [ -f /usr/include/openssl/ssl.h ]; then
+            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_TLS_ENABLE_OPENSSL -fsanitize=address,undefined -pthread -Iruntime tests/test_tls_server.c -lssl -lcrypto -o /tmp/test_tls_server && /tmp/test_tls_server
+          fi
+          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_h2_proto.c" ]; then
+            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_h2_proto.c -o /tmp/test_h2_proto && /tmp/test_h2_proto
+          fi
+          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_rt_audited_bridge.c" ]; then
+            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_rt_audited_bridge.c -o /tmp/test_rt_audited_bridge_default && /tmp/test_rt_audited_bridge_default
+            if [ -f "runtime/vendor/monocypher.c" ]; then
+              gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_USE_AUDITED_CRYPTO -fsanitize=address,undefined -Iruntime tests/test_rt_audited_bridge.c runtime/vendor/monocypher.c -o /tmp/test_rt_audited_bridge_audited && /tmp/test_rt_audited_bridge_audited
+            fi
+          fi
+          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_prod_runtime_e2e.c" ] && [ -f "runtime/vendor/monocypher.c" ]; then
+            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -fsanitize=address,undefined -pthread -Iruntime tests/test_prod_runtime_e2e.c runtime/vendor/monocypher.c -lm -o /tmp/test_prod_runtime_e2e && /tmp/test_prod_runtime_e2e
+          fi
       - name: Smoke-test CycloneDX SBOM generator (determinism & schema)
         run: |
           set -eu

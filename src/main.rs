@@ -41,7 +41,6 @@ mod sha256;
 #[allow(dead_code)]
 mod simd;
 mod tester;
-#[allow(dead_code)]
 mod workspace;
 
 use std::env;
@@ -68,7 +67,7 @@ fn print_usage() {
     eprintln!("  isurus fmt [--check | --stdout] <file.isr>");
     eprintln!("  isurus doc <file.isr> [--out <path>]");
     eprintln!("  isurus bindgen <header.h> --cap <cap_name> [--out <file.isr>] [--mod <name>]");
-    eprintln!("  isurus check [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus check [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
     eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
     eprintln!("  isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]");
@@ -407,6 +406,7 @@ struct ParsedArgs {
     seed_opt: Option<u64>,
     seeds_opt: Option<usize>,
     no_cache: bool,
+    workspace: bool,
     positional: Vec<String>,
     pass_args: Vec<String>,
 }
@@ -494,6 +494,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut seed_opt: Option<u64> = None;
     let mut seeds_opt: Option<usize> = None;
     let mut no_cache = false;
+    let mut workspace = false;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
     let mut i = 0;
@@ -508,6 +509,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--hardened" => hardened = true,
             "--debug" | "-g" => debug = true,
             "--no-cache" => no_cache = true,
+            "--workspace" => workspace = true,
             "--no-manifest" => no_manifest = true,
             "--allow" if i + 1 < args.len() => {
                 allow = Some(args[i + 1].clone());
@@ -686,6 +688,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         seed_opt,
         seeds_opt,
         no_cache,
+        workspace,
         positional,
         pass_args,
     }
@@ -3153,6 +3156,142 @@ fn main() {
         }
         "check" => {
             let parsed = parse_common_args(&args[2..]);
+            if parsed.workspace {
+                let root_manifest = if let Some(mp) = &parsed.manifest_opt {
+                    PathBuf::from(mp)
+                } else {
+                    match env::current_dir().ok().and_then(|d| discover_manifest(&d)) {
+                        Some(p) => p,
+                        None => {
+                            let d = diag::Diagnostic::new(
+                                "E213_INVALID_MANIFEST",
+                                "isurus.toml",
+                                0,
+                                0,
+                                "no root isurus.toml found in current or parent directories for --workspace",
+                            );
+                            print_diags(&[d], parsed.ai_mode);
+                            exit(1);
+                        }
+                    }
+                };
+                let root_str = root_manifest.to_string_lossy().to_string();
+                let src = match fs::read_to_string(&root_manifest) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let d = diag::Diagnostic::new(
+                            "E001_IO_ERROR",
+                            &root_str,
+                            0,
+                            0,
+                            format!("failed to read workspace manifest: {}", e),
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_cfg = match workspace::parse_workspace_section(&root_str, &src) {
+                    Ok(Some(cfg)) => cfg,
+                    Ok(None) => {
+                        let d = diag::Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            &root_str,
+                            0,
+                            0,
+                            "no [workspace] section found in root manifest",
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_root = root_manifest
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let members = match workspace::resolve_workspace_members(ws_root, &ws_cfg) {
+                    Ok(m) => m,
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let mut passed = 0usize;
+                let mut failed = 0usize;
+                let mut all_diags: Vec<diag::Diagnostic> = Vec::new();
+                for member_dir in &members {
+                    let member_manifest = member_dir.join("isurus.toml");
+                    let member_rel = member_dir
+                        .strip_prefix(ws_root)
+                        .unwrap_or(member_dir)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let m = match manifest::Manifest::load(&member_manifest) {
+                        Ok(m) => m,
+                        Err(d) => {
+                            failed += 1;
+                            if parsed.ai_mode {
+                                all_diags.push(d);
+                            } else {
+                                eprintln!("{}", d.format_human());
+                            }
+                            continue;
+                        }
+                    };
+                    let load_ctx = match verify_lock_preflight(&member_manifest, &m) {
+                        Ok(ctx) => ctx,
+                        Err(diags) => {
+                            failed += 1;
+                            if parsed.ai_mode {
+                                all_diags.extend(diags);
+                            } else {
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    let entry = m.entry_path(&member_manifest).to_string_lossy().to_string();
+                    let pol = m.merge_policy(parsed.allow.as_deref(), parsed.deny.as_deref());
+                    match load_and_check_with_policy_ctx(&entry, &pol, Some(&load_ctx)) {
+                        Ok(_) => {
+                            passed += 1;
+                            if !parsed.ai_mode {
+                                println!("ok: {} ({})", member_rel, entry);
+                            }
+                        }
+                        Err(diags) => {
+                            failed += 1;
+                            if parsed.ai_mode {
+                                all_diags.extend(diags);
+                            } else {
+                                eprintln!("fail: {} ({})", member_rel, entry);
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                        }
+                    }
+                }
+                if parsed.ai_mode {
+                    println!("{}", diag::format_json_report(&all_diags));
+                } else {
+                    println!(
+                        "workspace check: {} passed, {} failed ({} total)",
+                        passed,
+                        failed,
+                        members.len()
+                    );
+                }
+                if failed > 0 {
+                    exit(1);
+                }
+                return;
+            }
             let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
