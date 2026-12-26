@@ -18,6 +18,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   build-release:
     strategy:
@@ -34,20 +37,6 @@ jobs:
             asset: isurus-linux-arm64
             archive: tar.gz
             timeout: 12
-          # Cross-compile ARM64 on macos-15-intel to avoid macos-latest queue timeouts.
-          - os: macos-15-intel
-            target: aarch64-apple-darwin
-            asset: isurus-macos-arm64
-            archive: tar.gz
-            cross: true
-            timeout: 15
-          # macos-15-intel serves Intel x86_64; if unavailable or queued, fallback to
-          # cross-compiling x86_64-apple-darwin from an ARM64 macOS runner (macos-latest / macos-14).
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            asset: isurus-macos-x86_64
-            archive: tar.gz
-            timeout: 15
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: isurus-windows-x86_64
@@ -62,16 +51,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/${{ matrix.target }}/
-          key: ${{ matrix.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
-          restore-keys: |
-            ${{ matrix.os }}-${{ matrix.target }}-cargo-
       - name: Verify tag matches Cargo.toml version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -89,14 +68,9 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe=isurus.exe; fi
           cp "target/${{ matrix.target }}/release/$exe" LICENSE examples/hello.isr dist/
           cd dist
-          if [[ "${{ matrix.cross || false }}" == "true" ]]; then
-            file "./$exe"
-            file "./$exe" | grep -qi "arm64"
-          else
-            "./$exe" --version
-            "./$exe" check hello.isr
-            test "$("./$exe" run hello.isr | tr -d '\r')" = "hello from Isurus v0.1"
-          fi
+          "./$exe" --version
+          "./$exe" check hello.isr
+          test "$("./$exe" run hello.isr | tr -d '\r')" = "hello from Isurus v0.1"
       - name: Archive Unix distribution
         if: matrix.archive == 'tar.gz'
         run: tar -czf "${{ matrix.asset }}.tar.gz" -C dist isurus LICENSE hello.isr
@@ -108,6 +82,44 @@ jobs:
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  # Single macOS runner builds BOTH arm64 (native) and x86_64 (cross), cutting macOS billing in half.
+  build-release-macos:
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build and archive both macOS arm64 & x86_64
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+
+          mkdir -p dist-arm64 dist-x64
+          cp target/aarch64-apple-darwin/release/isurus LICENSE examples/hello.isr dist-arm64/
+          cp target/x86_64-apple-darwin/release/isurus LICENSE examples/hello.isr dist-x64/
+
+          (cd dist-arm64 && ./isurus --version && ./isurus check hello.isr && test "$(./isurus run hello.isr | tr -d '\r')" = "hello from Isurus v0.1")
+          file dist-x64/isurus | grep -qi "x86_64"
+
+          tar -czf isurus-macos-arm64.tar.gz -C dist-arm64 isurus LICENSE hello.isr
+          tar -czf isurus-macos-x86_64.tar.gz -C dist-x64 isurus LICENSE hello.isr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isurus-macos-arm64
+          path: isurus-macos-arm64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isurus-macos-x86_64
+          path: isurus-macos-x86_64.tar.gz
           if-no-files-found: error
 
   build-vscode:
@@ -174,7 +186,7 @@ jobs:
 
   draft:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build-release, build-vscode]
+    needs: [build-release, build-release-macos, build-vscode]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
