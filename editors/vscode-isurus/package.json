@@ -1,0 +1,110 @@
+{
+  "name": "vscode-isurus",
+  "displayName": "Isurus Language Support",
+  "description": "Syntax highlighting, snippets, and zero-dependency LSP integration (diagnostics, hover, completion, go-to-definition, document symbols, inlay hints, and formatting) for the Isurus systems language.",
+  "version": "3.2.0",
+  "publisher": "benthica",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Formatters",
+    "Linters"
+  ],
+  "keywords": [
+    "isurus",
+    "isr",
+    "systems",
+    "capabilities",
+    "contracts",
+    "lsp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/benthica/isurus.git",
+    "directory": "editors/vscode-isurus"
+  },
+  "homepage": "https://benthica.github.io/isurus/",
+  "bugs": {
+    "url": "https://github.com/benthica/isurus/issues"
+  },
+  "activationEvents": [
+    "onLanguage:isurus"
+  ],
+  "main": "./src/extension.js",
+  "scripts": {
+    "check": "node --check src/extension.js",
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting and snippets are available in untrusted workspaces. Spawning `isurus lsp` requires a trusted workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "isurus",
+        "aliases": [
+          "Isurus",
+          "isurus"
+        ],
+        "extensions": [
+          ".isr"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "isurus",
+        "scopeName": "source.isurus",
+        "path": "./syntaxes/isurus.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "isurus",
+        "path": "./snippets/isurus.json"
+      }
+    ],
+    "configuration": {
+      "title": "Isurus",
+      "properties": {
+        "isurus.lsp.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the built-in `isurus lsp` language server over stdio."
+        },
+        "isurus.lsp.path": {
+          "type": "string",
+          "scope": "machine",
+          "default": "isurus",
+          "description": "Path to the `isurus` compiler binary (defaults to searching PATH)."
+        },
+        "isurus.formatOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically format `.isr` documents via `textDocument/formatting` on save."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "isurus.restartLsp",
+        "title": "Isurus: Restart Language Server"
+      },
+      {
+        "command": "isurus.formatDocument",
+        "title": "Isurus: Format Document"
+      }
+    ]
+  }
+}

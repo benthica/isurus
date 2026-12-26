@@ -55,6 +55,7 @@ const VALID_CAPS: &[&str] = &[
     "IO",
     "FS.Read",
     "FS.Write",
+    "Net",
     "Net.Http",
     "Net.Https",
     "Net.Listen",
@@ -1472,6 +1473,38 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             params: vec![Type::Str, Type::Str],
             ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
             uses: vec!["Net.Http".to_string()],
+        },
+    );
+    fns.insert(
+        "pg_query".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64, Type::Str, Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "redis_cmd".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64, Type::Str, Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_live_request".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64, Type::Str, Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_live_post_json".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64, Type::Str, Type::Str],
+            ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net".to_string()],
         },
     );
     fns.insert(
@@ -3923,7 +3956,16 @@ impl<'a> FnChecker<'a> {
             Stmt::Return { value, span } => match value {
                 Some(expr) => {
                     let expected = self.ret_ty.clone();
-                    if let Some(actual) = self.check_expr(expr, Some(&expected)) {
+                    let expected_opt = if expected.is_infer() {
+                        None
+                    } else {
+                        Some(&expected)
+                    };
+                    if let Some(actual) = self.check_expr(expr, expected_opt) {
+                        // --- Wave 13 Track 3: Higher-Order & Closures ---
+                        if self.ret_ty.is_infer() {
+                            self.ret_ty = actual.clone();
+                        }
                         if !self.current_post.is_empty() {
                             if let Some(ret_iv) = self.eval_interval(expr) {
                                 let mut post_env: HashMap<String, Interval> = self
@@ -5184,6 +5226,10 @@ impl<'a> FnChecker<'a> {
                                         | "fs_write_atomic"
                                         | "http_get"
                                         | "http_post"
+                                        | "pg_query"
+                                        | "redis_cmd"
+                                        | "http_live_request"
+                                        | "http_live_post_json"
                                         | "proc_run"
                                         | "proc_status"
                                         | "env_get"
@@ -5231,6 +5277,10 @@ impl<'a> FnChecker<'a> {
                                         | "fs_list_dir"
                                         | "http_get"
                                         | "http_post"
+                                        | "pg_query"
+                                        | "redis_cmd"
+                                        | "http_live_request"
+                                        | "http_live_post_json"
                                 );
                                 if is_priv_sink {
                                     self.err_patch(
@@ -5958,6 +6008,14 @@ impl<'a> FnChecker<'a> {
                         }
                         Some(Type::Opt(elem.clone()))
                     }
+                    // --- Wave 13 Track 3: Higher-Order & Closures ---
+                    (Type::Vec(elem), "map")
+                    | (Type::Vec(elem), "filter")
+                    | (Type::Vec(elem), "fold")
+                    | (Type::Vec(elem), "any")
+                    | (Type::Vec(elem), "all") => {
+                        self.check_vec_hof_method(expr.span, elem, method, args)
+                    }
                     (Type::Map(_, _), "is_empty") => {
                         if !args.is_empty() {
                             self.err(expr.span, "E205_ARITY_MISMATCH", "map.is_empty() takes 0 arguments");
@@ -6618,22 +6676,77 @@ impl<'a> FnChecker<'a> {
                 let saved_caps = self.allowed_caps.clone();
                 let saved_ret = self.ret_ty.clone();
                 let saved_loop_depth = self.loop_depth;
+                // --- Wave 13 Track 3: Higher-Order & Closures ---
+                let (exp_params, exp_ret) = match expected {
+                    Some(Type::Fn(ep, er, _)) => (Some(ep.as_slice()), Some(er.as_ref())),
+                    _ => (None, None),
+                };
+                if let Some(ep) = exp_params {
+                    if ep.len() != params.len() && params.iter().any(|p| p.ty.is_infer()) {
+                        self.err(
+                            expr.span,
+                            "E205_ARITY_MISMATCH",
+                            format!(
+                                "closure expects {} parameter(s), got {}",
+                                ep.len(),
+                                params.len()
+                            ),
+                        );
+                    }
+                }
+                let mut resolved_params: Vec<Type> = Vec::with_capacity(params.len());
+                for (i, pr) in params.iter().enumerate() {
+                    if pr.ty.is_infer() {
+                        if let Some(ep) = exp_params.and_then(|ps| ps.get(i)) {
+                            resolved_params.push(ep.clone());
+                        } else {
+                            self.err(
+                                pr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "cannot infer type for lambda parameter '{}'; add a type annotation",
+                                    pr.name
+                                ),
+                            );
+                            resolved_params.push(Type::I64);
+                        }
+                    } else {
+                        resolved_params.push(pr.ty.clone());
+                    }
+                }
+                let initial_ret = if ret_ty.is_infer() {
+                    if let Some(er) = exp_ret {
+                        if !er.is_infer() {
+                            er.clone()
+                        } else {
+                            Type::infer()
+                        }
+                    } else {
+                        Type::infer()
+                    }
+                } else {
+                    ret_ty.clone()
+                };
                 self.allowed_caps = uses.iter().cloned().collect();
-                self.ret_ty = ret_ty.clone();
+                self.ret_ty = initial_ret;
                 self.loop_depth = 0;
                 self.scopes.push(HashMap::new());
-                for pr in params {
-                    self.insert_var(pr.name.clone(), pr.ty.clone(), false);
+                for (pr, rty) in params.iter().zip(resolved_params.iter()) {
+                    self.insert_var(pr.name.clone(), rty.clone(), false);
                 }
                 for st in body {
                     self.check_stmt(st);
                 }
+                let resolved_ret = if self.ret_ty.is_infer() {
+                    Type::Unit
+                } else {
+                    self.ret_ty.clone()
+                };
                 self.scopes.pop();
                 self.allowed_caps = saved_caps;
                 self.ret_ty = saved_ret;
                 self.loop_depth = saved_loop_depth;
-                let param_tys = params.iter().map(|p| p.ty.clone()).collect();
-                Some(Type::Fn(param_tys, Box::new(ret_ty.clone()), uses.clone()))
+                Some(Type::Fn(resolved_params, Box::new(resolved_ret), uses.clone()))
             }
             ExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_ty = self.check_expr(scrutinee, None)?;
@@ -6681,6 +6794,214 @@ impl<'a> FnChecker<'a> {
                 self.check_exhaustiveness(&scrut_ty, expr.span, &covered, has_wildcard);
                 result_ty
             }
+        }
+    }
+
+    // --- Wave 13 Track 3: Higher-Order & Closures ---
+    fn check_vec_hof_method(
+        &mut self,
+        span: Span,
+        elem: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Type> {
+        match method {
+            "map" => {
+                if args.len() != 1 {
+                    self.err(
+                        span,
+                        "E205_ARITY_MISMATCH",
+                        "vec.map(f) expects 1 argument",
+                    );
+                    return None;
+                }
+                let hint = Type::Fn(vec![elem.clone()], Box::new(Type::infer()), Vec::new());
+                let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 1 {
+                            self.err(
+                                args[0].span,
+                                "E205_ARITY_MISMATCH",
+                                format!("vec.map(f) expects a 1-arg function, got {}", params.len()),
+                            );
+                            return None;
+                        }
+                        if params[0] != *elem {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.map(f) callback parameter must be {}, got {}",
+                                    elem.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        Some(Type::Vec(ret))
+                    }
+                    other => {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("vec.map(f) expects a function, got {}", other.display()),
+                        );
+                        None
+                    }
+                }
+            }
+            "filter" | "any" | "all" => {
+                if args.len() != 1 {
+                    self.err(
+                        span,
+                        "E205_ARITY_MISMATCH",
+                        format!("vec.{}(pred) expects 1 argument", method),
+                    );
+                    return None;
+                }
+                let hint = Type::Fn(vec![elem.clone()], Box::new(Type::Bool), Vec::new());
+                let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 1 {
+                            self.err(
+                                args[0].span,
+                                "E205_ARITY_MISMATCH",
+                                format!(
+                                    "vec.{}(pred) expects a 1-arg function, got {}",
+                                    method,
+                                    params.len()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[0] != *elem {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.{}(pred) callback parameter must be {}, got {}",
+                                    method,
+                                    elem.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if *ret != Type::Bool {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.{}(pred) callback must return bool, got {}",
+                                    method,
+                                    ret.display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if method == "filter" {
+                            Some(Type::Vec(Box::new(elem.clone())))
+                        } else {
+                            Some(Type::Bool)
+                        }
+                    }
+                    other => {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "vec.{}(pred) expects a function, got {}",
+                                method,
+                                other.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            "fold" => {
+                if args.len() != 2 {
+                    self.err(
+                        span,
+                        "E205_ARITY_MISMATCH",
+                        "vec.fold(init, f) expects 2 arguments",
+                    );
+                    return None;
+                }
+                let acc_ty = self.check_expr(&args[0], None)?;
+                let hint = Type::Fn(
+                    vec![acc_ty.clone(), elem.clone()],
+                    Box::new(acc_ty.clone()),
+                    Vec::new(),
+                );
+                let fn_ty = self.check_expr(&args[1], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 2 {
+                            self.err(
+                                args[1].span,
+                                "E205_ARITY_MISMATCH",
+                                format!(
+                                    "vec.fold(init, f) expects a 2-arg function, got {}",
+                                    params.len()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[0] != acc_ty {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.fold(init, f) accumulator parameter must be {}, got {}",
+                                    acc_ty.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[1] != *elem {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.fold(init, f) element parameter must be {}, got {}",
+                                    elem.display(),
+                                    params[1].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if *ret != acc_ty {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.fold(init, f) callback must return {}, got {}",
+                                    acc_ty.display(),
+                                    ret.display()
+                                ),
+                            );
+                            return None;
+                        }
+                        Some(acc_ty)
+                    }
+                    other => {
+                        self.err(
+                            args[1].span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "vec.fold(init, f) expects a function, got {}",
+                                other.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
         }
     }
 }

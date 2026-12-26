@@ -509,7 +509,7 @@ pub fn generate_lockfile_with_options(
                 let Some(scan) = scan_dep_entry(dep_name, &full_path, manifest, &mut diags) else {
                     continue;
                 };
-                let checksum = match pkg::checksum_path_dep(&full_path) {
+                let checksum = match pkg::checksum_path_dep_in_project(&full_path, base_dir) {
                     Ok(c) => c,
                     Err(d) => {
                         diags.push(d);
@@ -1714,7 +1714,7 @@ pub fn verify_lockfile(
                 // Content checksum verification (skipped for legacy lockfiles
                 // that predate SHA-256 checksums).
                 if let Some(expected) = &entry.checksum {
-                    match pkg::checksum_path_dep(&full_path) {
+                    match pkg::checksum_path_dep_in_project(&full_path, base_dir) {
                         Ok(actual) => {
                             if &actual != expected {
                                 diags.push(

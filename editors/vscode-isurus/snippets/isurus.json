@@ -1,0 +1,74 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:arg: i64}) -> ${3:i64} {",
+      "\t${0:return 0}",
+      "}"
+    ],
+    "description": "Define a pure Isurus function"
+  },
+  "Function with Net capability": {
+    "prefix": "fnet",
+    "body": [
+      "fn ${1:fetch}(${2:url: str}) -> res[${3:str}, str]",
+      "\tuses [Net]",
+      "{",
+      "\t${0:return Err(\"unimplemented\")}",
+      "}"
+    ],
+    "description": "Define an Isurus function with uses [Net] capability"
+  },
+  "Function with contracts": {
+    "prefix": "fcontract",
+    "body": [
+      "fn ${1:checked}(${2:x: i64}) -> ${3:i64}",
+      "\tpre ${4:x >= 0}",
+      "\tpost(${5:r}): ${6:r >= 0}",
+      "{",
+      "\t${0:return x}",
+      "}"
+    ],
+    "description": "Define an Isurus function with pre and post contracts"
+  },
+  "Struct with derive Json": {
+    "prefix": "struct",
+    "body": [
+      "#[derive(Json)]",
+      "pub struct ${1:Name} {",
+      "\t${2:id}: ${3:i64},",
+      "\t${4:label}: ${5:str},",
+      "}"
+    ],
+    "description": "Define a public Isurus struct with #[derive(Json)]"
+  },
+  "Test function": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:description}\" {",
+      "\t${0:let ok = true}",
+      "}"
+    ],
+    "description": "Define an Isurus test block"
+  },
+  "Match Result": {
+    "prefix": "match res",
+    "body": [
+      "match ${1:value} {",
+      "\tOk(${2:v}) => ${3:v},",
+      "\tErr(${4:e}) => ${0:return Err(e)},",
+      "}"
+    ],
+    "description": "Exhaustive match on res[T, E]"
+  },
+  "Match Option": {
+    "prefix": "match opt",
+    "body": [
+      "match ${1:value} {",
+      "\tSome(${2:v}) => ${3:v},",
+      "\tNone => ${0:return None},",
+      "}"
+    ],
+    "description": "Exhaustive match on opt[T]"
+  }
+}
