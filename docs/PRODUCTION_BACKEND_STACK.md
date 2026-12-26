@@ -1,6 +1,6 @@
-# Production Backend Stack Reference (Waves 1–4)
+# Production Backend Stack Reference (Waves 1–5)
 
-Authoritative engineering index of the production backend runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, and dogfooding gateway built across Waves 1–4 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
+Authoritative engineering index of all 50 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, and full-stack E2E suite) built across Waves 1–5 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
 
 ## 1. Strict C99 Compile Baseline
 
@@ -39,6 +39,30 @@ Common optional feature flags:
 | `runtime/isurus_jobs.h` | W3 | Priority background job queue, DLQ, and 5-field POSIX/UTC cron parser | `tests/test_jobs.c` |
 | `runtime/isurus_metrics.h` | W3 | Prometheus-compatible metrics registry & exposition formatter | `tests/test_metrics.c` |
 | `runtime/isurus_migrate.h` | W3 | Schema migration ledger with SHA-256 integrity verification | `tests/test_db_migrate.c` |
+| `runtime/isurus_pg_wire.h` | W4 (#31) | PostgreSQL v3 wire protocol codec & SCRAM/simple query framing | `tests/test_pg_wire.c` |
+| `runtime/isurus_s3_sigv4.h` | W4 (#32) | AWS S3 SigV4 request & presigned URL signing | `tests/test_s3_sigv4.c` |
+| `runtime/isurus_sse.h` | W4 (#33) | WHATWG Server-Sent Events codec & thread-safe Pub/Sub broker | `tests/test_sse.c` |
+| `runtime/isurus_ratelimit_cb.h` | W4 (#34) | Token bucket, sliding window, 3-state circuit breaker & bulkhead | `tests/test_ratelimit_cb.c` |
+| `runtime/isurus_config.h` | W4 (#35) | 12-factor config loader, schema validation & secret redaction | `tests/test_config.c` |
+| `runtime/isurus_jwt_jwks.h` | W4 (#36) | RFC 7519 HS256/EdDSA JWT mint/validate & JWKS key-ring | `tests/test_jwt_jwks.c` |
+| `runtime/isurus_multipart.h` | W4 (#37) | Streaming RFC 7578 `multipart/form-data` parser | `tests/test_multipart.c` |
+| `runtime/isurus_graphql.h` | W4 (#38) | GraphQL lexer/parser & depth/alias/complexity DoS guard | `tests/test_graphql.c` |
+| `runtime/isurus_log_otel.h` | W4 (#39) | Structured JSON logger, W3C Trace Context & PII redactor | `tests/test_log_otel.c` |
+
+### Wave 5 Tracks (#41–#50)
+
+| Track | Artifact | Responsibility |
+| --- | --- | --- |
+| #41 | `runtime/isurus_mysql_wire.h` | MySQL 8 client/server wire protocol codec & auth helpers |
+| #42 | `runtime/isurus_nats_wire.h` | NATS pub/sub/jetstream text protocol codec |
+| #43 | `runtime/isurus_kafka_wire.h` | Apache Kafka binary wire framing & request/response codec |
+| #44 | `runtime/isurus_raft_core.h` | Deterministic Raft consensus core state machine (election, log replication) |
+| #45 | `runtime/isurus_dns_wire.h` | RFC 1035 DNS wire codec (query/response, label compression) |
+| #46 | `runtime/isurus_smtp_mime.h` | SMTP client state machine & RFC 5322/MIME message builder |
+| #47 | `runtime/isurus_oauth2_oidc.h` | OAuth 2.0 / OIDC PKCE, authorization code & discovery helpers |
+| #48 | `runtime/isurus_webhook_sec.h` | Webhook HMAC signature verification, timestamp replay window & retry helper |
+| #49 | `runtime/isurus_rbac_abac.h` | Policy evaluation engine combining RBAC roles and ABAC attribute predicates |
+| #50 | `tests/test_full_backend_e2e.c` | Full-stack integrated C99 E2E test exercising config, migrate, DB pool, JWT/JWKS, rate-limit/CB/bulkhead, GraphQL, LRU+RESP3, jobs, SSE, metrics, W3C redacted logs & graceful shutdown |
 
 Existing security/PQC/SIMD headers retained alongside the stack: `runtime/isurus_ed25519.h`, `runtime/isurus_mlkem.h`, `runtime/isurus_mldsa.h`, `runtime/isurus_xwing.h`, `runtime/isurus_xwing_core.h`, `runtime/isurus_hybrid_sig.h`, `runtime/isurus_hybrid_sig_core.h`, `runtime/isurus_simd.h`.
 
@@ -93,6 +117,9 @@ cc -std=c99 -Wall -Wextra -Werror -pthread -D_POSIX_C_SOURCE=200809L -Iruntime t
 
 # Wave 2 end-to-end runtime test (with audited crypto + heap profiler)
 cc -std=c99 -Wall -Wextra -Werror -pthread -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -Iruntime tests/test_prod_runtime_e2e.c runtime/vendor/monocypher.c -lm -o /tmp/test_prod_runtime_e2e && /tmp/test_prod_runtime_e2e
+
+# Wave 5 #50 full-stack integrated backend E2E test (ASan + UBSan)
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_full_backend_e2e.c -o /tmp/test_full_backend_e2e && /tmp/test_full_backend_e2e && rm -f /tmp/test_full_backend_e2e
 
 # Workspace test CLI on a root manifest
 isurus test --workspace --manifest isurus.toml
