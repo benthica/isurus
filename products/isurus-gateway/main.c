@@ -2,9 +2,10 @@
  * Isurus API Gateway & Edge Proxy - CLI / HTTP Server
  *
  * Flags:
- *   --port <N>    Listen on 127.0.0.1:<N> (default: $ISURUS_GW_PORT or 8080)
- *   --openapi     Print OpenAPI 3.1.0 JSON specification and exit 0
- *   --self-test   Exercise full HTTP pipeline in-process and exit 0
+ *   --port <N>               Listen on 127.0.0.1:<N> (default: $ISURUS_GW_PORT or 8080)
+ *   --upstream <h:p,h:p,...> Enable reverse proxy forwarding to upstream pool
+ *   --openapi                Print OpenAPI 3.1.0 JSON specification and exit 0
+ *   --self-test              Exercise full HTTP pipeline in-process and exit 0
  */
 
 #ifndef _WIN32
@@ -12,7 +13,10 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -31,16 +35,32 @@ typedef SOCKET gw_sock_t;
 #include <stdlib.h>
 #include <string.h>
 
-#include "gateway_core.h"
+#include "proxy_pool.h"
 
-static volatile int g_stop = 0;
+#define GW_MAX_CLIENTS 64u
+#define GW_CLIENT_BUF_CAP 16384u
+
+static volatile sig_atomic_t g_stop = 0;
+static volatile sig_atomic_t g_reload_count = 0;
 
 #ifndef _WIN32
 static void gw_sig_handler(int sig) {
     (void)sig;
     g_stop = 1;
 }
+
+static void gw_hup_handler(int sig) {
+    (void)sig;
+    g_reload_count++;
+}
 #endif
+
+typedef struct {
+    gw_sock_t fd;
+    char      in_buf[GW_CLIENT_BUF_CAP];
+    size_t    in_len;
+    char      client_ip[64];
+} gw_client_slot_t;
 
 static int gw_expect(int cond, const char *label) {
     if (!cond) {
@@ -225,11 +245,54 @@ static int run_self_test(void) {
     return 0;
 }
 
-static int run_server(int port) {
+static int gw_is_local_route(const char *path) {
+    if (!path) return 0;
+    return (strcmp(path, "/healthz") == 0 ||
+            strcmp(path, "/readyz") == 0 ||
+            strcmp(path, "/metrics") == 0 ||
+            strcmp(path, "/openapi.json") == 0 ||
+            strncmp(path, "/v1/orders", 10u) == 0);
+}
+
+static void gw_process_client_request(isurus_gw_state_t *gw,
+                                      isurus_gw_proxy_pool_t *proxy,
+                                      gw_client_slot_t *slot) {
+    char resp_buf[ISURUS_GW_RESP_BODY_CAP + 1024u];
+    isurus_gw_request_t req;
+    isurus_gw_response_t resp;
+    size_t rlen;
+
+    if (isurus_gw_parse_http_request(slot->in_buf, slot->in_len, &req) == 0) {
+        if (slot->client_ip[0] != '\0') {
+            isurus_gw_copy_str(req.client_ip, sizeof(req.client_ip), slot->client_ip);
+        }
+        if (proxy && proxy->upstream_count > 0u && !gw_is_local_route(req.path)) {
+            (void)isurus_gw_proxy_forward(proxy, &req, &resp);
+        } else {
+            isurus_gw_handle_request(gw, &req, &resp);
+        }
+    } else {
+        memset(&resp, 0, sizeof(resp));
+        isurus_gw_set_problem(&resp, 400, "Bad Request",
+                              "https://isurus.local/problems/bad-http",
+                              "Bad Request", "Malformed HTTP/1.1 request", "/", NULL);
+    }
+    rlen = isurus_gw_format_http_response(&resp, resp_buf, sizeof(resp_buf));
+    if (rlen > 0u) {
+        (void)isurus_gw_send_all(slot->fd, resp_buf, rlen, 2000);
+    }
+}
+
+static int run_server(int port, const char *upstream_csv) {
     isurus_gw_state_t gw;
+    isurus_gw_proxy_pool_t proxy;
     gw_sock_t lfd = GW_INVALID_SOCK;
     struct sockaddr_in addr;
+    gw_client_slot_t clients[GW_MAX_CLIENTS];
+    struct pollfd pfds[GW_MAX_CLIENTS + 1u];
     int opt = 1;
+    size_t i;
+    sig_atomic_t last_reload = 0;
 
 #ifdef _WIN32
     WSADATA wsa;
@@ -240,6 +303,8 @@ static int run_server(int port) {
 #else
     signal(SIGINT, gw_sig_handler);
     signal(SIGTERM, gw_sig_handler);
+    signal(SIGHUP, gw_hup_handler);
+    signal(SIGPIPE, SIG_IGN);
 #endif
 
     if (isurus_gw_init(&gw, 20.0, 40.0, 1) != 0) {
@@ -248,59 +313,168 @@ static int run_server(int port) {
     }
     if (port > 0) gw.port = port;
 
+    if (isurus_gw_proxy_init(&proxy, NULL) != 0) {
+        fprintf(stderr, "failed to initialize proxy pool\n");
+        isurus_gw_destroy(&gw);
+        return 1;
+    }
+    if (upstream_csv && upstream_csv[0] != '\0') {
+        int added = isurus_gw_proxy_parse_upstreams(&proxy, upstream_csv);
+        if (added <= 0) {
+            fprintf(stderr, "invalid --upstream list: %s\n", upstream_csv);
+            isurus_gw_proxy_destroy(&proxy);
+            isurus_gw_destroy(&gw);
+            return 2;
+        }
+        printf("isurus-gateway configured %d upstream(s): %s\n", added, upstream_csv);
+    }
+
+    for (i = 0u; i < GW_MAX_CLIENTS; i++) {
+        clients[i].fd = GW_INVALID_SOCK;
+        clients[i].in_len = 0u;
+        clients[i].client_ip[0] = '\0';
+    }
+
     lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd == GW_INVALID_SOCK) {
         fprintf(stderr, "socket() failed\n");
+        isurus_gw_proxy_destroy(&proxy);
         isurus_gw_destroy(&gw);
         return 1;
     }
     (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
+    (void)isurus_gw_sock_set_nonblock(lfd, 1);
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((uint16_t)gw.port);
 
-    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 16) != 0) {
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 64) != 0) {
         fprintf(stderr, "bind/listen on 127.0.0.1:%d failed\n", gw.port);
         gw_close_sock(lfd);
+        isurus_gw_proxy_destroy(&proxy);
         isurus_gw_destroy(&gw);
         return 1;
     }
 
-    printf("isurus-gateway listening on http://127.0.0.1:%d\n", gw.port);
+    printf("isurus-gateway listening on http://127.0.0.1:%d (non-blocking poll)\n", gw.port);
     fflush(stdout);
 
     while (!g_stop) {
-        gw_sock_t cfd = accept(lfd, NULL, NULL);
-        char req_buf[16384];
-        char resp_buf[ISURUS_GW_RESP_BODY_CAP + 1024u];
-        int nread;
-        isurus_gw_request_t req;
-        isurus_gw_response_t resp;
-        size_t rlen;
+        int nfds = 0;
+        int rc;
 
-        if (cfd == GW_INVALID_SOCK) continue;
-        nread = (int)recv(cfd, req_buf, sizeof(req_buf) - 1u, 0);
-        if (nread > 0) {
-            req_buf[nread] = '\0';
-            if (isurus_gw_parse_http_request(req_buf, (size_t)nread, &req) == 0) {
-                isurus_gw_handle_request(&gw, &req, &resp);
-            } else {
-                memset(&resp, 0, sizeof(resp));
-                isurus_gw_set_problem(&resp, 400, "Bad Request",
-                                      "https://isurus.local/problems/bad-http",
-                                      "Bad Request", "Malformed HTTP/1.1 request", "/", NULL);
-            }
-            rlen = isurus_gw_format_http_response(&resp, resp_buf, sizeof(resp_buf));
-            if (rlen > 0u) {
-                (void)send(cfd, resp_buf, (size_t)rlen, 0);
+        if (g_reload_count != last_reload) {
+            last_reload = g_reload_count;
+            fprintf(stderr, "isurus-gateway received SIGHUP (reload #%ld), refreshing pool\n",
+                    (long)last_reload);
+            isurus_gw_proxy_clear_pool_conns(&proxy);
+            for (i = 0u; i < proxy.upstream_count; i++) {
+                proxy.upstreams[i].healthy = 1;
+                proxy.upstreams[i].consecutive_errors = 0u;
+                if (proxy.upstreams[i].cb) isurus_cb_reset(proxy.upstreams[i].cb);
             }
         }
-        gw_close_sock(cfd);
+
+        pfds[nfds].fd = lfd;
+        pfds[nfds].events = POLLIN;
+        pfds[nfds].revents = 0;
+        nfds++;
+
+        for (i = 0u; i < GW_MAX_CLIENTS; i++) {
+            if (clients[i].fd != GW_INVALID_SOCK) {
+                pfds[nfds].fd = clients[i].fd;
+                pfds[nfds].events = POLLIN;
+                pfds[nfds].revents = 0;
+                nfds++;
+            }
+        }
+
+#ifdef _WIN32
+        rc = WSAPoll(pfds, (ULONG)nfds, 250);
+#else
+        rc = poll(pfds, (nfds_t)nfds, 250);
+#endif
+        if (rc < 0) {
+#ifndef _WIN32
+            if (errno == EINTR) continue;
+#endif
+            break;
+        }
+        if (rc == 0) continue;
+
+        /* Accept new connections */
+        if (pfds[0].revents & POLLIN) {
+            for (;;) {
+                struct sockaddr_in caddr;
+                socklen_t clen = (socklen_t)sizeof(caddr);
+                gw_sock_t cfd = accept(lfd, (struct sockaddr *)&caddr, &clen);
+                int placed = 0;
+                if (cfd == GW_INVALID_SOCK) break;
+                (void)isurus_gw_sock_set_nonblock(cfd, 1);
+                for (i = 0u; i < GW_MAX_CLIENTS; i++) {
+                    if (clients[i].fd == GW_INVALID_SOCK) {
+                        clients[i].fd = cfd;
+                        clients[i].in_len = 0u;
+                        isurus_gw_copy_str(clients[i].client_ip, sizeof(clients[i].client_ip),
+                                           inet_ntoa(caddr.sin_addr));
+                        placed = 1;
+                        break;
+                    }
+                }
+                if (!placed) {
+                    gw_close_sock(cfd);
+                }
+            }
+        }
+
+        /* Service ready clients */
+        for (i = 0u; i < GW_MAX_CLIENTS; i++) {
+            int p_idx;
+            short revents = 0;
+            if (clients[i].fd == GW_INVALID_SOCK) continue;
+            for (p_idx = 1; p_idx < nfds; p_idx++) {
+                if (pfds[p_idx].fd == clients[i].fd) {
+                    revents = pfds[p_idx].revents;
+                    break;
+                }
+            }
+            if (!(revents & (POLLIN | POLLERR | POLLHUP))) continue;
+
+            if (clients[i].in_len < GW_CLIENT_BUF_CAP - 1u) {
+                int nread = (int)recv(clients[i].fd,
+                                      clients[i].in_buf + clients[i].in_len,
+                                      GW_CLIENT_BUF_CAP - 1u - clients[i].in_len, 0);
+                if (nread > 0) {
+                    clients[i].in_len += (size_t)nread;
+                    clients[i].in_buf[clients[i].in_len] = '\0';
+                    if (strstr(clients[i].in_buf, "\r\n\r\n") != NULL) {
+                        gw_process_client_request(&gw, &proxy, &clients[i]);
+                        gw_close_sock(clients[i].fd);
+                        clients[i].fd = GW_INVALID_SOCK;
+                        clients[i].in_len = 0u;
+                    }
+                } else if (nread == 0 || !isurus_gw_sock_would_block()) {
+                    gw_close_sock(clients[i].fd);
+                    clients[i].fd = GW_INVALID_SOCK;
+                    clients[i].in_len = 0u;
+                }
+            } else {
+                gw_close_sock(clients[i].fd);
+                clients[i].fd = GW_INVALID_SOCK;
+                clients[i].in_len = 0u;
+            }
+        }
     }
 
+    for (i = 0u; i < GW_MAX_CLIENTS; i++) {
+        if (clients[i].fd != GW_INVALID_SOCK) {
+            gw_close_sock(clients[i].fd);
+        }
+    }
     gw_close_sock(lfd);
+    isurus_gw_proxy_destroy(&proxy);
     isurus_gw_destroy(&gw);
 #ifdef _WIN32
     WSACleanup();
@@ -311,6 +485,7 @@ static int run_server(int port) {
 int main(int argc, char **argv) {
     int i;
     int port = 0;
+    const char *upstream_csv = NULL;
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--self-test") == 0) {
@@ -320,10 +495,14 @@ int main(int argc, char **argv) {
             return 0;
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             port = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--upstream") == 0 && i + 1 < argc) {
+            upstream_csv = argv[++i];
         } else {
-            fprintf(stderr, "Usage: %s [--port <N>] [--self-test] [--openapi]\n", argv[0]);
+            fprintf(stderr,
+                    "Usage: %s [--port <N>] [--upstream <host:port,...>] [--self-test] [--openapi]\n",
+                    argv[0]);
             return 2;
         }
     }
-    return run_server(port);
+    return run_server(port, upstream_csv);
 }

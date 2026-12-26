@@ -2,12 +2,12 @@
  *
  * Usage:
  *   isurus-searchd --self-test
- *   isurus-searchd --port <N>
+ *   isurus-searchd --port <N> [--data-dir <path>]
  *
  * Endpoints (when running with --port <N>):
  *   GET    /health
- *   GET    /search?q=...&mode=or|and&lat=...&lon=...&radius_m=...&limit=...&subject=...&region=...
- *   POST   /docs       {"doc_id":1,"title":"...","body":"...","lat":13.75,"lon":100.50}
+ *   GET    /search?q=...&mode=or|and&fuzzy=1&facets=category,tag&lat=...&lon=...&radius_m=...&limit=...&subject=...&region=...
+ *   POST   /docs       {"doc_id":1,"title":"...","body":"...","category":"...","tags":"a,b","lat":13.75,"lon":100.50}
  *   DELETE /docs/<id>
  *   GET    /flags/eval?subject=...&region=...
  *
@@ -170,7 +170,7 @@ static void send_problem(int fd, int status, const char* reason, const char* typ
 /* ============================================================================
  * Request dispatcher
  * ============================================================================ */
-static void handle_client(int fd, isurus_searchd_t* sd) {
+static void handle_client(int fd, isurus_searchd_t* sd, const char* data_dir) {
     char* req = (char*)calloc(1u, SEARCHD_MAX_REQ_BUF + 1u);
     char* resp = NULL;
     size_t total_read = 0u;
@@ -285,6 +285,8 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/search") == 0) {
         char qbuf[512] = "";
         char modebuf[16] = "or";
+        char fuzzybuf[16] = "";
+        char facetsbuf[64] = "";
         char latbuf[64] = "";
         char lonbuf[64] = "";
         char radbuf[64] = "";
@@ -296,13 +298,17 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
         char prob[ISURUS_SEARCHD_PROBLEM_BUF_SIZE];
         isurus_searchd_query_t q;
         isurus_searchd_weights_t weights;
+        isurus_searchd_facets_t facets;
         isurus_searchd_hit_t* hits = NULL;
         size_t total = 0u, max_hits;
         int n;
 
         memset(&q, 0, sizeof(q));
+        memset(&facets, 0, sizeof(facets));
         (void)query_get_param(qs, "q", qbuf, sizeof(qbuf));
         (void)query_get_param(qs, "mode", modebuf, sizeof(modebuf));
+        (void)query_get_param(qs, "fuzzy", fuzzybuf, sizeof(fuzzybuf));
+        (void)query_get_param(qs, "facets", facetsbuf, sizeof(facetsbuf));
         (void)query_get_param(qs, "subject", subject, sizeof(subject));
         (void)query_get_param(qs, "region", region, sizeof(region));
         (void)query_get_param(qs, "tier", tier, sizeof(tier));
@@ -311,6 +317,8 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
         q.query = qbuf;
         q.mode = (strcmp(modebuf, "and") == 0 || strcmp(modebuf, "AND") == 0)
                      ? ISURUS_BM25_MODE_AND : ISURUS_BM25_MODE_OR;
+        q.fuzzy = (strcmp(fuzzybuf, "1") == 0 || strcmp(fuzzybuf, "true") == 0);
+        q.facets = facetsbuf[0] != '\0' ? facetsbuf : NULL;
         q.subject_key = subject;
         q.region = region;
         q.tier = tier;
@@ -363,7 +371,8 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
             goto done;
         }
 
-        n = isurus_searchd_search(sd, &q, hits, max_hits, &total, &weights, prob, sizeof(prob));
+        n = isurus_searchd_search_ex(sd, &q, hits, max_hits, &total, &weights,
+                                     q.facets ? &facets : NULL, prob, sizeof(prob));
         if (n < 0) {
             free(hits);
             send_http(fd, 400, "Bad Request", ISURUS_JSP_PROBLEM_MEDIA_TYPE, prob, strlen(prob));
@@ -372,8 +381,9 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
 
         {
             size_t out_len = 0u;
-            int frc = isurus_searchd_format_results_json(&q, &weights, hits, (size_t)n,
-                                                         total, resp, SEARCHD_MAX_RESP_BUF, &out_len);
+            int frc = isurus_searchd_format_results_json_ex(
+                &q, &weights, q.facets ? &facets : NULL,
+                hits, (size_t)n, total, resp, SEARCHD_MAX_RESP_BUF, &out_len);
             free(hits);
             if (frc != ISURUS_SEARCHD_OK) {
                 send_problem(fd, 500, "Internal Server Error",
@@ -397,8 +407,12 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
             isurus_jsp_value_t* v_id = isurus_jsp_object_get(root, "doc_id");
             isurus_jsp_value_t* v_title = isurus_jsp_object_get(root, "title");
             isurus_jsp_value_t* v_body = isurus_jsp_object_get(root, "body");
+            isurus_jsp_value_t* v_cat = isurus_jsp_object_get(root, "category");
+            isurus_jsp_value_t* v_tags = isurus_jsp_object_get(root, "tags");
             isurus_jsp_value_t* v_lat = isurus_jsp_object_get(root, "lat");
             isurus_jsp_value_t* v_lon = isurus_jsp_object_get(root, "lon");
+            const char* cat_s = (v_cat && v_cat->type == ISURUS_JSP_STRING) ? v_cat->as.string.data : "";
+            const char* tags_s = (v_tags && v_tags->type == ISURUS_JSP_STRING) ? v_tags->as.string.data : "";
             uint64_t doc_id;
             double lat, lon;
             int rc;
@@ -420,8 +434,8 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
             doc_id = (uint64_t)v_id->as.number.int_value;
             lat = v_lat->as.number.value;
             lon = v_lon->as.number.value;
-            rc = isurus_searchd_upsert(sd, doc_id, v_title->as.string.data,
-                                       v_body->as.string.data, lat, lon);
+            rc = isurus_searchd_upsert_ex(sd, doc_id, v_title->as.string.data,
+                                          v_body->as.string.data, cat_s, tags_s, lat, lon);
             isurus_jsp_value_free(root);
             if (rc == ISURUS_SEARCHD_ERR_BAD_GEO) {
                 send_problem(fd, 400, "Bad Request",
@@ -435,6 +449,9 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
                 send_problem(fd, 500, "Internal Server Error", "urn:isurus:searchd:index-error",
                              "Indexing Error", "Failed to index document.", path);
                 goto done;
+            }
+            if (data_dir && data_dir[0] != '\0') {
+                (void)isurus_searchd_snapshot_save(sd, data_dir);
             }
             saved = isurus_searchd_get(sd, doc_id);
             {
@@ -453,9 +470,13 @@ static void handle_client(int fd, isurus_searchd_t* sd) {
             send_problem(fd, 404, "Not Found", "urn:isurus:searchd:not-found",
                          "Document Not Found", "No active document matches the requested doc_id.", path);
         } else {
-            int n = snprintf(resp, SEARCHD_MAX_RESP_BUF,
-                             "{\"status\":\"deleted\",\"doc_id\":%llu}",
-                             (unsigned long long)doc_id);
+            int n;
+            if (data_dir && data_dir[0] != '\0') {
+                (void)isurus_searchd_snapshot_save(sd, data_dir);
+            }
+            n = snprintf(resp, SEARCHD_MAX_RESP_BUF,
+                         "{\"status\":\"deleted\",\"doc_id\":%llu}",
+                         (unsigned long long)doc_id);
             if (n > 0) send_http(fd, 200, "OK", "application/json", resp, (size_t)n);
         }
     } else {
@@ -558,7 +579,7 @@ static int run_self_test(void) {
 /* ============================================================================
  * Server loop
  * ============================================================================ */
-static int run_server(int port) {
+static int run_server(int port, const char* data_dir) {
     isurus_searchd_t sd;
     int srv_fd, opt = 1;
     struct sockaddr_in addr;
@@ -568,9 +589,28 @@ static int run_server(int port) {
         return 1;
     }
 
-    if (isurus_searchd_init(&sd, 7) != ISURUS_SEARCHD_OK ||
-        isurus_searchd_load_demo_data(&sd) != ISURUS_SEARCHD_OK) {
+    if (isurus_searchd_init(&sd, 7) != ISURUS_SEARCHD_OK) {
         fprintf(stderr, "Failed to initialize isurus-searchd\n");
+        return 1;
+    }
+
+    if (data_dir && data_dir[0] != '\0') {
+        int lrc = isurus_searchd_snapshot_load(&sd, data_dir);
+        if (lrc == ISURUS_SEARCHD_ERR_NOTFOUND) {
+            if (isurus_searchd_load_demo_data(&sd) != ISURUS_SEARCHD_OK ||
+                isurus_searchd_snapshot_save(&sd, data_dir) != ISURUS_SEARCHD_OK) {
+                fprintf(stderr, "Failed to seed and persist initial snapshot\n");
+                isurus_searchd_free(&sd);
+                return 1;
+            }
+        } else if (lrc != ISURUS_SEARCHD_OK) {
+            fprintf(stderr, "Failed to load snapshot from %s (err=%d)\n", data_dir, lrc);
+            isurus_searchd_free(&sd);
+            return 1;
+        }
+    } else if (isurus_searchd_load_demo_data(&sd) != ISURUS_SEARCHD_OK) {
+        fprintf(stderr, "Failed to load demo data\n");
+        isurus_searchd_free(&sd);
         return 1;
     }
 
@@ -603,8 +643,10 @@ static int run_server(int port) {
         return 1;
     }
 
-    printf("isurus-searchd listening on http://127.0.0.1:%d (docs=%zu)\n",
-           port, isurus_searchd_count(&sd));
+    printf("isurus-searchd listening on http://127.0.0.1:%d (docs=%zu%s%s)\n",
+           port, isurus_searchd_count(&sd),
+           data_dir ? ", data_dir=" : "",
+           data_dir ? data_dir : "");
     fflush(stdout);
 
     while (!g_stop) {
@@ -613,9 +655,12 @@ static int run_server(int port) {
             if (errno == EINTR) continue;
             break;
         }
-        handle_client(cfd, &sd);
+        handle_client(cfd, &sd, data_dir);
     }
 
+    if (data_dir && data_dir[0] != '\0') {
+        (void)isurus_searchd_snapshot_save(&sd, data_dir);
+    }
     close(srv_fd);
     isurus_searchd_free(&sd);
     return 0;
@@ -624,6 +669,7 @@ static int run_server(int port) {
 int main(int argc, char** argv) {
     int i;
     int port = 8080;
+    const char* data_dir = NULL;
     bool self_test = false;
 
     for (i = 1; i < argc; i++) {
@@ -631,8 +677,10 @@ int main(int argc, char** argv) {
             self_test = true;
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             port = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--self-test] [--port <N>]\n", argv[0]);
+            printf("Usage: %s [--self-test] [--port <N>] [--data-dir <path>]\n", argv[0]);
             return 0;
         } else {
             fprintf(stderr, "Unknown argument: %s\n", argv[i]);
@@ -643,5 +691,5 @@ int main(int argc, char** argv) {
     if (self_test) {
         return run_self_test();
     }
-    return run_server(port);
+    return run_server(port, data_dir);
 }

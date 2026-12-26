@@ -1652,6 +1652,7 @@ static inline isurus_lsm_status_t isurus_lsm_db_recover(
     isurus_lsm_wal_replay_report_t* report) {
     isurus_lsm_wal_replay_report_t rep;
     isurus_lsm_status_t st;
+    memset(&rep, 0, sizeof(rep));
 
     if (!db) {
         return ISURUS_LSM_ERR_INVALID;

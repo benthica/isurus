@@ -2,10 +2,23 @@
  * End-to-End Tests for Isurus API Gateway & Edge Proxy (products/isurus-gateway)
  */
 
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "gateway_core.h"
+#include "proxy_pool.h"
 
 static int g_failures = 0;
 
@@ -17,6 +30,276 @@ static void check(int cond, const char *msg) {
         printf("[PASS] %s\n", msg);
     }
 }
+
+#ifndef _WIN32
+typedef struct {
+    int            listen_fd;
+    int            port;
+    const char    *name;
+    volatile int   stop;
+    int            reqs_served;
+    pthread_t      thread;
+} mock_upstream_t;
+
+static void mock_extract_header(const char *raw, const char *hdr_name, char *out, size_t cap) {
+    size_t nlen = strlen(hdr_name);
+    const char *cur = strstr(raw, "\r\n");
+    const char *end = strstr(raw, "\r\n\r\n");
+    out[0] = '\0';
+    if (!cur || !end) return;
+    cur += 2;
+    while (cur < end) {
+        const char *nl = strstr(cur, "\r\n");
+        const char *colon;
+        if (!nl || nl > end) break;
+        colon = (const char *)memchr(cur, ':', (size_t)(nl - cur));
+        if (colon && (size_t)(colon - cur) == nlen && isurus_gw_ieq_n(cur, hdr_name, nlen)) {
+            const char *v = colon + 1;
+            size_t vlen;
+            while (v < nl && (*v == ' ' || *v == '\t')) v++;
+            vlen = (size_t)(nl - v);
+            if (vlen >= cap) vlen = cap - 1u;
+            memcpy(out, v, vlen);
+            out[vlen] = '\0';
+            return;
+        }
+        cur = nl + 2;
+    }
+}
+
+static void *mock_upstream_loop(void *arg) {
+    mock_upstream_t *u = (mock_upstream_t *)arg;
+    int cfds[16];
+    int i;
+    for (i = 0; i < 16; i++) cfds[i] = -1;
+
+    while (!u->stop) {
+        struct pollfd pfds[17];
+        int nfds = 0;
+        int map[17];
+        int rc;
+
+        pfds[nfds].fd = u->listen_fd;
+        pfds[nfds].events = POLLIN;
+        pfds[nfds].revents = 0;
+        map[nfds] = -1;
+        nfds++;
+
+        for (i = 0; i < 16; i++) {
+            if (cfds[i] >= 0) {
+                pfds[nfds].fd = cfds[i];
+                pfds[nfds].events = POLLIN;
+                pfds[nfds].revents = 0;
+                map[nfds] = i;
+                nfds++;
+            }
+        }
+
+        rc = poll(pfds, (nfds_t)nfds, 50);
+        if (rc <= 0) continue;
+
+        if (pfds[0].revents & POLLIN) {
+            int cfd = accept(u->listen_fd, NULL, NULL);
+            if (cfd >= 0) {
+                int placed = 0;
+                for (i = 0; i < 16; i++) {
+                    if (cfds[i] < 0) {
+                        cfds[i] = cfd;
+                        placed = 1;
+                        break;
+                    }
+                }
+                if (!placed) close(cfd);
+            }
+        }
+
+        for (i = 1; i < nfds; i++) {
+            int slot = map[i];
+            char req_buf[4096];
+            char resp_buf[4096];
+            char body[512];
+            char xff[128];
+            char tp[128];
+            ssize_t n;
+            int rlen;
+            int blen;
+            int is_close = 0;
+
+            if (!(pfds[i].revents & (POLLIN | POLLERR | POLLHUP))) continue;
+            n = recv(cfds[slot], req_buf, sizeof(req_buf) - 1u, 0);
+            if (n <= 0) {
+                close(cfds[slot]);
+                cfds[slot] = -1;
+                continue;
+            }
+            req_buf[n] = '\0';
+
+            if (strstr(req_buf, "Connection: close") != NULL ||
+                strstr(req_buf, "connection: close") != NULL) {
+                is_close = 1;
+            }
+            mock_extract_header(req_buf, "x-forwarded-for", xff, sizeof(xff));
+            mock_extract_header(req_buf, "traceparent", tp, sizeof(tp));
+
+            if (strncmp(req_buf, "GET /healthz ", 13u) == 0) {
+                blen = snprintf(body, sizeof(body), "{\"status\":\"ok\",\"upstream\":\"%s\"}", u->name);
+            } else {
+                u->reqs_served++;
+                blen = snprintf(body, sizeof(body),
+                                "{\"upstream\":\"%s\",\"xff\":\"%s\",\"traceparent\":\"%s\"}",
+                                u->name, xff, tp);
+            }
+            rlen = snprintf(resp_buf, sizeof(resp_buf),
+                            "HTTP/1.1 200 OK\r\n"
+                            "Content-Type: application/json\r\n"
+                            "Content-Length: %d\r\n"
+                            "Traceparent: %s\r\n"
+                            "Connection: %s\r\n\r\n%s",
+                            blen, tp, is_close ? "close" : "keep-alive", body);
+            if (rlen > 0) {
+                (void)isurus_gw_send_all(cfds[slot], resp_buf, (size_t)rlen, 1000);
+            }
+            if (is_close) {
+                close(cfds[slot]);
+                cfds[slot] = -1;
+            }
+        }
+    }
+
+    for (i = 0; i < 16; i++) {
+        if (cfds[i] >= 0) close(cfds[i]);
+    }
+    return NULL;
+}
+
+static int mock_upstream_start(mock_upstream_t *u, const char *name) {
+    struct sockaddr_in addr;
+    socklen_t alen = (socklen_t)sizeof(addr);
+    int opt = 1;
+
+    memset(u, 0, sizeof(*u));
+    u->name = name;
+    u->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (u->listen_fd < 0) return -1;
+    (void)setsockopt(u->listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+
+    if (bind(u->listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(u->listen_fd, 16) != 0 ||
+        getsockname(u->listen_fd, (struct sockaddr *)&addr, &alen) != 0) {
+        close(u->listen_fd);
+        u->listen_fd = -1;
+        return -1;
+    }
+    u->port = (int)ntohs(addr.sin_port);
+    if (pthread_create(&u->thread, NULL, mock_upstream_loop, u) != 0) {
+        close(u->listen_fd);
+        u->listen_fd = -1;
+        return -1;
+    }
+    return 0;
+}
+
+static void mock_upstream_stop(mock_upstream_t *u) {
+    if (u->listen_fd >= 0) {
+        u->stop = 1;
+        close(u->listen_fd);
+        u->listen_fd = -1;
+        (void)pthread_join(u->thread, NULL);
+    }
+}
+
+static void test_live_reverse_proxy_failover(void) {
+    mock_upstream_t u1, u2;
+    isurus_gw_proxy_pool_t pool;
+    isurus_gw_proxy_cfg_t cfg;
+    char csv[128];
+    const char *tp = "00-11223344556677889900aabbccddeeff-0102030405060708-01";
+    int saw_u1 = 0;
+    int saw_u2 = 0;
+    int fail_count = 0;
+    int i;
+
+    check(mock_upstream_start(&u1, "u1") == 0, "start mock upstream #1 on ephemeral port");
+    check(mock_upstream_start(&u2, "u2") == 0, "start mock upstream #2 on ephemeral port");
+
+    isurus_gw_proxy_default_cfg(&cfg);
+    cfg.lb_policy = ISURUS_GW_LB_ROUND_ROBIN;
+    cfg.passive_fail_threshold = 1;
+    cfg.cb_cfg.failure_threshold = 1u;
+    cfg.cb_cfg.cooldown_ms = 60000;
+    check(isurus_gw_proxy_init(&pool, &cfg) == 0, "init reverse proxy pool");
+
+    snprintf(csv, sizeof(csv), "127.0.0.1:%d,127.0.0.1:%d", u1.port, u2.port);
+    check(isurus_gw_proxy_parse_upstreams(&pool, csv) == 2,
+          "parse 2 upstreams from host:port CSV");
+
+    check(isurus_gw_proxy_health_check_all(&pool, 0) == 2u,
+          "active /healthz confirms both upstreams healthy");
+
+    /* Send 6 requests across both upstreams -> round-robin + keep-alive pool reuse */
+    for (i = 0; i < 6; i++) {
+        isurus_gw_request_t req;
+        isurus_gw_response_t resp;
+        memset(&req, 0, sizeof(req));
+        isurus_gw_copy_str(req.method, sizeof(req.method), "GET");
+        isurus_gw_copy_str(req.path, sizeof(req.path), "/api/echo");
+        isurus_gw_copy_str(req.client_ip, sizeof(req.client_ip), "203.0.113.42");
+        isurus_gw_copy_str(req.traceparent, sizeof(req.traceparent), tp);
+        if (isurus_gw_proxy_forward(&pool, &req, &resp) != 0 || resp.status != 200) {
+            fail_count++;
+        } else {
+            if (strstr(resp.body, "\"u1\"") != NULL) saw_u1++;
+            if (strstr(resp.body, "\"u2\"") != NULL) saw_u2++;
+            if (i == 0) {
+                check(strstr(resp.body, "203.0.113.42") != NULL,
+                      "X-Forwarded-For header injected to upstream");
+                check(strstr(resp.body, tp) != NULL,
+                      "W3C traceparent header injected to upstream");
+            }
+        }
+    }
+    check(fail_count == 0 && saw_u1 >= 2 && saw_u2 >= 2,
+          "round-robin balances across both live upstreams with 0 failures");
+    check(pool.total_pool_hits > 0u,
+          "persistent keep-alive connection pool reused sockets");
+
+    /* Shut down upstream #1 mid-flight */
+    mock_upstream_stop(&u1);
+
+    /* Send 6 more requests -> must failover transparently to upstream #2 with 0 failures */
+    fail_count = 0;
+    for (i = 0; i < 6; i++) {
+        isurus_gw_request_t req;
+        isurus_gw_response_t resp;
+        memset(&req, 0, sizeof(req));
+        isurus_gw_copy_str(req.method, sizeof(req.method), "GET");
+        isurus_gw_copy_str(req.path, sizeof(req.path), "/api/echo");
+        isurus_gw_copy_str(req.client_ip, sizeof(req.client_ip), "198.51.100.7");
+        isurus_gw_copy_str(req.traceparent, sizeof(req.traceparent), tp);
+        if (isurus_gw_proxy_forward(&pool, &req, &resp) != 0 ||
+            resp.status != 200 ||
+            strstr(resp.body, "\"u2\"") == NULL) {
+            fail_count++;
+        }
+    }
+    check(fail_count == 0, "automatic failover to upstream #2 with 0 failed requests");
+    check(pool.total_failovers >= 1u, "proxy recorded failover event after upstream #1 shutdown");
+    check(isurus_cb_state(pool.upstreams[0].cb, -1) == ISURUS_CB_OPEN,
+          "upstream #1 circuit breaker tripped to OPEN");
+    check(pool.upstreams[0].healthy == 0 && pool.upstreams[1].healthy == 1,
+          "passive health marks upstream #1 unhealthy and keeps #2 healthy");
+    check(isurus_gw_proxy_health_check_all(&pool, 0) == 1u,
+          "active /healthz confirms 1 remaining healthy upstream");
+
+    isurus_gw_proxy_destroy(&pool);
+    mock_upstream_stop(&u2);
+}
+#endif
 
 int main(void) {
     isurus_gw_state_t gw;
@@ -201,6 +484,11 @@ int main(void) {
     }
 
     isurus_gw_destroy(&gw);
+
+#ifndef _WIN32
+    test_live_reverse_proxy_failover();
+#endif
+
     if (g_failures > 0) {
         fprintf(stderr, "test_gateway_e2e FAILED (%d failures)\n", g_failures);
         return 1;

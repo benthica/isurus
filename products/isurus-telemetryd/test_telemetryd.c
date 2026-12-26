@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "telemetryd_core.h"
+#include "promql_alert.h"
 
 static int g_tests_run = 0;
 static int g_tests_failed = 0;
@@ -270,11 +271,221 @@ static int test_gzip_snapshot_and_prom_metrics(void) {
     return 0;
 }
 
+static int test_promql_engine(void) {
+    telemetryd_t td;
+    promql_result_t res;
+    char json_buf[2048];
+    int i;
+    double api_sum = 0.0, web_sum = 0.0;
+
+    g_tests_run++;
+    ASSERT_TRUE(telemetryd_init(&td) == TELEMETRYD_OK, "init");
+
+    /* Two services x two tenants */
+    for (i = 0; i < 7; i++) {
+        int64_t ts = 1000LL + (int64_t)i * 10LL; /* 1000..1060 (60s window) */
+        ASSERT_TRUE(telemetryd_ingest(&td, "req_total", "acme", "api", ts, (double)(i * 20), 2.0) == TELEMETRYD_OK, "api acme");
+        ASSERT_TRUE(telemetryd_ingest(&td, "req_total", "beta", "api", ts, (double)(i * 10), 2.0) == TELEMETRYD_OK, "api beta");
+        ASSERT_TRUE(telemetryd_ingest(&td, "req_total", "acme", "web", ts, (double)(i * 5),  1.0) == TELEMETRYD_OK, "web acme");
+    }
+    /* Latest values at ts=1060: acme/api=120, beta/api=60, acme/web=30 */
+
+    /* rate() over [60s]: acme/api = 120/60 = 2.0, beta/api = 60/60 = 1.0, acme/web = 30/60 = 0.5 */
+    ASSERT_TRUE(promql_eval(&td, "rate(req_total{tenant=\"acme\",service=\"api\"}[60s])", 1060LL, &res) == PROMQL_OK, "rate eq");
+    ASSERT_TRUE(res.count == 1u, "rate count == 1");
+    ASSERT_NEAR(res.items[0].value, 2.0, 1e-9, "rate acme/api == 2.0");
+
+    /* increase() over [60s] */
+    ASSERT_TRUE(promql_eval(&td, "increase(req_total{tenant=\"beta\",service=\"api\"}[60s])", 1060LL, &res) == PROMQL_OK, "increase");
+    ASSERT_TRUE(res.count == 1u, "increase count == 1");
+    ASSERT_NEAR(res.items[0].value, 60.0, 1e-9, "increase beta/api == 60.0");
+
+    /* sum() by (service) — both leading and trailing syntax */
+    ASSERT_TRUE(promql_eval(&td, "sum by (service) (req_total)", 1060LL, &res) == PROMQL_OK, "sum by service");
+    ASSERT_TRUE(res.count == 2u, "2 services");
+    for (i = 0; i < (int)res.count; i++) {
+        if (strcmp(res.items[i].service, "api") == 0) api_sum = res.items[i].value;
+        if (strcmp(res.items[i].service, "web") == 0) web_sum = res.items[i].value;
+    }
+    ASSERT_NEAR(api_sum, 180.0, 1e-9, "sum api == 180");
+    ASSERT_NEAR(web_sum, 30.0, 1e-9, "sum web == 30");
+
+    ASSERT_TRUE(promql_eval(&td, "sum(req_total) by (service)", 1060LL, &res) == PROMQL_OK, "trailing sum by service");
+    ASSERT_TRUE(res.count == 2u, "trailing 2 services");
+
+    /* avg(), min(), max(), count() */
+    ASSERT_TRUE(promql_eval(&td, "avg(req_total)", 1060LL, &res) == PROMQL_OK, "avg");
+    ASSERT_TRUE(res.count == 1u, "avg scalar");
+    ASSERT_NEAR(res.items[0].value, 70.0, 1e-9, "avg == (120+60+30)/3 = 70");
+
+    ASSERT_TRUE(promql_eval(&td, "min(req_total)", 1060LL, &res) == PROMQL_OK, "min");
+    ASSERT_NEAR(res.items[0].value, 30.0, 1e-9, "min == 30");
+
+    ASSERT_TRUE(promql_eval(&td, "max(req_total)", 1060LL, &res) == PROMQL_OK, "max");
+    ASSERT_NEAR(res.items[0].value, 120.0, 1e-9, "max == 120");
+
+    ASSERT_TRUE(promql_eval(&td, "count(req_total)", 1060LL, &res) == PROMQL_OK, "count");
+    ASSERT_NEAR(res.items[0].value, 3.0, 1e-9, "count == 3");
+
+    /* !=, prefix (=~ "^..."), substring (=~) matchers + [5m] range */
+    ASSERT_TRUE(promql_eval(&td, "sum(req_total{tenant!=\"beta\"})", 1060LL, &res) == PROMQL_OK, "neq matcher");
+    ASSERT_NEAR(res.items[0].value, 150.0, 1e-9, "neq sum == 120+30");
+
+    ASSERT_TRUE(promql_eval(&td, "sum(req_total{tenant=~\"^ac.*\"})", 1060LL, &res) == PROMQL_OK, "prefix matcher");
+    ASSERT_NEAR(res.items[0].value, 150.0, 1e-9, "prefix sum == 150");
+
+    ASSERT_TRUE(promql_eval(&td, "sum(rate(req_total{service=~\"eb\"}[5m]))", 1060LL, &res) == PROMQL_OK, "substr + 5m");
+    ASSERT_NEAR(res.items[0].value, 0.5, 1e-9, "substr rate == 0.5");
+
+    /* JSON render check */
+    ASSERT_TRUE(promql_render_json(&res, json_buf, sizeof(json_buf)) > 0, "render promql json");
+    ASSERT_TRUE(strstr(json_buf, "\"status\":\"success\"") != NULL, "json status success");
+    ASSERT_TRUE(strstr(json_buf, "\"resultType\":\"vector\"") != NULL, "json resultType vector");
+
+    /* Parse error rejection */
+    ASSERT_TRUE(promql_eval(&td, "bogus(x", 1060LL, &res) == PROMQL_ERR_PARSE, "invalid promql rejected");
+
+    telemetryd_destroy(&td);
+    return 0;
+}
+
+static int test_alert_state_machine(void) {
+    telemetryd_t td;
+    alert_engine_t eng;
+    char json_buf[2048];
+
+    g_tests_run++;
+    ASSERT_TRUE(telemetryd_init(&td) == TELEMETRYD_OK, "init");
+    ASSERT_TRUE(alert_engine_init(&eng) == PROMQL_OK, "alert init");
+    ASSERT_TRUE(alert_engine_add_rule(&eng, "HighCPU", "avg(cpu_pct)",
+                                      ALERT_OP_GT, 80.0, 60LL,
+                                      "critical", "CPU above 80%") == PROMQL_OK, "add rule");
+
+    /* Initial state: INACTIVE */
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_INACTIVE, "starts inactive");
+
+    /* Below threshold -> stays INACTIVE */
+    ASSERT_TRUE(telemetryd_ingest(&td, "cpu_pct", "acme", "api", 1000LL, 50.0, 1.0) == TELEMETRYD_OK, "ingest low");
+    ASSERT_TRUE(alert_engine_eval_all(&eng, &td, 1000LL) == PROMQL_OK, "eval 1");
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_INACTIVE, "remains inactive");
+
+    /* Above threshold -> INACTIVE -> PENDING */
+    ASSERT_TRUE(telemetryd_ingest(&td, "cpu_pct", "acme", "api", 1020LL, 92.0, 1.0) == TELEMETRYD_OK, "ingest high 1");
+    ASSERT_TRUE(alert_engine_eval_all(&eng, &td, 1020LL) == PROMQL_OK, "eval 2");
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_PENDING, "transitions to pending");
+    ASSERT_TRUE(eng.rules[0].pending_since == 1020LL, "pending_since recorded");
+
+    /* Still above threshold, elapsed=30s < for=60s -> stays PENDING */
+    ASSERT_TRUE(telemetryd_ingest(&td, "cpu_pct", "acme", "api", 1050LL, 95.0, 1.0) == TELEMETRYD_OK, "ingest high 2");
+    ASSERT_TRUE(alert_engine_eval_all(&eng, &td, 1050LL) == PROMQL_OK, "eval 3");
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_PENDING, "remains pending before for duration");
+
+    /* Still above threshold, elapsed=60s >= for=60s -> PENDING -> FIRING */
+    ASSERT_TRUE(telemetryd_ingest(&td, "cpu_pct", "acme", "api", 1080LL, 96.0, 1.0) == TELEMETRYD_OK, "ingest high 3");
+    ASSERT_TRUE(alert_engine_eval_all(&eng, &td, 1080LL) == PROMQL_OK, "eval 4");
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_FIRING, "transitions to firing");
+    ASSERT_TRUE(eng.rules[0].fire_count == 1ULL, "fire_count == 1");
+
+    /* Render JSON while firing */
+    ASSERT_TRUE(alert_engine_render_json(&eng, json_buf, sizeof(json_buf)) > 0, "render alerts json");
+    ASSERT_TRUE(strstr(json_buf, "\"state\":\"firing\"") != NULL, "firing in json");
+    ASSERT_TRUE(strstr(json_buf, "\"HighCPU\"") != NULL, "rule name in json");
+
+    /* Drops below threshold -> FIRING -> RESOLVED */
+    ASSERT_TRUE(telemetryd_ingest(&td, "cpu_pct", "acme", "api", 1110LL, 40.0, 1.0) == TELEMETRYD_OK, "ingest normal");
+    ASSERT_TRUE(alert_engine_eval_all(&eng, &td, 1110LL) == PROMQL_OK, "eval 5");
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_RESOLVED, "transitions to resolved");
+    ASSERT_TRUE(eng.rules[0].resolved_at == 1110LL, "resolved_at recorded");
+
+    /* Remains below threshold -> RESOLVED -> INACTIVE */
+    ASSERT_TRUE(alert_engine_eval_all(&eng, &td, 1140LL) == PROMQL_OK, "eval 6");
+    ASSERT_TRUE(eng.rules[0].state == ALERT_STATE_INACTIVE, "returns to inactive");
+
+    telemetryd_destroy(&td);
+    return 0;
+}
+
+static int test_tsdb_disk_persistence_and_retention(void) {
+    telemetryd_t td_old, td_new, td_loaded;
+    const char* dir = "/tmp/isurus_telemetryd_test_blocks";
+    char old_path[512], new_path[512];
+    isurus_tsdb_sample_t samples[32];
+    size_t count = 0, loaded = 0, pruned = 0;
+    int i;
+
+    g_tests_run++;
+    ASSERT_TRUE(telemetryd_init(&td_old) == TELEMETRYD_OK, "init old");
+    ASSERT_TRUE(telemetryd_init(&td_new) == TELEMETRYD_OK, "init new");
+    ASSERT_TRUE(telemetryd_init(&td_loaded) == TELEMETRYD_OK, "init loaded");
+
+    /* Old block: ts 1000..1040 */
+    for (i = 0; i < 5; i++) {
+        ASSERT_TRUE(telemetryd_ingest(&td_old, "disk_io", "acme", "db",
+                                      1000LL + (int64_t)i * 10LL,
+                                      10.0 + (double)i * 2.5, 1.0) == TELEMETRYD_OK, "ingest old");
+    }
+    /* Fresh block: ts 2000..2040 */
+    for (i = 0; i < 5; i++) {
+        ASSERT_TRUE(telemetryd_ingest(&td_new, "disk_io", "acme", "db",
+                                      2000LL + (int64_t)i * 10LL,
+                                      50.0 + (double)i * 1.5, 1.0) == TELEMETRYD_OK, "ingest new");
+    }
+
+    ASSERT_TRUE(telemetryd_tsdb_save_block(&td_old, dir, 1ULL, old_path, sizeof(old_path)) == PROMQL_OK, "save old block");
+    ASSERT_TRUE(telemetryd_tsdb_save_block(&td_new, dir, 2ULL, new_path, sizeof(new_path)) == PROMQL_OK, "save new block");
+
+    /* Verify CRC32 detects corruption */
+    {
+        FILE* fp = fopen(old_path, "r+b");
+        int byte;
+        telemetryd_t td_corrupt;
+        ASSERT_TRUE(fp != NULL, "open block for tamper");
+        ASSERT_TRUE(fseek(fp, (long)TSDB_BLOCK_HEADER_SIZE + 2L, SEEK_SET) == 0, "seek");
+        byte = fgetc(fp);
+        ASSERT_TRUE(byte >= 0, "read byte");
+        ASSERT_TRUE(fseek(fp, (long)TSDB_BLOCK_HEADER_SIZE + 2L, SEEK_SET) == 0, "seek back");
+        ASSERT_TRUE(fputc(byte ^ 0xFF, fp) != EOF, "flip byte");
+        fclose(fp);
+
+        ASSERT_TRUE(telemetryd_init(&td_corrupt) == TELEMETRYD_OK, "init corrupt");
+        ASSERT_TRUE(telemetryd_tsdb_load_block(&td_corrupt, old_path) == PROMQL_ERR_CRC, "CRC mismatch detected");
+        telemetryd_destroy(&td_corrupt);
+    }
+
+    /* Re-save clean old block, then test retention pruning (now=2100, retention=500 -> cutoff=1600) */
+    ASSERT_TRUE(telemetryd_tsdb_save_block(&td_old, dir, 1ULL, old_path, sizeof(old_path)) == PROMQL_OK, "resave old");
+    ASSERT_TRUE(telemetryd_tsdb_prune_blocks(dir, 2100LL, 500LL, &pruned) == PROMQL_OK, "prune");
+    ASSERT_TRUE(pruned == 1u, "only old block pruned");
+
+    /* Load remaining fresh block and verify exact Gorilla roundtrip */
+    ASSERT_TRUE(telemetryd_tsdb_load_dir(&td_loaded, dir, &loaded) == PROMQL_OK, "load dir");
+    ASSERT_TRUE(loaded == 1u, "1 fresh block loaded");
+    ASSERT_TRUE(telemetryd_query_raw(&td_loaded, "disk_io", "acme", "db",
+                                     0LL, 5000LL, samples, 32u, &count) == TELEMETRYD_OK, "query loaded");
+    ASSERT_TRUE(count == 5u, "5 samples loaded");
+    ASSERT_TRUE(samples[0].ts == 2000LL && samples[4].ts == 2040LL, "exact timestamps");
+    ASSERT_NEAR(samples[0].value, 50.0, 1e-12, "exact val 0");
+    ASSERT_NEAR(samples[4].value, 56.0, 1e-12, "exact val 4");
+
+    /* Cleanup temp block files and directory */
+    (void)remove(new_path);
+    (void)remove(old_path);
+    (void)remove(dir);
+
+    telemetryd_destroy(&td_old);
+    telemetryd_destroy(&td_new);
+    telemetryd_destroy(&td_loaded);
+    return 0;
+}
+
 int main(void) {
     if (test_gorilla_ingest_and_compression() != 0) return 1;
     if (test_hll_bloom_and_quantiles() != 0) return 1;
     if (test_rollup_aggregations() != 0) return 1;
     if (test_gzip_snapshot_and_prom_metrics() != 0) return 1;
+    if (test_promql_engine() != 0) return 1;
+    if (test_alert_state_machine() != 0) return 1;
+    if (test_tsdb_disk_persistence_and_retention() != 0) return 1;
 
     printf("test_telemetryd: %d/%d tests PASSED\n",
            g_tests_run - g_tests_failed, g_tests_run);

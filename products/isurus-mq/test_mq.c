@@ -1,9 +1,14 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "mq_broker.h"
+#include "raft_net.h"
 
 static void test_mqtt_wildcards_and_sys(void) {
     isurus_mq_broker_t *b = (isurus_mq_broker_t *)calloc(1u, sizeof(*b));
@@ -236,11 +241,231 @@ static void test_raft_and_crdt_cluster(void) {
     printf("PASS: test_raft_and_crdt_cluster\n");
 }
 
+static void test_raft_tcp_framing_roundtrip(void) {
+    isurus_raft_msg_t in, out;
+    uint8_t buf[ISURUS_RAFT_NET_HEADER_LEN + ISURUS_RAFT_NET_MAX_FRAME_LEN];
+    size_t enc_len = 0u, consumed = 0u;
+    const char *cmd = "TOPIC|orders|4|60000";
+
+    /* RequestVote */
+    memset(&in, 0, sizeof(in));
+    in.type = ISURUS_RAFT_MSG_REQUEST_VOTE;
+    in.from_id = 1u;
+    in.to_id = 2u;
+    in.body.req_vote.term = 7u;
+    in.body.req_vote.candidate_id = 1u;
+    in.body.req_vote.last_log_index = 42u;
+    in.body.req_vote.last_log_term = 6u;
+    assert(isurus_raft_net_encode_msg(&in, buf, sizeof(buf), &enc_len) == ISURUS_RAFT_NET_OK);
+    assert(isurus_raft_net_decode_msg(buf, enc_len - 1u, &out, &consumed) == ISURUS_RAFT_NET_NEED_MORE);
+    assert(isurus_raft_net_decode_msg(buf, enc_len, &out, &consumed) == ISURUS_RAFT_NET_OK);
+    assert(consumed == enc_len);
+    assert(out.type == ISURUS_RAFT_MSG_REQUEST_VOTE);
+    assert(out.from_id == 1u && out.to_id == 2u);
+    assert(out.body.req_vote.term == 7u && out.body.req_vote.last_log_index == 42u);
+
+    /* Corrupt magic rejected */
+    buf[0] ^= 0xFFu;
+    assert(isurus_raft_net_decode_msg(buf, enc_len, &out, &consumed) == ISURUS_RAFT_NET_ERR_MAGIC);
+
+    /* AppendEntries with payload */
+    memset(&in, 0, sizeof(in));
+    in.type = ISURUS_RAFT_MSG_APPEND_ENTRIES;
+    in.from_id = 0u;
+    in.to_id = 2u;
+    in.body.append_entries.term = 8u;
+    in.body.append_entries.leader_id = 0u;
+    in.body.append_entries.prev_log_index = 1u;
+    in.body.append_entries.prev_log_term = 7u;
+    in.body.append_entries.leader_commit = 1u;
+    in.body.append_entries.entry_count = 1u;
+    in.body.append_entries.entries[0].term = 8u;
+    in.body.append_entries.entries[0].index = 2u;
+    in.body.append_entries.entries[0].cmd_len = (uint32_t)strlen(cmd);
+    memcpy(in.body.append_entries.entries[0].cmd_data, cmd, strlen(cmd));
+    assert(isurus_raft_net_encode_msg(&in, buf, sizeof(buf), &enc_len) == ISURUS_RAFT_NET_OK);
+    assert(isurus_raft_net_decode_msg(buf, enc_len, &out, &consumed) == ISURUS_RAFT_NET_OK);
+    assert(consumed == enc_len);
+    assert(out.body.append_entries.entry_count == 1u);
+    assert(out.body.append_entries.entries[0].cmd_len == (uint32_t)strlen(cmd));
+    assert(memcmp(out.body.append_entries.entries[0].cmd_data, cmd, strlen(cmd)) == 0);
+
+    printf("PASS: test_raft_tcp_framing_roundtrip\n");
+}
+
+static void test_consumer_group_offset_persistence(void) {
+    char dir[128];
+    isurus_mq_offset_store_t *store = (isurus_mq_offset_store_t *)calloc(1u, sizeof(*store));
+    int64_t off = -1;
+    char resp[128];
+
+    assert(store != NULL);
+    (void)snprintf(dir, sizeof(dir), "/tmp/isurus_mq_off_test_%lu", (unsigned long)getpid());
+    assert(isurus_mq_offset_store_init(store, dir) == ISURUS_RAFT_NET_OK);
+
+    assert(isurus_mq_offset_commit(store, "cg-alpha", "orders", 0u, 100, 1000u) == ISURUS_RAFT_NET_OK);
+    assert(isurus_mq_offset_commit(store, "cg-alpha", "orders", 1u, 250, 1001u) == ISURUS_RAFT_NET_OK);
+    assert(isurus_mq_offset_commit(store, "cg-alpha", "orders", 0u, 142, 1002u) == ISURUS_RAFT_NET_OK);
+    assert(isurus_mq_offset_handle_cmd(store, "COMMIT cg-beta telemetry 3 999\r\n", 1003u,
+                                       resp, sizeof(resp)) == ISURUS_RAFT_NET_OK);
+    assert(strcmp(resp, "+OK\r\n") == 0);
+
+    /* Wipe in-memory state and reopen from disk */
+    memset(store, 0, sizeof(*store));
+    assert(isurus_mq_offset_store_init(store, dir) == ISURUS_RAFT_NET_OK);
+
+    assert(isurus_mq_offset_fetch(store, "cg-alpha", "orders", 0u, &off) == ISURUS_RAFT_NET_OK);
+    assert(off == 142);
+    assert(isurus_mq_offset_fetch(store, "cg-alpha", "orders", 1u, &off) == ISURUS_RAFT_NET_OK);
+    assert(off == 250);
+    assert(isurus_mq_offset_handle_cmd(store, "FETCH_OFFSET cg-beta telemetry 3\r\n", 1004u,
+                                       resp, sizeof(resp)) == ISURUS_RAFT_NET_OK);
+    assert(strcmp(resp, "999\r\n") == 0);
+    assert(isurus_mq_offset_fetch(store, "cg-alpha", "missing", 0u, &off) == ISURUS_RAFT_NET_ERR_NOT_FOUND);
+
+    /* Cleanup test directory */
+    (void)unlink(store->path);
+    (void)rmdir(dir);
+    free(store);
+    printf("PASS: test_consumer_group_offset_persistence\n");
+}
+
+static void test_raft_tcp_3node_cluster_and_failover(void) {
+    isurus_mq_broker_t *brokers = (isurus_mq_broker_t *)calloc(3u, sizeof(*brokers));
+    isurus_raft_net_t *nets = (isurus_raft_net_t *)calloc(3u, sizeof(*nets));
+    uint16_t ports[3];
+    size_t i, j;
+    int leader = -1, new_leader = -1;
+    uint64_t old_term = 0u;
+    uint64_t start_ms, now_ms;
+    char tname[32];
+
+    assert(brokers != NULL && nets != NULL);
+
+    /* 1. Spin up 3 real TCP listeners on ephemeral loopback ports */
+    for (i = 0u; i < 3u; i++) {
+        assert(isurus_mq_init(&brokers[i], (uint32_t)i, 3u, 9000u + i) == ISURUS_MQ_OK);
+        assert(isurus_raft_net_listen(&nets[i], &brokers[i].raft,
+                                      "127.0.0.1", 0u,
+                                      80u + (uint32_t)(i * 60u),
+                                      140u + (uint32_t)(i * 80u),
+                                      25u) == ISURUS_RAFT_NET_OK);
+        ports[i] = isurus_raft_net_get_port(&nets[i]);
+        assert(ports[i] > 0u);
+    }
+    for (i = 0u; i < 3u; i++) {
+        for (j = 0u; j < 3u; j++) {
+            if (i != j) {
+                isurus_raft_net_set_peer(&nets[i], (uint32_t)j, "127.0.0.1", ports[j]);
+            }
+        }
+    }
+
+    /* 2. Elect a leader over real TCP */
+    start_ms = isurus_rnet_now_ms();
+    while (leader < 0 && (isurus_rnet_now_ms() - start_ms) < 5000u) {
+        for (i = 0u; i < 3u; i++) {
+            assert(isurus_raft_net_poll(&nets[i], 3) == ISURUS_RAFT_NET_OK);
+            (void)isurus_mq_apply_committed_raft(&brokers[i]);
+        }
+        for (i = 0u; i < 3u; i++) {
+            if (brokers[i].raft.role == ISURUS_RAFT_LEADER) {
+                leader = (int)i;
+                break;
+            }
+        }
+    }
+    assert(leader >= 0);
+    old_term = brokers[leader].raft.current_term;
+
+    /* 3. Propose and replicate 5 messages across the cluster over real TCP */
+    for (i = 0u; i < 5u; i++) {
+        uint64_t lidx = 0u;
+        (void)snprintf(tname, sizeof(tname), "stream-%lu", (unsigned long)i);
+        assert(isurus_mq_propose_topic(&brokers[leader], tname,
+                                       (uint32_t)(i + 1u),
+                                       (uint64_t)(i + 1u) * 1000u,
+                                       &lidx) == ISURUS_MQ_OK);
+        assert(lidx == (uint64_t)(i + 1u));
+    }
+
+    start_ms = isurus_rnet_now_ms();
+    for (;;) {
+        bool all_synced = true;
+        for (i = 0u; i < 3u; i++) {
+            assert(isurus_raft_net_poll(&nets[i], 3) == ISURUS_RAFT_NET_OK);
+            (void)isurus_mq_apply_committed_raft(&brokers[i]);
+            if (brokers[i].raft.commit_index < 5u || brokers[i].topic_count < 5u) {
+                all_synced = false;
+            }
+        }
+        if (all_synced) break;
+        now_ms = isurus_rnet_now_ms();
+        assert((now_ms - start_ms) < 5000u);
+    }
+
+    for (i = 0u; i < 3u; i++) {
+        assert(nets[i].frames_sent > 0u && nets[i].frames_recv > 0u);
+        for (j = 0u; j < 5u; j++) {
+            const isurus_mq_topic_meta_t *tm;
+            (void)snprintf(tname, sizeof(tname), "stream-%lu", (unsigned long)j);
+            tm = isurus_mq_find_topic(&brokers[i], tname);
+            assert(tm != NULL);
+            assert(tm->partitions == (uint32_t)(j + 1u));
+            assert(tm->retention_ms == (uint64_t)(j + 1u) * 1000u);
+        }
+    }
+
+    /* 4. Shut down leader node and verify remaining 2 nodes elect a new leader */
+    isurus_raft_net_close(&nets[leader]);
+    start_ms = isurus_rnet_now_ms();
+    while (new_leader < 0 && (isurus_rnet_now_ms() - start_ms) < 5000u) {
+        for (i = 0u; i < 3u; i++) {
+            if ((int)i == leader) continue;
+            assert(isurus_raft_net_poll(&nets[i], 4) == ISURUS_RAFT_NET_OK);
+            (void)isurus_mq_apply_committed_raft(&brokers[i]);
+        }
+        for (i = 0u; i < 3u; i++) {
+            if ((int)i == leader) continue;
+            if (brokers[i].raft.role == ISURUS_RAFT_LEADER &&
+                brokers[i].raft.current_term > old_term) {
+                new_leader = (int)i;
+                break;
+            }
+        }
+    }
+    assert(new_leader >= 0 && new_leader != leader);
+
+    /* 5. Verify both surviving nodes retain all 5 committed entries */
+    for (i = 0u; i < 3u; i++) {
+        if ((int)i == leader) continue;
+        assert(brokers[i].raft.commit_index >= 5u);
+        for (j = 0u; j < 5u; j++) {
+            const isurus_mq_topic_meta_t *tm;
+            (void)snprintf(tname, sizeof(tname), "stream-%lu", (unsigned long)j);
+            tm = isurus_mq_find_topic(&brokers[i], tname);
+            assert(tm != NULL);
+            assert(tm->partitions == (uint32_t)(j + 1u));
+        }
+        isurus_raft_net_close(&nets[i]);
+    }
+
+    printf("PASS: test_raft_tcp_3node_cluster_and_failover (old_leader=%d term=%llu -> new_leader=%d term=%llu)\n",
+           leader, (unsigned long long)old_term,
+           new_leader, (unsigned long long)brokers[new_leader].raft.current_term);
+
+    free(nets);
+    free(brokers);
+}
+
 int main(void) {
     test_mqtt_wildcards_and_sys();
     test_nats_pub_hpub_and_injection();
     test_amqp_bridge_and_kafka_crc32c();
     test_raft_and_crdt_cluster();
+    test_raft_tcp_framing_roundtrip();
+    test_consumer_group_offset_persistence();
+    test_raft_tcp_3node_cluster_and_failover();
     printf("ALL isurus-mq TESTS PASSED\n");
     return 0;
 }

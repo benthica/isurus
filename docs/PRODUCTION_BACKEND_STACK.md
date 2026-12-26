@@ -178,3 +178,18 @@ cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runti
 # Workspace test CLI on a root manifest
 isurus test --workspace --manifest isurus.toml
 ```
+
+### Wave 9 Tracks (#81–#90 — Deep Production Core & Language Parity)
+
+| Track | Component / File | Capability | Verification |
+| --- | --- | --- | --- |
+| #81 | `runtime/isurus_reactor_net.h`, `tests/test_reactor_net.c` | Cross-OS non-blocking `epoll`/`kqueue`/`poll` reactor, keep-alive, idle timeout, 503 backpressure, graceful drain | 41/41 checks PASS (`-O2` + ASan/UBSan) |
+| #82 | `products/isurus-gateway/proxy_pool.h`, `main.c`, `test_gateway_e2e.c` | Real HTTP/1.1 upstream reverse proxy, keep-alive pool, `/healthz` checks, per-upstream CB, failover, `poll()` loop, `SIGHUP` | Live 2-backend failover 0 dropped + 11/11 self-test PASS |
+| #83 | `products/isurus-kv/disk_engine.h`, `kv_server.h`, `main.c`, `test_kv_product.c` | Crash-safe `fsync` CRC32C WAL + atomic SSTable/MANIFEST, Redis `EXPIRE`/`TTL`/`INCR`/`DECR`/`HSET`/`HGET`/`HGETALL`/`LPUSH`/`RPOP`, `poll()` loop | `fork`+`SIGKILL` (`kill -9`) recovery + torn-tail truncation PASS |
+| #84 | `products/isurus-mq/raft_net.h`, `main.c`, `test_mq.c` | Real multi-node TCP Raft RPC (`RequestVote`/`AppendEntries`), leader failover, disk-backed consumer group offsets | 3-node loopback TCP Raft cluster + leader failover PASS |
+| #85 | `products/isurus-searchd/thai_fuzzy_index.h`, `searchd_core.h`, `main.c`, `test_searchd.c` | UTF-8 Thai maximal-matching word segmenter, CJK bigrams, Damerau-Levenshtein fuzzy search, facets, CRC32 disk snapshots | 10/10 tests PASS (Thai unspaced + typo + corruption detection) |
+| #86 | `products/isurus-authd/auth_store.h`, `authd_core.h`, `main.c`, `test_authd.c` | Crash-safe WAL + atomic snapshot, RFC 9700 refresh token rotation & reuse family revocation, OIDC Discovery, brute-force lockout | 118/118 checks PASS (`-O2` + ASan/UBSan) |
+| #87 | `products/isurus-telemetryd/promql_alert.h`, `main.c`, `test_telemetryd.c` | PromQL subset (`rate`, `increase`, `sum`/`avg`/`min`/`max`/`count` `by`), alert state machine, CRC32 disk TSDB blocks + retention | 7/7 tests PASS (`-O2` + ASan/UBSan) |
+| #88 | `examples/isurus_fullstack_app/` | Idiomatic compiled Isurus (`.isr`) microservice with `@derive(Json)`, capabilities, contracts & unit tests | `isurus check` + `isurus test` (3/3) + `isurus build` (82 KB native binary) PASS |
+| #89 | `tests/fuzz/fuzz_all_parsers.c`, `scripts/run_fuzz.sh` | 400,000-exec mutation fuzzer across 8 parsers + 111 constant-time crypto checks | 400,000 execs + static & runtime CT audit PASS (0 crashes/leaks) |
+| #90 | `bench/tcp_loadgen.c`, `bench/run_product_benchmarks.sh`, `docs/PRODUCTION_PARITY_REPORT.md` | Multi-threaded C99 HTTP/RESP3 live TCP load generator, RSS/cold-start harness & parity report | Measured `isurus-gateway` 20.4k–23.4k RPS, `isurus-kv` 79.2k–104.1k RPS |

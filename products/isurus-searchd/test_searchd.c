@@ -283,6 +283,218 @@ static void test_json_escaping_and_buffer_bounds(void) {
     isurus_searchd_free(&sd);
 }
 
+static void test_thai_unspaced_and_cjk_search(void) {
+    isurus_searchd_t sd;
+    isurus_searchd_query_t q;
+    isurus_searchd_hit_t hits[8];
+    char* toks;
+    int n;
+
+    /* Direct segmenter checks */
+    toks = isurus_tfi_tokenize_alloc("กาแฟดริปเชียงใหม่", strlen("กาแฟดริปเชียงใหม่"), false);
+    assert(toks != NULL);
+    assert(strstr(toks, "กาแฟ") != NULL);
+    assert(strstr(toks, "ดริป") != NULL);
+    assert(strstr(toks, "เชียงใหม่") != NULL);
+    free(toks);
+
+    toks = isurus_tfi_tokenize_alloc("ร้านอาหารใกล้ฉัน", strlen("ร้านอาหารใกล้ฉัน"), false);
+    assert(toks != NULL);
+    assert(strstr(toks, "ร้านอาหาร") != NULL);
+    assert(strstr(toks, "ใกล้ฉัน") != NULL);
+    free(toks);
+
+    assert(isurus_searchd_init(&sd, 7) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_upsert_ex(&sd, 201,
+        "กาแฟดริปเชียงใหม่", "ร้านกาแฟคั่วสดบรรยากาศเงียบสงบในเมืองเชียงใหม่",
+        "cafe", "กาแฟ,เชียงใหม่", 18.7883, 98.9853) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_upsert_ex(&sd, 202,
+        "ร้านอาหารใกล้ฉัน", "อาหารไทยอร่อยราคาถูกเปิดทุกวัน",
+        "restaurant", "อาหาร,ไทย", 13.7563, 100.5018) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_upsert_ex(&sd, 203,
+        "ก๋วยเตี๋ยวเป็ด", "ก๋วยเตี๋ยวเป็ดรสเด็ดย่านหลักสี่",
+        "restaurant", "ก๋วยเตี๋ยว,หลักสี่", 13.8878, 100.5790) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_upsert_ex(&sd, 204,
+        "東京カフェ", "渋谷のスペシャルティコーヒー",
+        "cafe", "tokyo,cjk", 35.6595, 139.7004) == ISURUS_SEARCHD_OK);
+
+    /* Unspaced Thai query matches exact doc first */
+    memset(&q, 0, sizeof(q));
+    q.query = "กาแฟดริปเชียงใหม่";
+    q.mode = ISURUS_BM25_MODE_AND;
+    n = isurus_searchd_search(&sd, &q, hits, 8, NULL, NULL, NULL, 0);
+    assert(n == 1 && hits[0].doc_id == 201u);
+
+    /* Sub-phrase unspaced Thai query */
+    q.query = "ร้านอาหารใกล้ฉัน";
+    q.mode = ISURUS_BM25_MODE_AND;
+    n = isurus_searchd_search(&sd, &q, hits, 8, NULL, NULL, NULL, 0);
+    assert(n == 1 && hits[0].doc_id == 202u);
+
+    /* Partial Thai keyword */
+    q.query = "เชียงใหม่";
+    q.mode = ISURUS_BM25_MODE_OR;
+    n = isurus_searchd_search(&sd, &q, hits, 8, NULL, NULL, NULL, 0);
+    assert(n == 1 && hits[0].doc_id == 201u);
+
+    /* CJK bigram search */
+    q.query = "東京カフェ";
+    q.mode = ISURUS_BM25_MODE_AND;
+    n = isurus_searchd_search(&sd, &q, hits, 8, NULL, NULL, NULL, 0);
+    assert(n == 1 && hits[0].doc_id == 204u);
+
+    isurus_searchd_free(&sd);
+}
+
+static void test_fuzzy_typo_recovery(void) {
+    isurus_searchd_t sd;
+    isurus_searchd_query_t q;
+    isurus_searchd_hit_t hits_exact[8], hits_fuzzy[8];
+    int n_exact, n_fuzzy;
+
+    assert(isurus_tfi_damerau_levenshtein("espreso", 7, "espresso", 8, 2) == 1);
+    assert(isurus_tfi_damerau_levenshtein("mactha", 6, "matcha", 6, 2) == 1);
+    assert(isurus_tfi_damerau_levenshtein("roastary", 8, "roastery", 8, 2) == 1);
+
+    assert(isurus_searchd_init(&sd, 7) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_load_demo_data(&sd) == ISURUS_SEARCHD_OK);
+
+    /* Exact search misses typo "espreso" */
+    memset(&q, 0, sizeof(q));
+    q.query = "espreso";
+    q.mode = ISURUS_BM25_MODE_OR;
+    q.fuzzy = false;
+    n_exact = isurus_searchd_search(&sd, &q, hits_exact, 8, NULL, NULL, NULL, 0);
+    assert(n_exact == 0);
+
+    /* Fuzzy search recovers "espresso" docs */
+    q.fuzzy = true;
+    n_fuzzy = isurus_searchd_search(&sd, &q, hits_fuzzy, 8, NULL, NULL, NULL, 0);
+    assert(n_fuzzy >= 5);
+
+    /* Score decay: exact "espresso" must score strictly higher than fuzzy "espreso" */
+    q.query = "espresso";
+    q.fuzzy = false;
+    n_exact = isurus_searchd_search(&sd, &q, hits_exact, 8, NULL, NULL, NULL, 0);
+    assert(n_exact >= 5);
+    assert(hits_exact[0].bm25_score > hits_fuzzy[0].bm25_score);
+
+    /* Transposition typo "mactha" -> "matcha" (doc 104) */
+    q.query = "mactha";
+    q.fuzzy = true;
+    n_fuzzy = isurus_searchd_search(&sd, &q, hits_fuzzy, 8, NULL, NULL, NULL, 0);
+    assert(n_fuzzy == 1 && hits_fuzzy[0].doc_id == 104u);
+
+    isurus_searchd_free(&sd);
+}
+
+static void test_facet_aggregations(void) {
+    isurus_searchd_t sd;
+    isurus_searchd_query_t q;
+    isurus_searchd_hit_t hits[8];
+    isurus_searchd_facets_t facets;
+    isurus_searchd_weights_t w;
+    char json[8192];
+    size_t total = 0u, jlen = 0u;
+    int n;
+
+    assert(isurus_searchd_init(&sd, 7) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_load_demo_data(&sd) == ISURUS_SEARCHD_OK);
+
+    memset(&q, 0, sizeof(q));
+    q.query = "espresso";
+    q.mode = ISURUS_BM25_MODE_OR;
+    q.facets = "category,tag";
+    q.limit = 2u; /* Verify facets count ALL matches (total), not just limit */
+
+    n = isurus_searchd_search_ex(&sd, &q, hits, 8, &total, &w, &facets, NULL, 0);
+    assert(n == 2 && total == 6u);
+    assert(facets.group_count == 2u);
+    assert(strcmp(facets.groups[0].field, "category") == 0);
+    /* cafe has 4 matches among the 6 espresso docs: 101, 102, 104, 108 */
+    assert(strcmp(facets.groups[0].buckets[0].value, "cafe") == 0);
+    assert(facets.groups[0].buckets[0].count == 4u);
+    assert(strcmp(facets.groups[1].field, "tag") == 0);
+    assert(strcmp(facets.groups[1].buckets[0].value, "espresso") == 0);
+    assert(facets.groups[1].buckets[0].count == 6u);
+
+    assert(isurus_searchd_format_results_json_ex(&q, &w, &facets, hits, (size_t)n, total,
+                                                 json, sizeof(json), &jlen) == ISURUS_SEARCHD_OK);
+    assert(strstr(json, "\"facets\"") != NULL);
+    assert(strstr(json, "\"category\"") != NULL);
+    assert(strstr(json, "\"cafe\"") != NULL);
+    assert_valid_json(json);
+
+    isurus_searchd_free(&sd);
+}
+
+static void test_snapshot_save_reload_and_corruption(void) {
+    char dir[] = "/tmp/isurus_searchd_snap_test_XXXXXX";
+    char snap_path[256];
+    char tmp_path[256];
+    isurus_searchd_t sd, reloaded;
+    isurus_searchd_query_t q;
+    isurus_searchd_hit_t hits[8];
+    isurus_searchd_facets_t facets;
+    FILE* fp;
+    struct stat st;
+    int n;
+
+    assert(mkdtemp(dir) != NULL);
+    assert(isurus_tfi_build_path(dir, ISURUS_TFI_SNAP_FILENAME, snap_path, sizeof(snap_path)) == ISURUS_TFI_OK);
+    assert(isurus_tfi_build_path(dir, ISURUS_TFI_SNAP_TMP_FILENAME, tmp_path, sizeof(tmp_path)) == ISURUS_TFI_OK);
+
+    assert(isurus_searchd_init(&sd, 7) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_load_demo_data(&sd) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_upsert_ex(&sd, 301, "กาแฟดริปเชียงใหม่",
+        "เมล็ดกาแฟคั่วอ่อนคุณภาพดี", "cafe", "กาแฟ,ดริป", 18.7883, 98.9853) == ISURUS_SEARCHD_OK);
+
+    assert(isurus_searchd_snapshot_save(&sd, dir) == ISURUS_SEARCHD_OK);
+    assert(stat(snap_path, &st) == 0);
+    assert(stat(tmp_path, &st) != 0); /* temp file must be atomically renamed away */
+
+    /* Reload into fresh engine */
+    assert(isurus_searchd_init(&reloaded, 7) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_snapshot_load(&reloaded, dir) == ISURUS_SEARCHD_OK);
+    assert(isurus_searchd_count(&reloaded) == 9u);
+
+    /* Thai search works after reload */
+    memset(&q, 0, sizeof(q));
+    q.query = "กาแฟดริปเชียงใหม่";
+    q.mode = ISURUS_BM25_MODE_AND;
+    q.facets = "category";
+    n = isurus_searchd_search_ex(&reloaded, &q, hits, 8, NULL, NULL, &facets, NULL, 0);
+    assert(n == 1 && hits[0].doc_id == 301u);
+    assert(facets.group_count == 1u && facets.groups[0].buckets[0].count == 1u);
+
+    /* Flip one byte inside payload -> CRC32 must detect corruption and leave reloaded intact */
+    fp = fopen(snap_path, "r+b");
+    assert(fp != NULL);
+    assert(fseek(fp, (long)ISURUS_TFI_SNAP_HEADER_SIZE + 2L, SEEK_SET) == 0);
+    {
+        int ch = fgetc(fp);
+        assert(ch != EOF);
+        assert(fseek(fp, (long)ISURUS_TFI_SNAP_HEADER_SIZE + 2L, SEEK_SET) == 0);
+        assert(fputc(ch ^ 0x55, fp) != EOF);
+    }
+    assert(fclose(fp) == 0);
+    assert(isurus_searchd_snapshot_load(&reloaded, dir) == ISURUS_SEARCHD_ERR_CORRUPT);
+    assert(isurus_searchd_count(&reloaded) == 9u); /* unchanged */
+
+    /* Append trailing garbage -> must detect corruption */
+    assert(isurus_searchd_snapshot_save(&sd, dir) == ISURUS_SEARCHD_OK);
+    fp = fopen(snap_path, "ab");
+    assert(fp != NULL);
+    assert(fputc(0xAA, fp) != EOF);
+    assert(fclose(fp) == 0);
+    assert(isurus_searchd_snapshot_load(&reloaded, dir) == ISURUS_SEARCHD_ERR_CORRUPT);
+
+    (void)unlink(snap_path);
+    (void)rmdir(dir);
+    isurus_searchd_free(&reloaded);
+    isurus_searchd_free(&sd);
+}
+
 int main(void) {
     printf("Running isurus-searchd tests...\n");
     RUN_TEST(test_lifecycle_and_crud);
@@ -291,6 +503,10 @@ int main(void) {
     RUN_TEST(test_geo_radius_and_ordering);
     RUN_TEST(test_hybrid_feature_flag_ab_ranking);
     RUN_TEST(test_json_escaping_and_buffer_bounds);
+    RUN_TEST(test_thai_unspaced_and_cjk_search);
+    RUN_TEST(test_fuzzy_typo_recovery);
+    RUN_TEST(test_facet_aggregations);
+    RUN_TEST(test_snapshot_save_reload_and_corruption);
     printf("All %d isurus-searchd tests PASSED.\n", g_tests_passed);
     return 0;
 }

@@ -33,6 +33,7 @@
 #include "isurus_geo.h"
 #include "isurus_feature_flags.h"
 #include "isurus_json_schema_patch.h"
+#include "thai_fuzzy_index.h"
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -64,6 +65,16 @@ extern "C" {
 #define ISURUS_SEARCHD_ERR_BAD_GEO   (-4)
 #define ISURUS_SEARCHD_ERR_BAD_QUERY (-5)
 #define ISURUS_SEARCHD_ERR_BUF_SMALL (-6)
+#define ISURUS_SEARCHD_ERR_IO        (-7)
+#define ISURUS_SEARCHD_ERR_CORRUPT   (-8)
+
+/* --- Facet results container --- */
+#define ISURUS_SEARCHD_MAX_FACET_GROUPS 2u
+
+typedef struct {
+    isurus_tfi_facet_group_t groups[ISURUS_SEARCHD_MAX_FACET_GROUPS];
+    size_t                   group_count;
+} isurus_searchd_facets_t;
 
 /* --- Ranking weights resolved from Feature Flag A/B evaluation --- */
 typedef struct {
@@ -81,6 +92,8 @@ typedef struct {
     uint64_t doc_id;
     char*    title;
     char*    body;
+    char*    category;
+    char*    tags;
     double   lat;
     double   lon;
     char     geohash[ISURUS_GEO_HASH_BUF_SIZE];
@@ -96,6 +109,8 @@ typedef struct {
     double             lon;
     double             radius_m;
     size_t             limit;
+    bool               fuzzy;
+    const char*        facets;    /* e.g. "category", "tag", "category,tag" */
     const char*        subject_key;
     const char*        region;
     const char*        tier;
@@ -107,6 +122,8 @@ typedef struct {
     uint64_t    doc_id;
     const char* title;
     const char* body;
+    const char* category;
+    const char* tags;
     double      lat;
     double      lon;
     const char* geohash;
@@ -478,6 +495,8 @@ static inline void isurus_searchd_free(isurus_searchd_t* sd) {
     for (i = 0u; i < sd->docs_len; i++) {
         free(sd->docs[i].title);
         free(sd->docs[i].body);
+        free(sd->docs[i].category);
+        free(sd->docs[i].tags);
     }
     free(sd->docs);
     free(sd->map_keys);
@@ -498,17 +517,23 @@ static inline const isurus_searchd_doc_t* isurus_searchd_get(const isurus_search
     return &sd->docs[sd->map_vals[pos] - 1u];
 }
 
-static inline int isurus_searchd_upsert(
+static inline int isurus_searchd_upsert_ex(
     isurus_searchd_t* sd,
     uint64_t doc_id,
     const char* title,
     const char* body,
+    const char* category,
+    const char* tags,
     double lat,
     double lon
 ) {
     char geohash[ISURUS_GEO_HASH_BUF_SIZE];
     char* title_copy = NULL;
     char* body_copy = NULL;
+    char* cat_copy = NULL;
+    char* tags_copy = NULL;
+    char* title_tok = NULL;
+    char* body_tok = NULL;
     char* combined = NULL;
     size_t tlen, blen, clen;
     bool found = false;
@@ -516,36 +541,59 @@ static inline int isurus_searchd_upsert(
     int rc;
 
     if (!sd || !title || !body) return ISURUS_SEARCHD_ERR_ARG;
+    if (!category) category = "";
+    if (!tags) tags = "";
     if (!isurus_geo_valid_latlon(lat, lon)) return ISURUS_SEARCHD_ERR_BAD_GEO;
 
     rc = isurus_geo_hash_encode(lat, lon, sd->geohash_precision, geohash, sizeof(geohash));
     if (rc != ISURUS_GEO_OK) return ISURUS_SEARCHD_ERR_BAD_GEO;
 
-    tlen = strlen(title);
-    blen = strlen(body);
+    title_tok = isurus_tfi_tokenize_alloc(title, strlen(title), false);
+    body_tok = isurus_tfi_tokenize_alloc(body, strlen(body), false);
+    title_copy = isurus_searchd__strdup(title);
+    body_copy = isurus_searchd__strdup(body);
+    cat_copy = isurus_searchd__strdup(category);
+    tags_copy = isurus_searchd__strdup(tags);
+    if (!title_tok || !body_tok || !title_copy || !body_copy || !cat_copy || !tags_copy) {
+        free(title_tok);
+        free(body_tok);
+        free(title_copy);
+        free(body_copy);
+        free(cat_copy);
+        free(tags_copy);
+        return ISURUS_SEARCHD_ERR_NOMEM;
+    }
+
+    tlen = strlen(title_tok);
+    blen = strlen(body_tok);
     /* Boost title by repeating it twice in the indexed BM25 text. */
     clen = tlen + 1u + tlen + 1u + blen;
     combined = (char*)malloc(clen + 1u);
-    title_copy = isurus_searchd__strdup(title);
-    body_copy = isurus_searchd__strdup(body);
-    if (!combined || !title_copy || !body_copy) {
-        free(combined);
+    if (!combined) {
+        free(title_tok);
+        free(body_tok);
         free(title_copy);
         free(body_copy);
+        free(cat_copy);
+        free(tags_copy);
         return ISURUS_SEARCHD_ERR_NOMEM;
     }
-    memcpy(combined, title, tlen);
+    memcpy(combined, title_tok, tlen);
     combined[tlen] = ' ';
-    memcpy(combined + tlen + 1u, title, tlen);
+    memcpy(combined + tlen + 1u, title_tok, tlen);
     combined[tlen + 1u + tlen] = ' ';
-    memcpy(combined + tlen + 1u + tlen + 1u, body, blen);
+    memcpy(combined + tlen + 1u + tlen + 1u, body_tok, blen);
     combined[clen] = '\0';
+    free(title_tok);
+    free(body_tok);
 
     rc = isurus_bm25_add_doc_n(&sd->bm25, doc_id, combined, clen);
     free(combined);
     if (rc != ISURUS_BM25_OK) {
         free(title_copy);
         free(body_copy);
+        free(cat_copy);
+        free(tags_copy);
         return ISURUS_SEARCHD_ERR_NOMEM;
     }
 
@@ -554,6 +602,8 @@ static inline int isurus_searchd_upsert(
         (void)isurus_bm25_remove_doc(&sd->bm25, doc_id);
         free(title_copy);
         free(body_copy);
+        free(cat_copy);
+        free(tags_copy);
         return ISURUS_SEARCHD_ERR_NOMEM;
     }
 
@@ -562,6 +612,8 @@ static inline int isurus_searchd_upsert(
         if (rc != ISURUS_SEARCHD_OK) {
             free(title_copy);
             free(body_copy);
+            free(cat_copy);
+            free(tags_copy);
             return rc;
         }
     } else if ((sd->map_used + 1u) * 10u >= sd->map_cap * 7u) {
@@ -569,6 +621,8 @@ static inline int isurus_searchd_upsert(
         if (rc != ISURUS_SEARCHD_OK) {
             free(title_copy);
             free(body_copy);
+            free(cat_copy);
+            free(tags_copy);
             return rc;
         }
     }
@@ -578,8 +632,12 @@ static inline int isurus_searchd_upsert(
         size_t slot = sd->map_vals[pos] - 1u;
         free(sd->docs[slot].title);
         free(sd->docs[slot].body);
+        free(sd->docs[slot].category);
+        free(sd->docs[slot].tags);
         sd->docs[slot].title = title_copy;
         sd->docs[slot].body = body_copy;
+        sd->docs[slot].category = cat_copy;
+        sd->docs[slot].tags = tags_copy;
         sd->docs[slot].lat = lat;
         sd->docs[slot].lon = lon;
         memcpy(sd->docs[slot].geohash, geohash, sizeof(geohash));
@@ -593,6 +651,8 @@ static inline int isurus_searchd_upsert(
         if (!grown) {
             free(title_copy);
             free(body_copy);
+            free(cat_copy);
+            free(tags_copy);
             return ISURUS_SEARCHD_ERR_NOMEM;
         }
         sd->docs = grown;
@@ -604,6 +664,8 @@ static inline int isurus_searchd_upsert(
         sd->docs[slot].doc_id = doc_id;
         sd->docs[slot].title = title_copy;
         sd->docs[slot].body = body_copy;
+        sd->docs[slot].category = cat_copy;
+        sd->docs[slot].tags = tags_copy;
         sd->docs[slot].lat = lat;
         sd->docs[slot].lon = lon;
         memcpy(sd->docs[slot].geohash, geohash, sizeof(geohash));
@@ -617,6 +679,17 @@ static inline int isurus_searchd_upsert(
     return ISURUS_SEARCHD_OK;
 }
 
+static inline int isurus_searchd_upsert(
+    isurus_searchd_t* sd,
+    uint64_t doc_id,
+    const char* title,
+    const char* body,
+    double lat,
+    double lon
+) {
+    return isurus_searchd_upsert_ex(sd, doc_id, title, body, "", "", lat, lon);
+}
+
 static inline int isurus_searchd_remove(isurus_searchd_t* sd, uint64_t doc_id) {
     bool found = false;
     size_t pos, slot;
@@ -627,8 +700,12 @@ static inline int isurus_searchd_remove(isurus_searchd_t* sd, uint64_t doc_id) {
     slot = sd->map_vals[pos] - 1u;
     free(sd->docs[slot].title);
     free(sd->docs[slot].body);
+    free(sd->docs[slot].category);
+    free(sd->docs[slot].tags);
     sd->docs[slot].title = NULL;
     sd->docs[slot].body = NULL;
+    sd->docs[slot].category = NULL;
+    sd->docs[slot].tags = NULL;
     sd->docs[slot].active = false;
     sd->map_vals[pos] = SIZE_MAX;
     sd->active_count--;
@@ -660,13 +737,14 @@ static inline double isurus_searchd_distance_decay(double distance_m, double dec
     return 1.0 / (1.0 + (distance_m / decay_scale_m));
 }
 
-static inline int isurus_searchd_search(
+static inline int isurus_searchd_search_ex(
     const isurus_searchd_t* sd,
     const isurus_searchd_query_t* q,
     isurus_searchd_hit_t* out_hits,
     size_t max_hits,
     size_t* out_total,
     isurus_searchd_weights_t* out_weights,
+    isurus_searchd_facets_t* out_facets,
     char* problem_buf,
     size_t problem_buf_cap
 ) {
@@ -680,8 +758,10 @@ static inline int isurus_searchd_search(
     isurus_searchd_hit_t* merged = NULL;
     size_t merged_len = 0u;
     size_t i, to_copy;
+    bool want_cat = false, want_tag = false;
 
     if (out_total) *out_total = 0u;
+    if (out_facets) memset(out_facets, 0, sizeof(*out_facets));
     if (problem_buf && problem_buf_cap > 0u) problem_buf[0] = '\0';
 
     if (!sd || !q || (max_hits > 0u && !out_hits)) {
@@ -730,15 +810,27 @@ static inline int isurus_searchd_search(
                                    q->app_version, &weights);
     if (out_weights) *out_weights = weights;
 
+    if (out_facets && q->facets && q->facets[0] != '\0') {
+        if (strstr(q->facets, "category") != NULL) want_cat = true;
+        if (strstr(q->facets, "tag") != NULL) want_tag = true;
+    }
+
     cap = sd->active_count;
     if (cap == 0u) {
         return 0;
     }
 
     if (has_text) {
+        char* q_tok = isurus_tfi_tokenize_alloc(q->query, strlen(q->query), true);
+        if (!q_tok) return ISURUS_SEARCHD_ERR_NOMEM;
         bm25_hits = (isurus_bm25_result_t*)malloc(cap * sizeof(isurus_bm25_result_t));
-        if (!bm25_hits) return ISURUS_SEARCHD_ERR_NOMEM;
-        bm25_n = isurus_bm25_search(&sd->bm25, q->query, q->mode, bm25_hits, cap);
+        if (!bm25_hits) {
+            free(q_tok);
+            return ISURUS_SEARCHD_ERR_NOMEM;
+        }
+        bm25_n = isurus_tfi_bm25_search_fuzzy(&sd->bm25, q_tok, q->mode, q->fuzzy,
+                                              bm25_hits, cap, NULL);
+        free(q_tok);
         if (bm25_n < 0) {
             free(bm25_hits);
             if (problem_buf && problem_buf_cap > 0u) {
@@ -796,6 +888,8 @@ static inline int isurus_searchd_search(
             merged[merged_len].doc_id = doc->doc_id;
             merged[merged_len].title = doc->title;
             merged[merged_len].body = doc->body;
+            merged[merged_len].category = doc->category ? doc->category : "";
+            merged[merged_len].tags = doc->tags ? doc->tags : "";
             merged[merged_len].lat = doc->lat;
             merged[merged_len].lon = doc->lon;
             merged[merged_len].geohash = doc->geohash;
@@ -813,6 +907,8 @@ static inline int isurus_searchd_search(
             merged[merged_len].doc_id = doc->doc_id;
             merged[merged_len].title = doc->title;
             merged[merged_len].body = doc->body;
+            merged[merged_len].category = doc->category ? doc->category : "";
+            merged[merged_len].tags = doc->tags ? doc->tags : "";
             merged[merged_len].lat = doc->lat;
             merged[merged_len].lon = doc->lon;
             merged[merged_len].geohash = doc->geohash;
@@ -832,6 +928,8 @@ static inline int isurus_searchd_search(
             merged[merged_len].doc_id = doc->doc_id;
             merged[merged_len].title = doc->title;
             merged[merged_len].body = doc->body;
+            merged[merged_len].category = doc->category ? doc->category : "";
+            merged[merged_len].tags = doc->tags ? doc->tags : "";
             merged[merged_len].lat = doc->lat;
             merged[merged_len].lon = doc->lon;
             merged[merged_len].geohash = doc->geohash;
@@ -841,6 +939,29 @@ static inline int isurus_searchd_search(
             merged[merged_len].hybrid_score = weights.geo_weight * geo_s;
             merged_len++;
         }
+    }
+
+    if (out_facets && (want_cat || want_tag)) {
+        isurus_tfi_facet_group_t* g_cat = NULL;
+        isurus_tfi_facet_group_t* g_tag = NULL;
+        if (want_cat && out_facets->group_count < ISURUS_SEARCHD_MAX_FACET_GROUPS) {
+            g_cat = &out_facets->groups[out_facets->group_count++];
+            isurus_searchd__str_copy(g_cat->field, sizeof(g_cat->field), "category");
+        }
+        if (want_tag && out_facets->group_count < ISURUS_SEARCHD_MAX_FACET_GROUPS) {
+            g_tag = &out_facets->groups[out_facets->group_count++];
+            isurus_searchd__str_copy(g_tag->field, sizeof(g_tag->field), "tag");
+        }
+        for (i = 0u; i < merged_len; i++) {
+            if (g_cat && merged[i].category && merged[i].category[0] != '\0') {
+                isurus_tfi_facet_add(g_cat, merged[i].category, strlen(merged[i].category));
+            }
+            if (g_tag && merged[i].tags && merged[i].tags[0] != '\0') {
+                isurus_tfi_facet_add_csv(g_tag, merged[i].tags);
+            }
+        }
+        if (g_cat) isurus_tfi_facet_sort(g_cat);
+        if (g_tag) isurus_tfi_facet_sort(g_tag);
     }
 
     if (merged_len > 1u) {
@@ -862,12 +983,27 @@ static inline int isurus_searchd_search(
     return (int)to_copy;
 }
 
+static inline int isurus_searchd_search(
+    const isurus_searchd_t* sd,
+    const isurus_searchd_query_t* q,
+    isurus_searchd_hit_t* out_hits,
+    size_t max_hits,
+    size_t* out_total,
+    isurus_searchd_weights_t* out_weights,
+    char* problem_buf,
+    size_t problem_buf_cap
+) {
+    return isurus_searchd_search_ex(sd, q, out_hits, max_hits, out_total,
+                                    out_weights, NULL, problem_buf, problem_buf_cap);
+}
+
 /* ============================================================================
  * JSON Serialization
  * ============================================================================ */
-static inline int isurus_searchd_format_results_json(
+static inline int isurus_searchd_format_results_json_ex(
     const isurus_searchd_query_t* q,
     const isurus_searchd_weights_t* weights,
+    const isurus_searchd_facets_t* facets,
     const isurus_searchd_hit_t* hits,
     size_t count,
     size_t total,
@@ -876,7 +1012,7 @@ static inline int isurus_searchd_format_results_json(
     size_t* out_len
 ) {
     isurus_searchd_writer_t w;
-    size_t i;
+    size_t i, g, b;
 
     if (!out || out_cap == 0u) return ISURUS_SEARCHD_ERR_ARG;
     out[0] = '\0';
@@ -889,6 +1025,8 @@ static inline int isurus_searchd_format_results_json(
     isurus_searchd__w_json_str(&w, (q && q->query) ? q->query : "");
     isurus_searchd__w_cstr(&w, ",\"mode\":");
     isurus_searchd__w_json_str(&w, (q && q->mode == ISURUS_BM25_MODE_AND) ? "and" : "or");
+    isurus_searchd__w_cstr(&w, ",\"fuzzy\":");
+    isurus_searchd__w_cstr(&w, (q && q->fuzzy) ? "true" : "false");
     isurus_searchd__w_cstr(&w, ",\"total\":");
     isurus_searchd__w_u64(&w, (uint64_t)total);
     isurus_searchd__w_cstr(&w, ",\"count\":");
@@ -908,6 +1046,26 @@ static inline int isurus_searchd_format_results_json(
         isurus_searchd__w_char(&w, '}');
     }
 
+    if (facets && facets->group_count > 0u) {
+        isurus_searchd__w_cstr(&w, ",\"facets\":{");
+        for (g = 0u; g < facets->group_count; g++) {
+            const isurus_tfi_facet_group_t* fg = &facets->groups[g];
+            if (g > 0u) isurus_searchd__w_char(&w, ',');
+            isurus_searchd__w_json_str(&w, fg->field);
+            isurus_searchd__w_cstr(&w, ":[");
+            for (b = 0u; b < fg->len; b++) {
+                if (b > 0u) isurus_searchd__w_char(&w, ',');
+                isurus_searchd__w_cstr(&w, "{\"value\":");
+                isurus_searchd__w_json_str(&w, fg->buckets[b].value);
+                isurus_searchd__w_cstr(&w, ",\"count\":");
+                isurus_searchd__w_u64(&w, (uint64_t)fg->buckets[b].count);
+                isurus_searchd__w_char(&w, '}');
+            }
+            isurus_searchd__w_char(&w, ']');
+        }
+        isurus_searchd__w_char(&w, '}');
+    }
+
     isurus_searchd__w_cstr(&w, ",\"results\":[");
     for (i = 0u; i < count; i++) {
         if (i > 0u) isurus_searchd__w_char(&w, ',');
@@ -917,6 +1075,10 @@ static inline int isurus_searchd_format_results_json(
         isurus_searchd__w_json_str(&w, hits[i].title);
         isurus_searchd__w_cstr(&w, ",\"body\":");
         isurus_searchd__w_json_str(&w, hits[i].body);
+        isurus_searchd__w_cstr(&w, ",\"category\":");
+        isurus_searchd__w_json_str(&w, hits[i].category ? hits[i].category : "");
+        isurus_searchd__w_cstr(&w, ",\"tags\":");
+        isurus_searchd__w_json_str(&w, hits[i].tags ? hits[i].tags : "");
         isurus_searchd__w_cstr(&w, ",\"lat\":");
         isurus_searchd__w_double(&w, hits[i].lat, 6);
         isurus_searchd__w_cstr(&w, ",\"lon\":");
@@ -943,34 +1105,294 @@ static inline int isurus_searchd_format_results_json(
     return w.overflow ? ISURUS_SEARCHD_ERR_BUF_SMALL : ISURUS_SEARCHD_OK;
 }
 
+static inline int isurus_searchd_format_results_json(
+    const isurus_searchd_query_t* q,
+    const isurus_searchd_weights_t* weights,
+    const isurus_searchd_hit_t* hits,
+    size_t count,
+    size_t total,
+    char* out,
+    size_t out_cap,
+    size_t* out_len
+) {
+    return isurus_searchd_format_results_json_ex(q, weights, NULL, hits, count,
+                                                 total, out, out_cap, out_len);
+}
+
+/* ============================================================================
+ * Atomic On-Disk Snapshot Persistence (CRC32 integrity check)
+ * ============================================================================ */
+static inline int isurus_searchd_snapshot_save(const isurus_searchd_t* sd, const char* data_dir) {
+    char tmp_path[1024];
+    char final_path[1024];
+    unsigned char hdr[ISURUS_TFI_SNAP_HEADER_SIZE];
+    unsigned char* payload = NULL;
+    size_t payload_len = 0u, pos = 0u, i;
+    uint32_t doc_count = 0u, crc;
+    FILE* fp = NULL;
+
+    if (!sd || !data_dir || data_dir[0] == '\0') return ISURUS_SEARCHD_ERR_ARG;
+    if (isurus_tfi_ensure_dir(data_dir) != ISURUS_TFI_OK) return ISURUS_SEARCHD_ERR_IO;
+    if (isurus_tfi_build_path(data_dir, ISURUS_TFI_SNAP_TMP_FILENAME, tmp_path, sizeof(tmp_path)) != ISURUS_TFI_OK ||
+        isurus_tfi_build_path(data_dir, ISURUS_TFI_SNAP_FILENAME, final_path, sizeof(final_path)) != ISURUS_TFI_OK) {
+        return ISURUS_SEARCHD_ERR_ARG;
+    }
+
+    for (i = 0u; i < sd->docs_len; i++) {
+        const isurus_searchd_doc_t* d = &sd->docs[i];
+        size_t tl, bl, cl, gl;
+        if (!d->active) continue;
+        tl = d->title ? strlen(d->title) : 0u;
+        bl = d->body ? strlen(d->body) : 0u;
+        cl = d->category ? strlen(d->category) : 0u;
+        gl = d->tags ? strlen(d->tags) : 0u;
+        /* doc_id(8) + lat(8) + lon(8) + 4*len(16) = 40 bytes fixed header per doc */
+        payload_len += 40u + tl + bl + cl + gl;
+        doc_count++;
+    }
+    if (payload_len > ISURUS_TFI_MAX_SNAPSHOT_SIZE) {
+        return ISURUS_SEARCHD_ERR_IO;
+    }
+
+    if (payload_len > 0u) {
+        payload = (unsigned char*)malloc(payload_len);
+        if (!payload) return ISURUS_SEARCHD_ERR_NOMEM;
+    }
+
+    for (i = 0u; i < sd->docs_len; i++) {
+        const isurus_searchd_doc_t* d = &sd->docs[i];
+        size_t tl, bl, cl, gl;
+        if (!d->active) continue;
+        tl = d->title ? strlen(d->title) : 0u;
+        bl = d->body ? strlen(d->body) : 0u;
+        cl = d->category ? strlen(d->category) : 0u;
+        gl = d->tags ? strlen(d->tags) : 0u;
+
+        isurus_tfi_put_u64_le(payload + pos, d->doc_id); pos += 8u;
+        isurus_tfi_put_f64_le(payload + pos, d->lat); pos += 8u;
+        isurus_tfi_put_f64_le(payload + pos, d->lon); pos += 8u;
+        isurus_tfi_put_u32_le(payload + pos, (uint32_t)tl); pos += 4u;
+        isurus_tfi_put_u32_le(payload + pos, (uint32_t)bl); pos += 4u;
+        isurus_tfi_put_u32_le(payload + pos, (uint32_t)cl); pos += 4u;
+        isurus_tfi_put_u32_le(payload + pos, (uint32_t)gl); pos += 4u;
+
+        if (tl > 0u) { memcpy(payload + pos, d->title, tl); pos += tl; }
+        if (bl > 0u) { memcpy(payload + pos, d->body, bl); pos += bl; }
+        if (cl > 0u) { memcpy(payload + pos, d->category, cl); pos += cl; }
+        if (gl > 0u) { memcpy(payload + pos, d->tags, gl); pos += gl; }
+    }
+
+    crc = isurus_tfi_crc32(payload, payload_len);
+    memset(hdr, 0, sizeof(hdr));
+    memcpy(hdr, ISURUS_TFI_SNAP_MAGIC, 8u);
+    isurus_tfi_put_u32_le(hdr + 8u, ISURUS_TFI_SNAP_VERSION);
+    isurus_tfi_put_u32_le(hdr + 12u, (uint32_t)sd->geohash_precision);
+    isurus_tfi_put_u32_le(hdr + 16u, doc_count);
+    isurus_tfi_put_u32_le(hdr + 20u, (uint32_t)payload_len);
+    isurus_tfi_put_u32_le(hdr + 24u, crc);
+    isurus_tfi_put_u32_le(hdr + 28u, 0u);
+
+    fp = fopen(tmp_path, "wb");
+    if (!fp) {
+        free(payload);
+        return ISURUS_SEARCHD_ERR_IO;
+    }
+    if (fwrite(hdr, 1u, sizeof(hdr), fp) != sizeof(hdr) ||
+        (payload_len > 0u && fwrite(payload, 1u, payload_len, fp) != payload_len) ||
+        fflush(fp) != 0 ||
+        fsync(fileno(fp)) != 0) {
+        fclose(fp);
+        (void)unlink(tmp_path);
+        free(payload);
+        return ISURUS_SEARCHD_ERR_IO;
+    }
+    if (fclose(fp) != 0) {
+        (void)unlink(tmp_path);
+        free(payload);
+        return ISURUS_SEARCHD_ERR_IO;
+    }
+    free(payload);
+
+    if (rename(tmp_path, final_path) != 0) {
+        (void)unlink(tmp_path);
+        return ISURUS_SEARCHD_ERR_IO;
+    }
+    return ISURUS_SEARCHD_OK;
+}
+
+static inline int isurus_searchd_snapshot_load(isurus_searchd_t* sd, const char* data_dir) {
+    char path[1024];
+    unsigned char hdr[ISURUS_TFI_SNAP_HEADER_SIZE];
+    unsigned char* payload = NULL;
+    uint32_t version, prec, doc_count, payload_len, stored_crc, calc_crc;
+    size_t pos = 0u, i;
+    int extra;
+    FILE* fp = NULL;
+    isurus_searchd_t loaded;
+
+    if (!sd || !data_dir || data_dir[0] == '\0') return ISURUS_SEARCHD_ERR_ARG;
+    if (isurus_tfi_build_path(data_dir, ISURUS_TFI_SNAP_FILENAME, path, sizeof(path)) != ISURUS_TFI_OK) {
+        return ISURUS_SEARCHD_ERR_ARG;
+    }
+
+    fp = fopen(path, "rb");
+    if (!fp) {
+        return (errno == ENOENT) ? ISURUS_SEARCHD_ERR_NOTFOUND : ISURUS_SEARCHD_ERR_IO;
+    }
+    if (fread(hdr, 1u, sizeof(hdr), fp) != sizeof(hdr)) {
+        fclose(fp);
+        return ISURUS_SEARCHD_ERR_CORRUPT;
+    }
+    if (memcmp(hdr, ISURUS_TFI_SNAP_MAGIC, 8u) != 0) {
+        fclose(fp);
+        return ISURUS_SEARCHD_ERR_CORRUPT;
+    }
+    version = isurus_tfi_get_u32_le(hdr + 8u);
+    prec = isurus_tfi_get_u32_le(hdr + 12u);
+    doc_count = isurus_tfi_get_u32_le(hdr + 16u);
+    payload_len = isurus_tfi_get_u32_le(hdr + 20u);
+    stored_crc = isurus_tfi_get_u32_le(hdr + 24u);
+
+    if (version != ISURUS_TFI_SNAP_VERSION || payload_len > ISURUS_TFI_MAX_SNAPSHOT_SIZE) {
+        fclose(fp);
+        return ISURUS_SEARCHD_ERR_CORRUPT;
+    }
+
+    if (payload_len > 0u) {
+        payload = (unsigned char*)malloc(payload_len);
+        if (!payload) {
+            fclose(fp);
+            return ISURUS_SEARCHD_ERR_NOMEM;
+        }
+        if (fread(payload, 1u, payload_len, fp) != payload_len) {
+            free(payload);
+            fclose(fp);
+            return ISURUS_SEARCHD_ERR_CORRUPT;
+        }
+    }
+    /* Reject trailing unexpected bytes. */
+    extra = fgetc(fp);
+    fclose(fp);
+    if (extra != EOF) {
+        free(payload);
+        return ISURUS_SEARCHD_ERR_CORRUPT;
+    }
+
+    calc_crc = isurus_tfi_crc32(payload, payload_len);
+    if (calc_crc != stored_crc) {
+        free(payload);
+        return ISURUS_SEARCHD_ERR_CORRUPT;
+    }
+
+    if (isurus_searchd_init(&loaded, (int)prec) != ISURUS_SEARCHD_OK) {
+        free(payload);
+        return ISURUS_SEARCHD_ERR_NOMEM;
+    }
+
+    for (i = 0u; i < doc_count; i++) {
+        uint64_t doc_id;
+        double lat, lon;
+        uint32_t tl, bl, cl, gl;
+        char* title;
+        char* body;
+        char* cat;
+        char* tags;
+        int rc;
+
+        if (payload_len - pos < 40u) goto corrupt;
+        doc_id = isurus_tfi_get_u64_le(payload + pos); pos += 8u;
+        lat = isurus_tfi_get_f64_le(payload + pos); pos += 8u;
+        lon = isurus_tfi_get_f64_le(payload + pos); pos += 8u;
+        tl = isurus_tfi_get_u32_le(payload + pos); pos += 4u;
+        bl = isurus_tfi_get_u32_le(payload + pos); pos += 4u;
+        cl = isurus_tfi_get_u32_le(payload + pos); pos += 4u;
+        gl = isurus_tfi_get_u32_le(payload + pos); pos += 4u;
+
+        if (tl > ISURUS_TFI_MAX_SNAPSHOT_DOC || bl > ISURUS_TFI_MAX_SNAPSHOT_DOC ||
+            cl > ISURUS_TFI_MAX_SNAPSHOT_DOC || gl > ISURUS_TFI_MAX_SNAPSHOT_DOC) {
+            goto corrupt;
+        }
+        if (payload_len - pos < (size_t)tl + (size_t)bl + (size_t)cl + (size_t)gl) {
+            goto corrupt;
+        }
+
+        title = (char*)malloc((size_t)tl + 1u);
+        body = (char*)malloc((size_t)bl + 1u);
+        cat = (char*)malloc((size_t)cl + 1u);
+        tags = (char*)malloc((size_t)gl + 1u);
+        if (!title || !body || !cat || !tags) {
+            free(title); free(body); free(cat); free(tags);
+            isurus_searchd_free(&loaded);
+            free(payload);
+            return ISURUS_SEARCHD_ERR_NOMEM;
+        }
+        if (tl > 0u) { memcpy(title, payload + pos, tl); pos += tl; }
+        title[tl] = '\0';
+        if (bl > 0u) { memcpy(body, payload + pos, bl); pos += bl; }
+        body[bl] = '\0';
+        if (cl > 0u) { memcpy(cat, payload + pos, cl); pos += cl; }
+        cat[cl] = '\0';
+        if (gl > 0u) { memcpy(tags, payload + pos, gl); pos += gl; }
+        tags[gl] = '\0';
+
+        rc = isurus_searchd_upsert_ex(&loaded, doc_id, title, body, cat, tags, lat, lon);
+        free(title); free(body); free(cat); free(tags);
+        if (rc != ISURUS_SEARCHD_OK) {
+            isurus_searchd_free(&loaded);
+            free(payload);
+            return rc;
+        }
+    }
+
+    if (pos != payload_len) goto corrupt;
+
+    free(payload);
+    isurus_searchd_free(sd);
+    *sd = loaded;
+    return ISURUS_SEARCHD_OK;
+
+corrupt:
+    isurus_searchd_free(&loaded);
+    free(payload);
+    return ISURUS_SEARCHD_ERR_CORRUPT;
+}
+
 /* ============================================================================
  * Demo dataset loader for --self-test and interactive server startup
  * ============================================================================ */
 static inline int isurus_searchd_load_demo_data(isurus_searchd_t* sd) {
     int rc = 0;
-    rc |= isurus_searchd_upsert(sd, 101, "Ari Espresso Bar",
+    rc |= isurus_searchd_upsert_ex(sd, 101, "Ari Espresso Bar",
         "Specialty coffee roaster with pour-over espresso and quiet workspace",
+        "cafe", "espresso,coffee,wifi,ari",
         13.7796, 100.5446);
-    rc |= isurus_searchd_upsert(sd, 102, "Chatuchak Artisan Coffee",
+    rc |= isurus_searchd_upsert_ex(sd, 102, "Chatuchak Artisan Coffee",
         "Single-origin espresso beans cold brew and bakery near weekend market",
+        "cafe", "espresso,coffee,bakery,market",
         13.8000, 100.5504);
-    rc |= isurus_searchd_upsert(sd, 103, "Lumpini Park Pavilion",
+    rc |= isurus_searchd_upsert_ex(sd, 103, "Lumpini Park Pavilion",
         "Public green park lake running trail and outdoor fitness area",
+        "park", "park,running,fitness,outdoor",
         13.7306, 100.5418);
-    rc |= isurus_searchd_upsert(sd, 104, "Sukhumvit Matcha Lab",
+    rc |= isurus_searchd_upsert_ex(sd, 104, "Sukhumvit Matcha Lab",
         "Ceremonial matcha latte espresso tonic and Japanese desserts",
+        "cafe", "matcha,espresso,dessert,sukhumvit",
         13.7376, 100.5604);
-    rc |= isurus_searchd_upsert(sd, 105, "Lak Si Noodle House",
+    rc |= isurus_searchd_upsert_ex(sd, 105, "Lak Si Noodle House",
         "Handmade egg noodles duck broth and iced Thai coffee",
+        "restaurant", "noodles,coffee,thai,lunch",
         13.8878, 100.5790);
-    rc |= isurus_searchd_upsert(sd, 106, "Siam Book & Brew",
+    rc |= isurus_searchd_upsert_ex(sd, 106, "Siam Book & Brew",
         "Independent bookstore reading lounge with espresso and pastries",
+        "bookstore", "books,espresso,wifi,quiet",
         13.7462, 100.5347);
-    rc |= isurus_searchd_upsert(sd, 107, "Bangna Roastery Warehouse",
+    rc |= isurus_searchd_upsert_ex(sd, 107, "Bangna Roastery Warehouse",
         "Wholesale espresso roasting espresso tasting espresso bar training",
+        "roastery", "espresso,wholesale,coffee,roaster",
         13.6682, 100.6048);
-    rc |= isurus_searchd_upsert(sd, 108, "Shibuya Pour-Over Cafe",
+    rc |= isurus_searchd_upsert_ex(sd, 108, "Shibuya Pour-Over Cafe",
         "Tokyo specialty coffee espresso bar and minimalist roastery",
+        "cafe", "espresso,coffee,tokyo,roaster",
         35.6595, 139.7004);
     return rc;
 }

@@ -3,6 +3,8 @@
 #endif
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +16,8 @@
 
 #include "kv_server.h"
 
+#define KV_MAX_CLIENTS 64
+
 static volatile sig_atomic_t g_kv_stop = 0;
 
 static void kv_on_signal(int sig) {
@@ -21,97 +25,165 @@ static void kv_on_signal(int sig) {
     g_kv_stop = 1;
 }
 
-static int kv_write_all(int fd, const char* buf, size_t len) {
-    size_t sent = 0u;
-    while (sent < len) {
-        ssize_t n = send(fd, buf + sent, len - sent, 0);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
+static int kv_set_nonblock(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) {
+        return -1;
+    }
+    return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+
+typedef struct {
+    int      fd;
+    uint8_t* in_buf;
+    size_t   in_len;
+    size_t   in_cap;
+    char*    out_buf;
+    size_t   out_len;
+    size_t   out_off;
+    size_t   out_cap;
+} kv_client_t;
+
+static void kv_client_reset(kv_client_t* c) {
+    if (c->fd >= 0) {
+        close(c->fd);
+    }
+    free(c->in_buf);
+    free(c->out_buf);
+    memset(c, 0, sizeof(*c));
+    c->fd = -1;
+}
+
+static int kv_client_append_out(kv_client_t* c, const char* data, size_t len) {
+    if (len == 0u) {
+        return 0;
+    }
+    if (c->out_len + len > c->out_cap) {
+        size_t new_cap = (c->out_cap == 0u) ? 4096u : c->out_cap * 2u;
+        char* next;
+        while (new_cap < c->out_len + len) {
+            new_cap *= 2u;
+        }
+        next = (char*)realloc(c->out_buf, new_cap);
+        if (!next) {
             return -1;
         }
-        sent += (size_t)n;
+        c->out_buf = next;
+        c->out_cap = new_cap;
     }
+    memcpy(c->out_buf + c->out_len, data, len);
+    c->out_len += len;
     return 0;
 }
 
-static void kv_handle_client(isurus_kv_server_t* srv, int cfd) {
-    uint8_t* in_buf = NULL;
-    size_t in_len = 0u;
-    size_t in_cap = 0u;
+static int kv_client_flush_out(kv_client_t* c) {
+    while (c->out_off < c->out_len) {
+        ssize_t n = send(c->fd, c->out_buf + c->out_off, c->out_len - c->out_off, 0);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                return 0;
+            }
+            return -1;
+        }
+        c->out_off += (size_t)n;
+    }
+    c->out_off = 0u;
+    c->out_len = 0u;
+    return 0;
+}
+
+static int kv_client_on_read(isurus_kv_server_t* srv, kv_client_t* c) {
     uint8_t tmp[4096];
 
-    while (!g_kv_stop) {
-        ssize_t n = recv(cfd, tmp, sizeof(tmp), 0);
+    for (;;) {
+        ssize_t n = recv(c->fd, tmp, sizeof(tmp), 0);
         if (n == 0) {
-            break;
+            return -1;
         }
         if (n < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            break;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            return -1;
         }
-        if (in_len + (size_t)n > in_cap) {
-            size_t new_cap = (in_cap == 0u) ? 4096u : in_cap * 2u;
+        if (c->in_len + (size_t)n > c->in_cap) {
+            size_t new_cap = (c->in_cap == 0u) ? 4096u : c->in_cap * 2u;
             uint8_t* next;
-            while (new_cap < in_len + (size_t)n) {
+            while (new_cap < c->in_len + (size_t)n) {
                 new_cap *= 2u;
             }
-            next = (uint8_t*)realloc(in_buf, new_cap);
+            next = (uint8_t*)realloc(c->in_buf, new_cap);
             if (!next) {
-                break;
+                return -1;
             }
-            in_buf = next;
-            in_cap = new_cap;
+            c->in_buf = next;
+            c->in_cap = new_cap;
         }
-        memcpy(in_buf + in_len, tmp, (size_t)n);
-        in_len += (size_t)n;
-
-        while (in_len > 0u) {
-            isurus_kv_outbuf_t out;
-            size_t consumed = 0u;
-            int rc;
-            isurus_kv_outbuf_init(&out);
-            rc = isurus_kv_dispatch_resp(srv, in_buf, in_len, &consumed, &out);
-            if (rc == ISURUS_RESP_INCOMPLETE) {
-                isurus_kv_outbuf_free(&out);
-                break;
-            }
-            if (out.len > 0u) {
-                if (kv_write_all(cfd, out.data, out.len) != 0) {
-                    isurus_kv_outbuf_free(&out);
-                    free(in_buf);
-                    return;
-                }
-            }
-            isurus_kv_outbuf_free(&out);
-            if (consumed == 0u || consumed > in_len) {
-                in_len = 0u;
-                break;
-            }
-            if (consumed < in_len) {
-                memmove(in_buf, in_buf + consumed, in_len - consumed);
-            }
-            in_len -= consumed;
-        }
+        memcpy(c->in_buf + c->in_len, tmp, (size_t)n);
+        c->in_len += (size_t)n;
     }
-    free(in_buf);
+
+    while (c->in_len > 0u) {
+        isurus_kv_outbuf_t out;
+        size_t consumed = 0u;
+        int rc;
+        isurus_kv_outbuf_init(&out);
+        rc = isurus_kv_dispatch_resp(srv, c->in_buf, c->in_len, &consumed, &out);
+        if (rc == ISURUS_RESP_INCOMPLETE) {
+            isurus_kv_outbuf_free(&out);
+            break;
+        }
+        if (out.len > 0u) {
+            if (kv_client_append_out(c, out.data, out.len) != 0) {
+                isurus_kv_outbuf_free(&out);
+                return -1;
+            }
+        }
+        isurus_kv_outbuf_free(&out);
+        if (consumed == 0u || consumed > c->in_len) {
+            c->in_len = 0u;
+            break;
+        }
+        if (consumed < c->in_len) {
+            memmove(c->in_buf, c->in_buf + consumed, c->in_len - consumed);
+        }
+        c->in_len -= consumed;
+    }
+
+    return kv_client_flush_out(c);
 }
 
-static int kv_run_tcp_server(int port) {
+static int kv_run_tcp_server(int port, const char* data_dir) {
     isurus_kv_server_t srv;
+    isurus_lsm_wal_replay_report_t rep;
     struct sockaddr_in addr;
+    kv_client_t clients[KV_MAX_CLIENTS];
+    struct pollfd pfds[KV_MAX_CLIENTS + 1];
+    int pfd_to_client[KV_MAX_CLIENTS + 1];
     int sfd;
     int opt = 1;
+    int i;
+
+    memset(&rep, 0, sizeof(rep));
+    for (i = 0; i < KV_MAX_CLIENTS; i++) {
+        memset(&clients[i], 0, sizeof(clients[i]));
+        clients[i].fd = -1;
+    }
 
     if (port <= 0 || port > 65535) {
         fprintf(stderr, "isurus-kv: invalid port %d\n", port);
         return 1;
     }
-    if (isurus_kv_server_init(&srv, ISURUS_KV_DEFAULT_LZ4_THRESH, NULL, 0u) != ISURUS_KV_OK) {
-        fprintf(stderr, "isurus-kv: failed to initialize server\n");
+    if (isurus_kv_server_init_disk(&srv, data_dir, ISURUS_KV_DEFAULT_LZ4_THRESH,
+                                   NULL, 0u, &rep) != ISURUS_KV_OK) {
+        fprintf(stderr, "isurus-kv: failed to initialize server (data_dir=%s)\n",
+                data_dir ? data_dir : "(memory)");
         return 1;
     }
 
@@ -122,6 +194,12 @@ static int kv_run_tcp_server(int port) {
         return 1;
     }
     (void)setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &opt, (socklen_t)sizeof(opt));
+    if (kv_set_nonblock(sfd) != 0) {
+        perror("fcntl");
+        close(sfd);
+        isurus_kv_server_free(&srv);
+        return 1;
+    }
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -134,7 +212,7 @@ static int kv_run_tcp_server(int port) {
         isurus_kv_server_free(&srv);
         return 1;
     }
-    if (listen(sfd, 16) != 0) {
+    if (listen(sfd, 32) != 0) {
         perror("listen");
         close(sfd);
         isurus_kv_server_free(&srv);
@@ -143,21 +221,107 @@ static int kv_run_tcp_server(int port) {
 
     signal(SIGINT, kv_on_signal);
     signal(SIGTERM, kv_on_signal);
-    printf("isurus-kv listening on 127.0.0.1:%d (RESP3)\n", port);
+    if (data_dir && data_dir[0]) {
+        printf("isurus-kv listening on 127.0.0.1:%d (RESP3, poll, data_dir=%s, replayed=%lu, truncated=%lu)\n",
+               port, data_dir,
+               (unsigned long)rep.records_replayed,
+               (unsigned long)srv.disk.last_truncated_bytes);
+    } else {
+        printf("isurus-kv listening on 127.0.0.1:%d (RESP3, poll, in-memory)\n", port);
+    }
     fflush(stdout);
 
     while (!g_kv_stop) {
-        int cfd = accept(sfd, NULL, NULL);
-        if (cfd < 0) {
+        nfds_t nfds = 0u;
+        int ready;
+
+        pfds[nfds].fd = sfd;
+        pfds[nfds].events = POLLIN;
+        pfds[nfds].revents = 0;
+        pfd_to_client[nfds] = -1;
+        nfds++;
+
+        for (i = 0; i < KV_MAX_CLIENTS; i++) {
+            if (clients[i].fd >= 0) {
+                pfds[nfds].fd = clients[i].fd;
+                pfds[nfds].events = POLLIN;
+                if (clients[i].out_off < clients[i].out_len) {
+                    pfds[nfds].events |= POLLOUT;
+                }
+                pfds[nfds].revents = 0;
+                pfd_to_client[nfds] = i;
+                nfds++;
+            }
+        }
+
+        ready = poll(pfds, nfds, 200);
+        if (ready < 0) {
             if (errno == EINTR) {
                 continue;
             }
             break;
         }
-        kv_handle_client(&srv, cfd);
-        close(cfd);
+
+        /* Periodic TTL sweep on each poll cycle */
+        (void)isurus_kv_sweep_expired(&srv, 64u);
+
+        if (ready == 0) {
+            continue;
+        }
+
+        /* Accept new clients */
+        if (pfds[0].revents & POLLIN) {
+            for (;;) {
+                int cfd = accept(sfd, NULL, NULL);
+                int slot = -1;
+                if (cfd < 0) {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        break;
+                    }
+                    break;
+                }
+                for (i = 0; i < KV_MAX_CLIENTS; i++) {
+                    if (clients[i].fd < 0) {
+                        slot = i;
+                        break;
+                    }
+                }
+                if (slot < 0 || kv_set_nonblock(cfd) != 0) {
+                    close(cfd);
+                    continue;
+                }
+                clients[slot].fd = cfd;
+            }
+        }
+
+        /* Service active clients */
+        for (i = 1; i < (int)nfds; i++) {
+            int ci = pfd_to_client[i];
+            short rev = pfds[i].revents;
+            if (ci < 0 || clients[ci].fd < 0) {
+                continue;
+            }
+            if (rev & (POLLERR | POLLHUP | POLLNVAL)) {
+                kv_client_reset(&clients[ci]);
+                continue;
+            }
+            if (rev & POLLIN) {
+                if (kv_client_on_read(&srv, &clients[ci]) != 0) {
+                    kv_client_reset(&clients[ci]);
+                    continue;
+                }
+            }
+            if ((rev & POLLOUT) && clients[ci].fd >= 0) {
+                if (kv_client_flush_out(&clients[ci]) != 0) {
+                    kv_client_reset(&clients[ci]);
+                }
+            }
+        }
     }
 
+    for (i = 0; i < KV_MAX_CLIENTS; i++) {
+        kv_client_reset(&clients[i]);
+    }
     close(sfd);
     isurus_kv_server_free(&srv);
     return 0;
@@ -363,6 +527,7 @@ fail:
 
 int main(int argc, char** argv) {
     int port = 6379;
+    const char* data_dir = NULL;
     int self_test = 0;
     int i;
 
@@ -371,8 +536,10 @@ int main(int argc, char** argv) {
             self_test = 1;
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             port = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: isurus-kv [--port <N>] [--self-test]\n");
+            printf("Usage: isurus-kv [--port <N>] [--data-dir <dir>] [--self-test]\n");
             return 0;
         } else {
             fprintf(stderr, "isurus-kv: unknown argument '%s'\n", argv[i]);
@@ -383,5 +550,5 @@ int main(int argc, char** argv) {
     if (self_test) {
         return kv_run_self_test();
     }
-    return kv_run_tcp_server(port);
+    return kv_run_tcp_server(port, data_dir);
 }

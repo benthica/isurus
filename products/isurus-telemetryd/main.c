@@ -16,9 +16,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "telemetryd_core.h"
+#include "promql_alert.h"
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -187,6 +189,65 @@ static int run_self_test(void) {
     }
     free(prom);
 
+    /* 10. PromQL subset, Alert state machine & TSDB disk block check */
+    {
+        promql_result_t pq;
+        alert_engine_t eng;
+        char bdir[] = "/tmp/isurus_telemetryd_st_blocks";
+        char bpath[512];
+        size_t loaded = 0, pruned = 0;
+        telemetryd_t td2;
+
+        if (promql_eval(&td, "rate(req_counter[60s])", 1700000590LL, &pq) != PROMQL_OK ||
+            pq.count != 1u || pq.items[0].value < 0.99 || pq.items[0].value > 1.01) {
+            fprintf(stderr, "[self-test] FAIL: PromQL rate() mismatch\n");
+            telemetryd_destroy(&td);
+            return 1;
+        }
+        if (promql_eval(&td, "sum by (service) (http_requests)", 1700002000LL, &pq) != PROMQL_OK ||
+            pq.count != 4u) {
+            fprintf(stderr, "[self-test] FAIL: PromQL sum by (service) count=%lu\n",
+                    (unsigned long)pq.count);
+            telemetryd_destroy(&td);
+            return 1;
+        }
+        if (alert_engine_init(&eng) != PROMQL_OK ||
+            alert_engine_add_rule(&eng, "HighRate", "rate(req_counter[60s])",
+                                  ALERT_OP_GT, 0.5, 30LL, "critical", "High req rate") != PROMQL_OK ||
+            alert_engine_eval_all(&eng, &td, 1700000590LL) != PROMQL_OK ||
+            eng.rules[0].state != ALERT_STATE_PENDING ||
+            alert_engine_eval_all(&eng, &td, 1700000620LL) != PROMQL_OK ||
+            eng.rules[0].state != ALERT_STATE_FIRING) {
+            fprintf(stderr, "[self-test] FAIL: alert state transition\n");
+            telemetryd_destroy(&td);
+            return 1;
+        }
+        if (telemetryd_tsdb_save_block(&td, bdir, 1ULL, bpath, sizeof(bpath)) != PROMQL_OK) {
+            fprintf(stderr, "[self-test] FAIL: save TSDB block\n");
+            telemetryd_destroy(&td);
+            return 1;
+        }
+        if (telemetryd_init(&td2) != TELEMETRYD_OK ||
+            telemetryd_tsdb_load_dir(&td2, bdir, &loaded) != PROMQL_OK ||
+            loaded != 1u || td2.samples_ingested != td.samples_ingested) {
+            fprintf(stderr, "[self-test] FAIL: load TSDB block loaded=%lu\n",
+                    (unsigned long)loaded);
+            telemetryd_destroy(&td2);
+            telemetryd_destroy(&td);
+            return 1;
+        }
+        telemetryd_destroy(&td2);
+        (void)telemetryd_tsdb_prune_blocks(bdir, 1800000000LL, 60LL, &pruned);
+        (void)remove(bpath);
+        (void)remove(bdir);
+        if (pruned != 1u) {
+            fprintf(stderr, "[self-test] FAIL: prune TSDB block pruned=%lu\n",
+                    (unsigned long)pruned);
+            telemetryd_destroy(&td);
+            return 1;
+        }
+    }
+
     printf("isurus-telemetryd self-test: PASS "
            "(series=%lu, ingested=%llu, rejected=%llu, raw=%luB, gorilla=%luB, ratio=%.3f, "
            "tenants_est=%.1f, services_est=%.1f, p50=%.2fms, p95=%.2fms, p99=%.2fms, "
@@ -267,7 +328,35 @@ static int query_param_(const char* query, const char* key, char* out, size_t ou
     return -1;
 }
 
-static void handle_client_(int cfd, telemetryd_t* td) {
+static int hex_val_(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void url_decode_(const char* src, size_t src_len, char* out, size_t out_cap) {
+    size_t i = 0, w = 0;
+    while (i < src_len && w + 1u < out_cap) {
+        if (src[i] == '%' && i + 2u < src_len) {
+            int hi = hex_val_(src[i + 1u]);
+            int lo = hex_val_(src[i + 2u]);
+            if (hi >= 0 && lo >= 0) {
+                out[w++] = (char)((hi << 4) | lo);
+                i += 3u;
+                continue;
+            }
+        } else if (src[i] == '+') {
+            out[w++] = ' ';
+            i++;
+            continue;
+        }
+        out[w++] = src[i++];
+    }
+    out[w] = '\0';
+}
+
+static void handle_client_(int cfd, telemetryd_t* td, alert_engine_t* alerts) {
     char req[8192];
     ssize_t nread = recv(cfd, req, sizeof(req) - 1u, 0);
     char method[16];
@@ -401,6 +490,49 @@ static void handle_client_(int cfd, telemetryd_t* td) {
             const char* err = "{\"error\":\"snapshot_failed\"}\n";
             send_http_resp_(cfd, 500, "Internal Server Error", "application/json", NULL, err, strlen(err));
         }
+    } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/v1/query") == 0) {
+        char raw_expr[PROMQL_MAX_EXPR_LEN];
+        char expr[PROMQL_MAX_EXPR_LEN];
+        char tbuf[64];
+        int64_t eval_ts = (int64_t)time(NULL);
+        promql_result_t res;
+        char out[8192];
+        int rc;
+
+        if (query_param_(query, "query", raw_expr, sizeof(raw_expr)) != 0) {
+            const char* err = "{\"status\":\"error\",\"error\":\"missing query param\"}\n";
+            send_http_resp_(cfd, 400, "Bad Request", "application/json", NULL, err, strlen(err));
+            close(cfd);
+            return;
+        }
+        url_decode_(raw_expr, strlen(raw_expr), expr, sizeof(expr));
+        if (query_param_(query, "time", tbuf, sizeof(tbuf)) == 0) {
+            eval_ts = (int64_t)strtoll(tbuf, NULL, 10);
+        }
+        rc = promql_eval(td, expr, eval_ts, &res);
+        if (rc != PROMQL_OK) {
+            const char* err = "{\"status\":\"error\",\"error\":\"promql_eval_failed\"}\n";
+            send_http_resp_(cfd, 400, "Bad Request", "application/json", NULL, err, strlen(err));
+        } else {
+            int n = promql_render_json(&res, out, sizeof(out));
+            if (n >= 0) {
+                send_http_resp_(cfd, 200, "OK", "application/json", NULL, out, (size_t)n);
+            } else {
+                const char* err = "{\"status\":\"error\",\"error\":\"response_too_large\"}\n";
+                send_http_resp_(cfd, 500, "Internal Server Error", "application/json", NULL, err, strlen(err));
+            }
+        }
+    } else if (strcmp(method, "GET") == 0 && strcmp(path, "/api/v1/alerts") == 0) {
+        char out[8192];
+        int n;
+        (void)alert_engine_eval_all(alerts, td, (int64_t)time(NULL));
+        n = alert_engine_render_json(alerts, out, sizeof(out));
+        if (n >= 0) {
+            send_http_resp_(cfd, 200, "OK", "application/json", NULL, out, (size_t)n);
+        } else {
+            const char* err = "{\"status\":\"error\",\"error\":\"alerts_render_failed\"}\n";
+            send_http_resp_(cfd, 500, "Internal Server Error", "application/json", NULL, err, strlen(err));
+        }
     } else if (strcmp(method, "GET") == 0 && strcmp(path, "/metrics") == 0) {
         size_t plen = 0;
         char* pbuf = telemetryd_render_metrics_alloc(td, &plen);
@@ -421,11 +553,13 @@ static void handle_client_(int cfd, telemetryd_t* td) {
     close(cfd);
 }
 
-static int run_server(int port) {
+static int run_server(int port, const char* data_dir, int64_t retention_seconds) {
     telemetryd_t td;
+    alert_engine_t alerts;
     int sfd, opt = 1;
     struct sockaddr_in addr;
     struct sigaction sa;
+    size_t loaded = 0, pruned = 0;
 
     if (port <= 0 || port > 65535) {
         fprintf(stderr, "Invalid port: %d\n", port);
@@ -434,6 +568,16 @@ static int run_server(int port) {
     if (telemetryd_init(&td) != TELEMETRYD_OK) {
         fprintf(stderr, "Failed to initialize telemetryd\n");
         return 1;
+    }
+    (void)alert_engine_init(&alerts);
+
+    if (data_dir && data_dir[0] != '\0') {
+        (void)telemetryd_tsdb_prune_blocks(data_dir, (int64_t)time(NULL), retention_seconds, &pruned);
+        (void)telemetryd_tsdb_load_dir(&td, data_dir, &loaded);
+        if (loaded > 0 || pruned > 0) {
+            printf("TSDB recovery: loaded=%lu blocks, pruned=%lu expired blocks\n",
+                   (unsigned long)loaded, (unsigned long)pruned);
+        }
     }
 
     memset(&sa, 0, sizeof(sa));
@@ -477,7 +621,15 @@ static int run_server(int port) {
             perror("accept");
             break;
         }
-        handle_client_(cfd, &td);
+        handle_client_(cfd, &td, &alerts);
+    }
+
+    if (data_dir && data_dir[0] != '\0' && td.samples_ingested > 0) {
+        char bpath[512];
+        if (telemetryd_tsdb_save_block(&td, data_dir, (uint64_t)time(NULL),
+                                       bpath, sizeof(bpath)) == PROMQL_OK) {
+            printf("TSDB saved block: %s\n", bpath);
+        }
     }
 
     close(sfd);
@@ -489,14 +641,20 @@ int main(int argc, char** argv) {
     int i;
     int port = 9095;
     int self_test = 0;
+    const char* data_dir = NULL;
+    int64_t retention_seconds = TSDB_DEFAULT_RETENTION;
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--self-test") == 0) {
             self_test = 1;
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             port = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
+        } else if (strcmp(argv[i], "--retention") == 0 && i + 1 < argc) {
+            retention_seconds = (int64_t)strtoll(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--self-test] [--port <N>]\n", argv[0]);
+            printf("Usage: %s [--self-test] [--port <N>] [--data-dir <dir>] [--retention <sec>]\n", argv[0]);
             return 0;
         } else {
             fprintf(stderr, "Unknown argument: %s\n", argv[i]);
@@ -507,5 +665,5 @@ int main(int argc, char** argv) {
     if (self_test) {
         return run_self_test();
     }
-    return run_server(port);
+    return run_server(port, data_dir, retention_seconds);
 }

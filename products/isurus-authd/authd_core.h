@@ -23,6 +23,7 @@
 #include "isurus_jwt_jwks.h"
 #include "isurus_rbac_abac.h"
 #include "isurus_x509_der.h"
+#include "auth_store.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -136,6 +137,7 @@ typedef struct {
     authd_user_t users[AUTHD_MAX_USERS];
     authd_passkey_t creds[AUTHD_MAX_CREDS];
     authd_auth_code_t auth_codes[AUTHD_MAX_AUTH_CODES];
+    authd_store_t store;
 
     authd_stats_t stats;
 } authd_state_t;
@@ -165,6 +167,9 @@ static inline const char *authd_strerror(int err) {
     }
     if (err <= AUTHD_ERR_X509_BASE && err > AUTHD_ERR_AUTHZ_DENIED) {
         return isurus_x509_strerror(err - AUTHD_ERR_X509_BASE);
+    }
+    if (err <= AUTHD_STORE_ERR_NULL) {
+        return authd_store_strerror(err);
     }
     switch (err) {
         case AUTHD_ERR_NULL:              return "null argument";
@@ -212,6 +217,7 @@ static inline int authd_init(
 
     isurus_jwks_init(&s->keyring);
     isurus_authz_store_init(&s->authz);
+    authd_store_init(&s->store);
 
     isurus_jwt_ed25519_keypair(s->jwt_ed_pub, s->jwt_ed_seed, jwt_seed);
     rc = isurus_jwks_add_ed25519(&s->keyring, s->active_kid, s->jwt_ed_pub);
@@ -310,6 +316,185 @@ static inline int authd_jwks_json(
     return AUTHD_OK;
 }
 
+/* ── Disk Persistence (WAL + Atomic Snapshot) ───────────────────────────── */
+
+static inline void authd_user_to_disk(const authd_user_t *u, authd_disk_user_t *du) {
+    size_t i;
+    memset(du, 0, sizeof(*du));
+    authd_str_copy(du->tenant_id, sizeof(du->tenant_id), u->tenant_id);
+    authd_str_copy(du->user_id, sizeof(du->user_id), u->user_id);
+    authd_str_copy(du->email, sizeof(du->email), u->email);
+    authd_str_copy(du->dept, sizeof(du->dept), u->dept);
+    du->role_count = (uint32_t)(u->role_count <= AUTHD_STORE_MAX_USER_ROLES
+                                ? u->role_count : AUTHD_STORE_MAX_USER_ROLES);
+    for (i = 0u; i < (size_t)du->role_count; i++) {
+        authd_str_copy(du->roles[i], sizeof(du->roles[i]), u->roles[i]);
+    }
+    du->totp_enabled = (int32_t)u->totp_enabled;
+    if (u->totp_secret_len > 0u && u->totp_secret_len <= AUTHD_STORE_MAX_TOTP_LEN) {
+        memcpy(du->totp_secret, u->totp_secret, u->totp_secret_len);
+        du->totp_secret_len = (uint32_t)u->totp_secret_len;
+    }
+    du->totp_last_step = u->totp_last_step;
+}
+
+static inline void authd_passkey_to_disk(
+    const authd_state_t *s,
+    const authd_passkey_t *pk,
+    authd_disk_passkey_t *dp
+) {
+    memset(dp, 0, sizeof(*dp));
+    if (pk->user_idx < AUTHD_MAX_USERS && s->users[pk->user_idx].active) {
+        authd_str_copy(dp->tenant_id, sizeof(dp->tenant_id), s->users[pk->user_idx].tenant_id);
+        authd_str_copy(dp->user_id, sizeof(dp->user_id), s->users[pk->user_idx].user_id);
+    }
+    if (pk->cred_id_len > 0u && pk->cred_id_len <= AUTHD_STORE_MAX_CRED_ID_LEN) {
+        memcpy(dp->cred_id, pk->cred_id, pk->cred_id_len);
+        dp->cred_id_len = (uint32_t)pk->cred_id_len;
+    }
+    dp->kty = pk->cose_key.kty;
+    dp->alg = pk->cose_key.alg;
+    dp->crv = pk->cose_key.crv;
+    memcpy(dp->pk_x, pk->cose_key.x, 32u);
+    dp->sign_count = pk->sign_count;
+}
+
+static inline int authd_save_snapshot(authd_state_t *s) {
+    authd_disk_user_t *du;
+    authd_disk_passkey_t *dp;
+    uint32_t u_cnt = 0u, c_cnt = 0u;
+    size_t i;
+    int rc;
+
+    if (!s || !s->store.persistent) return AUTHD_OK;
+    du = (authd_disk_user_t *)calloc(AUTHD_STORE_MAX_USERS, sizeof(*du));
+    dp = (authd_disk_passkey_t *)calloc(AUTHD_STORE_MAX_CREDS, sizeof(*dp));
+    if (!du || !dp) {
+        free(du);
+        free(dp);
+        return AUTHD_STORE_ERR_IO;
+    }
+    for (i = 0u; i < AUTHD_MAX_USERS && u_cnt < AUTHD_STORE_MAX_USERS; i++) {
+        if (s->users[i].active) authd_user_to_disk(&s->users[i], &du[u_cnt++]);
+    }
+    for (i = 0u; i < AUTHD_MAX_CREDS && c_cnt < AUTHD_STORE_MAX_CREDS; i++) {
+        if (s->creds[i].active) authd_passkey_to_disk(s, &s->creds[i], &dp[c_cnt++]);
+    }
+    rc = authd_store_write_snapshot(&s->store, du, u_cnt, dp, c_cnt);
+    free(du);
+    free(dp);
+    return rc;
+}
+
+static inline int authd_maybe_compact_wal(authd_state_t *s) {
+    if (!s || !s->store.persistent) return AUTHD_OK;
+    if (s->store.wal_records_since_snapshot >= AUTHD_WAL_COMPACT_THRESHOLD) {
+        return authd_save_snapshot(s);
+    }
+    return AUTHD_OK;
+}
+
+/* Forward declarations for open_store replay */
+static inline int authd_find_user_idx(const authd_state_t *s, const char *tenant_id, const char *user_id);
+
+static inline int authd_open_store(authd_state_t *s, const char *data_dir) {
+    authd_disk_user_t *du;
+    authd_disk_passkey_t *dp;
+    uint32_t u_cnt = 0u, c_cnt = 0u;
+    uint32_t i;
+    int rc;
+
+    if (!s || !data_dir || data_dir[0] == '\0') return AUTHD_ERR_INVALID_ARG;
+    rc = authd_store_mkdir_p(data_dir);
+    if (rc != AUTHD_STORE_OK) return rc;
+
+    authd_str_copy(s->store.data_dir, sizeof(s->store.data_dir), data_dir);
+    s->store.persistent = 1;
+
+    du = (authd_disk_user_t *)calloc(AUTHD_STORE_MAX_USERS, sizeof(*du));
+    dp = (authd_disk_passkey_t *)calloc(AUTHD_STORE_MAX_CREDS, sizeof(*dp));
+    if (!du || !dp) {
+        free(du);
+        free(dp);
+        return AUTHD_STORE_ERR_IO;
+    }
+
+    rc = authd_store_load_from_disk(&s->store, du, &u_cnt, dp, &c_cnt);
+    if (rc != AUTHD_STORE_OK) {
+        free(du);
+        free(dp);
+        return rc;
+    }
+
+    /* Merge recovered users into state */
+    for (i = 0u; i < u_cnt; i++) {
+        int slot = authd_find_user_idx(s, du[i].tenant_id, du[i].user_id);
+        size_t j;
+        authd_user_t *u;
+        if (slot < 0) {
+            for (j = 0u; j < AUTHD_MAX_USERS; j++) {
+                if (!s->users[j].active) { slot = (int)j; break; }
+            }
+        }
+        if (slot < 0) continue;
+        u = &s->users[slot];
+        memset(u, 0, sizeof(*u));
+        u->active = 1;
+        authd_str_copy(u->tenant_id, sizeof(u->tenant_id), du[i].tenant_id);
+        authd_str_copy(u->user_id, sizeof(u->user_id), du[i].user_id);
+        authd_str_copy(u->email, sizeof(u->email), du[i].email);
+        authd_str_copy(u->dept, sizeof(u->dept), du[i].dept);
+        u->role_count = (size_t)(du[i].role_count <= AUTHD_MAX_USER_ROLES
+                                 ? du[i].role_count : AUTHD_MAX_USER_ROLES);
+        for (j = 0u; j < u->role_count; j++) {
+            authd_str_copy(u->roles[j], sizeof(u->roles[j]), du[i].roles[j]);
+        }
+        u->totp_enabled = du[i].totp_enabled;
+        if (du[i].totp_secret_len > 0u && du[i].totp_secret_len <= AUTHD_MAX_TOTP_SEC_LEN) {
+            memcpy(u->totp_secret, du[i].totp_secret, du[i].totp_secret_len);
+            u->totp_secret_len = (size_t)du[i].totp_secret_len;
+        }
+        u->totp_last_step = du[i].totp_last_step;
+    }
+
+    /* Merge recovered passkeys (with monotonic signCount) into state */
+    for (i = 0u; i < c_cnt; i++) {
+        int uidx = authd_find_user_idx(s, dp[i].tenant_id, dp[i].user_id);
+        size_t j;
+        int slot = -1;
+        authd_passkey_t *pk;
+        if (uidx < 0 || dp[i].cred_id_len == 0u || dp[i].cred_id_len > AUTHD_MAX_CRED_ID_LEN) {
+            continue;
+        }
+        for (j = 0u; j < AUTHD_MAX_CREDS; j++) {
+            if (s->creds[j].active &&
+                s->creds[j].cred_id_len == dp[i].cred_id_len &&
+                memcmp(s->creds[j].cred_id, dp[i].cred_id, dp[i].cred_id_len) == 0) {
+                slot = (int)j;
+                break;
+            }
+            if (!s->creds[j].active && slot < 0) slot = (int)j;
+        }
+        if (slot < 0) continue;
+        pk = &s->creds[slot];
+        memset(pk, 0, sizeof(*pk));
+        pk->active = 1;
+        pk->user_idx = (size_t)uidx;
+        memcpy(pk->cred_id, dp[i].cred_id, dp[i].cred_id_len);
+        pk->cred_id_len = (size_t)dp[i].cred_id_len;
+        pk->cose_key.kty = dp[i].kty;
+        pk->cose_key.alg = dp[i].alg;
+        pk->cose_key.crv = dp[i].crv;
+        memcpy(pk->cose_key.x, dp[i].pk_x, 32u);
+        pk->cose_key.has_x = 1;
+        pk->sign_count = dp[i].sign_count;
+    }
+
+    free(du);
+    free(dp);
+    return AUTHD_OK;
+}
+
 /* ── User & Passkey Registry ────────────────────────────────────────────── */
 
 static inline int authd_find_user_idx(
@@ -368,6 +553,12 @@ static inline int authd_register_user(
         memcpy(u->totp_secret, totp_secret, totp_secret_len);
         u->totp_secret_len = totp_secret_len;
     }
+    if (s->store.persistent) {
+        authd_disk_user_t du;
+        authd_user_to_disk(u, &du);
+        (void)authd_store_wal_append(&s->store, (uint16_t)AUTHD_WAL_USER_UPSERT, &du, sizeof(du));
+        (void)authd_maybe_compact_wal(s);
+    }
     return slot;
 }
 
@@ -391,6 +582,12 @@ static inline int authd_user_add_role(
     if (u->role_count >= AUTHD_MAX_USER_ROLES) return AUTHD_ERR_FULL;
     authd_str_copy(u->roles[u->role_count], sizeof(u->roles[u->role_count]), role_name);
     u->role_count++;
+    if (s->store.persistent) {
+        authd_disk_user_t du;
+        authd_user_to_disk(u, &du);
+        (void)authd_store_wal_append(&s->store, (uint16_t)AUTHD_WAL_USER_UPSERT, &du, sizeof(du));
+        (void)authd_maybe_compact_wal(s);
+    }
     return AUTHD_OK;
 }
 
@@ -433,6 +630,12 @@ static inline int authd_register_passkey(
     pk->cred_id_len = cred_id_len;
     pk->cose_key = *cose_key;
     pk->sign_count = initial_sign_count;
+    if (s->store.persistent) {
+        authd_disk_passkey_t dp;
+        authd_passkey_to_disk(s, pk, &dp);
+        (void)authd_store_wal_append(&s->store, (uint16_t)AUTHD_WAL_PASSKEY_UPSERT, &dp, sizeof(dp));
+        (void)authd_maybe_compact_wal(s);
+    }
     return slot;
 }
 
@@ -518,6 +721,18 @@ static inline int authd_verify_jwt(
 
     rc = isurus_jwt_validate(token, token_len, &s->keyring, &opts, hdr_out, claims_out);
     if (rc != ISURUS_JWT_OK) return AUTHD_ERR_JWT_BASE + rc;
+    if (claims_out && claims_out->has_jti &&
+        authd_store_is_jti_revoked(&s->store, claims_out->jti)) {
+        return AUTHD_STORE_ERR_TOKEN_REVOKED;
+    }
+    if (!claims_out) {
+        isurus_jwt_claims tmp_cl;
+        memset(&tmp_cl, 0, sizeof(tmp_cl));
+        if (isurus_jwt_validate(token, token_len, &s->keyring, &opts, NULL, &tmp_cl) == ISURUS_JWT_OK &&
+            tmp_cl.has_jti && authd_store_is_jti_revoked(&s->store, tmp_cl.jti)) {
+            return AUTHD_STORE_ERR_TOKEN_REVOKED;
+        }
+    }
     s->stats.tokens_verified++;
     return AUTHD_OK;
 }
@@ -577,6 +792,16 @@ static inline int authd_login_passkey(
 
     /* Persist incremented signCount to defeat cloned authenticators. */
     pk->sign_count = out_auth.sign_count;
+    if (s->store.persistent) {
+        authd_disk_signcount_t sc;
+        memset(&sc, 0, sizeof(sc));
+        memcpy(sc.cred_id, pk->cred_id, pk->cred_id_len);
+        sc.cred_id_len = (uint32_t)pk->cred_id_len;
+        sc.sign_count = pk->sign_count;
+        (void)authd_store_wal_append(&s->store, (uint16_t)AUTHD_WAL_PASSKEY_SIGNCOUNT,
+                                     &sc, sizeof(sc));
+        (void)authd_maybe_compact_wal(s);
+    }
     s->stats.logins_passkey++;
 
     return authd_issue_jwt(s, &s->users[pk->user_idx], aud, "webauthn",
@@ -856,6 +1081,291 @@ static inline isurus_authz_decision_t authd_authorize(
         else s->stats.authz_denies++;
     }
     return dec;
+}
+
+/* ── Pillar 6: OIDC Discovery, RFC 9700 Refresh/Revoke/Introspect & HTTP ─── */
+
+static inline int authd_openid_configuration_json(
+    const authd_state_t *s,
+    char *out,
+    size_t out_cap,
+    size_t *out_len
+) {
+    int n;
+    if (!s || !out || out_cap == 0u) return AUTHD_ERR_NULL;
+    n = snprintf(out, out_cap,
+                 "{\"issuer\":\"%s\","
+                 "\"authorization_endpoint\":\"%s/oauth/authorize\","
+                 "\"token_endpoint\":\"%s/oauth/token\","
+                 "\"revocation_endpoint\":\"%s/oauth/revoke\","
+                 "\"introspection_endpoint\":\"%s/oauth/introspect\","
+                 "\"jwks_uri\":\"%s/.well-known/jwks.json\","
+                 "\"response_types_supported\":[\"code\"],"
+                 "\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],"
+                 "\"subject_types_supported\":[\"public\"],"
+                 "\"id_token_signing_alg_values_supported\":[\"EdDSA\"],"
+                 "\"code_challenge_methods_supported\":[\"S256\"],"
+                 "\"token_endpoint_auth_methods_supported\":[\"none\",\"private_key_jwt\"]}",
+                 s->issuer, s->issuer, s->issuer, s->issuer, s->issuer, s->issuer);
+    if (n < 0 || (size_t)n >= out_cap) return AUTHD_ERR_BUF_TOO_SMALL;
+    if (out_len) *out_len = (size_t)n;
+    return AUTHD_OK;
+}
+
+static inline int authd_issue_refresh_token(
+    authd_state_t *s,
+    const char *tenant_id,
+    const char *user_id,
+    const char *client_id,
+    const char *aud,
+    int64_t now_sec,
+    int64_t ttl_sec,
+    char token_out[AUTHD_REFRESH_TOKEN_LEN + 1u],
+    char family_id_out[AUTHD_FAMILY_ID_LEN]
+) {
+    int rc;
+    if (!s) return AUTHD_ERR_NULL;
+    if (authd_find_user_idx(s, tenant_id, user_id) < 0) return AUTHD_ERR_NOT_FOUND;
+    rc = authd_store_issue_refresh_token(&s->store, s->csrf_secret, tenant_id, user_id,
+                                         client_id, aud, now_sec, ttl_sec,
+                                         token_out, family_id_out);
+    if (rc == AUTHD_STORE_OK) (void)authd_maybe_compact_wal(s);
+    return rc;
+}
+
+static inline int authd_rotate_refresh_token(
+    authd_state_t *s,
+    const char *presented_token,
+    const char *client_id,
+    int64_t now_sec,
+    int64_t refresh_ttl_sec,
+    char new_refresh_out[AUTHD_REFRESH_TOKEN_LEN + 1u],
+    char new_jwt_out[AUTHD_MAX_JWT_LEN],
+    size_t *new_jwt_len_out,
+    authd_refresh_token_t *meta_out
+) {
+    authd_refresh_token_t meta;
+    int rc, uidx;
+
+    if (!s || !presented_token || !new_refresh_out || !new_jwt_out) return AUTHD_ERR_NULL;
+    memset(&meta, 0, sizeof(meta));
+    rc = authd_store_rotate_refresh_token(&s->store, s->csrf_secret, presented_token,
+                                          client_id, now_sec, refresh_ttl_sec,
+                                          new_refresh_out, &meta);
+    if (rc != AUTHD_STORE_OK) return rc;
+
+    uidx = authd_find_user_idx(s, meta.tenant_id, meta.user_id);
+    if (uidx < 0) return AUTHD_ERR_NOT_FOUND;
+
+    rc = authd_issue_jwt(s, &s->users[uidx], meta.aud, "refresh_token",
+                         now_sec, 3600, new_jwt_out, AUTHD_MAX_JWT_LEN, new_jwt_len_out);
+    if (meta_out) *meta_out = meta;
+    (void)authd_maybe_compact_wal(s);
+    return rc;
+}
+
+static inline int authd_revoke_jwt_jti(
+    authd_state_t *s,
+    const char *jti,
+    int64_t now_sec,
+    int64_t expires_at
+) {
+    int rc;
+    if (!s) return AUTHD_ERR_NULL;
+    rc = authd_store_revoke_jti(&s->store, jti, now_sec, expires_at);
+    if (rc == AUTHD_STORE_OK) (void)authd_maybe_compact_wal(s);
+    return rc;
+}
+
+static inline int authd_revoke_token(
+    authd_state_t *s,
+    const char *token,
+    int64_t now_sec
+) {
+    isurus_jwt_header hdr;
+    isurus_jwt_claims cl;
+    if (!s || !token || token[0] == '\0') return AUTHD_ERR_INVALID_ARG;
+
+    /* Try as JWT first (extract JTI and revoke it) */
+    if (strchr(token, '.') != NULL) {
+        if (authd_verify_jwt(s, token, strlen(token), NULL, now_sec, &hdr, &cl) == AUTHD_OK &&
+            cl.has_jti) {
+            return authd_revoke_jwt_jti(s, cl.jti, now_sec, cl.has_exp ? cl.exp : (now_sec + 3600));
+        }
+        return AUTHD_STORE_ERR_TOKEN_REVOKED;
+    }
+
+    /* Otherwise treat as opaque refresh token and revoke its family */
+    {
+        int rc = authd_store_revoke_refresh_token(&s->store, token, now_sec);
+        if (rc == AUTHD_STORE_OK) (void)authd_maybe_compact_wal(s);
+        return rc;
+    }
+}
+
+static inline int authd_introspect_json(
+    authd_state_t *s,
+    const char *token,
+    int64_t now_sec,
+    char *out,
+    size_t out_cap,
+    size_t *out_len
+) {
+    isurus_jwt_header hdr;
+    isurus_jwt_claims cl;
+    int rc, n;
+
+    if (!s || !token || !out || out_cap == 0u) return AUTHD_ERR_NULL;
+    rc = authd_verify_jwt(s, token, strlen(token), NULL, now_sec, &hdr, &cl);
+    if (rc != AUTHD_OK) {
+        n = snprintf(out, out_cap, "{\"active\":false,\"reason\":\"%s\"}", authd_strerror(rc));
+    } else {
+        n = snprintf(out, out_cap,
+                     "{\"active\":true,\"token_type\":\"Bearer\",\"iss\":\"%s\","
+                     "\"sub\":\"%s\",\"jti\":\"%s\",\"kid\":\"%s\","
+                     "\"iat\":%lld,\"exp\":%lld}",
+                     cl.iss, cl.sub, cl.has_jti ? cl.jti : "", hdr.kid,
+                     (long long)cl.iat, (long long)cl.exp);
+    }
+    if (n < 0 || (size_t)n >= out_cap) return AUTHD_ERR_BUF_TOO_SMALL;
+    if (out_len) *out_len = (size_t)n;
+    return AUTHD_OK;
+}
+
+/* Simple form/query value extractor for HTTP bodies like "token=...&client_id=..." */
+static inline int authd_kv_get(const char *src, const char *key, char *out, size_t cap) {
+    size_t klen;
+    const char *p = src;
+    if (!src || !key || !out || cap == 0u) return 0;
+    out[0] = '\0';
+    klen = strlen(key);
+    while (*p) {
+        if (strncmp(p, key, klen) == 0 && p[klen] == '=') {
+            const char *val = p + klen + 1u;
+            size_t i = 0u;
+            while (val[i] && val[i] != '&' && val[i] != '\r' && val[i] != '\n' && i + 1u < cap) {
+                out[i] = val[i];
+                i++;
+            }
+            out[i] = '\0';
+            return 1;
+        }
+        while (*p && *p != '&') p++;
+        if (*p == '&') p++;
+    }
+    return 0;
+}
+
+/*
+ * Dispatches Wave 9 HTTP routes in authd_core.h so both unit tests and main.c
+ * share identical route logic:
+ *   - GET  /.well-known/openid-configuration
+ *   - POST /oauth/refresh
+ *   - POST /oauth/revoke
+ *   - POST /oauth/introspect
+ *
+ * Returns 1 if the route was handled (setting *status_out and *resp_len_out),
+ * or 0 if not one of these routes.
+ */
+static inline int authd_http_handle_oauth_route(
+    authd_state_t *s,
+    const char *method,
+    const char *path,
+    const char *body,
+    int64_t now_sec,
+    int *status_out,
+    const char **reason_out,
+    char *resp_out,
+    size_t resp_cap,
+    size_t *resp_len_out
+) {
+    size_t rlen = 0u;
+    int rc, n;
+
+    if (!s || !method || !path || !resp_out || resp_cap == 0u) return 0;
+    if (!body) body = "";
+
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/.well-known/openid-configuration") == 0) {
+        rc = authd_openid_configuration_json(s, resp_out, resp_cap, &rlen);
+        if (rc != AUTHD_OK) {
+            *status_out = 500; *reason_out = "Internal Server Error";
+            n = snprintf(resp_out, resp_cap, "{\"error\":\"oidc metadata failed\"}");
+            *resp_len_out = (n > 0) ? (size_t)n : 0u;
+        } else {
+            *status_out = 200; *reason_out = "OK";
+            *resp_len_out = rlen;
+        }
+        return 1;
+    }
+
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/oauth/refresh") == 0) {
+        char rtok[AUTHD_REFRESH_TOKEN_LEN + 1u];
+        char cid[AUTHD_STORE_MAX_ID_LEN];
+        char new_rtok[AUTHD_REFRESH_TOKEN_LEN + 1u];
+        char new_jwt[AUTHD_MAX_JWT_LEN];
+        size_t new_jwt_len = 0u;
+        authd_refresh_token_t meta;
+
+        if (!authd_kv_get(body, "refresh_token", rtok, sizeof(rtok))) {
+            authd_str_copy(rtok, sizeof(rtok), body);
+        }
+        if (!authd_kv_get(body, "client_id", cid, sizeof(cid))) {
+            cid[0] = '\0';
+        }
+        rc = authd_rotate_refresh_token(s, rtok, cid[0] ? cid : NULL, now_sec, 86400 * 7,
+                                        new_rtok, new_jwt, &new_jwt_len, &meta);
+        if (rc != AUTHD_OK) {
+            *status_out = (rc == AUTHD_STORE_ERR_REFRESH_REUSE) ? 403 : 401;
+            *reason_out = (rc == AUTHD_STORE_ERR_REFRESH_REUSE) ? "Forbidden" : "Unauthorized";
+            n = snprintf(resp_out, resp_cap, "{\"error\":\"%s\"}", authd_strerror(rc));
+            *resp_len_out = (n > 0) ? (size_t)n : 0u;
+            return 1;
+        }
+        *status_out = 200; *reason_out = "OK";
+        n = snprintf(resp_out, resp_cap,
+                     "{\"token_type\":\"Bearer\",\"access_token\":\"%s\","
+                     "\"refresh_token\":\"%s\",\"family_id\":\"%s\","
+                     "\"generation\":%u,\"expires_in\":3600}",
+                     new_jwt, new_rtok, meta.family_id, meta.generation);
+        *resp_len_out = (n > 0 && (size_t)n < resp_cap) ? (size_t)n : 0u;
+        return 1;
+    }
+
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/oauth/revoke") == 0) {
+        char tok[AUTHD_MAX_JWT_LEN];
+        if (!authd_kv_get(body, "token", tok, sizeof(tok))) {
+            authd_str_copy(tok, sizeof(tok), body);
+        }
+        rc = authd_revoke_token(s, tok, now_sec);
+        *status_out = (rc == AUTHD_OK || rc == AUTHD_STORE_ERR_NOT_FOUND) ? 200 : 400;
+        *reason_out = (*status_out == 200) ? "OK" : "Bad Request";
+        n = snprintf(resp_out, resp_cap, "{\"revoked\":%s,\"status\":\"%s\"}",
+                     (rc == AUTHD_OK) ? "true" : "false", authd_strerror(rc));
+        *resp_len_out = (n > 0) ? (size_t)n : 0u;
+        return 1;
+    }
+
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/oauth/introspect") == 0) {
+        char tok[AUTHD_MAX_JWT_LEN];
+        if (!authd_kv_get(body, "token", tok, sizeof(tok))) {
+            authd_str_copy(tok, sizeof(tok), body);
+        }
+        if (strncmp(tok, "Bearer ", 7u) == 0) {
+            memmove(tok, tok + 7u, strlen(tok + 7u) + 1u);
+        }
+        rc = authd_introspect_json(s, tok, now_sec, resp_out, resp_cap, &rlen);
+        if (rc != AUTHD_OK) {
+            *status_out = 400; *reason_out = "Bad Request";
+            n = snprintf(resp_out, resp_cap, "{\"active\":false}");
+            *resp_len_out = (n > 0) ? (size_t)n : 0u;
+        } else {
+            *status_out = 200; *reason_out = "OK";
+            *resp_len_out = rlen;
+        }
+        return 1;
+    }
+
+    return 0;
 }
 
 /* ── Demo seed & minimal DER test cert builder ──────────────────────────── */

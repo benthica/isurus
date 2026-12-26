@@ -3,15 +3,18 @@
  *
  * Usage:
  *   ./isurus-authd --self-test
- *   ./isurus-authd --port 8080
+ *   ./isurus-authd --port 8080 [--data-dir /var/lib/isurus-authd]
  *
  * HTTP/1.1 Endpoints:
- *   GET  /                               Service metadata JSON
- *   GET  /health                         Health check + runtime counters
- *   GET  /.well-known/jwks.json          RFC 7517 Ed25519 JWKS public keyring
+ *   GET  /                                  Service metadata JSON
+ *   GET  /health                            Health check + runtime counters
+ *   GET  /.well-known/jwks.json             RFC 7517 Ed25519 JWKS public keyring
  *   GET  /.well-known/openid-configuration  OIDC Discovery metadata
- *   POST /token/verify                   Validate JWT in request body (raw or "Bearer ...")
- *   POST /mtls/verify?host=...           Verify PEM X.509 certificate in request body
+ *   POST /oauth/refresh                     RFC 9700 refresh token rotation & reuse detection
+ *   POST /oauth/revoke                      Revoke refresh token family or JWT JTI
+ *   POST /oauth/introspect                  RFC 7662 token introspection
+ *   POST /token/verify                      Validate JWT in request body (raw or "Bearer ...")
+ *   POST /mtls/verify?host=...              Verify PEM X.509 certificate in request body
  *   GET  /authz/check?tenant=...&user=...&role=...&dept=...&rtenant=...&resource=...&action=...&env=...&mtls=...
  */
 #define _POSIX_C_SOURCE 200809L
@@ -154,10 +157,12 @@ static void handle_client(int fd, authd_state_t *s) {
     if (strcmp(method, "GET") == 0 && strcmp(path, "/") == 0) {
         n = snprintf(resp, sizeof(resp),
                      "{\"service\":\"isurus-authd\",\"issuer\":\"%s\",\"rp_id\":\"%s\","
-                     "\"active_kid\":\"%s\",\"endpoints\":[\"/health\","
+                     "\"active_kid\":\"%s\",\"persistent\":%s,\"endpoints\":[\"/health\","
                      "\"/.well-known/jwks.json\",\"/.well-known/openid-configuration\","
+                     "\"/oauth/refresh\",\"/oauth/revoke\",\"/oauth/introspect\","
                      "\"/token/verify\",\"/mtls/verify\",\"/authz/check\"]}",
-                     s->issuer, s->rp_id, s->active_kid);
+                     s->issuer, s->rp_id, s->active_kid,
+                     s->store.persistent ? "true" : "false");
         send_http_response(fd, 200, "OK", "application/json", resp, (n > 0) ? (size_t)n : 0u);
         return;
     }
@@ -167,7 +172,10 @@ static void handle_client(int fd, authd_state_t *s) {
                      "{\"status\":\"ok\",\"logins_passkey\":%llu,"
                      "\"logins_oauth_pkce\":%llu,\"totp_verifications\":%llu,"
                      "\"mtls_verifications\":%llu,\"tokens_issued\":%llu,"
-                     "\"tokens_verified\":%llu,\"authz_allows\":%llu,\"authz_denies\":%llu}",
+                     "\"tokens_verified\":%llu,\"authz_allows\":%llu,\"authz_denies\":%llu,"
+                     "\"refresh_issued\":%llu,\"refresh_rotated\":%llu,"
+                     "\"refresh_reuse_attacks\":%llu,\"jtis_revoked\":%llu,"
+                     "\"lockouts_triggered\":%llu}",
                      (unsigned long long)s->stats.logins_passkey,
                      (unsigned long long)s->stats.logins_oauth_pkce,
                      (unsigned long long)s->stats.totp_verifications,
@@ -175,7 +183,12 @@ static void handle_client(int fd, authd_state_t *s) {
                      (unsigned long long)s->stats.tokens_issued,
                      (unsigned long long)s->stats.tokens_verified,
                      (unsigned long long)s->stats.authz_allows,
-                     (unsigned long long)s->stats.authz_denies);
+                     (unsigned long long)s->stats.authz_denies,
+                     (unsigned long long)s->store.refresh_issued,
+                     (unsigned long long)s->store.refresh_rotated,
+                     (unsigned long long)s->store.refresh_reuse_attacks,
+                     (unsigned long long)s->store.jtis_revoked,
+                     (unsigned long long)s->store.lockouts_triggered);
         send_http_response(fd, 200, "OK", "application/json", resp, (n > 0) ? (size_t)n : 0u);
         return;
     }
@@ -192,16 +205,16 @@ static void handle_client(int fd, authd_state_t *s) {
         return;
     }
 
-    if (strcmp(method, "GET") == 0 && strcmp(path, "/.well-known/openid-configuration") == 0) {
-        n = snprintf(resp, sizeof(resp),
-                     "{\"issuer\":\"%s\",\"jwks_uri\":\"%s/.well-known/jwks.json\","
-                     "\"token_endpoint\":\"%s/oauth/token\","
-                     "\"id_token_signing_alg_values_supported\":[\"EdDSA\"],"
-                     "\"code_challenge_methods_supported\":[\"S256\"],"
-                     "\"response_types_supported\":[\"code\"]}",
-                     s->issuer, s->issuer, s->issuer);
-        send_http_response(fd, 200, "OK", "application/json", resp, (n > 0) ? (size_t)n : 0u);
-        return;
+    {
+        int status = 200;
+        const char *reason = "OK";
+        size_t rlen = 0u;
+        trim_ws_inplace(&body, &body_len);
+        if (authd_http_handle_oauth_route(s, method, path, body, (int64_t)time(NULL),
+                                          &status, &reason, resp, sizeof(resp), &rlen)) {
+            send_http_response(fd, status, reason, "application/json", resp, rlen);
+            return;
+        }
     }
 
     if (strcmp(method, "POST") == 0 && strcmp(path, "/token/verify") == 0) {
@@ -288,6 +301,7 @@ static void handle_client(int fd, authd_state_t *s) {
 int main(int argc, char **argv) {
     int port = 8080;
     int self_test = 0;
+    const char *data_dir = NULL;
     int i;
     authd_state_t *s;
     int lfd, opt = 1;
@@ -302,8 +316,10 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "invalid port: %s\n", argv[i]);
                 return 2;
             }
+        } else if (strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc) {
+            data_dir = argv[++i];
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--self-test] [--port <N>]\n", argv[0]);
+            printf("Usage: %s [--self-test] [--port <N>] [--data-dir <path>]\n", argv[0]);
             return 0;
         } else {
             fprintf(stderr, "unknown argument: %s\n", argv[i]);
@@ -330,6 +346,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "failed to initialize authd state\n");
         free(s);
         return 1;
+    }
+    if (data_dir) {
+        int rc = authd_open_store(s, data_dir);
+        if (rc != AUTHD_OK) {
+            fprintf(stderr, "failed to open data-dir %s: %s\n", data_dir, authd_strerror(rc));
+            authd_wipe(s);
+            free(s);
+            return 1;
+        }
     }
 
     signal(SIGINT, handle_signal);
@@ -365,7 +390,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    printf("isurus-authd listening on http://127.0.0.1:%d (kid=%s)\n", port, s->active_kid);
+    printf("isurus-authd listening on http://127.0.0.1:%d (kid=%s, data_dir=%s)\n",
+           port, s->active_kid, data_dir ? data_dir : "memory");
     fflush(stdout);
 
     while (!g_stop) {
@@ -380,6 +406,9 @@ int main(int argc, char **argv) {
         close(cfd);
     }
 
+    if (s->store.persistent) {
+        (void)authd_save_snapshot(s);
+    }
     close(lfd);
     authd_wipe(s);
     free(s);

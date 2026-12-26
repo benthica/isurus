@@ -1,0 +1,18 @@
+[package]
+name = "isurus_fullstack_app"
+version = "0.1.0"
+entry = "src/main.isr"
+
+[policy]
+allow = ["IO", "Net.Listen", "Clock", "Env"]
+deny = ["Proc", "FS.Read", "FS.Write", "Net.Http", "Net.Https", "FFI"]
+allow_hosts = ["127.0.0.1", "localhost"]
+allow_env = ["ORDER_SVC_HOST", "ORDER_SVC_PORT", "ORDER_SVC_NAME"]
+allow_cmds = []
+
+[ai]
+local_only = true
+max_steps = 16
+
+[fuzz]
+iters = 200

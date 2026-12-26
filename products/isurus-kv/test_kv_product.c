@@ -1,7 +1,21 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if !defined(_WIN32)
+#include <dirent.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "kv_server.h"
 
@@ -233,11 +247,369 @@ static void test_sharding_and_metrics(void) {
            hits[0], hits[1], hits[2], hits[3]);
 }
 
+static void test_redis_ttl_and_structures(void) {
+    isurus_kv_server_t srv;
+    isurus_kv_outbuf_t resp;
+    const char* s1[3] = {"SET", "session:1", "tok123"};
+    const char* ttl_missing[2] = {"TTL", "nope"};
+    const char* ttl_none[2] = {"TTL", "session:1"};
+    const char* exp_set[3] = {"EXPIRE", "session:1", "60"};
+    const char* exp_zero[3] = {"EXPIRE", "session:1", "0"};
+    const char* get_s1[2] = {"GET", "session:1"};
+    const char* exp_missing[3] = {"EXPIRE", "nope", "10"};
+    const char* incr1[2] = {"INCR", "hits"};
+    const char* decr1[2] = {"DECR", "hits"};
+    const char* set_str[3] = {"SET", "notint", "hello"};
+    const char* incr_bad[2] = {"INCR", "notint"};
+    const char* hset1[4] = {"HSET", "user:7", "name", "ada"};
+    const char* hset2[4] = {"HSET", "user:7", "role", "admin"};
+    const char* hset1_upd[4] = {"HSET", "user:7", "name", "grace"};
+    const char* hget1[3] = {"HGET", "user:7", "name"};
+    const char* hget_miss[3] = {"HGET", "user:7", "missing"};
+    const char* hgetall[2] = {"HGETALL", "user:7"};
+    const char* lpush1[3] = {"LPUSH", "q:jobs", "job1"};
+    const char* lpush2[3] = {"LPUSH", "q:jobs", "job2"};
+    const char* rpop1[2] = {"RPOP", "q:jobs"};
+    const char* scan_all[3] = {"SCAN", "a", "z"};
+
+    assert(isurus_kv_server_init(&srv, 128u, NULL, 0u) == ISURUS_KV_OK);
+
+    /* TTL & EXPIRE */
+    exec_resp(&srv, ttl_missing, 2u, &resp);
+    assert(strcmp(resp.data, ":-2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, exp_missing, 3u, &resp);
+    assert(strcmp(resp.data, ":0\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, s1, 3u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, ttl_none, 2u, &resp);
+    assert(strcmp(resp.data, ":-1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, exp_set, 3u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, ttl_none, 2u, &resp);
+    assert(resp.data[0] == ':');
+    assert(atoi(resp.data + 1) > 0 && atoi(resp.data + 1) <= 60);
+    isurus_kv_outbuf_free(&resp);
+
+    /* SET clears existing TTL */
+    exec_resp(&srv, s1, 3u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, ttl_none, 2u, &resp);
+    assert(strcmp(resp.data, ":-1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    /* EXPIRE 0 immediately evicts */
+    exec_resp(&srv, exp_zero, 3u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, get_s1, 2u, &resp);
+    assert(strcmp(resp.data, "_\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, ttl_none, 2u, &resp);
+    assert(strcmp(resp.data, ":-2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    /* INCR / DECR */
+    exec_resp(&srv, incr1, 2u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, incr1, 2u, &resp);
+    assert(strcmp(resp.data, ":2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, decr1, 2u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, decr1, 2u, &resp);
+    assert(strcmp(resp.data, ":0\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, decr1, 2u, &resp);
+    assert(strcmp(resp.data, ":-1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, set_str, 3u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, incr_bad, 2u, &resp);
+    assert(strncmp(resp.data, "-ERR ", 5u) == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    /* HSET / HGET / HGETALL */
+    exec_resp(&srv, hset1, 4u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, hset2, 4u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, hset1_upd, 4u, &resp);
+    assert(strcmp(resp.data, ":0\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, hget1, 3u, &resp);
+    assert(strcmp(resp.data, "$5\r\ngrace\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, hget_miss, 3u, &resp);
+    assert(strcmp(resp.data, "_\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, hgetall, 2u, &resp);
+    assert(strstr(resp.data, "*4\r\n") == resp.data);
+    assert(strstr(resp.data, "name") != NULL);
+    assert(strstr(resp.data, "grace") != NULL);
+    assert(strstr(resp.data, "role") != NULL);
+    assert(strstr(resp.data, "admin") != NULL);
+    isurus_kv_outbuf_free(&resp);
+
+    /* LPUSH / RPOP (FIFO order) */
+    exec_resp(&srv, lpush1, 3u, &resp);
+    assert(strcmp(resp.data, ":1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, lpush2, 3u, &resp);
+    assert(strcmp(resp.data, ":2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    exec_resp(&srv, rpop1, 2u, &resp);
+    assert(strcmp(resp.data, "$4\r\njob1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, rpop1, 2u, &resp);
+    assert(strcmp(resp.data, "$4\r\njob2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, rpop1, 2u, &resp);
+    assert(strcmp(resp.data, "_\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    /* SCAN must not leak internal TTL/hash/list metadata keys */
+    exec_resp(&srv, scan_all, 3u, &resp);
+    assert(strstr(resp.data, "hits") != NULL);
+    assert(strstr(resp.data, "notint") != NULL);
+    assert(strstr(resp.data, "admin") == NULL);
+    isurus_kv_outbuf_free(&resp);
+
+    /* Sweep expiration test with already-past timestamp */
+    {
+        uint8_t* tkey;
+        size_t tlen = 0u;
+        const char* sk[3] = {"SET", "temp:sweep", "bye"};
+        const char* gk[2] = {"GET", "temp:sweep"};
+        exec_resp(&srv, sk, 3u, &resp); isurus_kv_outbuf_free(&resp);
+        tkey = isurus_kv_make_ttl_key((const uint8_t*)"temp:sweep", 10u, &tlen);
+        assert(tkey != NULL);
+        assert(isurus_kv_put(&srv, tkey, tlen, (const uint8_t*)"1000", 4u, NULL) == ISURUS_KV_OK);
+        free(tkey);
+        assert(isurus_kv_sweep_expired(&srv, 16u) == 1u);
+        exec_resp(&srv, gk, 2u, &resp);
+        assert(strcmp(resp.data, "_\r\n") == 0);
+        isurus_kv_outbuf_free(&resp);
+    }
+
+    isurus_kv_server_free(&srv);
+    printf("[PASS] test_redis_ttl_and_structures\n");
+}
+
+#if !defined(_WIN32)
+static void remove_dir_recursive(const char* dir_path) {
+    DIR* d = opendir(dir_path);
+    struct dirent* ent;
+    if (!d) {
+        return;
+    }
+    while ((ent = readdir(d)) != NULL) {
+        char path[768];
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+        snprintf(path, sizeof(path), "%s/%s", dir_path, ent->d_name);
+        (void)unlink(path);
+    }
+    closedir(d);
+    (void)rmdir(dir_path);
+}
+
+static void test_disk_crash_recovery_and_sstable(void) {
+    char tmpl[] = "/tmp/kv_crash_test_XXXXXX";
+    char* dir = mkdtemp(tmpl);
+    isurus_kv_server_t srv;
+    isurus_kv_server_t reopened;
+    isurus_kv_outbuf_t resp;
+    isurus_lsm_wal_replay_report_t rep;
+    char wal_path[768];
+    int fd;
+    struct stat st_before, st_after;
+    const uint8_t torn_garbage[19] = {
+        0x4Cu, 0x57u, 0x53u, 0x49u, /* ISWL magic */
+        0xDEu, 0xADu, 0xBEu, 0xEFu, /* bad CRC */
+        0x01u, 0x02u, 0x03u, 0x04u,
+        0x05u, 0x06u, 0x07u, 0x08u,
+        0x01u, 0x01u, 0x05u         /* truncated header */
+    };
+    const char* s1[3] = {"SET", "acct:1", "alice"};
+    const char* incr[2] = {"INCR", "visits"};
+    const char* hset[4] = {"HSET", "profile:1", "tier", "pro"};
+    const char* lpush[3] = {"LPUSH", "tasks", "t1"};
+    const char* compact[1] = {"COMPACT"};
+    const char* s2[3] = {"SET", "acct:2", "bob"};
+    const char* g1[2] = {"GET", "acct:1"};
+    const char* g2[2] = {"GET", "acct:2"};
+    const char* gv[2] = {"GET", "visits"};
+    const char* gh[3] = {"HGET", "profile:1", "tier"};
+    const char* rp[2] = {"RPOP", "tasks"};
+
+    assert(dir != NULL);
+    memset(&rep, 0, sizeof(rep));
+
+    /* 1. Write committed entries to disk WAL */
+    assert(isurus_kv_server_init_disk(&srv, dir, 128u, NULL, 0u, &rep) == ISURUS_KV_OK);
+    exec_resp(&srv, s1, 3u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, incr, 2u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, incr, 2u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, hset, 4u, &resp); isurus_kv_outbuf_free(&resp);
+    exec_resp(&srv, lpush, 3u, &resp); isurus_kv_outbuf_free(&resp);
+    assert(srv.disk.fsync_count >= 5u);
+    isurus_kv_server_free(&srv);
+
+    /* 2. Append torn/corrupted trailing frame to wal.log */
+    snprintf(wal_path, sizeof(wal_path), "%s/wal.log", dir);
+    assert(stat(wal_path, &st_before) == 0);
+    fd = open(wal_path, O_WRONLY | O_APPEND);
+    assert(fd >= 0);
+    assert(write(fd, torn_garbage, sizeof(torn_garbage)) == (ssize_t)sizeof(torn_garbage));
+    close(fd);
+
+    /* 3. Reopen server: verify torn tail is cleanly truncated and all committed state survives */
+    memset(&rep, 0, sizeof(rep));
+    assert(isurus_kv_server_init_disk(&reopened, dir, 128u, NULL, 0u, &rep) == ISURUS_KV_OK);
+    assert(reopened.disk.last_had_torn_tail == 1);
+    assert(reopened.disk.last_truncated_bytes == sizeof(torn_garbage));
+    assert(stat(wal_path, &st_after) == 0);
+    assert(st_after.st_size == st_before.st_size);
+
+    exec_resp(&reopened, g1, 2u, &resp);
+    assert(strcmp(resp.data, "$5\r\nalice\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&reopened, gv, 2u, &resp);
+    assert(strcmp(resp.data, "$1\r\n2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&reopened, gh, 3u, &resp);
+    assert(strcmp(resp.data, "$3\r\npro\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&reopened, rp, 2u, &resp);
+    assert(strcmp(resp.data, "$2\r\nt1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    /* 4. COMPACT writes atomic SSTable + MANIFEST and truncates WAL, then add new key */
+    exec_resp(&reopened, compact, 1u, &resp);
+    assert(strcmp(resp.data, "+OK\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    assert(reopened.disk.sst_meta_count >= 1u);
+    assert(reopened.disk.wal_bytes == 0u);
+    exec_resp(&reopened, s2, 3u, &resp); isurus_kv_outbuf_free(&resp);
+    isurus_kv_server_free(&reopened);
+
+    /* 5. Reopen again: verify SSTable + MANIFEST + new WAL entry all survive */
+    memset(&rep, 0, sizeof(rep));
+    assert(isurus_kv_server_init_disk(&reopened, dir, 128u, NULL, 0u, &rep) == ISURUS_KV_OK);
+    assert(reopened.disk.sst_meta_count >= 1u);
+    assert(rep.records_replayed == 1u);
+    exec_resp(&reopened, g1, 2u, &resp);
+    assert(strcmp(resp.data, "$5\r\nalice\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&reopened, g2, 2u, &resp);
+    assert(strcmp(resp.data, "$3\r\nbob\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    isurus_kv_server_free(&reopened);
+
+    remove_dir_recursive(dir);
+    printf("[PASS] test_disk_crash_recovery_and_sstable (truncated=%lu bytes)\n",
+           (unsigned long)sizeof(torn_garbage));
+}
+
+static void test_fork_sigkill_persistence(void) {
+    char tmpl[] = "/tmp/kv_crash_test_XXXXXX";
+    char* dir = mkdtemp(tmpl);
+    int pfd[2];
+    pid_t pid;
+    char ready_byte = 0;
+    int status = 0;
+    isurus_kv_server_t recovered;
+    isurus_kv_outbuf_t resp;
+    isurus_lsm_wal_replay_report_t rep;
+    const char* gk[2] = {"GET", "durable:key"};
+    const char* gc[2] = {"GET", "durable:cnt"};
+    const char* gh[3] = {"HGET", "durable:h", "f1"};
+
+    assert(dir != NULL);
+    assert(pipe(pfd) == 0);
+
+    pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        isurus_kv_server_t child_srv;
+        isurus_kv_outbuf_t cresp;
+        const char* sk[3] = {"SET", "durable:key", "survived-kill9"};
+        const char* ic[2] = {"INCR", "durable:cnt"};
+        const char* hs[4] = {"HSET", "durable:h", "f1", "v1"};
+        char ok = 1;
+        close(pfd[0]);
+        if (isurus_kv_server_init_disk(&child_srv, dir, 128u, NULL, 0u, NULL) != ISURUS_KV_OK) {
+            _exit(2);
+        }
+        exec_resp(&child_srv, sk, 3u, &cresp); isurus_kv_outbuf_free(&cresp);
+        exec_resp(&child_srv, ic, 2u, &cresp); isurus_kv_outbuf_free(&cresp);
+        exec_resp(&child_srv, ic, 2u, &cresp); isurus_kv_outbuf_free(&cresp);
+        exec_resp(&child_srv, hs, 4u, &cresp); isurus_kv_outbuf_free(&cresp);
+        /* Signal parent after fsync'd writes, then spin waiting for SIGKILL */
+        if (write(pfd[1], &ok, 1u) != 1) {
+            _exit(3);
+        }
+        close(pfd[1]);
+        for (;;) {
+            pause();
+        }
+    }
+
+    close(pfd[1]);
+    assert(read(pfd[0], &ready_byte, 1u) == 1 && ready_byte == 1);
+    close(pfd[0]);
+
+    /* Hard crash child with SIGKILL (kill -9) */
+    assert(kill(pid, SIGKILL) == 0);
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+
+    /* Reopen in parent and verify 100% committed state survived */
+    memset(&rep, 0, sizeof(rep));
+    assert(isurus_kv_server_init_disk(&recovered, dir, 128u, NULL, 0u, &rep) == ISURUS_KV_OK);
+    assert(rep.records_replayed == 4u);
+    assert(!rep.had_torn_tail);
+
+    exec_resp(&recovered, gk, 2u, &resp);
+    assert(strcmp(resp.data, "$14\r\nsurvived-kill9\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&recovered, gc, 2u, &resp);
+    assert(strcmp(resp.data, "$1\r\n2\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+    exec_resp(&recovered, gh, 3u, &resp);
+    assert(strcmp(resp.data, "$2\r\nv1\r\n") == 0);
+    isurus_kv_outbuf_free(&resp);
+
+    isurus_kv_server_free(&recovered);
+    remove_dir_recursive(dir);
+    printf("[PASS] test_fork_sigkill_persistence (SIGKILL recovery verified)\n");
+}
+#endif /* !_WIN32 */
+
 int main(void) {
     test_resp3_framing_and_errors();
     test_lz4_transparent_compression();
     test_wal_recovery_and_compaction();
     test_sharding_and_metrics();
+    test_redis_ttl_and_structures();
+#if !defined(_WIN32)
+    test_disk_crash_recovery_and_sstable();
+    test_fork_sigkill_persistence();
+#endif
     printf("ALL isurus-kv product tests PASSED\n");
     return 0;
 }
