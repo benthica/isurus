@@ -674,6 +674,294 @@ fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usi
     format!("[{}]", items.join(","))
 }
 
+struct SimpleDiag {
+    line: usize,
+    code: String,
+    message: String,
+}
+
+fn extract_context_diagnostics(json: &str) -> Vec<SimpleDiag> {
+    let mut out = Vec::new();
+    let Some(diag_key) = json.find("\"diagnostics\"") else {
+        return out;
+    };
+    let after_key = &json[diag_key + "\"diagnostics\"".len()..];
+    let Some(arr_start) = after_key.find('[') else {
+        return out;
+    };
+    let arr = &after_key[arr_start..];
+    let bytes = arr.as_bytes();
+    let mut depth = 0usize;
+    let mut obj_start = None;
+    let mut in_str = false;
+    let mut escaped = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 1 {
+                    obj_start = Some(i);
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 1 {
+                    if let Some(s) = obj_start.take() {
+                        let obj = &arr[s..=i];
+                        let line = obj
+                            .find("\"start\"")
+                            .and_then(|k| extract_json_u64(&obj[k..], "line"))
+                            .map(|n| n as usize)
+                            .unwrap_or(0);
+                        let code = extract_json_str(obj, "code").unwrap_or_default();
+                        let message = extract_json_str(obj, "message").unwrap_or_default();
+                        if !message.is_empty() {
+                            out.push(SimpleDiag { line, code, message });
+                        }
+                    }
+                }
+            }
+            b'[' => {
+                depth += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn extract_missing_capability(message: &str) -> Option<String> {
+    for pat in [
+        "requires capability '",
+        "missing capability '",
+        "undeclared capability '",
+    ] {
+        if let Some(idx) = message.find(pat) {
+            let rest = &message[idx + pat.len()..];
+            if let Some(end) = rest.find('\'') {
+                let cap = rest[..end].trim();
+                if !cap.is_empty() {
+                    return Some(cap.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_unused_binding(code: &str, message: &str) -> Option<String> {
+    let lower = message.to_ascii_lowercase();
+    let is_unused = lower.contains("unused variable")
+        || lower.contains("unused binding")
+        || lower.contains("never used")
+        || code.to_ascii_uppercase().contains("UNUSED");
+    if !is_unused {
+        return None;
+    }
+    for quote in ['\'', '`', '"'] {
+        if let Some(start) = message.find(quote) {
+            let rest = &message[start + quote.len_utf8()..];
+            if let Some(end) = rest.find(quote) {
+                let name = rest[..end].trim();
+                if !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    return Some(name.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_enclosing_fn_uses_edit(
+    text: &str,
+    diag_line_zero: usize,
+    cap: &str,
+) -> Option<(usize, usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let start_scan = diag_line_zero.min(lines.len().saturating_sub(1));
+    let mut fn_line_idx = None;
+    for i in (0..=start_scan).rev() {
+        let t = lines[i].trim_start();
+        if t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("async fn ") || t.starts_with("pub async fn ") {
+            fn_line_idx = Some(i);
+            break;
+        }
+    }
+    let fn_line = fn_line_idx?;
+    // Scan from fn_line forward to locate opening `{` of the function body
+    let mut brace_pos: Option<(usize, usize)> = None;
+    let mut uses_range: Option<(usize, usize, usize, usize)> = None; // (open_line, open_col, close_line, close_col)
+    for (i, line) in lines.iter().enumerate().skip(fn_line) {
+        if let Some(u_idx) = line.find("uses") {
+            let rest = &line[u_idx + 4..];
+            if let Some(rel_open) = rest.find('[') {
+                let open_col = u_idx + 4 + rel_open;
+                if let Some(rel_close) = line[open_col + 1..].find(']') {
+                    let close_col = open_col + 1 + rel_close;
+                    uses_range = Some((i, open_col, i, close_col));
+                }
+            }
+        }
+        if let Some(b_idx) = line.find('{') {
+            brace_pos = Some((i, b_idx));
+            break;
+        }
+    }
+    if let Some((open_line, open_col, close_line, close_col)) = uses_range {
+        if open_line == close_line {
+            let existing = lines[open_line][open_col + 1..close_col].trim();
+            if existing.split(',').any(|c| c.trim() == cap) {
+                return None;
+            }
+            let insert_text = if existing.is_empty() {
+                cap.to_string()
+            } else {
+                format!(", {}", cap)
+            };
+            return Some((close_line, close_col, insert_text));
+        }
+    }
+    if let Some((bl, bc)) = brace_pos {
+        let before = &lines[bl][..bc];
+        if before.ends_with(' ') {
+            return Some((bl, bc - 1, format!(" uses [{}]", cap)));
+        }
+        return Some((bl, bc, format!(" uses [{}] ", cap)));
+    }
+    None
+}
+
+fn find_unused_binding_edit(
+    text: &str,
+    diag_line_zero: usize,
+    name: &str,
+) -> Option<(usize, usize)> {
+    if name.starts_with('_') {
+        return None;
+    }
+    let line = text.lines().nth(diag_line_zero)?;
+    for prefix in ["let mut ", "let "] {
+        if let Some(p_idx) = line.find(prefix) {
+            let after = &line[p_idx + prefix.len()..];
+            let trimmed_ws = after.len() - after.trim_start().len();
+            let ident_start = p_idx + prefix.len() + trimmed_ws;
+            let rest = &line[ident_start..];
+            if let Some(after_name) = rest.strip_prefix(name) {
+                let boundary_ok = after_name.is_empty()
+                    || !after_name
+                        .as_bytes()[0]
+                        .is_ascii_alphanumeric()
+                        && after_name.as_bytes()[0] != b'_';
+                if boundary_ok {
+                    return Some((diag_line_zero, ident_start));
+                }
+            }
+        }
+    }
+    // Fallback: word-bounded search on that line
+    let mut from = 0;
+    while let Some(rel) = line[from..].find(name) {
+        let idx = from + rel;
+        let end = idx + name.len();
+        let prev_ok = idx == 0
+            || (!line.as_bytes()[idx - 1].is_ascii_alphanumeric()
+                && line.as_bytes()[idx - 1] != b'_');
+        let next_ok = end == line.len()
+            || (!line.as_bytes()[end].is_ascii_alphanumeric()
+                && line.as_bytes()[end] != b'_');
+        if prev_ok && next_ok {
+            return Some((diag_line_zero, idx));
+        }
+        from = idx + 1;
+    }
+    None
+}
+
+fn code_actions_json(uri: &str, text: &str, msg: &str) -> String {
+    let (start_line, end_line) = extract_range_lines(msg, text);
+    let mut diags = extract_context_diagnostics(msg);
+
+    // Also include live checker diagnostics so codeAction works even when client omits context.diagnostics
+    if let Ok(m) = lexer::tokenize(uri, text).and_then(|t| parser::parse_module(uri, &t)) {
+        let res = checker::check_module(uri, &m);
+        for d in res.diags {
+            let line = d.line.saturating_sub(1);
+            diags.push(SimpleDiag {
+                line,
+                code: d.code.to_string(),
+                message: d.message,
+            });
+        }
+    }
+
+    let mut actions = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for d in &diags {
+        if d.line < start_line || d.line > end_line {
+            continue;
+        }
+        if let Some(cap) = extract_missing_capability(&d.message) {
+            if let Some((el, ec, new_text)) = find_enclosing_fn_uses_edit(text, d.line, &cap) {
+                let title = format!("Add uses [{}] to function", cap);
+                if seen.insert((title.clone(), el, ec, new_text.clone())) {
+                    actions.push(format!(
+                        "{{\"title\":\"{}\",\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":{{\"changes\":{{\"{}\":[{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"newText\":\"{}\"}}]}}}}}}",
+                        json_escape(&title),
+                        json_escape(uri),
+                        el,
+                        ec,
+                        el,
+                        ec,
+                        json_escape(&new_text)
+                    ));
+                }
+            }
+        }
+        if let Some(name) = extract_unused_binding(&d.code, &d.message) {
+            if let Some((el, ec)) = find_unused_binding_edit(text, d.line, &name) {
+                let title = format!("Prefix with underscore (_{})", name);
+                let new_text = "_".to_string();
+                if seen.insert((title.clone(), el, ec, new_text.clone())) {
+                    actions.push(format!(
+                        "{{\"title\":\"{}\",\"kind\":\"quickfix\",\"edit\":{{\"changes\":{{\"{}\":[{{\"range\":{{\"start\":{{\"line\":{},\"character\":{}}},\"end\":{{\"line\":{},\"character\":{}}}}},\"newText\":\"_\"}}]}}}}}}",
+                        json_escape(&title),
+                        json_escape(uri),
+                        el,
+                        ec,
+                        el,
+                        ec
+                    ));
+                }
+            }
+        }
+    }
+
+    format!("[{}]", actions.join(","))
+}
+
 fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let method = extract_json_str(msg, "method").unwrap_or_default();
@@ -683,7 +971,7 @@ fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<Str
         "initialize" => {
             if let Some(id_str) = id {
                 out.push(format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,{},\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"isurus-lsp\",\"version\":\"{}\"}}}}}}",
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"capabilities\":{{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"codeActionProvider\":true,{},\"completionProvider\":{{\"triggerCharacters\":[\".\",\":\"]}}}},\"serverInfo\":{{\"name\":\"isurus-lsp\",\"version\":\"{}\"}}}}}}",
                     id_str,
                     lsp_v31_hints::v31_server_capabilities_fragment(),
                     env!("CARGO_PKG_VERSION")
@@ -805,6 +1093,17 @@ fn handle_lsp_message(msg: &str, docs: &mut HashMap<String, String>) -> (Vec<Str
                     start_line,
                     end_line,
                     &text,
+                ));
+            }
+        }
+        "textDocument/codeAction" => {
+            if let Some(id_str) = id {
+                let uri = extract_json_str(msg, "uri").unwrap_or_default();
+                let text = docs.get(&uri).cloned().unwrap_or_default();
+                let actions = code_actions_json(&uri, &text, msg);
+                out.push(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
+                    id_str, actions
                 ));
             }
         }
@@ -1041,5 +1340,49 @@ mod tests {
         assert!(hint_resps[0].contains(" &borrowed"), "{}", hint_resps[0]);
         assert!(hint_resps[0].contains("#[no_heap]"), "{}", hint_resps[0]);
         assert!(!hint_resps[0].contains("!undeclared:[fs]"), "{}", hint_resps[0]);
+    }
+
+    #[test]
+    fn code_action_adds_uses_clause_and_prefixes_unused_binding() {
+        let mut docs = HashMap::new();
+        let (init_resps, _) = handle_lsp_message(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            &mut docs,
+        );
+        assert!(init_resps[0].contains("\"codeActionProvider\":true"), "{}", init_resps[0]);
+
+        let uri = "file:///qa.isr";
+        let src = "mod q\npub fn fetch() -> unit {\n    let unused_val = 42\n    println(\"hi\")\n}\n";
+        docs.insert(uri.to_string(), src.to_string());
+
+        let req = format!(
+            r#"{{"jsonrpc":"2.0","id":10,"method":"textDocument/codeAction","params":{{"textDocument":{{"uri":"{}"}},"range":{{"start":{{"line":0,"character":0}},"end":{{"line":4,"character":0}}}},"context":{{"diagnostics":[{{"range":{{"start":{{"line":2,"character":8}},"end":{{"line":2,"character":18}}}},"message":"unused variable 'unused_val'"}},{{"range":{{"start":{{"line":3,"character":4}},"end":{{"line":3,"character":11}}}},"message":"call to 'println' requires capability 'IO'"}}]}}}}}}"#,
+            uri
+        );
+        let (resps, _) = handle_lsp_message(&req, &mut docs);
+        assert_eq!(resps.len(), 1);
+        assert!(
+            resps[0].contains("Add uses [IO] to function"),
+            "{}",
+            resps[0]
+        );
+        assert!(
+            resps[0].contains("Prefix with underscore (_unused_val)"),
+            "{}",
+            resps[0]
+        );
+        assert!(resps[0].contains("\"newText\":\" uses [IO]\""), "{}", resps[0]);
+
+        // Also test appending to an existing `uses [Net]` clause
+        let uri2 = "file:///qa2.isr";
+        let src2 = "mod q2\npub fn fetch2() -> unit uses [Net] {\n    println(\"hi\")\n}\n";
+        docs.insert(uri2.to_string(), src2.to_string());
+        let req2 = format!(
+            r#"{{"jsonrpc":"2.0","id":11,"method":"textDocument/codeAction","params":{{"textDocument":{{"uri":"{}"}},"range":{{"start":{{"line":0,"character":0}},"end":{{"line":3,"character":0}}}},"context":{{"diagnostics":[{{"range":{{"start":{{"line":2,"character":4}},"end":{{"line":2,"character":11}}}},"message":"call to 'println' requires capability 'IO'"}}]}}}}}}"#,
+            uri2
+        );
+        let (resps2, _) = handle_lsp_message(&req2, &mut docs);
+        assert!(resps2[0].contains("Add uses [IO] to function"), "{}", resps2[0]);
+        assert!(resps2[0].contains("\"newText\":\", IO\""), "{}", resps2[0]);
     }
 }

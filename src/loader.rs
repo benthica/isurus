@@ -684,6 +684,41 @@ fn rewrite_pattern(pat: &mut Pattern, map: &RenameMap, scope: &mut HashSet<Strin
                 scope.insert(b.clone());
             }
         }
+        Pattern::EnumVariantNested {
+            enum_name,
+            type_args,
+            inner,
+            ..
+        } => {
+            if let Some(new_e) = map.enums.get(enum_name) {
+                *enum_name = new_e.clone();
+            }
+            for a in type_args {
+                rewrite_type(a, map);
+            }
+            rewrite_pattern(inner, map, scope);
+        }
+        Pattern::OptSomeNested(inner)
+        | Pattern::ResOkNested(inner)
+        | Pattern::ResErrNested(inner) => {
+            rewrite_pattern(inner, map, scope);
+        }
+        Pattern::Struct { name, fields } => {
+            if let Some(new_s) = map.structs.get(name) {
+                *name = new_s.clone();
+            }
+            for (_, fp) in fields {
+                rewrite_pattern(fp, map, scope);
+            }
+        }
+        Pattern::Or(pats) => {
+            for p in pats {
+                rewrite_pattern(p, map, scope);
+            }
+        }
+        Pattern::Bind(b) => {
+            scope.insert(b.clone());
+        }
         Pattern::OptSome(Some(b)) | Pattern::ResOk(Some(b)) | Pattern::ResErr(Some(b)) => {
             scope.insert(b.clone());
         }
@@ -777,6 +812,9 @@ fn rewrite_match_arm(arm: &mut MatchArm, map: &RenameMap, scopes: &mut Vec<HashS
     let mut ascope = HashSet::new();
     rewrite_pattern(&mut arm.pattern, map, &mut ascope);
     scopes.push(ascope);
+    if let Some(guard) = &mut arm.guard {
+        rewrite_expr(guard, map, scopes);
+    }
     for s in &mut arm.body {
         rewrite_stmt(s, map, scopes);
     }
@@ -791,6 +829,9 @@ fn rewrite_match_expr_arm(
     let mut ascope = HashSet::new();
     rewrite_pattern(&mut arm.pattern, map, &mut ascope);
     scopes.push(ascope);
+    if let Some(guard) = &mut arm.guard {
+        rewrite_expr(guard, map, scopes);
+    }
     rewrite_expr(&mut arm.expr, map, scopes);
     scopes.pop();
 }
@@ -808,7 +849,9 @@ fn rewrite_expr(expr: &mut Expr, map: &RenameMap, scopes: &mut Vec<HashSet<Strin
         | ExprKind::OptSome(inner)
         | ExprKind::ResOk(inner)
         | ExprKind::ResErr(inner)
-        | ExprKind::Try(inner) => rewrite_expr(inner, map, scopes),
+        | ExprKind::Try(inner)
+        | ExprKind::Spawn(inner)
+        | ExprKind::Await(inner) => rewrite_expr(inner, map, scopes),
         ExprKind::Binary { left, right, .. } => {
             rewrite_expr(left, map, scopes);
             rewrite_expr(right, map, scopes);

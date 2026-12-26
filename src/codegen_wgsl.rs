@@ -806,6 +806,7 @@ mod tests {
             is_pub: true,
             is_extern: false,
             is_no_heap: false,
+            is_async: false,
             name: name.to_string(),
             type_params: vec![],
             type_param_bounds: vec![],

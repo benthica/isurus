@@ -160,7 +160,7 @@ impl<'a> Parser<'a> {
                         self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
-                    if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, span) {
+                    if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, false, span) {
                         functions.push(f);
                     }
                 }
@@ -182,11 +182,20 @@ impl<'a> Parser<'a> {
                         impls.push(im);
                     }
                 }
+                TokenKind::Async => {
+                    if !attrs.derives.is_empty() {
+                        self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
+                    }
+                    self.advance();
+                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, true, span) {
+                        functions.push(f);
+                    }
+                }
                 TokenKind::Fn => {
                     if !attrs.derives.is_empty() {
                         self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
-                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, span) {
+                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, false, span) {
                         functions.push(f);
                     }
                 }
@@ -198,6 +207,7 @@ impl<'a> Parser<'a> {
                         TokenKind::Pub
                             | TokenKind::Struct
                             | TokenKind::Enum
+                            | TokenKind::Async
                             | TokenKind::Fn
                             | TokenKind::Eof
                     ) {
@@ -277,7 +287,7 @@ impl<'a> Parser<'a> {
             if !attrs.derives.is_empty() {
                 self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
-            if let Some(m) = self.parse_fn(true, true, attrs.is_no_heap, mspan) {
+            if let Some(m) = self.parse_fn(true, true, attrs.is_no_heap, false, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -299,7 +309,7 @@ impl<'a> Parser<'a> {
             if !attrs.derives.is_empty() {
                 self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
-            if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, mspan) {
+            if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, false, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -631,6 +641,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBracket, "']'");
                     Some(Type::Chan(Box::new(inner)))
                 }
+                "Task" | "task" => {
+                    self.expect(TokenKind::LBracket, "'[' after 'Task'");
+                    let inner = self.parse_type().unwrap_or(Type::I64);
+                    self.expect(TokenKind::RBracket, "']'");
+                    Some(Type::Task(Box::new(inner)))
+                }
                 "map" => {
                     self.expect(TokenKind::LBracket, "'[' after 'map'");
                     let kt = self.parse_type().unwrap_or(Type::Str);
@@ -701,7 +717,7 @@ impl<'a> Parser<'a> {
         Some(cap)
     }
 
-    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, is_no_heap: bool, span: Span) -> Option<FnDecl> {
+    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, is_no_heap: bool, is_async: bool, span: Span) -> Option<FnDecl> {
         if !self.expect(TokenKind::Fn, "'fn'") {
             return None;
         }
@@ -847,6 +863,7 @@ impl<'a> Parser<'a> {
             is_pub,
             is_extern,
             is_no_heap,
+            is_async,
             name,
             type_params,
             type_param_bounds,
@@ -881,14 +898,31 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pattern(&mut self) -> Option<Pattern> {
+        let first = self.parse_pattern_atom()?;
+        if self.peek().kind != TokenKind::Pipe {
+            return Some(first);
+        }
+        let mut pats = vec![first];
+        while self.peek().kind == TokenKind::Pipe {
+            self.advance();
+            pats.push(self.parse_pattern_atom()?);
+        }
+        Some(Pattern::Or(pats))
+    }
+
+    fn parse_pattern_atom(&mut self) -> Option<Pattern> {
         let tok = self.peek().clone();
         match tok.kind {
             TokenKind::Some => {
                 self.advance();
                 self.expect(TokenKind::LParen, "'(' after Some");
-                let binding = self.parse_pat_binding();
+                let inner = self.parse_pattern()?;
                 self.expect(TokenKind::RParen, "')'");
-                Some(Pattern::OptSome(binding))
+                Some(match inner {
+                    Pattern::Wildcard => Pattern::OptSome(None),
+                    Pattern::Bind(name) => Pattern::OptSome(Some(name)),
+                    other => Pattern::OptSomeNested(Box::new(other)),
+                })
             }
             TokenKind::None => {
                 self.advance();
@@ -897,20 +931,32 @@ impl<'a> Parser<'a> {
             TokenKind::Ok => {
                 self.advance();
                 self.expect(TokenKind::LParen, "'(' after Ok");
-                let binding = self.parse_pat_binding();
+                let inner = self.parse_pattern()?;
                 self.expect(TokenKind::RParen, "')'");
-                Some(Pattern::ResOk(binding))
+                Some(match inner {
+                    Pattern::Wildcard => Pattern::ResOk(None),
+                    Pattern::Bind(name) => Pattern::ResOk(Some(name)),
+                    other => Pattern::ResOkNested(Box::new(other)),
+                })
             }
             TokenKind::Err => {
                 self.advance();
                 self.expect(TokenKind::LParen, "'(' after Err");
-                let binding = self.parse_pat_binding();
+                let inner = self.parse_pattern()?;
                 self.expect(TokenKind::RParen, "')'");
-                Some(Pattern::ResErr(binding))
+                Some(match inner {
+                    Pattern::Wildcard => Pattern::ResErr(None),
+                    Pattern::Bind(name) => Pattern::ResErr(Some(name)),
+                    other => Pattern::ResErrNested(Box::new(other)),
+                })
             }
             TokenKind::Int(n) => {
                 self.advance();
                 Some(Pattern::Int(n))
+            }
+            TokenKind::Str(s) => {
+                self.advance();
+                Some(Pattern::Str(s))
             }
             TokenKind::Minus => {
                 self.advance();
@@ -937,25 +983,81 @@ impl<'a> Parser<'a> {
                 self.advance();
                 Some(Pattern::Wildcard)
             }
-            TokenKind::Ident(enum_name) => {
+            TokenKind::Ident(name) => {
                 self.advance();
-                let type_args = self.try_parse_type_args_before(&TokenKind::Dot);
-                self.expect(TokenKind::Dot, "'.' in enum pattern");
-                let (variant, _) = self.expect_ident("variant name")?;
-                let binding = if self.peek().kind == TokenKind::LParen {
+                // Struct destructuring pattern: Point { x, y } or Point { x: px, y: 0 }
+                if self.peek().kind == TokenKind::LBrace {
                     self.advance();
-                    let b = self.parse_pat_binding();
-                    self.expect(TokenKind::RParen, "')'");
-                    b
+                    let mut fields = Vec::new();
+                    while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
+                        if self.peek().kind == TokenKind::DotDot {
+                            self.advance();
+                            if self.peek().kind == TokenKind::Comma {
+                                self.advance();
+                            }
+                            break;
+                        }
+                        let (fname, _) = self.expect_ident("struct field name")?;
+                        let fpat = if self.peek().kind == TokenKind::Colon {
+                            self.advance();
+                            self.parse_pattern()?
+                        } else {
+                            Pattern::Bind(fname.clone())
+                        };
+                        fields.push((fname, fpat));
+                        if self.peek().kind == TokenKind::Comma {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RBrace, "'}'");
+                    return Some(Pattern::Struct { name, fields });
+                }
+                // Enum variant pattern: Enum.Variant or Enum[T].Variant(pat)
+                let type_args = if self.peek().kind == TokenKind::LBracket {
+                    self.try_parse_type_args_before(&TokenKind::Dot)
                 } else {
-                    None
+                    Vec::new()
                 };
-                Some(Pattern::EnumVariant {
-                    enum_name,
-                    type_args,
-                    variant,
-                    binding,
-                })
+                if self.peek().kind == TokenKind::Dot || !type_args.is_empty() {
+                    self.expect(TokenKind::Dot, "'.' in enum pattern");
+                    let (variant, _) = self.expect_ident("variant name")?;
+                    if self.peek().kind == TokenKind::LParen {
+                        self.advance();
+                        let inner = self.parse_pattern()?;
+                        self.expect(TokenKind::RParen, "')'");
+                        match inner {
+                            Pattern::Wildcard => Some(Pattern::EnumVariant {
+                                enum_name: name,
+                                type_args,
+                                variant,
+                                binding: None,
+                            }),
+                            Pattern::Bind(b) => Some(Pattern::EnumVariant {
+                                enum_name: name,
+                                type_args,
+                                variant,
+                                binding: Some(b),
+                            }),
+                            other => Some(Pattern::EnumVariantNested {
+                                enum_name: name,
+                                type_args,
+                                variant,
+                                inner: Box::new(other),
+                            }),
+                        }
+                    } else {
+                        Some(Pattern::EnumVariant {
+                            enum_name: name,
+                            type_args,
+                            variant,
+                            binding: None,
+                        })
+                    }
+                } else {
+                    Some(Pattern::Bind(name))
+                }
             }
             _ => {
                 self.err(tok.span, "expected match pattern");
@@ -964,6 +1066,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[allow(dead_code)]
     fn parse_pat_binding(&mut self) -> Option<String> {
         let tok = self.peek().clone();
         match tok.kind {
@@ -1099,6 +1202,12 @@ impl<'a> Parser<'a> {
                 while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
                     let arm_sp = self.peek().span;
                     let pat = self.parse_pattern()?;
+                    let guard = if self.peek().kind == TokenKind::If {
+                        self.advance();
+                        Some(self.parse_expr_no_struct()?)
+                    } else {
+                        None
+                    };
                     self.expect(TokenKind::FatArrow, "'=>'");
                     let body = if self.peek().kind == TokenKind::LBrace {
                         self.parse_block().unwrap_or_default()
@@ -1112,6 +1221,7 @@ impl<'a> Parser<'a> {
                     }
                     arms.push(MatchArm {
                         pattern: pat,
+                        guard,
                         body,
                         span: arm_sp,
                     });
@@ -1532,6 +1642,22 @@ impl<'a> Parser<'a> {
                     span: sp,
                 })
             }
+            TokenKind::Spawn => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Some(Expr {
+                    kind: ExprKind::Spawn(Box::new(expr)),
+                    span: sp,
+                })
+            }
+            TokenKind::Await => {
+                self.advance();
+                let expr = self.parse_unary()?;
+                Some(Expr {
+                    kind: ExprKind::Await(Box::new(expr)),
+                    span: sp,
+                })
+            }
             _ => self.parse_postfix(),
         }
     }
@@ -1939,6 +2065,12 @@ impl<'a> Parser<'a> {
                 while !matches!(self.peek().kind, TokenKind::RBrace | TokenKind::Eof) {
                     let arm_sp = self.peek().span;
                     let pattern = self.parse_pattern()?;
+                    let guard = if self.peek().kind == TokenKind::If {
+                        self.advance();
+                        Some(self.parse_expr_no_struct()?)
+                    } else {
+                        None
+                    };
                     self.expect(TokenKind::FatArrow, "'=>'");
                     let expr = self.parse_expr()?;
                     if self.peek().kind == TokenKind::Comma {
@@ -1946,6 +2078,7 @@ impl<'a> Parser<'a> {
                     }
                     arms.push(MatchExprArm {
                         pattern,
+                        guard,
                         expr,
                         span: arm_sp,
                     });
@@ -2111,20 +2244,54 @@ pub fn pattern_to_string(pat: &Pattern) -> String {
                 None => format!("{}{}.{}", enum_name, ta, variant),
             }
         }
+        Pattern::EnumVariantNested {
+            enum_name,
+            type_args,
+            variant,
+            inner,
+        } => {
+            let ta = if type_args.is_empty() {
+                String::new()
+            } else {
+                let ts: Vec<String> = type_args.iter().map(|t| t.display()).collect();
+                format!("[{}]", ts.join(", "))
+            };
+            format!("{}{}.{}({})", enum_name, ta, variant, pattern_to_string(inner))
+        }
         Pattern::OptSome(b) => match b {
             Some(name) => format!("Some({})", name),
             None => "Some(_)".to_string(),
         },
+        Pattern::OptSomeNested(inner) => format!("Some({})", pattern_to_string(inner)),
         Pattern::OptNone => "None".to_string(),
         Pattern::ResOk(b) => match b {
             Some(name) => format!("Ok({})", name),
             None => "Ok(_)".to_string(),
         },
+        Pattern::ResOkNested(inner) => format!("Ok({})", pattern_to_string(inner)),
         Pattern::ResErr(b) => match b {
             Some(name) => format!("Err({})", name),
             None => "Err(_)".to_string(),
         },
+        Pattern::ResErrNested(inner) => format!("Err({})", pattern_to_string(inner)),
         Pattern::Int(n) => n.to_string(),
+        Pattern::Str(s) => format!("{:?}", s),
+        Pattern::Bind(name) => name.clone(),
+        Pattern::Struct { name, fields } => {
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|(fname, fpat)| match fpat {
+                    Pattern::Bind(b) if b == fname => fname.clone(),
+                    _ => format!("{}: {}", fname, pattern_to_string(fpat)),
+                })
+                .collect();
+            format!("{} {{ {} }}", name, fs.join(", "))
+        }
+        Pattern::Or(pats) => pats
+            .iter()
+            .map(pattern_to_string)
+            .collect::<Vec<_>>()
+            .join(" | "),
         Pattern::Wildcard => "_".to_string(),
     }
 }
@@ -2164,6 +2331,8 @@ fn postfix_base_to_string(expr: &Expr) -> String {
 pub fn expr_to_string(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::Spawn(inner) => format!("spawn {}", expr_to_string(inner)),
+        ExprKind::Await(inner) => format!("await {}", expr_to_string(inner)),
         ExprKind::UInt(n) => n.to_string(),
         ExprKind::Float(f) => f.clone(),
         ExprKind::Bool(b) => b.to_string(),

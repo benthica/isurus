@@ -101,7 +101,9 @@ fn subst_pattern(pat: &mut Pattern, subst: &HashMap<String, Type>) {
 
 fn subst_expr(expr: &mut Expr, subst: &HashMap<String, Type>) {
     match &mut expr.kind {
-        ExprKind::Unary { expr: inner, .. } => subst_expr(inner, subst),
+        ExprKind::Unary { expr: inner, .. }
+        | ExprKind::Spawn(inner)
+        | ExprKind::Await(inner) => subst_expr(inner, subst),
         ExprKind::Binary { left, right, .. } => {
             subst_expr(left, subst);
             subst_expr(right, subst);
@@ -640,7 +642,9 @@ impl MonoCtx {
 
     fn rewrite_expr(&mut self, expr: &mut Expr, env: &HashMap<String, Type>, expected_ty: Option<&Type>) {
         match &mut expr.kind {
-            ExprKind::Unary { expr: inner, .. } => self.rewrite_expr(inner, env, None),
+            ExprKind::Unary { expr: inner, .. }
+            | ExprKind::Spawn(inner)
+            | ExprKind::Await(inner) => self.rewrite_expr(inner, env, None),
             ExprKind::Binary { left, right, .. } => {
                 self.rewrite_expr(left, env, None);
                 self.rewrite_expr(right, env, None);

@@ -1,0 +1,497 @@
+mod isurus_pqc_fips
+
+// Isurus Pure `.isr` FIPS PQC Envelope & Policy Package (`isurus_pqc_fips`)
+//
+// Zero-capability (`allow = []`) pure Isurus helper layer for FIPS 203
+// (ML-KEM-768), FIPS 204 (ML-DSA-65), X-Wing (draft-connolly-cfrg-xwing-kem-11),
+// and Hybrid Ed25519+ML-DSA-65 wire envelopes:
+//   - Canonical parameter & byte-length specs
+//   - Keypair splitting & hex-length validation
+//   - Domain-separated transcript framing (length-prefixed, no ambiguity)
+//   - Envelope framing/parsing (`ISURUS-PQC-V1|<alg>|<domain>|<body_hex>|<auth_hex>`)
+//   - Capability-safe verification helpers (pure metadata/structure checks)
+//   - Built-in `test_*` unit tests runnable via `isurus test`
+
+// ---------------------------------------------------------------------------
+// 1. Typed Models (`#[derive(Json)]`)
+// ---------------------------------------------------------------------------
+
+#[derive(Json)]
+pub struct PqcAlgorithmSpec {
+    name: str,
+    standard: str,
+    pk_bytes: i64,
+    sk_bytes: i64,
+    output_bytes: i64,
+    ss_bytes: i64,
+    fips_approved: bool,
+}
+
+#[derive(Json)]
+pub struct PqcKeyPairSplit {
+    algorithm: str,
+    public_key_hex: str,
+    secret_key_hex: str,
+}
+
+#[derive(Json)]
+pub struct PqcEnvelope {
+    version: str,
+    algorithm: str,
+    domain: str,
+    payload_hex: str,
+    artifact_hex: str,
+}
+
+#[derive(Json)]
+pub struct PqcVerifyReport {
+    ok: bool,
+    algorithm: str,
+    reason: str,
+    fips_approved: bool,
+}
+
+// ---------------------------------------------------------------------------
+// 2. Internal pure helpers
+// ---------------------------------------------------------------------------
+
+fn has_pipe_or_crlf(s: str) -> bool
+    uses []
+{
+    return str_contains(s, "|") || str_contains(s, "\r") || str_contains(s, "\n")
+}
+
+fn is_hex_str(s: str) -> bool
+    uses []
+{
+    if str_len(s) == 0 {
+        return false
+    }
+    if str_len(s) % 2 != 0 {
+        return false
+    }
+    let chars = str_split(s, "")
+    let mut i = 0
+    while i < chars.len() {
+        match chars.get(i) {
+            Some(ch) => {
+                if str_len(ch) == 1 {
+                    let is_digit = str_eq(ch, "0") || str_eq(ch, "1") || str_eq(ch, "2") || str_eq(ch, "3") || str_eq(ch, "4") || str_eq(ch, "5") || str_eq(ch, "6") || str_eq(ch, "7") || str_eq(ch, "8") || str_eq(ch, "9")
+                    let is_lower = str_eq(ch, "a") || str_eq(ch, "b") || str_eq(ch, "c") || str_eq(ch, "d") || str_eq(ch, "e") || str_eq(ch, "f")
+                    let is_upper = str_eq(ch, "A") || str_eq(ch, "B") || str_eq(ch, "C") || str_eq(ch, "D") || str_eq(ch, "E") || str_eq(ch, "F")
+                    if !is_digit && !is_lower && !is_upper {
+                        return false
+                    }
+                }
+            }
+            None => {}
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// 3. Canonical Algorithm Specs
+// ---------------------------------------------------------------------------
+
+pub fn pqc_spec(algorithm: str) -> res[PqcAlgorithmSpec, str]
+    uses []
+{
+    if str_eq(algorithm, "ml-kem-768") || str_eq(algorithm, "ML-KEM-768") {
+        return Ok(PqcAlgorithmSpec {
+            name: "ML-KEM-768",
+            standard: "FIPS-203",
+            pk_bytes: 1184,
+            sk_bytes: 2400,
+            output_bytes: 1088,
+            ss_bytes: 32,
+            fips_approved: true,
+        })
+    }
+    if str_eq(algorithm, "ml-dsa-65") || str_eq(algorithm, "ML-DSA-65") {
+        return Ok(PqcAlgorithmSpec {
+            name: "ML-DSA-65",
+            standard: "FIPS-204",
+            pk_bytes: 1952,
+            sk_bytes: 4032,
+            output_bytes: 3309,
+            ss_bytes: 0,
+            fips_approved: true,
+        })
+    }
+    if str_eq(algorithm, "x-wing") || str_eq(algorithm, "X-Wing") {
+        return Ok(PqcAlgorithmSpec {
+            name: "X-Wing",
+            standard: "draft-connolly-cfrg-xwing-kem-11",
+            pk_bytes: 1216,
+            sk_bytes: 32,
+            output_bytes: 1120,
+            ss_bytes: 32,
+            fips_approved: false,
+        })
+    }
+    if str_eq(algorithm, "hybrid-ed25519-mldsa65") || str_eq(algorithm, "Ed25519+ML-DSA-65") {
+        return Ok(PqcAlgorithmSpec {
+            name: "Ed25519+ML-DSA-65",
+            standard: "RFC-8032+FIPS-204",
+            pk_bytes: 1984,
+            sk_bytes: 4064,
+            output_bytes: 3381,
+            ss_bytes: 0,
+            fips_approved: true,
+        })
+    }
+    return Err("unknown PQC algorithm")
+}
+
+pub fn is_fips_approved_suite(algorithm: str) -> bool
+    uses []
+{
+    match pqc_spec(algorithm) {
+        Ok(spec) => { return spec.fips_approved }
+        Err(_e) => { return false }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Keypair Splitting & Length Verification
+// ---------------------------------------------------------------------------
+
+pub fn split_keypair_pair(algorithm: str, packed: str) -> res[PqcKeyPairSplit, str]
+    uses []
+{
+    if has_pipe_or_crlf(algorithm) {
+        return Err("invalid algorithm identifier")
+    }
+    match pqc_spec(algorithm) {
+        Ok(spec) => {
+            if !str_contains(packed, ":") {
+                return Err("keypair pair missing ':' separator")
+            }
+            let parts = str_split(packed, ":")
+            if parts.len() != 2 {
+                return Err("keypair pair must have exactly two parts")
+            }
+            let mut pk = ""
+            let mut sk = ""
+            match parts.get(0) {
+                Some(p) => { pk = str_trim(p) }
+                None => { return Err("missing public key") }
+            }
+            match parts.get(1) {
+                Some(s) => { sk = str_trim(s) }
+                None => { return Err("missing secret key") }
+            }
+            if !is_hex_str(pk) || !is_hex_str(sk) {
+                return Err("keypair parts must be non-empty valid hex")
+            }
+            if str_len(pk) != spec.pk_bytes * 2 {
+                return Err("public key byte length mismatch")
+            }
+            if str_len(sk) != spec.sk_bytes * 2 {
+                return Err("secret key byte length mismatch")
+            }
+            return Ok(PqcKeyPairSplit {
+                algorithm: spec.name,
+                public_key_hex: pk,
+                secret_key_hex: sk,
+            })
+        }
+        Err(e) => { return Err(e) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Domain-Separated Transcript & Envelope Framing
+// ---------------------------------------------------------------------------
+
+pub fn domain_separated_transcript(domain: str, context: str, payload: str) -> res[str, str]
+    uses []
+{
+    if str_len(domain) == 0 {
+        return Err("domain label must not be empty")
+    }
+    if has_pipe_or_crlf(domain) || has_pipe_or_crlf(context) {
+        return Err("domain/context contains forbidden delimiter")
+    }
+    let out = str_concat(
+        str_concat(
+            str_concat("ISURUS-DS-V1|", domain),
+            str_concat("|", context)
+        ),
+        str_concat("|", payload)
+    )
+    return Ok(out)
+}
+
+pub fn frame_pqc_envelope(
+    algorithm: str,
+    domain: str,
+    payload_hex: str,
+    artifact_hex: str
+) -> res[str, str]
+    uses []
+{
+    if str_len(domain) == 0 || has_pipe_or_crlf(domain) {
+        return Err("invalid envelope domain")
+    }
+    if !is_hex_str(payload_hex) || !is_hex_str(artifact_hex) {
+        return Err("envelope payload and artifact must be valid hex")
+    }
+    match pqc_spec(algorithm) {
+        Ok(spec) => {
+            if str_len(artifact_hex) != spec.output_bytes * 2 {
+                return Err("artifact byte length does not match algorithm spec")
+            }
+            let env = str_concat(
+                str_concat(
+                    str_concat("ISURUS-PQC-V1|", spec.name),
+                    str_concat("|", domain)
+                ),
+                str_concat(
+                    str_concat("|", payload_hex),
+                    str_concat("|", artifact_hex)
+                )
+            )
+            return Ok(env)
+        }
+        Err(e) => { return Err(e) }
+    }
+}
+
+pub fn parse_pqc_envelope(raw: str) -> res[PqcEnvelope, str]
+    uses []
+{
+    if !str_starts_with(raw, "ISURUS-PQC-V1|") {
+        return Err("invalid envelope version header")
+    }
+    if str_contains(raw, "\r") || str_contains(raw, "\n") {
+        return Err("envelope contains illegal newline")
+    }
+    let parts = str_split(raw, "|")
+    if parts.len() != 5 {
+        return Err("envelope must contain exactly 5 pipe-delimited fields")
+    }
+    let mut ver = ""
+    let mut alg = ""
+    let mut dom = ""
+    let mut pay = ""
+    let mut art = ""
+    match parts.get(0) { Some(v) => { ver = v } None => { return Err("missing version") } }
+    match parts.get(1) { Some(v) => { alg = v } None => { return Err("missing algorithm") } }
+    match parts.get(2) { Some(v) => { dom = v } None => { return Err("missing domain") } }
+    match parts.get(3) { Some(v) => { pay = v } None => { return Err("missing payload") } }
+    match parts.get(4) { Some(v) => { art = v } None => { return Err("missing artifact") } }
+    if str_len(dom) == 0 {
+        return Err("empty domain label")
+    }
+    if !is_hex_str(pay) || !is_hex_str(art) {
+        return Err("envelope hex field invalid")
+    }
+    match pqc_spec(alg) {
+        Ok(spec) => {
+            if str_len(art) != spec.output_bytes * 2 {
+                return Err("envelope artifact length mismatch")
+            }
+            return Ok(PqcEnvelope {
+                version: ver,
+                algorithm: spec.name,
+                domain: dom,
+                payload_hex: pay,
+                artifact_hex: art,
+            })
+        }
+        Err(e) => { return Err(e) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Capability-Safe Verification Helpers (pure structural checks)
+// ---------------------------------------------------------------------------
+
+pub fn verify_spec_lengths(
+    algorithm: str,
+    pk_len: i64,
+    sk_len: i64,
+    artifact_len: i64
+) -> PqcVerifyReport
+    uses []
+{
+    match pqc_spec(algorithm) {
+        Ok(spec) => {
+            if pk_len != spec.pk_bytes {
+                return PqcVerifyReport {
+                    ok: false,
+                    algorithm: spec.name,
+                    reason: "invalid public key length",
+                    fips_approved: spec.fips_approved,
+                }
+            }
+            if sk_len != spec.sk_bytes {
+                return PqcVerifyReport {
+                    ok: false,
+                    algorithm: spec.name,
+                    reason: "invalid secret key length",
+                    fips_approved: spec.fips_approved,
+                }
+            }
+            if artifact_len != spec.output_bytes {
+                return PqcVerifyReport {
+                    ok: false,
+                    algorithm: spec.name,
+                    reason: "invalid signature/ciphertext length",
+                    fips_approved: spec.fips_approved,
+                }
+            }
+            return PqcVerifyReport {
+                ok: true,
+                algorithm: spec.name,
+                reason: "lengths match specification",
+                fips_approved: spec.fips_approved,
+            }
+        }
+        Err(e) => {
+            return PqcVerifyReport {
+                ok: false,
+                algorithm: algorithm,
+                reason: e,
+                fips_approved: false,
+            }
+        }
+    }
+}
+
+pub fn verify_envelope_header(raw: str, expected_alg: str, expected_domain: str) -> PqcVerifyReport
+    uses []
+{
+    match parse_pqc_envelope(raw) {
+        Ok(env) => {
+            match pqc_spec(expected_alg) {
+                Ok(spec) => {
+                    if !str_eq(env.algorithm, spec.name) {
+                        return PqcVerifyReport {
+                            ok: false,
+                            algorithm: env.algorithm,
+                            reason: "algorithm mismatch",
+                            fips_approved: false,
+                        }
+                    }
+                    if !str_eq(env.domain, expected_domain) {
+                        return PqcVerifyReport {
+                            ok: false,
+                            algorithm: env.algorithm,
+                            reason: "domain separation mismatch",
+                            fips_approved: spec.fips_approved,
+                        }
+                    }
+                    return PqcVerifyReport {
+                        ok: true,
+                        algorithm: env.algorithm,
+                        reason: "header and lengths valid",
+                        fips_approved: spec.fips_approved,
+                    }
+                }
+                Err(e) => {
+                    return PqcVerifyReport {
+                        ok: false,
+                        algorithm: env.algorithm,
+                        reason: e,
+                        fips_approved: false,
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            return PqcVerifyReport {
+                ok: false,
+                algorithm: expected_alg,
+                reason: e,
+                fips_approved: false,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Unit Tests (`isurus test packages/isurus_pqc_fips/src/lib.isr`)
+// ---------------------------------------------------------------------------
+
+pub fn test_pqc_specs_and_fips_flags() {
+    match pqc_spec("ml-kem-768") {
+        Ok(s) => {
+            assert_eq(s.pk_bytes, 1184)
+            assert_eq(s.sk_bytes, 2400)
+            assert_eq(s.output_bytes, 1088)
+            assert_eq(s.ss_bytes, 32)
+            assert(s.fips_approved)
+        }
+        Err(_e) => assert(false),
+    }
+    match pqc_spec("ml-dsa-65") {
+        Ok(s) => {
+            assert_eq(s.pk_bytes, 1952)
+            assert_eq(s.sk_bytes, 4032)
+            assert_eq(s.output_bytes, 3309)
+            assert(s.fips_approved)
+        }
+        Err(_e) => assert(false),
+    }
+    match pqc_spec("x-wing") {
+        Ok(s) => {
+            assert_eq(s.pk_bytes, 1216)
+            assert_eq(s.sk_bytes, 32)
+            assert_eq(s.output_bytes, 1120)
+            assert_eq(s.ss_bytes, 32)
+            assert(!s.fips_approved)
+        }
+        Err(_e) => assert(false),
+    }
+    match pqc_spec("hybrid-ed25519-mldsa65") {
+        Ok(s) => {
+            assert_eq(s.pk_bytes, 1984)
+            assert_eq(s.sk_bytes, 4064)
+            assert_eq(s.output_bytes, 3381)
+            assert(s.fips_approved)
+        }
+        Err(_e) => assert(false),
+    }
+    assert(!is_fips_approved_suite("legacy-blake2b"))
+}
+
+pub fn test_domain_separated_transcript() {
+    match domain_separated_transcript("auth-v1", "login", "abcd") {
+        Ok(t) => assert_str_eq(t, "ISURUS-DS-V1|auth-v1|login|abcd"),
+        Err(_e) => assert(false),
+    }
+    match domain_separated_transcript("", "login", "abcd") {
+        Ok(_t) => assert(false),
+        Err(_e) => assert(true),
+    }
+    match domain_separated_transcript("bad|dom", "login", "abcd") {
+        Ok(_t) => assert(false),
+        Err(_e) => assert(true),
+    }
+}
+
+pub fn test_verify_spec_lengths() {
+    let ok = verify_spec_lengths("ml-dsa-65", 1952, 4032, 3309)
+    assert(ok.ok)
+    assert(ok.fips_approved)
+
+    let bad = verify_spec_lengths("ml-kem-768", 1184, 2400, 1087)
+    assert(!bad.ok)
+    assert_str_eq(bad.reason, "invalid signature/ciphertext length")
+
+    let report_json = PqcVerifyReport_to_json(ok)
+    assert(str_contains(report_json, "\"algorithm\":\"ML-DSA-65\""))
+}
+
+pub fn test_envelope_parse_rejects_bad_headers() {
+    match parse_pqc_envelope("LEGACY-V0|ml-dsa-65|dom|aa|bb") {
+        Ok(_e) => assert(false),
+        Err(_e) => assert(true),
+    }
+    let bad_rep = verify_envelope_header("ISURUS-PQC-V1|ML-DSA-65|dom|aa|bb", "ml-dsa-65", "dom")
+    assert(!bad_rep.ok)
+}

@@ -27,7 +27,7 @@ description: ประวัติการพัฒนาและเวอร�
 - Runtime และ Perceus RC: แก้บั๊ก UAF ใน `ISURUS_DEFINE_MAP_set` (ลด RC ค่าเดิมหลัง retain ค่าใหม่), ห่อค่าคืนใน runtime helper C99 จำนวน 15 ฟังก์ชัน (24 จุด) ด้วย `isurus_str_own`, ขยาย `is_borrowed_alias` ให้ครอบคลุม `.get`/`.at` และ `?` และเพิ่ม `_dec` สำหรับตัวแปรชั่วคราวใน `map.set`/`vec.push`
 - Debugging: เพิ่มคำสั่ง `#line` ระดับ statement เมื่อเปิด `--debug` (`emit_c_with_options`, escape ชื่อโมดูลด้วย `c_escape`)
 - ประสิทธิภาพ: ปรับ `ml_cosine_sim` เป็น single-pass, แคชพอยน์เตอร์ใน `ml_dot`, hoist พอยน์เตอร์แถวใน tensor `matmul` และปรับ `isurus_str_replace` ให้ออกเร็วเมื่อไม่พบคำค้นพร้อมคำนวณความยาวท้ายครั้งเดียว
-- เอกสารออกแบบ (Proposed): เพิ่ม [`2026-12-23-cranelift-backend-design.md`](../docs/superpowers/specs/2026-12-23-cranelift-backend-design.md) และ [`2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md`](../docs/superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md)
+- เอกสารออกแบบ (Proposed): เพิ่ม [`2026-12-23-cranelift-backend-design.md`](../superpowers/specs/2026-12-23-cranelift-backend-design.md) และ [`2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md`](../superpowers/specs/2026-12-23-ffi-registry-wrappers-and-tiny-cc-design.md)
 
 ### `5069abb` — ปรับปรุง UX ของ CLI และข้อความวินิจฉัย
 - CLI: ปฏิเสธ flag `-`/`--` ที่ไม่รู้จักใน `parse_common_args` ด้วย `E001_IO_ERROR` (แนะนำให้ใช้ `--` ก่อนส่ง flag ให้โปรแกรม)
