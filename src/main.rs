@@ -74,7 +74,7 @@ fn print_usage() {
     eprintln!("  isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
     eprintln!("  isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
     eprintln!("  isurus context <file.isr> [<fn_name>]");
-    eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
+    eprintln!("  isurus test [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
     eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
@@ -3551,6 +3551,228 @@ fn main() {
         }
         "test" => {
             let parsed = parse_common_args(&args[2..]);
+            if parsed.workspace {
+                let root_manifest = if let Some(mp) = &parsed.manifest_opt {
+                    PathBuf::from(mp)
+                } else {
+                    match env::current_dir().ok().and_then(|d| discover_manifest(&d)) {
+                        Some(p) => p,
+                        None => {
+                            let d = diag::Diagnostic::new(
+                                "E213_INVALID_MANIFEST",
+                                "isurus.toml",
+                                0,
+                                0,
+                                "no root isurus.toml found in current or parent directories for --workspace",
+                            );
+                            print_diags(&[d], parsed.ai_mode);
+                            exit(1);
+                        }
+                    }
+                };
+                let root_str = root_manifest.to_string_lossy().to_string();
+                let src = match fs::read_to_string(&root_manifest) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let d = diag::Diagnostic::new(
+                            "E001_IO_ERROR",
+                            &root_str,
+                            0,
+                            0,
+                            format!("failed to read workspace manifest: {}", e),
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_cfg = match workspace::parse_workspace_section(&root_str, &src) {
+                    Ok(Some(cfg)) => cfg,
+                    Ok(None) => {
+                        let d = diag::Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            &root_str,
+                            0,
+                            0,
+                            "no [workspace] section found in root manifest",
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_root = root_manifest
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let members = match workspace::resolve_workspace_members(ws_root, &ws_cfg) {
+                    Ok(m) => m,
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let seeds = parsed.seeds_opt.unwrap_or(tester::DEFAULT_PROPERTY_SEEDS);
+                let seed = parsed.seed_opt.unwrap_or(fuzz::DEFAULT_FUZZ_SEED);
+                let mut passed = 0usize;
+                let mut failed = 0usize;
+                let mut all_diags: Vec<diag::Diagnostic> = Vec::new();
+                let mut agg_all = tester::TestReport {
+                    ok: true,
+                    passed: 0,
+                    failed: 0,
+                    cases: Vec::new(),
+                };
+                for member_dir in &members {
+                    let member_manifest = member_dir.join("isurus.toml");
+                    let member_rel = member_dir
+                        .strip_prefix(ws_root)
+                        .unwrap_or(member_dir)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let m = match manifest::Manifest::load(&member_manifest) {
+                        Ok(m) => m,
+                        Err(d) => {
+                            failed += 1;
+                            agg_all.ok = false;
+                            if parsed.ai_mode {
+                                all_diags.push(d);
+                            } else {
+                                eprintln!("fail: {}", member_rel);
+                                eprintln!("{}", d.format_human());
+                            }
+                            continue;
+                        }
+                    };
+                    let load_ctx = match verify_lock_preflight(&member_manifest, &m) {
+                        Ok(ctx) => ctx,
+                        Err(diags) => {
+                            failed += 1;
+                            agg_all.ok = false;
+                            if parsed.ai_mode {
+                                all_diags.extend(diags);
+                            } else {
+                                eprintln!("fail: {}", member_rel);
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    let entry = m.entry_path(&member_manifest).to_string_lossy().to_string();
+                    let pol = m.merge_policy(parsed.allow.as_deref(), parsed.deny.as_deref());
+                    let entry_norm = normalize_path_lexical(Path::new(&entry));
+                    let mut targets = vec![entry.clone()];
+                    let mut extra: Vec<PathBuf> = Vec::new();
+                    if let Ok(entries) = fs::read_dir(member_dir) {
+                        for dir_entry in entries.flatten() {
+                            let p = dir_entry.path();
+                            if !p.is_file() {
+                                continue;
+                            }
+                            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                                continue;
+                            };
+                            if name.starts_with("test_")
+                                && name.ends_with(".isr")
+                                && normalize_path_lexical(&p) != entry_norm
+                            {
+                                extra.push(p);
+                            }
+                        }
+                    }
+                    extra.sort();
+                    targets.extend(extra.into_iter().map(|p| p.to_string_lossy().to_string()));
+
+                    let mut member_ok = true;
+                    let mut member_report = tester::TestReport {
+                        ok: true,
+                        passed: 0,
+                        failed: 0,
+                        cases: Vec::new(),
+                    };
+                    let mut member_diags: Vec<diag::Diagnostic> = Vec::new();
+                    let mut runner_err: Option<String> = None;
+                    for target in &targets {
+                        match load_and_check_with_policy_ctx(target, &pol, Some(&load_ctx)) {
+                            Ok((module, ti)) => {
+                                match tester::run_tests_with_options(&module, &ti, seeds, seed) {
+                                    Ok(report) => {
+                                        member_ok &= report.ok;
+                                        member_report.ok &= report.ok;
+                                        member_report.passed += report.passed;
+                                        member_report.failed += report.failed;
+                                        member_report.cases.extend(report.cases);
+                                    }
+                                    Err(e) => {
+                                        member_ok = false;
+                                        runner_err = Some(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(diags) => {
+                                member_ok = false;
+                                member_diags.extend(diags);
+                                break;
+                            }
+                        }
+                    }
+                    agg_all.ok &= member_ok;
+                    agg_all.passed += member_report.passed;
+                    agg_all.failed += member_report.failed;
+                    agg_all.cases.extend(member_report.cases.clone());
+                    if member_ok {
+                        passed += 1;
+                        if !parsed.ai_mode {
+                            println!(
+                                "ok: {} ({} passed, {} failed)",
+                                member_rel, member_report.passed, member_report.failed
+                            );
+                        }
+                    } else {
+                        failed += 1;
+                        if parsed.ai_mode {
+                            all_diags.extend(member_diags);
+                        } else {
+                            eprintln!(
+                                "fail: {} ({} passed, {} failed)",
+                                member_rel, member_report.passed, member_report.failed
+                            );
+                            if !member_report.cases.is_empty() {
+                                eprint!("{}", member_report.format_human());
+                            }
+                            for d in &member_diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                            if let Some(err) = runner_err {
+                                eprintln!("{}", err);
+                            }
+                        }
+                    }
+                }
+                if parsed.ai_mode {
+                    if !all_diags.is_empty() {
+                        println!("{}", diag::format_json_report(&all_diags));
+                    } else {
+                        println!("{}", agg_all.to_json());
+                    }
+                } else {
+                    println!(
+                        "workspace test: {} passed, {} failed ({} total)",
+                        passed,
+                        failed,
+                        members.len()
+                    );
+                }
+                if failed > 0 {
+                    exit(1);
+                }
+                return;
+            }
             let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
