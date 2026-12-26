@@ -1,6 +1,6 @@
-# Production Backend Stack Reference (Waves 1–6)
+# Production Backend Stack Reference (Waves 1–7)
 
-Authoritative engineering index of all 60 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, and full-stack E2E suites) built across Waves 1–6 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
+Authoritative engineering index of all 70 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, and full-stack E2E suites) built across Waves 1–7 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
 
 ## 1. Strict C99 Compile Baseline
 
@@ -79,6 +79,21 @@ Common optional feature flags:
 | #59 | `runtime/isurus_saga_outbox.h` | Saga orchestration state machine & transactional outbox helper |
 | #60 | `tests/test_enterprise_mesh_e2e.c` | Enterprise distributed mesh C99 E2E test exercising Raft, DNS SRV+cache, OAuth2 PKCE/TOTP/CSRF, multi-tenant RBAC/ABAC, PostgreSQL v3, MySQL v10, NATS HPUB/HMSG, Kafka RecordBatch v2 (CRC32C), Stripe webhook+SSRF guard & dot-stuffed SMTP/MIME |
 
+### Wave 7 Tracks (#61–#70)
+
+| Track | Artifact | Responsibility |
+| --- | --- | --- |
+| #61 | `runtime/isurus_lsm_kv.h` | Embedded LSM-tree key-value storage engine (memtable, WAL, SSTable compaction) |
+| #62 | `runtime/isurus_tsdb.h` | Time-series database engine (gorilla/delta encoding, downsampling, range queries) |
+| #63 | `runtime/isurus_geo.h` | Geospatial indexing & query helpers (geohash, Haversine distance, bounding boxes) |
+| #64 | `runtime/isurus_consistent_hash.h` | Consistent hashing ring with virtual nodes & bounded-load balancing |
+| #65 | `runtime/isurus_feature_flags.h` | Deterministic feature-flag evaluation & percentage rollout engine |
+| #66 | `runtime/isurus_x509_der.h` | ASN.1 DER & X.509 certificate parser / validation helpers |
+| #67 | `runtime/isurus_json_schema_patch.h` | JSON Schema validator & RFC 6902/7396 JSON Patch / Merge Patch engine |
+| #68 | `runtime/isurus_ledger.h` | Double-entry immutable ledger & balance invariant verification |
+| #69 | `runtime/isurus_compress.h` | Pure C99 lossless compression codecs (LZ4-style block, RLE, Varint) |
+| #70 | `tests/test_wave6_distributed_e2e.c` | Wave 6 distributed systems C99 E2E test exercising QUIC v1/HTTP/3/QPACK, WebAuthn Ed25519, distributed lock + fencing tokens, Saga + transactional outbox, MQTT 5.0 + wildcards, AMQP 0-9-1 Basic.Publish, CRDTs + HLC, Bloom/HLL/Latency sketches & Okapi BM25 |
+
 Existing security/PQC/SIMD headers retained alongside the stack: `runtime/isurus_ed25519.h`, `runtime/isurus_mlkem.h`, `runtime/isurus_mldsa.h`, `runtime/isurus_xwing.h`, `runtime/isurus_xwing_core.h`, `runtime/isurus_hybrid_sig.h`, `runtime/isurus_hybrid_sig_core.h`, `runtime/isurus_simd.h`.
 
 ## 3. Pure `.isr` Backend Packages (`packages/`)
@@ -138,6 +153,9 @@ cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runti
 
 # Wave 6 #60 enterprise distributed mesh E2E test (ASan + UBSan)
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_enterprise_mesh_e2e.c -o /tmp/test_enterprise_mesh_e2e && /tmp/test_enterprise_mesh_e2e && rm -f /tmp/test_enterprise_mesh_e2e
+
+# Wave 7 #70 Wave 6 distributed systems E2E test (ASan + UBSan)
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_wave6_distributed_e2e.c -o /tmp/test_wave6_distributed_e2e && /tmp/test_wave6_distributed_e2e && rm -f /tmp/test_wave6_distributed_e2e
 
 # Workspace test CLI on a root manifest
 isurus test --workspace --manifest isurus.toml
