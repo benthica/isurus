@@ -12,6 +12,7 @@
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#types" },
+    { "include": "#builtins" },
     { "include": "#functions" },
     { "include": "#operators" }
   ],
@@ -150,7 +151,7 @@
       "patterns": [
         {
           "name": "keyword.control.isurus",
-          "match": "\\b(if|else|match|for|in|while|return|break|continue|scope|spawn)\\b"
+          "match": "\\b(if|else|match|for|in|while|return|break|continue|scope|spawn|async|await)\\b"
         },
         {
           "name": "keyword.declaration.isurus",
@@ -182,11 +183,19 @@
         },
         {
           "name": "support.type.generic.isurus",
-          "match": "\\b(vec|map|opt|res|chan)\\b"
+          "match": "\\b(vec|map|opt|res|chan|Task)\\b"
         },
         {
           "name": "entity.name.type.isurus",
           "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.isurus",
+          "match": "\\b(pqc_mldsa_[a-zA-Z0-9_]*|pqc_mlkem_[a-zA-Z0-9_]*|pqc_xwing_[a-zA-Z0-9_]*|http_server_[a-zA-Z0-9_]*)\\b"
         }
       ]
     },

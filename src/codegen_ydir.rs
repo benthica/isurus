@@ -157,6 +157,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Opt(inner)
         | Type::Vec(inner)
         | Type::Chan(inner)
+        | Type::Task(inner)
         | Type::Tensor(inner, _) => type_fallback_reason(inner),
         Type::Res(ok, err) => type_fallback_reason(ok).or_else(|| type_fallback_reason(err)),
         Type::Map(k, v) => type_fallback_reason(k).or_else(|| type_fallback_reason(v)),
@@ -245,7 +246,9 @@ fn expr_fallback_reason(expr: &Expr) -> Option<String> {
         | ExprKind::OptSome(expr)
         | ExprKind::ResOk(expr)
         | ExprKind::ResErr(expr)
-        | ExprKind::Try(expr) => expr_fallback_reason(expr),
+        | ExprKind::Try(expr)
+        | ExprKind::Spawn(expr)
+        | ExprKind::Await(expr) => expr_fallback_reason(expr),
         ExprKind::Binary { left, right, .. } => {
             expr_fallback_reason(left).or_else(|| expr_fallback_reason(right))
         }
@@ -478,6 +481,28 @@ fn emit_pattern(pat: &Pattern) -> String {
             format!("{{\"pat\":\"res_err\",\"binding\":{}}}", bind_json)
         }
         Pattern::Int(n) => format!("{{\"pat\":\"int\",\"value\":{}}}", n),
+        Pattern::Str(s) => format!("{{\"pat\":\"str\",\"value\":\"{}\"}}", json_escape(s)),
+        Pattern::Bind(b) => format!("{{\"pat\":\"bind\",\"name\":\"{}\"}}", json_escape(b)),
+        Pattern::OptSomeNested(inner) => format!("{{\"pat\":\"opt_some_nested\",\"inner\":{}}}", emit_pattern(inner)),
+        Pattern::ResOkNested(inner) => format!("{{\"pat\":\"res_ok_nested\",\"inner\":{}}}", emit_pattern(inner)),
+        Pattern::ResErrNested(inner) => format!("{{\"pat\":\"res_err_nested\",\"inner\":{}}}", emit_pattern(inner)),
+        Pattern::EnumVariantNested { enum_name, variant, inner, .. } => format!(
+            "{{\"pat\":\"enum_variant_nested\",\"enum_name\":\"{}\",\"variant\":\"{}\",\"inner\":{}}}",
+            json_escape(enum_name),
+            json_escape(variant),
+            emit_pattern(inner)
+        ),
+        Pattern::Struct { name, fields } => {
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|(fn_, fp)| format!("{{\"field\":\"{}\",\"pat\":{}}}", json_escape(fn_), emit_pattern(fp)))
+                .collect();
+            format!("{{\"pat\":\"struct\",\"name\":\"{}\",\"fields\":[{}]}}", json_escape(name), fs.join(","))
+        }
+        Pattern::Or(pats) => {
+            let ps: Vec<String> = pats.iter().map(emit_pattern).collect();
+            format!("{{\"pat\":\"or\",\"patterns\":[{}]}}", ps.join(","))
+        }
         Pattern::Wildcard => "{\"pat\":\"wildcard\"}".to_string(),
     }
 }
@@ -627,6 +652,8 @@ fn bin_op_symbol(op: BinOp) -> &'static str {
 fn emit_expr(expr: &Expr) -> Result<String, YdirError> {
     match &expr.kind {
         ExprKind::Int(n) => Ok(format!("{{\"kind\":\"int\",\"value\":{}}}", n)),
+        ExprKind::Spawn(inner) => Ok(format!("{{\"kind\":\"spawn\",\"expr\":{}}}", emit_expr(inner)?)),
+        ExprKind::Await(inner) => Ok(format!("{{\"kind\":\"await\",\"expr\":{}}}", emit_expr(inner)?)),
         ExprKind::UInt(n) => Ok(format!("{{\"kind\":\"uint\",\"value\":{}}}", n)),
         ExprKind::Float(s) => {
             let clean = s.replace('_', "");

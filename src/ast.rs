@@ -30,6 +30,7 @@ pub enum Type {
     Res(Box<Type>, Box<Type>),
     Vec(Box<Type>),
     Chan(Box<Type>),
+    Task(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Fn(Vec<Type>, Box<Type>, Vec<String>),
 }
@@ -65,6 +66,7 @@ impl Type {
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
             Type::Vec(inner) => format!("vec[{}]", inner.display()),
             Type::Chan(inner) => format!("chan[{}]", inner.display()),
+            Type::Task(inner) => format!("Task[{}]", inner.display()),
             Type::Map(k, v) => format!("map[{}, {}]", k.display(), v.display()),
             Type::Fn(params, ret, uses) => {
                 let ps: Vec<String> = params.iter().map(|p| p.display()).collect();
@@ -111,6 +113,7 @@ impl Type {
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("vec_{}", inner.c_mangled()),
             Type::Chan(inner) => format!("chan_{}", inner.c_mangled()),
+            Type::Task(inner) => format!("task_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("map_{}_{}", k.c_mangled(), v.c_mangled()),
             Type::Fn(params, ret, _uses) => {
                 let ps: Vec<String> = params.iter().map(|p| p.c_mangled()).collect();
@@ -253,6 +256,7 @@ pub struct FnDecl {
     pub is_pub: bool,
     pub is_extern: bool,
     pub is_no_heap: bool,
+    pub is_async: bool,
     pub name: String,
     pub type_params: Vec<String>,
     pub type_param_bounds: Vec<(String, Vec<String>)>,
@@ -274,17 +278,71 @@ pub enum Pattern {
         variant: String,
         binding: Option<String>,
     },
+    EnumVariantNested {
+        enum_name: String,
+        type_args: Vec<Type>,
+        variant: String,
+        inner: Box<Pattern>,
+    },
     OptSome(Option<String>),
+    OptSomeNested(Box<Pattern>),
     OptNone,
     ResOk(Option<String>),
+    ResOkNested(Box<Pattern>),
     ResErr(Option<String>),
+    ResErrNested(Box<Pattern>),
     Int(i64),
+    Str(String),
+    Bind(String),
+    Struct {
+        name: String,
+        fields: Vec<(String, Pattern)>,
+    },
+    Or(Vec<Pattern>),
     Wildcard,
+}
+
+impl Pattern {
+    /// Collect all variable names bound by this pattern (recursively).
+    pub fn collect_bindings(&self, out: &mut Vec<String>) {
+        match self {
+            Pattern::EnumVariant {
+                binding: Some(b), ..
+            }
+            | Pattern::OptSome(Some(b))
+            | Pattern::ResOk(Some(b))
+            | Pattern::ResErr(Some(b))
+            | Pattern::Bind(b) => out.push(b.clone()),
+            Pattern::EnumVariantNested { inner, .. }
+            | Pattern::OptSomeNested(inner)
+            | Pattern::ResOkNested(inner)
+            | Pattern::ResErrNested(inner) => inner.collect_bindings(out),
+            Pattern::Struct { fields, .. } => {
+                for (_, fp) in fields {
+                    fp.collect_bindings(out);
+                }
+            }
+            Pattern::Or(pats) => {
+                if let Some(first) = pats.first() {
+                    first.collect_bindings(out);
+                }
+            }
+            Pattern::EnumVariant { binding: None, .. }
+            | Pattern::OptSome(None)
+            | Pattern::ResOk(None)
+            | Pattern::ResErr(None)
+            | Pattern::OptNone
+            | Pattern::Int(_)
+            | Pattern::Str(_)
+            | Pattern::Wildcard => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub body: Vec<Stmt>,
     pub span: Span,
 }
@@ -292,6 +350,7 @@ pub struct MatchArm {
 #[derive(Debug, Clone)]
 pub struct MatchExprArm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub expr: Expr,
     pub span: Span,
 }
@@ -535,4 +594,6 @@ pub enum ExprKind {
         uses: Vec<String>,
         body: Vec<Stmt>,
     },
+    Spawn(Box<Expr>),
+    Await(Box<Expr>),
 }

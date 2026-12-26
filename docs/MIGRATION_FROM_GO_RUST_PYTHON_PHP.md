@@ -76,6 +76,7 @@ http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 ```
 
 **Isurus (`.isr`):**
+{% raw %}
 ```isurus
 pub fn http_json(status: i64, body: str) -> str {
     return http_format_response(status, "application/json; charset=utf-8", body)
@@ -94,6 +95,7 @@ pub fn dispatch_request(raw_req: str, service_name: str) -> str {
     return http_json(404, "{\"status\":\"error\",\"code\":404,\"error\":\"route not found\"}")
 }
 ```
+{% endraw %}
 To accept a real TCP connection, declare `uses [Net.Listen]` and bind with `tcp_listen_addr(host, port)` (see `serve_once` in `examples/isurus_fullstack_app/src/main.isr`).
 
 ---

@@ -247,6 +247,7 @@ fn subst_self_ty(ty: &Type, target: &Type) -> Type {
         ),
         Type::Vec(i) => Type::Vec(Box::new(subst_self_ty(i, target))),
         Type::Chan(i) => Type::Chan(Box::new(subst_self_ty(i, target))),
+        Type::Task(i) => Type::Task(Box::new(subst_self_ty(i, target))),
         Type::Map(k, v) => Type::Map(
             Box::new(subst_self_ty(k, target)),
             Box::new(subst_self_ty(v, target)),
@@ -1357,6 +1358,78 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         },
     );
     fns.insert(
+        "pqc_mldsa_keygen".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_mldsa_sign".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "pqc_mldsa_verify".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "pqc_mlkem_keygen".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_mlkem_encap".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_mlkem_decap".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "pqc_xwing_keygen".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_xwing_encap".to_string(),
+        FnSig {
+            params: vec![Type::Str],
+            ret: Type::Str,
+            uses: vec!["Crypto.Rng".to_string()],
+        },
+    );
+    fns.insert(
+        "pqc_xwing_decap".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::Str],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
         "honey_encrypt".to_string(),
         FnSig {
             params: vec![
@@ -1504,6 +1577,46 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         FnSig {
             params: vec![Type::Str, Type::I64, Type::Str, Type::Str],
             ret: Type::Res(Box::new(Type::Str), Box::new(Type::Str)),
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_server_bind".to_string(),
+        FnSig {
+            params: vec![Type::Str, Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_server_port".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_server_accept".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Str,
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_server_respond".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::Str, Type::Str],
+            ret: Type::Bool,
+            uses: vec!["Net".to_string()],
+        },
+    );
+    fns.insert(
+        "http_server_close".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Bool,
             uses: vec!["Net".to_string()],
         },
     );
@@ -2937,7 +3050,7 @@ fn validate_type(
             }
             validate_type(file, ret, span, structs, enums, diags);
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Chan(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
+        Type::Opt(inner) | Type::Vec(inner) | Type::Chan(inner) | Type::Task(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -3692,13 +3805,39 @@ impl<'a> FnChecker<'a> {
 
                 for arm in arms {
                     self.scopes.push(HashMap::new());
-                    self.bind_pattern(
-                        &arm.pattern,
-                        &scrut_ty,
-                        arm.span,
-                        &mut covered,
-                        &mut has_wildcard,
-                    );
+                    if arm.guard.is_some() {
+                        let mut dummy_covered = HashSet::new();
+                        let mut dummy_wildcard = false;
+                        self.bind_pattern(
+                            &arm.pattern,
+                            &scrut_ty,
+                            arm.span,
+                            &mut dummy_covered,
+                            &mut dummy_wildcard,
+                        );
+                    } else {
+                        self.bind_pattern(
+                            &arm.pattern,
+                            &scrut_ty,
+                            arm.span,
+                            &mut covered,
+                            &mut has_wildcard,
+                        );
+                    }
+                    if let Some(guard) = &arm.guard {
+                        if let Some(gty) = self.check_expr(guard, Some(&Type::Bool)) {
+                            if gty != Type::Bool {
+                                self.err(
+                                    guard.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "match guard must be bool, got {}",
+                                        gty.display()
+                                    ),
+                                );
+                            }
+                        }
+                    }
                     for s in &arm.body {
                         self.check_stmt(s);
                     }
@@ -4054,6 +4193,209 @@ impl<'a> FnChecker<'a> {
             Pattern::Wildcard => {
                 *has_wildcard = true;
             }
+            Pattern::Bind(name) => {
+                *has_wildcard = true;
+                self.insert_var(name.clone(), scrut_ty.clone(), false);
+            }
+            Pattern::Str(s) => {
+                if *scrut_ty != Type::Str {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "string pattern {:?} does not match type {}",
+                            s,
+                            scrut_ty.display()
+                        ),
+                    );
+                } else {
+                    covered.insert(format!("str:{s}"));
+                }
+            }
+            Pattern::Or(pats) => {
+                let mut first_bindings = Vec::new();
+                for (idx, p) in pats.iter().enumerate() {
+                    if idx == 0 {
+                        self.bind_pattern(p, scrut_ty, span, covered, has_wildcard);
+                        p.collect_bindings(&mut first_bindings);
+                    } else {
+                        self.scopes.push(HashMap::new());
+                        self.bind_pattern(p, scrut_ty, span, covered, has_wildcard);
+                        self.scopes.pop();
+                        let mut alt_bindings = Vec::new();
+                        p.collect_bindings(&mut alt_bindings);
+                        if alt_bindings != first_bindings {
+                            self.err(
+                                span,
+                                "E202_TYPE_MISMATCH",
+                                "or-pattern alternatives must bind the same variables".to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+            Pattern::OptSomeNested(inner) => match scrut_ty {
+                Type::Opt(ty) => {
+                    let mut inner_cov = HashSet::new();
+                    let mut inner_wc = false;
+                    self.bind_pattern(inner, ty, span, &mut inner_cov, &mut inner_wc);
+                    if inner_wc {
+                        covered.insert("Some".to_string());
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern Some(...) does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::ResOkNested(inner) => match scrut_ty {
+                Type::Res(ok_ty, _) => {
+                    let mut inner_cov = HashSet::new();
+                    let mut inner_wc = false;
+                    self.bind_pattern(inner, ok_ty, span, &mut inner_cov, &mut inner_wc);
+                    if inner_wc {
+                        covered.insert("Ok".to_string());
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern Ok(...) does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::ResErrNested(inner) => match scrut_ty {
+                Type::Res(_, err_ty) => {
+                    let mut inner_cov = HashSet::new();
+                    let mut inner_wc = false;
+                    self.bind_pattern(inner, err_ty, span, &mut inner_cov, &mut inner_wc);
+                    if inner_wc {
+                        covered.insert("Err".to_string());
+                    }
+                }
+                _ => self.err(
+                    span,
+                    "E202_TYPE_MISMATCH",
+                    format!("pattern Err(...) does not match type {}", scrut_ty.display()),
+                ),
+            },
+            Pattern::EnumVariantNested {
+                enum_name,
+                variant,
+                inner,
+                ..
+            } => {
+                let Type::Named(expected_enum) = scrut_ty else {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "enum pattern {}.{} does not match type {}",
+                            enum_name,
+                            variant,
+                            scrut_ty.display()
+                        ),
+                    );
+                    return;
+                };
+                if expected_enum != enum_name {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "pattern uses enum '{}', but scrutinee has type '{}'",
+                            enum_name, expected_enum
+                        ),
+                    );
+                    return;
+                }
+                let Some(edecl) = self.enums.get(enum_name).copied() else {
+                    self.err(
+                        span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown enum '{}'", enum_name),
+                    );
+                    return;
+                };
+                let Some(vdecl) = edecl.variants.iter().find(|v| v.name == *variant) else {
+                    self.err(
+                        span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown variant '{}.{}'", enum_name, variant),
+                    );
+                    return;
+                };
+                let Some(pty) = vdecl.payload.as_ref() else {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!("variant '{}.{}' has no payload to destructure", enum_name, variant),
+                    );
+                    return;
+                };
+                let pty_cloned = pty.clone();
+                let mut inner_cov = HashSet::new();
+                let mut inner_wc = false;
+                self.bind_pattern(inner, &pty_cloned, span, &mut inner_cov, &mut inner_wc);
+                if inner_wc {
+                    covered.insert(variant.clone());
+                }
+            }
+            Pattern::Struct { name, fields } => {
+                let Type::Named(expected_struct) = scrut_ty else {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "struct pattern {} {{ .. }} does not match type {}",
+                            name,
+                            scrut_ty.display()
+                        ),
+                    );
+                    return;
+                };
+                if expected_struct != name {
+                    self.err(
+                        span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "pattern uses struct '{}', but scrutinee has type '{}'",
+                            name, expected_struct
+                        ),
+                    );
+                    return;
+                }
+                let Some(sdecl) = self.structs.get(name).copied() else {
+                    self.err(
+                        span,
+                        "E201_UNKNOWN_SYMBOL",
+                        format!("unknown struct '{}'", name),
+                    );
+                    return;
+                };
+                let mut all_wc = true;
+                for (fname, fpat) in fields {
+                    let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *fname) else {
+                        self.err(
+                            span,
+                            "E201_UNKNOWN_SYMBOL",
+                            format!("unknown field '{}.{}'", name, fname),
+                        );
+                        all_wc = false;
+                        continue;
+                    };
+                    let fty = fdecl.ty.clone();
+                    let mut fcov = HashSet::new();
+                    let mut fwc = false;
+                    self.bind_pattern(fpat, &fty, span, &mut fcov, &mut fwc);
+                    if !fwc {
+                        all_wc = false;
+                    }
+                }
+                if all_wc {
+                    *has_wildcard = true;
+                }
+            }
             Pattern::Int(n) => match scrut_ty {
                 Type::I64 => {
                     covered.insert(n.to_string());
@@ -4260,7 +4602,7 @@ impl<'a> FnChecker<'a> {
                 }
                 m
             }
-            Type::I64 | Type::U8 | Type::U32 | Type::U64 => vec!["_".to_string()],
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::Str => vec!["_".to_string()],
             _ => Vec::new(),
         };
 
@@ -4294,6 +4636,7 @@ impl<'a> FnChecker<'a> {
             Type::Tensor(elem, _) => self.is_send_type(elem),
             Type::Vec(_) | Type::Map(_, _) => false,
             Type::Chan(inner) => self.is_send_type(inner),
+            Type::Task(inner) => self.is_send_type(inner),
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),
             Type::Fn(_, _, _) => true,
             Type::Res(ok, err) => self.is_send_type(ok) && self.is_send_type(err),
@@ -5230,6 +5573,7 @@ impl<'a> FnChecker<'a> {
                                         | "redis_cmd"
                                         | "http_live_request"
                                         | "http_live_post_json"
+                                        | "http_server_respond"
                                         | "proc_run"
                                         | "proc_status"
                                         | "env_get"
@@ -6013,7 +6357,10 @@ impl<'a> FnChecker<'a> {
                     | (Type::Vec(elem), "filter")
                     | (Type::Vec(elem), "fold")
                     | (Type::Vec(elem), "any")
-                    | (Type::Vec(elem), "all") => {
+                    | (Type::Vec(elem), "all")
+                    | (Type::Vec(elem), "find")
+                    | (Type::Vec(elem), "count")
+                    | (Type::Vec(elem), "flat_map") => {
                         self.check_vec_hof_method(expr.span, elem, method, args)
                     }
                     (Type::Map(_, _), "is_empty") => {
@@ -6552,6 +6899,29 @@ impl<'a> FnChecker<'a> {
                     None
                 }
             }
+            ExprKind::Spawn(inner) => {
+                let inner_ty = self.check_expr(inner, None)?;
+                Some(Type::Task(Box::new(inner_ty)))
+            }
+            ExprKind::Await(inner) => {
+                let inner_ty = self.check_expr(inner, None)?;
+                match inner_ty {
+                    Type::Task(t) => Some(*t),
+                    other if matches!(inner.kind, ExprKind::Call { .. }) => Some(other),
+                    other => {
+                        self.err_patch(
+                            expr.span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "'await' expects a Task[T] handle or async function call, got {}",
+                                other.display()
+                            ),
+                            "spawn the call first with 'spawn f(...)' or call an 'async fn' directly",
+                        );
+                        None
+                    }
+                }
+            }
             ExprKind::Try(inner) => {
                 let inner_ty = self.check_expr(inner, None)?;
                 match inner_ty {
@@ -6764,13 +7134,39 @@ impl<'a> FnChecker<'a> {
 
                 for arm in arms {
                     self.scopes.push(HashMap::new());
-                    self.bind_pattern(
-                        &arm.pattern,
-                        &scrut_ty,
-                        arm.span,
-                        &mut covered,
-                        &mut has_wildcard,
-                    );
+                    if arm.guard.is_some() {
+                        let mut dummy_covered = HashSet::new();
+                        let mut dummy_wildcard = false;
+                        self.bind_pattern(
+                            &arm.pattern,
+                            &scrut_ty,
+                            arm.span,
+                            &mut dummy_covered,
+                            &mut dummy_wildcard,
+                        );
+                    } else {
+                        self.bind_pattern(
+                            &arm.pattern,
+                            &scrut_ty,
+                            arm.span,
+                            &mut covered,
+                            &mut has_wildcard,
+                        );
+                    }
+                    if let Some(guard) = &arm.guard {
+                        if let Some(gty) = self.check_expr(guard, Some(&Type::Bool)) {
+                            if gty != Type::Bool {
+                                self.err(
+                                    guard.span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "match guard must be bool, got {}",
+                                        gty.display()
+                                    ),
+                                );
+                            }
+                        }
+                    }
                     if let Some(arm_ty) = self.check_expr(&arm.expr, result_ty.as_ref()) {
                         match &result_ty {
                             Some(exp) if *exp != arm_ty => {
@@ -6851,7 +7247,7 @@ impl<'a> FnChecker<'a> {
                     }
                 }
             }
-            "filter" | "any" | "all" => {
+            "filter" | "any" | "all" | "find" | "count" => {
                 if args.len() != 1 {
                     self.err(
                         span,
@@ -6901,10 +7297,11 @@ impl<'a> FnChecker<'a> {
                             );
                             return None;
                         }
-                        if method == "filter" {
-                            Some(Type::Vec(Box::new(elem.clone())))
-                        } else {
-                            Some(Type::Bool)
+                        match method {
+                            "filter" => Some(Type::Vec(Box::new(elem.clone()))),
+                            "find" => Some(Type::Opt(Box::new(elem.clone()))),
+                            "count" => Some(Type::I64),
+                            _ => Some(Type::Bool),
                         }
                     }
                     other => {
@@ -7001,6 +7398,70 @@ impl<'a> FnChecker<'a> {
                     }
                 }
             }
+            "flat_map" => {
+                if args.len() != 1 {
+                    self.err(
+                        span,
+                        "E205_ARITY_MISMATCH",
+                        "vec.flat_map(f) expects 1 argument",
+                    );
+                    return None;
+                }
+                let hint = Type::Fn(vec![elem.clone()], Box::new(Type::infer()), Vec::new());
+                let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 1 {
+                            self.err(
+                                args[0].span,
+                                "E205_ARITY_MISMATCH",
+                                format!(
+                                    "vec.flat_map(f) expects a 1-arg function, got {}",
+                                    params.len()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[0] != *elem {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "vec.flat_map(f) callback parameter must be {}, got {}",
+                                    elem.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        match *ret {
+                            Type::Vec(inner) => Some(Type::Vec(inner)),
+                            other => {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "vec.flat_map(f) callback must return Vec[U], got {}",
+                                        other.display()
+                                    ),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    other => {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "vec.flat_map(f) expects a function, got {}",
+                                other.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
             _ => None,
         }
     }
@@ -7010,7 +7471,7 @@ impl<'a> FnChecker<'a> {
 fn collect_named_deps(ty: &Type, out: &mut Vec<String>) {
     match ty {
         Type::Named(n) => out.push(n.clone()),
-        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
+        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Task(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
             collect_named_deps(i, out);
         }
         Type::Res(a, b) | Type::Map(a, b) => {
@@ -7097,11 +7558,20 @@ fn collect_free_vars_expr(expr: &Expr, bound: &HashSet<String>, out: &mut Vec<St
                 out.push(name.clone());
             }
         }
+        ExprKind::FStr(parts) => {
+            for p in parts {
+                if let FStrPart::Expr(e) = p {
+                    collect_free_vars_expr(e, bound, out);
+                }
+            }
+        }
         ExprKind::Unary { expr: inner, .. }
         | ExprKind::OptSome(inner)
         | ExprKind::ResOk(inner)
         | ExprKind::ResErr(inner)
-        | ExprKind::Try(inner) => collect_free_vars_expr(inner, bound, out),
+        | ExprKind::Try(inner)
+        | ExprKind::Spawn(inner)
+        | ExprKind::Await(inner) => collect_free_vars_expr(inner, bound, out),
         ExprKind::Binary { left, right, .. } => {
             collect_free_vars_expr(left, bound, out);
             collect_free_vars_expr(right, bound, out);
@@ -7146,12 +7616,13 @@ fn collect_free_vars_expr(expr: &Expr, bound: &HashSet<String>, out: &mut Vec<St
             collect_free_vars_expr(scrutinee, bound, out);
             for arm in arms {
                 let mut b = bound.clone();
-                if let Pattern::OptSome(Some(n))
-                | Pattern::ResOk(Some(n))
-                | Pattern::ResErr(Some(n))
-                | Pattern::EnumVariant { binding: Some(n), .. } = &arm.pattern
-                {
-                    b.insert(n.clone());
+                let mut pbinds = Vec::new();
+                arm.pattern.collect_bindings(&mut pbinds);
+                for n in pbinds {
+                    b.insert(n);
+                }
+                if let Some(guard) = &arm.guard {
+                    collect_free_vars_expr(guard, &b, out);
                 }
                 collect_free_vars_expr(&arm.expr, &b, out);
             }
@@ -7238,12 +7709,13 @@ fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut HashSet<String>, out: &mut Ve
             collect_free_vars_expr(scrutinee, bound, out);
             for arm in arms {
                 let mut b = bound.clone();
-                if let Pattern::OptSome(Some(n))
-                | Pattern::ResOk(Some(n))
-                | Pattern::ResErr(Some(n))
-                | Pattern::EnumVariant { binding: Some(n), .. } = &arm.pattern
-                {
-                    b.insert(n.clone());
+                let mut pbinds = Vec::new();
+                arm.pattern.collect_bindings(&mut pbinds);
+                for n in pbinds {
+                    b.insert(n);
+                }
+                if let Some(guard) = &arm.guard {
+                    collect_free_vars_expr(guard, &b, out);
                 }
                 for s in &arm.body {
                     collect_free_vars_stmt(s, &mut b, out);

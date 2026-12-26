@@ -110,6 +110,7 @@ fn type_heap_reason_inner(
         Type::Str => Some("`str` is heap/RC-allocated".to_string()),
         Type::Vec(_) => Some(format!("`{}` is a heap/RC dynamic list", ty.display())),
         Type::Chan(_) => Some(format!("`{}` is a heap/RC bounded channel", ty.display())),
+        Type::Task(_) => Some(format!("`{}` is an async task handle requiring heap/threads", ty.display())),
         Type::Map(_, _) => Some(format!("`{}` is a heap/RC dynamic map", ty.display())),
         Type::Fn(_, _, _) => Some(format!(
             "`{}` is a heap/RC closure or function value",
@@ -396,6 +397,18 @@ impl<'a> NoHeapChecker<'a> {
         let span = expr.span;
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::UInt(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Ident(_) | ExprKind::OptNone => {}
+            ExprKind::Spawn(inner) | ExprKind::Await(inner) => {
+                self.emit(
+                    span.line,
+                    span.col,
+                    format!(
+                        "#[no_heap] function `{}` cannot use async 'spawn'/'await'",
+                        fn_name
+                    ),
+                    "move async task spawning/awaiting outside `#[no_heap]`",
+                );
+                self.check_expr(fn_name, inner);
+            }
             ExprKind::Str(_) => {
                 self.emit(
                     span.line,
@@ -641,6 +654,7 @@ mod tests {
             is_pub: true,
             is_extern: false,
             is_no_heap: false,
+            is_async: false,
             name: name.to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),

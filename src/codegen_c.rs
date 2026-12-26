@@ -82,6 +82,11 @@ pub fn emit_with_hook_options(
         emits_hybrid_sig: false,
         emits_ed25519: false,
         emits_live_net: false,
+        emits_async_runtime: false,
+        emits_pqc_bridge_mldsa: false,
+        emits_pqc_bridge_mlkem: false,
+        emits_pqc_bridge_xwing: false,
+        emits_http_server_live: false,
         pending_stdlib_wrappers: Vec::new(),
         pending_opt_res_rc_defs: Vec::new(),
         hardened,
@@ -510,6 +515,11 @@ struct CGen<'a> {
     emits_hybrid_sig: bool,
     emits_ed25519: bool,
     emits_live_net: bool,
+    emits_async_runtime: bool,
+    emits_pqc_bridge_mldsa: bool,
+    emits_pqc_bridge_mlkem: bool,
+    emits_pqc_bridge_xwing: bool,
+    emits_http_server_live: bool,
     pending_stdlib_wrappers: Vec<(&'static str, &'static str)>,
     pending_opt_res_rc_defs: Vec<String>,
     hardened: bool,
@@ -637,6 +647,8 @@ impl<'a> CGen<'a> {
             | ExprKind::MapLit { .. }
             | ExprKind::Range { .. }
             | ExprKind::Try(_)
+            | ExprKind::Spawn(_)
+            | ExprKind::Await(_)
             | ExprKind::Closure { .. } => false,
             ExprKind::StructLit { fields, .. } => {
                 fields.iter().all(|(_, e)| self.expr_is_pure_leaf(e))
@@ -902,16 +914,10 @@ impl<'a> CGen<'a> {
                 }
                 Stmt::Match { arms, .. } => {
                     for arm in arms {
-                        match &arm.pattern {
-                            Pattern::EnumVariant {
-                                binding: Some(b), ..
-                            }
-                            | Pattern::OptSome(Some(b))
-                            | Pattern::ResOk(Some(b))
-                            | Pattern::ResErr(Some(b)) => {
-                                out.insert(b.clone());
-                            }
-                            _ => {}
+                        let mut pbinds = Vec::new();
+                        arm.pattern.collect_bindings(&mut pbinds);
+                        for b in pbinds {
+                            out.insert(b);
                         }
                         Self::collect_mutated_or_shadowed_idents(&arm.body, out);
                     }
@@ -1180,6 +1186,7 @@ impl<'a> CGen<'a> {
             Type::Res(ok, err) => format!("isurus_res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("isurus_vec_{}", inner.c_mangled()),
             Type::Chan(inner) => format!("isurus_chan_{}", inner.c_mangled()),
+            Type::Task(_) => "isurus_task_handle_t".to_string(),
             Type::Map(k, v) => format!("isurus_map_{}_{}", k.c_mangled(), v.c_mangled()),
             Type::Fn(_, _, _) => format!("isurus_{}", ty.c_mangled()),
         }
@@ -1189,7 +1196,7 @@ impl<'a> CGen<'a> {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr | Type::Bytes(_) | Type::Tensor(_, _) => false,
             Type::Named(_) | Type::GenericInst(_, _) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
+            Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Task(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
             Type::Fn(ps, r, _) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
@@ -2763,6 +2770,9 @@ impl<'a> CGen<'a> {
                         ordered.push(ty.clone());
                     }
                 }
+                Type::Task(inner) => {
+                    visit(inner, seen, ordered);
+                }
                 Type::Chan(inner) => {
                     visit(inner, seen, ordered);
                     let opt_ty = Type::Opt(inner.clone());
@@ -3297,6 +3307,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 Type::Opt(i)
                 | Type::Vec(i)
                 | Type::Chan(i)
+                | Type::Task(i)
                 | Type::Secret(i)
                 | Type::Untrusted(i)
                 | Type::Canary(i)
@@ -3839,13 +3850,21 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out.insert_str(tramp_insert_pos, &tramps);
         }
         let mut pqc_sources = String::new();
-        if self.emits_mlkem || self.emits_xwing {
+        if self.emits_mlkem
+            || self.emits_xwing
+            || self.emits_pqc_bridge_mlkem
+            || self.emits_pqc_bridge_xwing
+        {
             pqc_sources.push_str(include_str!("../runtime/vendor/mlkem_native.h"));
         }
         if self.emits_mlkem {
             pqc_sources.push_str(include_str!("../runtime/isurus_mlkem.h"));
         }
-        if self.emits_xwing || self.emits_hybrid_sig || self.emits_ed25519 {
+        if self.emits_xwing
+            || self.emits_hybrid_sig
+            || self.emits_ed25519
+            || self.emits_pqc_bridge_xwing
+        {
             pqc_sources.push_str(&include_str!("../runtime/vendor/monocypher.c").replacen(
                 "#include \"monocypher.h\"", include_str!("../runtime/vendor/monocypher.h"), 1,
             ));
@@ -3853,11 +3872,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         if self.emits_hybrid_sig || self.emits_ed25519 {
             pqc_sources.push_str(include_str!("../runtime/isurus_ed25519.h"));
         }
-        if self.emits_xwing {
+        if self.emits_xwing || self.emits_pqc_bridge_xwing {
             pqc_sources.push_str(include_str!("../runtime/isurus_xwing_core.h"));
+        }
+        if self.emits_xwing {
             pqc_sources.push_str(include_str!("../runtime/isurus_xwing.h"));
         }
-        if self.emits_mldsa || self.emits_hybrid_sig {
+        if self.emits_mldsa || self.emits_hybrid_sig || self.emits_pqc_bridge_mldsa {
             pqc_sources.push_str(include_str!("../runtime/vendor/mldsa_native.h"));
         }
         if self.emits_mldsa {
@@ -3866,6 +3887,21 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         if self.emits_hybrid_sig {
             pqc_sources.push_str(include_str!("../runtime/isurus_hybrid_sig_core.h"));
             pqc_sources.push_str(include_str!("../runtime/isurus_hybrid_sig.h"));
+        }
+        if self.emits_pqc_bridge_mldsa
+            || self.emits_pqc_bridge_mlkem
+            || self.emits_pqc_bridge_xwing
+        {
+            if self.emits_pqc_bridge_mldsa {
+                pqc_sources.push_str("#define ISURUS_PQC_BRIDGE_MLDSA 1\n");
+            }
+            if self.emits_pqc_bridge_mlkem {
+                pqc_sources.push_str("#define ISURUS_PQC_BRIDGE_MLKEM 1\n");
+            }
+            if self.emits_pqc_bridge_xwing {
+                pqc_sources.push_str("#define ISURUS_PQC_BRIDGE_XWING 1\n");
+            }
+            pqc_sources.push_str(include_str!("../runtime/isurus_pqc_bridge.h"));
         }
         if self.emits_live_net {
             pqc_sources.push_str(include_str!("../runtime/isurus_pg_client.h"));
@@ -3880,6 +3916,71 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                  static inline isurus_res_str_str isurus_stdlib_redis_cmd(isurus_str host, int64_t port, isurus_str cmd, isurus_str key, isurus_str val) { int ok = 0; char* s = isurus_live_redis_cmd_str(host, port, cmd, key, val, &ok); isurus_str out = s ? isurus_str_own(s) : \"out of memory\"; return ok ? isurus_res_str_str_ok(out) : isurus_res_str_str_err(out); }\n\
                  static inline isurus_res_str_str isurus_stdlib_http_live_request(isurus_str host, int64_t port, isurus_str method, isurus_str path, isurus_str body) { int ok = 0; char* s = isurus_live_http_req_str(host, port, method, path, NULL, body, &ok); isurus_str out = s ? isurus_str_own(s) : \"out of memory\"; return ok ? isurus_res_str_str_ok(out) : isurus_res_str_str_err(out); }\n\
                  static inline isurus_res_str_str isurus_stdlib_http_live_post_json(isurus_str host, int64_t port, isurus_str path, isurus_str body) { int ok = 0; char* s = isurus_live_http_req_str(host, port, \"POST\", path, \"Content-Type: application/json\\r\\n\", body, &ok); isurus_str out = s ? isurus_str_own(s) : \"out of memory\"; return ok ? isurus_res_str_str_ok(out) : isurus_res_str_str_err(out); }\n"
+            );
+        }
+        if self.emits_async_runtime {
+            let async_hdr = include_str!("../runtime/isurus_async_runtime.h")
+                .replace("isurus_cancel_init", "isurus_ac_cancel_init")
+                .replace("isurus_cancel_trigger", "isurus_ac_cancel_trigger")
+                .replace("isurus_cancel_is_cancelled", "isurus_ac_cancel_is_cancelled");
+            pqc_sources.push_str(&async_hdr);
+            pqc_sources.push_str(
+                "\n/* First-class async/spawn/await lazy global work-stealing pool */\n\
+                 static isurus_async_runtime_t __isurus_global_rt;\n\
+                 static int __isurus_global_rt_inited = 0;\n\
+                 #ifndef _WIN32\n\
+                 static pthread_mutex_t __isurus_global_rt_mu = PTHREAD_MUTEX_INITIALIZER;\n\
+                 static pthread_once_t __isurus_global_rt_once = PTHREAD_ONCE_INIT;\n\
+                 static inline void __isurus_global_rt_atexit(void) {\n\
+                     pthread_mutex_lock(&__isurus_global_rt_mu);\n\
+                     if (__isurus_global_rt_inited) {\n\
+                         isurus_async_runtime_shutdown(&__isurus_global_rt, 1);\n\
+                         __isurus_global_rt_inited = 0;\n\
+                     }\n\
+                     pthread_mutex_unlock(&__isurus_global_rt_mu);\n\
+                 }\n\
+                 static inline void __isurus_global_rt_reg_atexit(void) {\n\
+                     (void)atexit(__isurus_global_rt_atexit);\n\
+                 }\n\
+                 static inline isurus_async_runtime_t* __isurus_get_global_rt(void) {\n\
+                     (void)pthread_once(&__isurus_global_rt_once, __isurus_global_rt_reg_atexit);\n\
+                     pthread_mutex_lock(&__isurus_global_rt_mu);\n\
+                     if (!__isurus_global_rt_inited) {\n\
+                         if (isurus_async_runtime_init(&__isurus_global_rt, 8U, 64U) == ISURUS_ASYNC_OK) {\n\
+                             __isurus_global_rt_inited = 1;\n\
+                         }\n\
+                     }\n\
+                     pthread_mutex_unlock(&__isurus_global_rt_mu);\n\
+                     return &__isurus_global_rt;\n\
+                 }\n\
+                 #else\n\
+                 static inline void __isurus_global_rt_atexit(void) {\n\
+                     if (__isurus_global_rt_inited) {\n\
+                         isurus_async_runtime_shutdown(&__isurus_global_rt, 1);\n\
+                         __isurus_global_rt_inited = 0;\n\
+                     }\n\
+                 }\n\
+                 static inline isurus_async_runtime_t* __isurus_get_global_rt(void) {\n\
+                     if (!__isurus_global_rt_inited) {\n\
+                         if (isurus_async_runtime_init(&__isurus_global_rt, 8U, 64U) == ISURUS_ASYNC_OK) {\n\
+                             __isurus_global_rt_inited = 1;\n\
+                             (void)atexit(__isurus_global_rt_atexit);\n\
+                         }\n\
+                     }\n\
+                     return &__isurus_global_rt;\n\
+                 }\n\
+                 #endif\n"
+            );
+        }
+        if self.emits_http_server_live {
+            pqc_sources.push_str(include_str!("../runtime/isurus_ws_full.h"));
+            pqc_sources.push_str(include_str!("../runtime/isurus_http_server_live.h"));
+            pqc_sources.push_str(
+                "static inline int64_t isurus_stdlib_http_server_bind(isurus_str host, int64_t port) { return isurus_http_srv_bind(host, port); }\n\
+                 static inline int64_t isurus_stdlib_http_server_port(int64_t srv) { return isurus_http_srv_port(srv); }\n\
+                 static inline isurus_str isurus_stdlib_http_server_accept(int64_t srv, int64_t timeout_ms) { char* s = isurus_http_srv_accept_str(srv, timeout_ms); return s ? isurus_str_own(s) : \"\"; }\n\
+                 static inline bool isurus_stdlib_http_server_respond(int64_t conn_id, int64_t status, isurus_str content_type, isurus_str body) { return isurus_http_srv_respond(conn_id, status, content_type, body) != 0; }\n\
+                 static inline bool isurus_stdlib_http_server_close(int64_t srv) { return isurus_http_srv_close(srv) != 0; }\n"
             );
         }
         self.out.insert_str(pqc_insert_pos, &pqc_sources);
@@ -4899,38 +5000,89 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 if pqc::contains_secret(&scrut_ty) {
                     self.zeroize_scopes.last_mut().unwrap().push(stmp.clone());
                 }
+                let has_guards = arms.iter().any(|arm| arm.guard.is_some());
+                let matched_var = if has_guards {
+                    let mv = self.fresh_tmp("matched");
+                    self.out.push_str(&format!("{}    int {} = 0;\n", pad, mv));
+                    Some(mv)
+                } else {
+                    None
+                };
                 for (i, arm) in arms.iter().enumerate() {
-                    let kw = if i == 0 { "if" } else { "else if" };
-                    let (cond, bind_stmt) = self.emit_pattern_match(&arm.pattern, &scrut_ty, &stmp);
-                    if cond == "1" && i > 0 {
-                        self.out.push_str(&format!("{}    else {{\n", pad));
+                    let mut conds = Vec::new();
+                    let mut binds = Vec::new();
+                    self.emit_pattern_check(&arm.pattern, &scrut_ty, &stmp, &mut conds, &mut binds);
+                    let pat_cond = if conds.is_empty() {
+                        "1".to_string()
                     } else {
-                        self.out
-                            .push_str(&format!("{}    {} ({}) {{\n", pad, kw, cond));
+                        conds.join(" && ")
+                    };
+                    if let Some(mv) = &matched_var {
+                        self.out.push_str(&format!(
+                            "{}    if (!{} && ({})) {{\n",
+                            pad, mv, pat_cond
+                        ));
+                    } else {
+                        let kw = if i == 0 { "if" } else { "else if" };
+                        if pat_cond == "1" && i > 0 {
+                            self.out.push_str(&format!("{}    else {{\n", pad));
+                        } else {
+                            self.out
+                                .push_str(&format!("{}    {} ({}) {{\n", pad, kw, pat_cond));
+                        }
                     }
-                    if let Some(bs) = bind_stmt {
+                    for bs in &binds {
                         self.out.push_str(&format!("{}        {}\n", pad, bs));
                     }
                     let bindings = self.borrowed_bindings.len();
-                    if let Some(name) = pattern_binding(&arm.pattern) {
+                    let mut pbinds = Vec::new();
+                    arm.pattern.collect_bindings(&mut pbinds);
+                    for name in &pbinds {
                         self.borrowed_bindings
-                            .push((name.to_owned(), self.rc_scopes.len()));
+                            .push((name.clone(), self.rc_scopes.len()));
+                    }
+                    if let Some(guard) = &arm.guard {
+                        let mut gpre = String::new();
+                        let gval = self.emit_expr(guard, f, indent + 2, &mut gpre);
+                        self.out.push_str(&gpre);
+                        self.out.push_str(&format!("{}        if ({}) {{\n", pad, gval));
+                    }
+                    if let Some(mv) = &matched_var {
+                        let extra = if arm.guard.is_some() { "    " } else { "" };
+                        self.out.push_str(&format!("{}        {}{} = 1;\n", pad, extra, mv));
                     }
                     self.rc_scopes.push(Vec::new());
                     self.zeroize_scopes.push(Vec::new());
                     if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
                         self.zeroize_scopes.last_mut().unwrap().push(name.to_owned());
                     }
+                    let body_indent = if arm.guard.is_some() {
+                        indent + 3
+                    } else {
+                        indent + 2
+                    };
                     for s in &arm.body {
-                        self.emit_stmt(s, f, indent + 2);
+                        self.emit_stmt(s, f, body_indent);
                     }
                     self.borrowed_bindings.truncate(bindings);
-                    self.emit_dec_top_scope(indent + 2);
+                    self.emit_dec_top_scope(body_indent);
+                    if arm.guard.is_some() {
+                        self.out.push_str(&format!("{}        }}\n", pad));
+                    }
                     self.out.push_str(&format!("{}    }}\n", pad));
                 }
                 // The checker guarantees exhaustiveness (E207), but the C compiler
                 // cannot see that a match whose arms all return never falls through.
-                if !arms.iter().any(|arm| matches!(arm.pattern, Pattern::Wildcard)) {
+                let has_unguarded_wc = arms.iter().any(|arm| {
+                    arm.guard.is_none()
+                        && matches!(arm.pattern, Pattern::Wildcard | Pattern::Bind(_))
+                });
+                if let Some(mv) = &matched_var {
+                    if !has_unguarded_wc {
+                        self.out
+                            .push_str(&format!("{pad}    if (!{}) {{ abort(); }}\n", mv));
+                    }
+                } else if !has_unguarded_wc {
                     self.out.push_str(&format!("{pad}    else {{ abort(); }}\n"));
                 }
                 self.emit_dec_top_scope(indent + 1);
@@ -5472,14 +5624,19 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
-    fn emit_pattern_match(
+    fn emit_pattern_check(
         &self,
         pat: &Pattern,
         scrut_ty: &Type,
-        stmp: &str,
-    ) -> (String, Option<String>) {
+        val: &str,
+        conds: &mut Vec<String>,
+        binds: &mut Vec<String>,
+    ) {
         match pat {
-            Pattern::Wildcard => ("1".to_string(), None),
+            Pattern::Wildcard => {}
+            Pattern::Bind(name) => {
+                binds.push(format!("{} {} = {};", self.c_type(scrut_ty), name, val));
+            }
             Pattern::Int(n) => {
                 let lit = match scrut_ty {
                     Type::U8 => format!("((uint8_t){})", n),
@@ -5488,50 +5645,68 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     _ if *n == i64::MIN => "((int64_t)(-9223372036854775807LL - 1))".to_string(),
                     _ => format!("((int64_t){}LL)", n),
                 };
-                (format!("{} == {}", stmp, lit), None)
+                conds.push(format!("{} == {}", val, lit));
+            }
+            Pattern::Str(s) => {
+                let esc = c_escape(s);
+                conds.push(format!("isurus_str_eq({}, \"{}\")", val, esc));
             }
             Pattern::OptSome(binding) => {
-                let cond = format!("{}.is_some", stmp);
-                let bind = if let (Some(bname), Type::Opt(inner)) = (binding, scrut_ty) {
-                    Some(format!(
+                conds.push(format!("{}.is_some", val));
+                if let (Some(bname), Type::Opt(inner)) = (binding, scrut_ty) {
+                    binds.push(format!(
                         "{} {} = {}.value;",
                         self.c_type(inner),
                         bname,
-                        stmp
-                    ))
-                } else {
-                    None
-                };
-                (cond, bind)
+                        val
+                    ));
+                }
             }
-            Pattern::OptNone => (format!("!{}.is_some", stmp), None),
+            Pattern::OptSomeNested(inner_pat) => {
+                conds.push(format!("{}.is_some", val));
+                if let Type::Opt(inner_ty) = scrut_ty {
+                    let sub_val = format!("({}.value)", val);
+                    self.emit_pattern_check(inner_pat, inner_ty, &sub_val, conds, binds);
+                }
+            }
+            Pattern::OptNone => {
+                conds.push(format!("!{}.is_some", val));
+            }
             Pattern::ResOk(binding) => {
-                let cond = format!("{}.is_ok", stmp);
-                let bind = if let (Some(bname), Type::Res(ok_ty, _)) = (binding, scrut_ty) {
-                    Some(format!(
+                conds.push(format!("{}.is_ok", val));
+                if let (Some(bname), Type::Res(ok_ty, _)) = (binding, scrut_ty) {
+                    binds.push(format!(
                         "{} {} = {}.data.ok;",
                         self.c_type(ok_ty),
                         bname,
-                        stmp
-                    ))
-                } else {
-                    None
-                };
-                (cond, bind)
+                        val
+                    ));
+                }
+            }
+            Pattern::ResOkNested(inner_pat) => {
+                conds.push(format!("{}.is_ok", val));
+                if let Type::Res(ok_ty, _) = scrut_ty {
+                    let sub_val = format!("({}.data.ok)", val);
+                    self.emit_pattern_check(inner_pat, ok_ty, &sub_val, conds, binds);
+                }
             }
             Pattern::ResErr(binding) => {
-                let cond = format!("!{}.is_ok", stmp);
-                let bind = if let (Some(bname), Type::Res(_, err_ty)) = (binding, scrut_ty) {
-                    Some(format!(
+                conds.push(format!("!{}.is_ok", val));
+                if let (Some(bname), Type::Res(_, err_ty)) = (binding, scrut_ty) {
+                    binds.push(format!(
                         "{} {} = {}.data.err;",
                         self.c_type(err_ty),
                         bname,
-                        stmp
-                    ))
-                } else {
-                    None
-                };
-                (cond, bind)
+                        val
+                    ));
+                }
+            }
+            Pattern::ResErrNested(inner_pat) => {
+                conds.push(format!("!{}.is_ok", val));
+                if let Type::Res(_, err_ty) = scrut_ty {
+                    let sub_val = format!("({}.data.err)", val);
+                    self.emit_pattern_check(inner_pat, err_ty, &sub_val, conds, binds);
+                }
             }
             Pattern::EnumVariant {
                 enum_name,
@@ -5539,20 +5714,70 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 binding,
                 ..
             } => {
-                let cond = format!("{}.tag == ISURUS_TAG_{}_{}", stmp, enum_name, variant);
-                let bind = if let Some(bname) = binding {
+                conds.push(format!("{}.tag == ISURUS_TAG_{}_{}", val, enum_name, variant));
+                if let Some(bname) = binding {
                     let pty = self
                         .enums
                         .get(enum_name)
                         .and_then(|e| e.variants.iter().find(|v| v.name == *variant))
                         .and_then(|v| v.payload.as_ref());
-                    pty.map(|t| {
-                        format!("{} {} = {}.data.{};", self.c_type(t), bname, stmp, variant)
-                    })
-                } else {
-                    None
-                };
-                (cond, bind)
+                    if let Some(t) = pty {
+                        binds.push(format!(
+                            "{} {} = {}.data.{};",
+                            self.c_type(t),
+                            bname,
+                            val,
+                            variant
+                        ));
+                    }
+                }
+            }
+            Pattern::EnumVariantNested {
+                enum_name,
+                variant,
+                inner,
+                ..
+            } => {
+                conds.push(format!("{}.tag == ISURUS_TAG_{}_{}", val, enum_name, variant));
+                let pty = self
+                    .enums
+                    .get(enum_name)
+                    .and_then(|e| e.variants.iter().find(|v| v.name == *variant))
+                    .and_then(|v| v.payload.as_ref());
+                if let Some(t) = pty {
+                    let sub_val = format!("({}.data.{})", val, variant);
+                    self.emit_pattern_check(inner, t, &sub_val, conds, binds);
+                }
+            }
+            Pattern::Struct { name, fields } => {
+                if let Some(sdecl) = self.structs.get(name) {
+                    for (fname, fpat) in fields {
+                        if let Some(fdecl) = sdecl.fields.iter().find(|f| f.name == *fname) {
+                            let sub_val = format!("({}.{})", val, fname);
+                            self.emit_pattern_check(fpat, &fdecl.ty, &sub_val, conds, binds);
+                        }
+                    }
+                }
+            }
+            Pattern::Or(pats) => {
+                let mut alt_conds = Vec::new();
+                for (idx, p) in pats.iter().enumerate() {
+                    let mut sc = Vec::new();
+                    let mut sb = Vec::new();
+                    self.emit_pattern_check(p, scrut_ty, val, &mut sc, &mut sb);
+                    if idx == 0 {
+                        binds.extend(sb);
+                    }
+                    let c = if sc.is_empty() {
+                        "1".to_string()
+                    } else {
+                        sc.join(" && ")
+                    };
+                    alt_conds.push(format!("({})", c));
+                }
+                if !alt_conds.is_empty() {
+                    conds.push(format!("({})", alt_conds.join(" || ")));
+                }
             }
         }
     }
@@ -6512,6 +6737,42 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "pqc_kem_encap" => "isurus_pqc_kem_encap".to_string(),
                     "pqc_sign" => "isurus_pqc_sign".to_string(),
                     "pqc_verify" => "isurus_pqc_verify".to_string(),
+                    "pqc_mldsa_keygen" => {
+                        self.emits_pqc_bridge_mldsa = true;
+                        "isurus_pqc_mldsa_keygen".to_string()
+                    }
+                    "pqc_mldsa_sign" => {
+                        self.emits_pqc_bridge_mldsa = true;
+                        "isurus_pqc_mldsa_sign".to_string()
+                    }
+                    "pqc_mldsa_verify" => {
+                        self.emits_pqc_bridge_mldsa = true;
+                        "isurus_pqc_mldsa_verify".to_string()
+                    }
+                    "pqc_mlkem_keygen" => {
+                        self.emits_pqc_bridge_mlkem = true;
+                        "isurus_pqc_mlkem_keygen".to_string()
+                    }
+                    "pqc_mlkem_encap" => {
+                        self.emits_pqc_bridge_mlkem = true;
+                        "isurus_pqc_mlkem_encap".to_string()
+                    }
+                    "pqc_mlkem_decap" => {
+                        self.emits_pqc_bridge_mlkem = true;
+                        "isurus_pqc_mlkem_decap".to_string()
+                    }
+                    "pqc_xwing_keygen" => {
+                        self.emits_pqc_bridge_xwing = true;
+                        "isurus_pqc_xwing_keygen".to_string()
+                    }
+                    "pqc_xwing_encap" => {
+                        self.emits_pqc_bridge_xwing = true;
+                        "isurus_pqc_xwing_encap".to_string()
+                    }
+                    "pqc_xwing_decap" => {
+                        self.emits_pqc_bridge_xwing = true;
+                        "isurus_pqc_xwing_decap".to_string()
+                    }
                     "proc_run" => "isurus_stdlib_proc_run".to_string(),
                     "proc_status" => "isurus_stdlib_proc_status".to_string(),
                     "http_get" => "isurus_stdlib_http_get".to_string(),
@@ -6531,6 +6792,26 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "http_live_post_json" => {
                         self.emits_live_net = true;
                         "isurus_stdlib_http_live_post_json".to_string()
+                    }
+                    "http_server_bind" => {
+                        self.emits_http_server_live = true;
+                        "isurus_stdlib_http_server_bind".to_string()
+                    }
+                    "http_server_port" => {
+                        self.emits_http_server_live = true;
+                        "isurus_stdlib_http_server_port".to_string()
+                    }
+                    "http_server_accept" => {
+                        self.emits_http_server_live = true;
+                        "isurus_stdlib_http_server_accept".to_string()
+                    }
+                    "http_server_respond" => {
+                        self.emits_http_server_live = true;
+                        "isurus_stdlib_http_server_respond".to_string()
+                    }
+                    "http_server_close" => {
+                        self.emits_http_server_live = true;
+                        "isurus_stdlib_http_server_close".to_string()
                     }
                     "http_serve_once" => "isurus_stdlib_http_serve_once".to_string(),
                     "http_serve_n" => "isurus_stdlib_http_serve_n".to_string(),
@@ -6871,7 +7152,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     | (Type::Vec(_), "filter")
                     | (Type::Vec(_), "fold")
                     | (Type::Vec(_), "any")
-                    | (Type::Vec(_), "all") => {
+                    | (Type::Vec(_), "all")
+                    | (Type::Vec(_), "find")
+                    | (Type::Vec(_), "count")
+                    | (Type::Vec(_), "flat_map") => {
                         self.emit_vec_hof_method(expr, receiver, &recv_ty, &rc, method, args, f, indent, prelude)
                     }
                     (Type::Map(_, _), "is_empty") => {
@@ -7257,6 +7541,197 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 }
                 format!("{}_err({})", rc, ic)
             }
+            ExprKind::Spawn(inner) => {
+                self.emits_async_runtime = true;
+                let tid = self.fresh_tmp("atramp");
+                let arg_struct = format!("{}_args", tid);
+                let inner_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&inner.span)
+                    .cloned()
+                    .unwrap_or(Type::Unit);
+                let ret_c = self.c_type(&inner_ty);
+                let th = self.fresh_tmp("task");
+
+                if let ExprKind::Call { callee, args } = &inner.kind {
+                    let mut tdef = "typedef struct {\n".to_string();
+                    if args.is_empty() {
+                        tdef.push_str("    int _unused;\n");
+                    } else {
+                        for (i, a) in args.iter().enumerate() {
+                            let aty = self
+                                .type_info
+                                .expr_types
+                                .get(&a.span)
+                                .cloned()
+                                .unwrap_or(Type::I64);
+                            tdef.push_str(&format!("    {} a{};\n", self.c_type(&aty), i));
+                        }
+                    }
+                    tdef.push_str(&format!("}} {};\n", arg_struct));
+                    tdef.push_str(&format!(
+                        "static void* {}(void* __raw, isurus_cancel_token_t* __cancel) {{\n",
+                        tid
+                    ));
+                    tdef.push_str("    (void)__cancel;\n");
+                    tdef.push_str(&format!("    {}* __a = ({}*)__raw;\n", arg_struct, arg_struct));
+                    let call_args: Vec<String> = (0..args.len()).map(|i| format!("__a->a{}", i)).collect();
+                    let c_callee = match callee.as_str() {
+                        "print" => "isurus_print".to_string(),
+                        "print_i64" => "isurus_print_i64".to_string(),
+                        "print_bool" => "isurus_print_bool".to_string(),
+                        "print_f64" => "isurus_print_f64".to_string(),
+                        "print_f32" => "isurus_print_f32".to_string(),
+                        "str_concat" => "isurus_str_concat".to_string(),
+                        "str_len" => "isurus_str_len".to_string(),
+                        "str_format_i64" => "isurus_str_format_i64".to_string(),
+                        other => {
+                            if self.fn_locals.contains(other)
+                                || f.params.iter().any(|p| p.name == other && matches!(p.ty, Type::Fn(_, _, _)))
+                            {
+                                other.to_string()
+                            } else {
+                                self.emit_integer_builtin_name(other)
+                            }
+                        }
+                    };
+                    let call = format!("{}({})", c_callee, call_args.join(", "));
+                    let owned_args: Vec<Option<String>> = args
+                        .iter()
+                        .map(|a| {
+                            let ty = self.type_info.expr_types.get(&a.span)?;
+                            self.is_managed_ty(ty).then(|| self.c_type(ty))
+                        })
+                        .collect();
+                    if inner_ty == Type::Unit {
+                        tdef.push_str(&format!("    {};\n", call));
+                        for (i, ct) in owned_args.iter().enumerate() {
+                            if let Some(ct) = ct {
+                                tdef.push_str(&format!("    {ct}_dec(__a->a{i});\n"));
+                            }
+                        }
+                        tdef.push_str("    free(__a);\n    return NULL;\n}\n\n");
+                    } else {
+                        tdef.push_str(&format!(
+                            "    {}* __res = ({}*)malloc(sizeof({}));\n    if (!__res) isurus_oom();\n    *__res = {};\n",
+                            ret_c, ret_c, ret_c, call
+                        ));
+                        for (i, ct) in owned_args.iter().enumerate() {
+                            if let Some(ct) = ct {
+                                tdef.push_str(&format!("    {ct}_dec(__a->a{i});\n"));
+                            }
+                        }
+                        tdef.push_str("    free(__a);\n    return (void*)__res;\n}\n\n");
+                    }
+                    self.trampolines.push_str(&tdef);
+
+                    let mut eval_args = Vec::new();
+                    for (a, owned) in args.iter().zip(&owned_args) {
+                        let val = self.emit_expr(a, f, indent, prelude);
+                        eval_args.push(match owned {
+                            Some(ct) if Self::is_borrowed_alias(&a.kind) => format!("{ct}_inc({val})"),
+                            _ => val,
+                        });
+                    }
+                    let ap = self.fresh_tmp("aarg");
+                    prelude.push_str(&format!(
+                        "{}{}* {} = ({}*)malloc(sizeof({}));\n{}if (!{}) isurus_oom();\n",
+                        pad, arg_struct, ap, arg_struct, arg_struct, pad, ap
+                    ));
+                    for (i, val) in eval_args.iter().enumerate() {
+                        prelude.push_str(&format!("{}{}->a{} = {};\n", pad, ap, i, val));
+                    }
+                    prelude.push_str(&format!(
+                        "{}isurus_task_handle_t {} = {{ NULL }};\n{}(void)isurus_async_spawn(__isurus_get_global_rt(), {}, {}, NULL, &{});\n",
+                        pad, th, pad, tid, ap, th
+                    ));
+                } else {
+                    let val = self.emit_expr(inner, f, indent, prelude);
+                    let mut tdef = format!("typedef struct {{ {} v; }} {};\n", if inner_ty == Type::Unit { "int" } else { &ret_c }, arg_struct);
+                    tdef.push_str(&format!(
+                        "static void* {}(void* __raw, isurus_cancel_token_t* __cancel) {{\n    (void)__cancel;\n",
+                        tid
+                    ));
+                    if inner_ty == Type::Unit {
+                        tdef.push_str("    free(__raw);\n    return NULL;\n}\n\n");
+                    } else {
+                        tdef.push_str("    return __raw;\n}\n\n");
+                    }
+                    self.trampolines.push_str(&tdef);
+                    let ap = self.fresh_tmp("aarg");
+                    prelude.push_str(&format!(
+                        "{}{}* {} = ({}*)malloc(sizeof({}));\n{}if (!{}) isurus_oom();\n",
+                        pad, arg_struct, ap, arg_struct, arg_struct, pad, ap
+                    ));
+                    if inner_ty == Type::Unit {
+                        prelude.push_str(&format!("{}(void)({});\n{}{}->v = 0;\n", pad, val, pad, ap));
+                    } else {
+                        prelude.push_str(&format!("{}{}->v = {};\n", pad, ap, val));
+                    }
+                    prelude.push_str(&format!(
+                        "{}isurus_task_handle_t {} = {{ NULL }};\n{}(void)isurus_async_spawn(__isurus_get_global_rt(), {}, {}, NULL, &{});\n",
+                        pad, th, pad, tid, ap, th
+                    ));
+                }
+                th
+            }
+            ExprKind::Await(inner) => {
+                self.emits_async_runtime = true;
+                let (h_var, ret_ty) = if let ExprKind::Call { .. } = &inner.kind {
+                    // Direct `await foo(args)` — spawn on the work-stealing pool and join immediately.
+                    let spawned = Expr {
+                        kind: ExprKind::Spawn(inner.clone()),
+                        span: inner.span,
+                    };
+                    let hv = self.emit_expr(&spawned, f, indent, prelude);
+                    let rt = self
+                        .type_info
+                        .expr_types
+                        .get(&inner.span)
+                        .cloned()
+                        .unwrap_or(Type::Unit);
+                    (hv, rt)
+                } else {
+                    let inner_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&inner.span)
+                        .cloned()
+                        .unwrap_or_else(|| Type::Task(Box::new(Type::Unit)));
+                    let rt = match inner_ty {
+                        Type::Task(t) => *t,
+                        other => other,
+                    };
+                    let hv = if let ExprKind::Ident(ref name) = inner.kind {
+                        name.clone()
+                    } else {
+                        let v = self.emit_expr(inner, f, indent, prelude);
+                        let ht = self.fresh_tmp("ath");
+                        prelude.push_str(&format!("{}isurus_task_handle_t {} = {};\n", pad, ht, v));
+                        ht
+                    };
+                    (hv, rt)
+                };
+                let raw = self.fresh_tmp("araw");
+                let rc = self.fresh_tmp("arc");
+                prelude.push_str(&format!(
+                    "{}void* {} = NULL;\n{}int {} = isurus_async_await(&{}, &{}, -1, NULL);\n{}isurus_task_handle_release(&{});\n",
+                    pad, raw, pad, rc, h_var, raw, pad, h_var
+                ));
+                if ret_ty == Type::Unit {
+                    prelude.push_str(&format!("{}(void){};\n{}(void){};\n", pad, rc, pad, raw));
+                    "0".to_string()
+                } else {
+                    let ret_c = self.c_type(&ret_ty);
+                    let aval = self.fresh_tmp("aval");
+                    prelude.push_str(&format!(
+                        "{}{} {};\n{}memset(&{}, 0, sizeof({}));\n{}if ({} == ISURUS_ASYNC_OK && {} != NULL) {{ {} = *({}*){}; free({}); }}\n",
+                        pad, ret_c, aval, pad, aval, aval, pad, rc, raw, aval, ret_c, raw, raw
+                    ));
+                    aval
+                }
+            }
             ExprKind::Try(inner) => {
                 let inner_ty = self
                     .type_info
@@ -7446,6 +7921,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     is_pub: false,
                     is_extern: false,
                     is_no_heap: false,
+                    is_async: false,
                     name: cname.clone(),
                     type_params: Vec::new(),
                     type_param_bounds: Vec::new(),
@@ -7533,25 +8009,64 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
                 prelude.push_str(&format!("{}{} {} = {};\n", pad, sct, stmp, sc));
                 prelude.push_str(&format!("{}{} {};\n", pad, rct, rtmp));
+                let has_guards = arms.iter().any(|arm| arm.guard.is_some());
+                let matched_var = if has_guards {
+                    let mv = self.fresh_tmp("matched");
+                    prelude.push_str(&format!("{}int {} = 0;\n", pad, mv));
+                    Some(mv)
+                } else {
+                    None
+                };
                 for (i, arm) in arms.iter().enumerate() {
-                    let kw = if i == 0 { "if" } else { "else if" };
-                    let (cond, bind_stmt) = self.emit_pattern_match(&arm.pattern, &scrut_ty, &stmp);
-                    if cond == "1" && i > 0 {
-                        prelude.push_str(&format!("{}else {{\n", pad));
+                    let mut conds = Vec::new();
+                    let mut binds = Vec::new();
+                    self.emit_pattern_check(&arm.pattern, &scrut_ty, &stmp, &mut conds, &mut binds);
+                    let pat_cond = if conds.is_empty() {
+                        "1".to_string()
                     } else {
-                        prelude.push_str(&format!("{}{} ({}) {{\n", pad, kw, cond));
+                        conds.join(" && ")
+                    };
+                    if let Some(mv) = &matched_var {
+                        prelude.push_str(&format!(
+                            "{}if (!{} && ({})) {{\n",
+                            pad, mv, pat_cond
+                        ));
+                    } else {
+                        let kw = if i == 0 { "if" } else { "else if" };
+                        if pat_cond == "1" && i > 0 {
+                            prelude.push_str(&format!("{}else {{\n", pad));
+                        } else {
+                            prelude.push_str(&format!("{}{} ({}) {{\n", pad, kw, pat_cond));
+                        }
                     }
-                    if let Some(bs) = bind_stmt {
+                    for bs in &binds {
                         prelude.push_str(&format!("{}    {}\n", pad, bs));
+                    }
+                    let bindings = self.borrowed_bindings.len();
+                    let mut pbinds = Vec::new();
+                    arm.pattern.collect_bindings(&mut pbinds);
+                    for name in &pbinds {
+                        self.borrowed_bindings
+                            .push((name.clone(), self.rc_scopes.len()));
+                    }
+                    let arm_indent = if arm.guard.is_some() {
+                        indent + 2
+                    } else {
+                        indent + 1
+                    };
+                    let arm_pad = "    ".repeat(arm_indent);
+                    if let Some(guard) = &arm.guard {
+                        let mut gpre = String::new();
+                        let gval = self.emit_expr(guard, f, indent + 1, &mut gpre);
+                        prelude.push_str(&gpre);
+                        prelude.push_str(&format!("{}    if ({}) {{\n", pad, gval));
+                    }
+                    if let Some(mv) = &matched_var {
+                        prelude.push_str(&format!("{}{} = 1;\n", arm_pad, mv));
                     }
                     let mut arm_pre = String::new();
                     self.begin_temp_drops();
-                    let bindings = self.borrowed_bindings.len();
-                    if let Some(name) = pattern_binding(&arm.pattern) {
-                        self.borrowed_bindings
-                            .push((name.to_owned(), self.rc_scopes.len()));
-                    }
-                    let arm_val = self.emit_expr(&arm.expr, f, indent + 1, &mut arm_pre);
+                    let arm_val = self.emit_expr(&arm.expr, f, arm_indent, &mut arm_pre);
                     self.borrowed_bindings.truncate(bindings);
                     prelude.push_str(&arm_pre);
                     let skip_immortal =
@@ -7561,23 +8076,34 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         && !skip_immortal;
                     if retain_arm {
                         prelude.push_str(&format!(
-                            "{}    {} = {}_inc({});\n",
-                            pad, rtmp, rct, arm_val
+                            "{}{} = {}_inc({});\n",
+                            arm_pad, rtmp, rct, arm_val
                         ));
                     } else {
-                        prelude.push_str(&format!("{}    {} = {};\n", pad, rtmp, arm_val));
+                        prelude.push_str(&format!("{}{} = {};\n", arm_pad, rtmp, arm_val));
                     }
-                    self.emit_temp_drops_into(prelude, indent + 1);
+                    self.emit_temp_drops_into(prelude, arm_indent);
                     if let Some(name) = secret_pattern_binding(&arm.pattern, &scrut_ty) {
                         prelude.push_str(&format!(
-                            "{pad}    isurus_secret_barrier(&{name}, sizeof({name}));\n{pad}    isurus_zeroize(&{name}, sizeof({name}));\n"
+                            "{arm_pad}isurus_secret_barrier(&{name}, sizeof({name}));\n{arm_pad}isurus_zeroize(&{name}, sizeof({name}));\n"
                         ));
+                    }
+                    if arm.guard.is_some() {
+                        prelude.push_str(&format!("{}    }}\n", pad));
                     }
                     prelude.push_str(&format!("{}}}\n", pad));
                 }
                 // The checker guarantees exhaustiveness (E207), but the C compiler
                 // cannot see that the result is assigned on every path.
-                if !arms.iter().any(|arm| matches!(arm.pattern, Pattern::Wildcard)) {
+                let has_unguarded_wc = arms.iter().any(|arm| {
+                    arm.guard.is_none()
+                        && matches!(arm.pattern, Pattern::Wildcard | Pattern::Bind(_))
+                });
+                if let Some(mv) = &matched_var {
+                    if !has_unguarded_wc {
+                        prelude.push_str(&format!("{pad}if (!{}) {{ abort(); }}\n", mv));
+                    }
+                } else if !has_unguarded_wc {
                     prelude.push_str(&format!("{pad}else {{ abort(); }}\n"));
                 }
                 self.emit_scrutinee_drop(&scrut_ty, scrutinee, &stmp, &pad, prelude);
@@ -7620,13 +8146,24 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
     }
 }
 
+#[allow(dead_code)]
 fn pattern_binding(pattern: &Pattern) -> Option<&str> {
     match pattern {
         Pattern::EnumVariant { binding, .. }
         | Pattern::OptSome(binding)
         | Pattern::ResOk(binding)
         | Pattern::ResErr(binding) => binding.as_deref(),
-        Pattern::OptNone | Pattern::Int(_) | Pattern::Wildcard => None,
+        Pattern::Bind(name) => Some(name.as_str()),
+        Pattern::OptNone
+        | Pattern::Int(_)
+        | Pattern::Str(_)
+        | Pattern::Wildcard
+        | Pattern::OptSomeNested(_)
+        | Pattern::ResOkNested(_)
+        | Pattern::ResErrNested(_)
+        | Pattern::EnumVariantNested { .. }
+        | Pattern::Struct { .. }
+        | Pattern::Or(_) => None,
     }
 }
 
@@ -7979,6 +8516,135 @@ impl<'a> CGen<'a> {
                     prelude.push_str(&format!("{pad}{fn_ct}_dec({fn_tmp});\n"));
                 }
                 res
+            }
+            "find" => {
+                let fn_arg = &args[0];
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&fn_arg.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(vec![elem_ty.clone()], Box::new(Type::Bool), Vec::new())
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+                let opt_ty = Type::Opt(Box::new(elem_ty.clone()));
+                let opt_ct = self.c_type(&opt_ty);
+
+                let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                let fn_tmp = self.fresh_tmp("hfn");
+                prelude.push_str(&format!("{pad}{fn_ct} {fn_tmp} = {fn_c};\n"));
+                let res = self.fresh_tmp("hfind");
+                let ev = self.fresh_tmp("he");
+                prelude.push_str(&format!("{pad}{opt_ct} {res} = {opt_ct}_none();\n"));
+                prelude.push_str(&format!("{pad}int64_t {len_tmp} = {vc}_len({src});\n"));
+                prelude.push_str(&format!(
+                    "{pad}for (int64_t {idx} = 0; {idx} < {len_tmp}; {idx}++) {{\n"
+                ));
+                prelude.push_str(&format!("{pad}    {elem_ct} {ev} = {vc}_at({src}, {idx});\n"));
+                let some_val = if self.is_managed_ty(&elem_ty) {
+                    format!("{elem_ct}_inc({ev})")
+                } else {
+                    ev.clone()
+                };
+                prelude.push_str(&format!(
+                    "{pad}    if ({fn_tmp}.fn({fn_tmp}.env, {ev})) {{ {res} = {opt_ct}_some({some_val}); break; }}\n"
+                ));
+                prelude.push_str(&format!("{pad}}}\n"));
+                if !Self::is_borrowed_alias(&fn_arg.kind) {
+                    prelude.push_str(&format!("{pad}{fn_ct}_dec({fn_tmp});\n"));
+                }
+                res
+            }
+            "count" => {
+                let fn_arg = &args[0];
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&fn_arg.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(vec![elem_ty.clone()], Box::new(Type::Bool), Vec::new())
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+
+                let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                let fn_tmp = self.fresh_tmp("hfn");
+                prelude.push_str(&format!("{pad}{fn_ct} {fn_tmp} = {fn_c};\n"));
+                let res = self.fresh_tmp("hcnt");
+                let ev = self.fresh_tmp("he");
+                prelude.push_str(&format!("{pad}int64_t {res} = 0;\n"));
+                prelude.push_str(&format!("{pad}int64_t {len_tmp} = {vc}_len({src});\n"));
+                prelude.push_str(&format!(
+                    "{pad}for (int64_t {idx} = 0; {idx} < {len_tmp}; {idx}++) {{\n"
+                ));
+                prelude.push_str(&format!("{pad}    {elem_ct} {ev} = {vc}_at({src}, {idx});\n"));
+                prelude.push_str(&format!(
+                    "{pad}    if ({fn_tmp}.fn({fn_tmp}.env, {ev})) {{ {res}++; }}\n"
+                ));
+                prelude.push_str(&format!("{pad}}}\n"));
+                if !Self::is_borrowed_alias(&fn_arg.kind) {
+                    prelude.push_str(&format!("{pad}{fn_ct}_dec({fn_tmp});\n"));
+                }
+                res
+            }
+            "flat_map" => {
+                let fn_arg = &args[0];
+                let out_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&call_expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| recv_ty.clone());
+                let out_vc = self.c_type(&out_ty);
+                let out_elem_ty = match &out_ty {
+                    Type::Vec(inner) => (**inner).clone(),
+                    _ => elem_ty.clone(),
+                };
+                let out_elem_ct = self.c_type(&out_elem_ty);
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&fn_arg.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(vec![elem_ty.clone()], Box::new(out_ty.clone()), Vec::new())
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+
+                let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                let fn_tmp = self.fresh_tmp("hfn");
+                prelude.push_str(&format!("{pad}{fn_ct} {fn_tmp} = {fn_c};\n"));
+                let out = self.fresh_tmp("hfmap");
+                let ev = self.fresh_tmp("he");
+                let mv = self.fresh_tmp("hinner");
+                let mlen = self.fresh_tmp("hilen");
+                let jidx = self.fresh_tmp("hj");
+                let me = self.fresh_tmp("hie");
+                prelude.push_str(&format!("{pad}{out_vc} {out} = {out_vc}_new();\n"));
+                prelude.push_str(&format!("{pad}int64_t {len_tmp} = {vc}_len({src});\n"));
+                prelude.push_str(&format!(
+                    "{pad}for (int64_t {idx} = 0; {idx} < {len_tmp}; {idx}++) {{\n"
+                ));
+                prelude.push_str(&format!("{pad}    {elem_ct} {ev} = {vc}_at({src}, {idx});\n"));
+                prelude.push_str(&format!(
+                    "{pad}    {out_vc} {mv} = {fn_tmp}.fn({fn_tmp}.env, {ev});\n"
+                ));
+                prelude.push_str(&format!("{pad}    int64_t {mlen} = {out_vc}_len({mv});\n"));
+                prelude.push_str(&format!(
+                    "{pad}    for (int64_t {jidx} = 0; {jidx} < {mlen}; {jidx}++) {{\n"
+                ));
+                prelude.push_str(&format!(
+                    "{pad}        {out_elem_ct} {me} = {out_vc}_at({mv}, {jidx});\n"
+                ));
+                prelude.push_str(&format!("{pad}        {out} = {out_vc}_push({out}, {me});\n"));
+                prelude.push_str(&format!("{pad}    }}\n"));
+                prelude.push_str(&format!("{pad}    {out_vc}_dec({mv});\n"));
+                prelude.push_str(&format!("{pad}}}\n"));
+                if !Self::is_borrowed_alias(&fn_arg.kind) {
+                    prelude.push_str(&format!("{pad}{fn_ct}_dec({fn_tmp});\n"));
+                }
+                out
             }
             _ => rc.to_string(),
         }

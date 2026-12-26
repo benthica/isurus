@@ -685,6 +685,12 @@ impl<'a> EscapeCtx<'a> {
             ExprKind::Unary { expr: inner, .. } => {
                 self.visit_expr(inner, false);
             }
+            ExprKind::Spawn(inner) => {
+                self.visit_expr(inner, true);
+            }
+            ExprKind::Await(inner) => {
+                self.visit_expr(inner, false);
+            }
             ExprKind::Binary { left, right, .. } => {
                 self.visit_expr(left, false);
                 self.visit_expr(right, false);
@@ -846,7 +852,17 @@ fn pattern_binding(pat: &Pattern) -> Option<&str> {
     match pat {
         Pattern::EnumVariant { binding, .. } => binding.as_deref(),
         Pattern::OptSome(b) | Pattern::ResOk(b) | Pattern::ResErr(b) => b.as_deref(),
-        Pattern::OptNone | Pattern::Int(_) | Pattern::Wildcard => None,
+        Pattern::Bind(b) => Some(b.as_str()),
+        Pattern::OptNone
+        | Pattern::Int(_)
+        | Pattern::Str(_)
+        | Pattern::Wildcard
+        | Pattern::OptSomeNested(_)
+        | Pattern::ResOkNested(_)
+        | Pattern::ResErrNested(_)
+        | Pattern::EnumVariantNested { .. }
+        | Pattern::Struct { .. }
+        | Pattern::Or(_) => None,
     }
 }
 
@@ -1676,6 +1692,7 @@ mod tests {
             is_pub: false,
             is_extern: false,
             is_no_heap: false,
+            is_async: false,
             name: name.to_string(),
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
@@ -2146,6 +2163,7 @@ mod tests {
                         variant: "Cons".to_string(),
                         binding: Some("x".to_string()),
                     },
+                    guard: None,
                     body: vec![Stmt::Return {
                         value: Some(Expr {
                             kind: ExprKind::EnumLit {

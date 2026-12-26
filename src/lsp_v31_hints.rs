@@ -434,6 +434,229 @@ pub fn v31_server_capabilities_fragment() -> &'static str {
     r#""inlayHintProvider":true"#
 }
 
+fn infer_let_expr_type(
+    expr: &str,
+    env: &std::collections::HashMap<String, String>,
+    fn_rets: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let e = expr.trim().trim_end_matches(';').trim();
+    if e.is_empty() {
+        return None;
+    }
+    // Strip outer parentheses
+    if e.starts_with('(') && e.ends_with(')') && e.len() > 2 {
+        return infer_let_expr_type(&e[1..e.len() - 1], env, fn_rets);
+    }
+    // await expr
+    if let Some(rest) = e.strip_prefix("await ") {
+        let inner = infer_let_expr_type(rest, env, fn_rets)?;
+        if let Some(t) = inner.strip_prefix("Task[").and_then(|s| s.strip_suffix(']')) {
+            return Some(t.to_string());
+        }
+        return Some(inner);
+    }
+    // spawn expr
+    if e.starts_with("spawn ") || e.starts_with("spawn(") {
+        return Some("Task[_]".to_string());
+    }
+    // String / f-string literal
+    if (e.starts_with('"') && e.ends_with('"') && e.len() >= 2)
+        || (e.starts_with("f\"") && e.ends_with('"') && e.len() >= 3)
+    {
+        return Some("str".to_string());
+    }
+    // Boolean literal
+    if e == "true" || e == "false" {
+        return Some("bool".to_string());
+    }
+    // None
+    if e == "None" || e == "none" {
+        return Some("opt[_]".to_string());
+    }
+    // Some(x) / Ok(x) / Err(x)
+    for (prefix, wrap_open, wrap_close) in [
+        ("Some(", "opt[", "]"),
+        ("some(", "opt[", "]"),
+        ("Ok(", "res[", ", _]"),
+        ("ok(", "res[", ", _]"),
+        ("Err(", "res[_, ", "]"),
+        ("err(", "res[_, ", "]"),
+    ] {
+        if let Some(inner) = e.strip_prefix(prefix).and_then(|s| s.strip_suffix(')')) {
+            let inner_ty =
+                infer_let_expr_type(inner, env, fn_rets).unwrap_or_else(|| "_".to_string());
+            return Some(format!("{}{}{}", wrap_open, inner_ty, wrap_close));
+        }
+    }
+    // Array / Vec literal
+    if e.starts_with('[') && e.ends_with(']') {
+        let inner = e[1..e.len() - 1].trim();
+        if inner.is_empty() {
+            return Some("vec[_]".to_string());
+        }
+        let first = inner.split(',').next().unwrap_or("").trim();
+        let elem_ty = infer_let_expr_type(first, env, fn_rets).unwrap_or_else(|| "_".to_string());
+        return Some(format!("vec[{}]", elem_ty));
+    }
+    // Float literal
+    let num_candidate = e.strip_prefix('-').unwrap_or(e);
+    if !num_candidate.is_empty()
+        && num_candidate.contains('.')
+        && num_candidate
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '_')
+        && num_candidate.matches('.').count() == 1
+    {
+        return Some("f64".to_string());
+    }
+    // Integer literal
+    if !num_candidate.is_empty()
+        && num_candidate
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '_')
+        && num_candidate.chars().any(|c| c.is_ascii_digit())
+    {
+        return Some("i64".to_string());
+    }
+    // Known boolean expressions (comparisons / logical ops outside quotes)
+    if !e.starts_with('"')
+        && (e.contains(" == ")
+            || e.contains(" != ")
+            || e.contains(" <= ")
+            || e.contains(" >= ")
+            || e.contains(" && ")
+            || e.contains(" || ")
+            || e.starts_with('!'))
+    {
+        return Some("bool".to_string());
+    }
+    // Variable reference in local env
+    if e.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if let Some(ty) = env.get(e) {
+            return Some(ty.clone());
+        }
+    }
+    // Function call `name(...)`
+    if let Some(lparen) = e.find('(') {
+        if e.ends_with(')') {
+            let callee = e[..lparen].trim();
+            if callee == "vec_new" || callee == "Vec::new" {
+                return Some("vec[_]".to_string());
+            }
+            if callee == "map_new" || callee == "Map::new" {
+                return Some("map[str, _]".to_string());
+            }
+            if matches!(callee, "len" | "str_len" | "vec_len" | "map_len") {
+                return Some("i64".to_string());
+            }
+            if matches!(callee, "str_concat" | "to_string" | "read_file" | "http_get") {
+                return Some("str".to_string());
+            }
+            if let Some(ret) = fn_rets.get(callee) {
+                return Some(ret.clone());
+            }
+        }
+    }
+    // Struct literal `TypeName { ... }`
+    if let Some(brace) = e.find('{') {
+        let name = e[..brace].trim();
+        if !name.is_empty()
+            && name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Some(name.to_string());
+        }
+    }
+    // Simple arithmetic fallback
+    if e.contains(" + ") || e.contains(" - ") || e.contains(" * ") || e.contains(" / ") || e.contains(" % ") {
+        let lhs = e.split(['+', '-', '*', '/', '%']).next().unwrap_or("").trim();
+        if let Some(lhs_ty) = infer_let_expr_type(lhs, env, fn_rets) {
+            return Some(lhs_ty);
+        }
+    }
+    None
+}
+
+fn collect_let_type_hints(
+    text: &str,
+    hints_info: &[FnHintInfo],
+    start_line_zero: usize,
+    end_line_zero: usize,
+    items: &mut Vec<String>,
+) {
+    let mut fn_rets = std::collections::HashMap::new();
+    let mut fn_params_by_line = std::collections::HashMap::new();
+    for f in hints_info {
+        fn_rets.insert(f.name.clone(), f.ret_ty.clone());
+        let mut pmap = std::collections::HashMap::new();
+        for p in &f.params {
+            pmap.insert(p.name.clone(), p.ty.clone());
+        }
+        fn_params_by_line.insert(f.line_zero, pmap);
+    }
+
+    let mut env = std::collections::HashMap::new();
+    for (line_idx, raw_line) in text.lines().enumerate() {
+        let trimmed = raw_line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some(pmap) = fn_params_by_line.get(&line_idx) {
+            env = pmap.clone();
+        }
+        let Some(after_let_kw) = trimmed.strip_prefix("let ") else {
+            continue;
+        };
+        let after_mut = after_let_kw.strip_prefix("mut ").unwrap_or(after_let_kw);
+        let ident: String = after_mut
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if ident.is_empty() || ident == "_" {
+            continue;
+        }
+        let rest = after_mut[ident.len()..].trim_start();
+        // Skip explicitly typed bindings: `let x: T = ...`
+        if rest.starts_with(':') {
+            if let Some(eq_idx) = rest.find('=') {
+                let ty = rest[1..eq_idx].trim();
+                if !ty.is_empty() {
+                    env.insert(ident, ty.to_string());
+                }
+            }
+            continue;
+        }
+        let Some(rhs) = rest.strip_prefix('=') else {
+            continue;
+        };
+        // Avoid matching `==`
+        if rhs.starts_with('=') {
+            continue;
+        }
+        if let Some(inferred_ty) = infer_let_expr_type(rhs, &env, &fn_rets) {
+            env.insert(ident.clone(), inferred_ty.clone());
+            if line_idx >= start_line_zero && line_idx <= end_line_zero {
+                let leading_ws = raw_line.len() - trimmed.len();
+                let let_prefix_len = if after_let_kw.starts_with("mut ") {
+                    8 // "let mut "
+                } else {
+                    4 // "let "
+                };
+                let end_char = leading_ws + let_prefix_len + ident.len();
+                let label = format!(": {}", inferred_ty);
+                let tooltip = format!("Inferred type for `{}`: `{}`", ident, inferred_ty);
+                items.push(format!(
+                    "{{\"position\":{{\"line\":{},\"character\":{}}},\"label\":\"{}\",\"kind\":1,\"paddingLeft\":false,\"paddingRight\":false,\"tooltip\":\"{}\"}}",
+                    line_idx,
+                    end_char,
+                    json_escape(&label),
+                    json_escape(&tooltip)
+                ));
+            }
+        }
+    }
+}
+
 /// Produce LSP 3.17 `InlayHint[]` JSON filtered to `[start_line_zero, end_line_zero]`.
 pub fn inlay_hints_json(text: &str, start_line_zero: usize, end_line_zero: usize) -> String {
     let hints_info = analyze_module_hints(text);
@@ -490,6 +713,9 @@ pub fn inlay_hints_json(text: &str, start_line_zero: usize, end_line_zero: usize
             ));
         }
     }
+
+    // Type inlay hints for untyped `let` bindings
+    collect_let_type_hints(text, &hints_info, start_line_zero, end_line_zero, &mut items);
 
     format!("[{}]", items.join(","))
 }
@@ -578,5 +804,24 @@ pub fn undeclared_net(url: str) -> unit {
         assert!(resp.starts_with(r#"{"jsonrpc":"2.0","id":7,"result":["#), "{}", resp);
         assert!(resp.ends_with("]}"), "{}", resp);
         assert_eq!(v31_server_capabilities_fragment(), r#""inlayHintProvider":true"#);
+    }
+
+    #[test]
+    fn inlay_hints_emits_let_binding_types() {
+        let src = r#"pub fn demo() -> i64 {
+    let n = 42
+    let s = "hello"
+    let b = true
+    let xs = [1, 2, 3]
+    let typed: i64 = 7
+    return n
+}
+"#;
+        let json = inlay_hints_json(src, 0, 7);
+        assert!(json.contains("\": i64\""), "{}", json);
+        assert!(json.contains("\": str\""), "{}", json);
+        assert!(json.contains("\": bool\""), "{}", json);
+        assert!(json.contains("\": vec[i64]\""), "{}", json);
+        assert!(!json.contains("Inferred type for `typed`"), "{}", json);
     }
 }

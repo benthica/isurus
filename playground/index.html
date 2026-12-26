@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Isurus Playground — Wave 12–14 Interactive Examples</title>
+  <meta name="description" content="Explore Isurus v3.2+ examples offline: inline lambdas, post-quantum cryptography envelopes, structured concurrency, and match guard idioms.">
+  <style>
+    :root {
+      --bg: #f6f8fc;
+      --surface: #ffffff;
+      --surface-alt: #f0f4ff;
+      --border: #d7e0f2;
+      --text: #111827;
+      --muted: #4b5563;
+      --brand: #2459db;
+      --brand-hover: #1d46b0;
+      --brand-soft: #e3edff;
+      --code-bg: #0f172a;
+      --code-text: #e2e8f0;
+      --code-line: #64748b;
+      --kw: #93c5fd;
+      --ty: #a5b4fc;
+      --str: #86efac;
+      --num: #fcd34d;
+      --cmt: #64748b;
+      --cap: #f9a8d4;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --err: #b91c1c;
+      --err-bg: #fee2e2;
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--text);
+      background: var(--bg);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--brand);
+      text-decoration: none;
+      margin-right: auto;
+    }
+    .brand svg { width: 28px; height: 28px; display: block; }
+    nav a:not(.brand) {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+    }
+    nav a:not(.brand):hover { color: var(--brand); }
+
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 2.5rem;
+    }
+    .intro {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+    .intro h1 {
+      margin: 0 0 0.25rem;
+      font-size: 1.65rem;
+      letter-spacing: -0.02em;
+    }
+    .intro p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+      max-width: 68ch;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--brand-soft);
+      color: var(--brand);
+      border: 1px solid #c7d7fe;
+      white-space: nowrap;
+    }
+
+    .workspace {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+      flex-wrap: wrap;
+    }
+    .toolbar label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .toolbar select {
+      font-family: var(--sans);
+      font-size: 0.88rem;
+      padding: 0.4rem 0.65rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      min-width: 240px;
+    }
+    .spacer { flex: 1; }
+    button {
+      font-family: var(--sans);
+      font-size: 0.86rem;
+      font-weight: 600;
+      padding: 0.42rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+    button:hover { background: #f3f6fc; }
+    button.primary {
+      background: var(--brand);
+      color: #ffffff;
+      border-color: var(--brand);
+    }
+    button.primary:hover { background: var(--brand-hover); }
+
+    .panes {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      min-height: 460px;
+    }
+    @media (max-width: 860px) {
+      .panes { grid-template-columns: 1fr; }
+    }
+
+    .editor-pane {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: var(--code-bg);
+    }
+    @media (max-width: 860px) {
+      .editor-pane { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+    .pane-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.5rem 0.9rem;
+      font-size: 0.8rem;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+      color: #cbd5e1;
+      background: #0b1120;
+    }
+    .pane-bar.light {
+      background: #f8fafc;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .code-wrap {
+      position: relative;
+      display: grid;
+      grid-template-columns: 44px 1fr;
+      flex: 1;
+      overflow: auto;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      line-height: 1.55;
+    }
+    #lines {
+      margin: 0;
+      padding: 0.85rem 0.5rem 0.85rem 0;
+      text-align: right;
+      color: var(--code-line);
+      user-select: none;
+      background: #0b1120;
+      border-right: 1px solid rgba(148, 163, 184, 0.16);
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      line-height: 1.55;
+    }
+    .code-stack {
+      position: relative;
+      min-height: 100%;
+    }
+    #highlight, #source {
+      margin: 0;
+      padding: 0.85rem 1rem;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      line-height: 1.55;
+      white-space: pre;
+      tab-size: 4;
+      border: 0;
+      outline: none;
+      width: 100%;
+      height: 100%;
+      min-height: 410px;
+    }
+    #highlight {
+      color: var(--code-text);
+      pointer-events: none;
+    }
+    #source {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      color: transparent;
+      caret-color: #ffffff;
+      resize: none;
+      overflow: hidden;
+    }
+
+    .tok-kw { color: var(--kw); font-weight: 600; }
+    .tok-ty { color: var(--ty); }
+    .tok-str { color: var(--str); }
+    .tok-num { color: var(--num); }
+    .tok-cmt { color: var(--cmt); font-style: italic; }
+    .tok-cap { color: var(--cap); }
+
+    .output-pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+    }
+    .tabs {
+      display: flex;
+      gap: 0.25rem;
+    }
+    .tab {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 0.35rem 0.65rem;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .tab.active {
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+    .status-pill {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 0.18rem 0.5rem;
+      border-radius: 999px;
+    }
+    .status-ok { background: var(--ok-bg); color: var(--ok); }
+    .status-err { background: var(--err-bg); color: var(--err); }
+    #report {
+      margin: 0;
+      padding: 1rem;
+      font-family: var(--mono);
+      font-size: 0.83rem;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+      flex: 1;
+      overflow: auto;
+      color: var(--text);
+    }
+    .foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.55rem 1rem;
+      border-top: 1px solid var(--border);
+      background: #f8fafc;
+      font-size: 0.8rem;
+      color: var(--muted);
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    kbd {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      padding: 0.1rem 0.35rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+    }
+    .below {
+      margin-top: 1.15rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.85rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+      font-size: 0.88rem;
+    }
+    .card strong { display: block; margin-bottom: 0.25rem; }
+    .card a { color: var(--brand); text-decoration: none; font-weight: 600; }
+    .card a:hover { text-decoration: underline; }
+    .card code {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      background: var(--surface-alt);
+      padding: 0.08rem 0.3rem;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav>
+      <a class="brand" href="../docs/QUICKSTART.md">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"></rect>
+          <path fill="#ffffff" d="M5 7h6l5 8 5-8h6l-8.5 13v6h-5v-6z"></path>
+        </svg>
+        Isurus Playground
+      </a>
+      <a href="../docs/QUICKSTART.md">Quickstart</a>
+      <a href="../docs/WAVE14_GUIDE.md">Wave 12–14 Guide</a>
+      <a href="../docs/playground.html">WASM Playground</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro">
+      <div>
+        <h1>Isurus Wave 12–14 Interactive Playground</h1>
+        <p>Self-contained offline explorer with pre-loaded Isurus v3.2+ examples verified against <code>isurus check</code>. Zero external CDN dependencies.</p>
+      </div>
+      <span class="badge">Offline Static · v3.2+ Verified</span>
+    </section>
+
+    <section class="workspace" aria-label="Interactive code explorer">
+      <div class="toolbar">
+        <label for="sample">Example</label>
+        <select id="sample">
+          <option value="lambdas">Lambdas &amp; vec.map / filter / fold (Wave 12–13)</option>
+          <option value="pqc">PQC Envelope: X-Wing + ML-DSA-65 (FIPS-203/204)</option>
+          <option value="async">Async Spawn &amp; Bounded Channels (scope/spawn)</option>
+          <option value="match_guards">Match Arms &amp; Guard Idiom</option>
+          <option value="missing_cap">Capability Audit (E204_MISSING_CAPABILITY)</option>
+          <option value="hello">Hello, Isurus</option>
+        </select>
+        <button id="reset" type="button">Reset</button>
+        <div class="spacer"></div>
+        <button id="copy" type="button">Copy</button>
+        <button id="save" type="button">Save .isr</button>
+        <button id="run" type="button" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter">Preview Check &amp; Run</button>
+      </div>
+
+      <div class="panes">
+        <div class="editor-pane">
+          <div class="pane-bar">
+            <span id="filename">lambdas.isr</span>
+            <span>Isurus v3.2+</span>
+          </div>
+          <div class="code-wrap">
+            <pre id="lines" aria-hidden="true">1</pre>
+            <div class="code-stack">
+              <pre id="highlight" aria-hidden="true"></pre>
+              <textarea id="source" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off" aria-label="Isurus source code"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="output-pane">
+          <div class="pane-bar light">
+            <div class="tabs" role="tablist" aria-label="Result tabs">
+              <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="output">Output</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="caps">Capabilities</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="notes">Notes</button>
+            </div>
+            <span id="status" class="status-pill status-ok">READY</span>
+          </div>
+          <pre id="report" role="status" aria-live="polite"></pre>
+        </div>
+      </div>
+
+      <div class="foot">
+        <span>Static offline preview — run locally with <code>isurus run &lt;file.isr&gt;</code> for native ISO C99 execution.</span>
+        <span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to preview</span>
+      </div>
+    </section>
+
+    <section class="below" aria-label="Next steps">
+      <div class="card">
+        <strong>Run natively</strong>
+        Save any snippet and execute <code>isurus check</code>, <code>isurus run</code>, or <code>isurus prove</code> with your local compiler.
+      </div>
+      <div class="card">
+        <strong>Docs &amp; references</strong>
+        Read the <a href="../docs/QUICKSTART.md">5-Minute Quickstart</a> and the <a href="../docs/WAVE14_GUIDE.md">Wave 12–14 Developer Guide</a>.
+      </div>
+      <div class="card">
+        <strong>Security note</strong>
+        Isurus's post-quantum cryptography has not been independently audited. Always review the repository README before production use.
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var EXAMPLES = {
+        lambdas: {
+          filename: "lambdas.isr",
+          status: "OK",
+          ok: true,
+          code: [
+            "mod lambdas_demo",
+            "",
+            "pub fn main() uses [IO] {",
+            "    let nums = [1, 2, 3, 4, 5]",
+            "    let scale = 10",
+            "",
+            "    let evens = nums.filter(|x| x % 2 == 0)",
+            "    let scaled = evens.map(|x| x * scale)",
+            "    let total = scaled.fold(0, |acc, x| acc + x)",
+            "",
+            "    print(f\"count={scaled.len()} total={total}\")",
+            "    print(f\"any_gt4={nums.any(|x| x > 4)} all_pos={nums.all(|x| x > 0)}\")",
+            "}"
+          ].join("\n"),
+          output: [
+            "$ isurus run lambdas.isr",
+            "count=2 total=60",
+            "any_gt4=true all_pos=true",
+            "",
+            "exit status 0 (preview)"
+          ].join("\n"),
+          caps: [
+            "Declared capabilities: [IO]",
+            "Captured immutable bindings: scale (i64)",
+            "Perceus RC: intermediate vecs freed at statement end",
+            "Safety checks: E256_CLOSURE_MUT_CAPTURE = pass, E239_CLOSURE_CAP_ESCAPE = pass"
+          ].join("\n"),
+          notes: [
+            "Inline lambdas (|x| ..., |a, b| ..., || ...) shipped in Wave 12-13.",
+            "Parameter and return types are inferred from vec[T] HOF signatures.",
+            "Docs: ../docs/GENERICS_AND_CLOSURES.md"
+          ].join("\n")
+        },
+        pqc: {
+          filename: "pqc_envelope.isr",
+          status: "OK",
+          ok: true,
+          code: [
+            "mod pqc_envelope",
+            "",
+            "fn receive_secret(key: secret[bytes[32]], ct: bytes[1120]) -> secret[bytes[32]] {",
+            "    return crypto_xwing_decapsulate(key, ct)",
+            "}",
+            "",
+            "pub fn main() uses [IO, Crypto.Rng] {",
+            "    let kem = crypto_xwing_keygen()",
+            "    let sig_kp = crypto_mldsa65_keygen()",
+            "",
+            "    match crypto_xwing_encapsulate(kem.public_key) {",
+            "        Ok(enc) => {",
+            "            let shared = receive_secret(kem.private_key, enc.ciphertext)",
+            "            let kem_ok = ct_eq(shared, enc.shared_secret)",
+            "            print(f\"xwing_ok={kem_ok}\")",
+            "        }",
+            "        Err(e) => {",
+            "            print(e)",
+            "        }",
+            "    }",
+            "",
+            "    match crypto_mldsa65_sign(sig_kp.private_key, \"isurus-wave14-envelope\") {",
+            "        Ok(sig) => {",
+            "            let valid = crypto_mldsa65_verify(sig_kp.public_key, \"isurus-wave14-envelope\", sig)",
+            "            let tampered = crypto_mldsa65_verify(sig_kp.public_key, \"tampered-payload\", sig)",
+            "            print(f\"mldsa_valid={valid} tampered={tampered}\")",
+            "        }",
+            "        Err(e) => {",
+            "            print(e)",
+            "        }",
+            "    }",
+            "}"
+          ].join("\n"),
+          output: [
+            "$ isurus run pqc_envelope.isr",
+            "xwing_ok=true",
+            "mldsa_valid=true tampered=false",
+            "",
+            "exit status 0 (preview)"
+          ].join("\n"),
+          caps: [
+            "Declared capabilities: [IO, Crypto.Rng]",
+            "Secret types: kem.private_key (secret[bytes[32]]), enc.shared_secret (secret[bytes[32]])",
+            "Leak guard: printing secret[bytes[N]] directly triggers E216_SECRET_LEAK",
+            "Constant-time equality: ct_eq(shared, enc.shared_secret)"
+          ].join("\n"),
+          notes: [
+            "X-Wing (ML-KEM-768 + X25519): PK 1216 B, CT 1120 B.",
+            "ML-DSA-65 (FIPS-204): PK 1952 B, Sig 3309 B.",
+            "Warning: Isurus cryptography has not been independently audited."
+          ].join("\n")
+        },
+        async: {
+          filename: "async_spawn.isr",
+          status: "OK",
+          ok: true,
+          code: [
+            "mod async_spawn_demo",
+            "",
+            "fn worker(ch: chan[i64], count: i64) -> unit {",
+            "    let mut i: i64 = 1",
+            "    while i <= count {",
+            "        let ok: bool = chan_send(ch, i)",
+            "        if !ok {",
+            "            break",
+            "        }",
+            "        i = i + 1",
+            "    }",
+            "    chan_close(ch)",
+            "}",
+            "",
+            "pub fn main() uses [IO] {",
+            "    let ch: chan[i64] = chan_new(4)",
+            "    let mut total: i64 = 0",
+            "",
+            "    scope {",
+            "        spawn worker(ch, 10)",
+            "        while true {",
+            "            match chan_recv(ch) {",
+            "                Some(v) => {",
+            "                    total = total + v",
+            "                }",
+            "                None => {",
+            "                    break",
+            "                }",
+            "            }",
+            "        }",
+            "    }",
+            "",
+            "    print(f\"total={total}\")",
+            "}"
+          ].join("\n"),
+          output: [
+            "$ isurus run async_spawn.isr",
+            "total=55",
+            "",
+            "exit status 0 (preview)"
+          ].join("\n"),
+          caps: [
+            "Declared capabilities: [IO]",
+            "Structured concurrency: spawn inside lexical scope { ... }",
+            "Send check: ch (chan[i64]), count (i64) -> Send OK",
+            "Outside scope triggers E209_SPAWN_OUTSIDE_SCOPE"
+          ].join("\n"),
+          notes: [
+            "Shipped at HEAD 43cbfb3: scope { spawn ... } + bounded channels with timeout/cancel.",
+            "C99 work-stealing runtime: runtime/isurus_async_runtime.h (isurus_async_spawn/await).",
+            "Planned Wave 14+: surface `async fn` and `await` keywords."
+          ].join("\n")
+        },
+        match_guards: {
+          filename: "match_guards.isr",
+          status: "OK",
+          ok: true,
+          code: [
+            "mod match_guards_idiom",
+            "",
+            "enum Packet {",
+            "    Data(i64),",
+            "    Close,",
+            "}",
+            "",
+            "fn classify(pkt: opt[Packet]) -> str {",
+            "    match pkt {",
+            "        Some(inner) => {",
+            "            match inner {",
+            "                Packet.Data(size) => {",
+            "                    if size > 1024 {",
+            "                        return \"large\"",
+            "                    }",
+            "                    if size > 0 {",
+            "                        return \"small\"",
+            "                    }",
+            "                    return \"empty\"",
+            "                }",
+            "                Packet.Close => return \"close\",",
+            "            }",
+            "        }",
+            "        None => return \"none\",",
+            "    }",
+            "}",
+            "",
+            "pub fn main() uses [IO] {",
+            "    print(classify(Some(Packet.Data(2048))))",
+            "    print(classify(Some(Packet.Data(64))))",
+            "    print(classify(Some(Packet.Close)))",
+            "    print(classify(None))",
+            "}"
+          ].join("\n"),
+          output: [
+            "$ isurus run match_guards.isr",
+            "large",
+            "small",
+            "close",
+            "none",
+            "",
+            "exit status 0 (preview)"
+          ].join("\n"),
+          caps: [
+            "Declared capabilities: [IO]",
+            "classify() is pure (zero capabilities)",
+            "Exhaustive match over opt[Packet] and Packet enum variants"
+          ].join("\n"),
+          notes: [
+            "Isurus uses dot syntax for enum variants: Packet.Data(size), Packet.Close.",
+            "Match guard clauses (`if <cond>`) and tuple/deep destructuring are planned for Wave 14+.",
+            "This valid v3.2+ idiom achieves the same logic using inner `if` / nested `match`."
+          ].join("\n")
+        },
+        missing_cap: {
+          filename: "missing_cap.isr",
+          status: "E204",
+          ok: false,
+          code: [
+            "mod missing_cap_demo",
+            "",
+            "pub fn main() {",
+            "    print(\"Hello without IO capability!\")",
+            "}"
+          ].join("\n"),
+          output: [
+            "$ isurus check missing_cap.isr",
+            "[E204_MISSING_CAPABILITY] missing_cap.isr:4:5: call to 'print' requires capability 'IO'",
+            "  hint: add 'IO' to caller signature: uses [IO]",
+            "",
+            "exit status 1 (preview)"
+          ].join("\n"),
+          caps: [
+            "Declared capabilities: [] (none)",
+            "Required by body: [IO]",
+            "Diagnostic: E204_MISSING_CAPABILITY"
+          ].join("\n"),
+          notes: [
+            "Every side effect in Isurus must be declared in the function's `uses [...]` clause.",
+            "Fix: change `pub fn main()` to `pub fn main() uses [IO]`."
+          ].join("\n")
+        },
+        hello: {
+          filename: "hello.isr",
+          status: "OK",
+          ok: true,
+          code: [
+            "mod hello",
+            "",
+            "fn square(n: i64) -> i64 {",
+            "    return n * n",
+            "}",
+            "",
+            "pub fn main() uses [IO] {",
+            "    let number = 7",
+            "    print(\"Hello, Isurus!\")",
+            "    print_i64(square(number))",
+            "}"
+          ].join("\n"),
+          output: [
+            "$ isurus run hello.isr",
+            "Hello, Isurus!",
+            "49",
+            "",
+            "exit status 0 (preview)"
+          ].join("\n"),
+          caps: [
+            "Declared capabilities: [IO]",
+            "square(n: i64) -> i64 is pure (zero capabilities)"
+          ].join("\n"),
+          notes: [
+            "Compile natively with: isurus run hello.isr",
+            "Emit ISO C99 with: isurus emit-c hello.isr"
+          ].join("\n")
+        }
+      };
+
+      var sampleSel = document.getElementById("sample");
+      var sourceEl = document.getElementById("source");
+      var highlightEl = document.getElementById("highlight");
+      var linesEl = document.getElementById("lines");
+      var filenameEl = document.getElementById("filename");
+      var reportEl = document.getElementById("report");
+      var statusEl = document.getElementById("status");
+      var tabButtons = Array.prototype.slice.call(document.querySelectorAll(".tab"));
+      var activeTab = "output";
+
+      function escapeHtml(text) {
+        return text
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      function highlightCode(src) {
+        var escaped = escapeHtml(src);
+        var tokenRe = /(\/\/[^\n]*|f?"(?:\\.|[^"\\])*"|\b(?:mod|pub|fn|let|mut|return|if|else|while|for|in|match|enum|struct|uses|scope|spawn|break|continue|pre|post|invariant|true|false)\b|\b(?:i64|u8|u32|u64|f32|f64|bool|str|unit|opt|res|vec|map|chan|bytes|secret|untrusted)\b|\b(?:IO|Net|FS|Crypto|Proc|FFI)(?:\.[A-Za-z]+)?\b|\b\d+\b)/g;
+        return escaped.replace(tokenRe, function (m) {
+          if (m.indexOf("//") === 0) return '<span class="tok-cmt">' + m + "</span>";
+          if (m.charAt(0) === '"' || m.indexOf('f"') === 0) return '<span class="tok-str">' + m + "</span>";
+          if (/^(?:mod|pub|fn|let|mut|return|if|else|while|for|in|match|enum|struct|uses|scope|spawn|break|continue|pre|post|invariant|true|false)$/.test(m)) {
+            return '<span class="tok-kw">' + m + "</span>";
+          }
+          if (/^(?:i64|u8|u32|u64|f32|f64|bool|str|unit|opt|res|vec|map|chan|bytes|secret|untrusted)$/.test(m)) {
+            return '<span class="tok-ty">' + m + "</span>";
+          }
+          if (/^(?:IO|Net|FS|Crypto|Proc|FFI)(?:\.[A-Za-z]+)?$/.test(m)) {
+            return '<span class="tok-cap">' + m + "</span>";
+          }
+          return '<span class="tok-num">' + m + "</span>";
+        });
+      }
+
+      function syncEditor() {
+        var val = sourceEl.value;
+        var count = val.split("\n").length;
+        var nums = [];
+        for (var i = 1; i <= count; i += 1) nums.push(String(i));
+        linesEl.textContent = nums.join("\n");
+        highlightEl.innerHTML = highlightCode(val) + "\n";
+      }
+
+      function currentExample() {
+        return EXAMPLES[sampleSel.value] || EXAMPLES.lambdas;
+      }
+
+      function detectStaticHint(src) {
+        var hasPrint = /\bprint(?:_i64|_bool)?\s*\(/.test(src);
+        var hasUsesIo = /uses\s*\[[^\]]*\bIO\b/.test(src);
+        if (hasPrint && !hasUsesIo) {
+          return {
+            ok: false,
+            status: "E204",
+            msg: "[E204_MISSING_CAPABILITY] call to 'print' requires capability 'IO'\n  hint: add 'IO' to caller signature: uses [IO]"
+          };
+        }
+        return null;
+      }
+
+      function renderReport(runCheck) {
+        var ex = currentExample();
+        var edited = sourceEl.value !== ex.code;
+        var hint = runCheck ? detectStaticHint(sourceEl.value) : null;
+
+        if (hint && activeTab === "output") {
+          statusEl.textContent = hint.status;
+          statusEl.className = "status-pill status-err";
+          reportEl.textContent = hint.msg + "\n\n(Client-side quick check — run `isurus check " + ex.filename + "` locally for full analysis.)";
+          return;
+        }
+
+        statusEl.textContent = edited ? "MODIFIED" : ex.status;
+        statusEl.className = "status-pill " + (ex.ok || edited ? "status-ok" : "status-err");
+
+        if (activeTab === "output") {
+          if (edited) {
+            reportEl.textContent = "Source modified from the pre-loaded sample.\nSave as " + ex.filename + " and run:\n\n  isurus check " + ex.filename + "\n  isurus run " + ex.filename + "\n\n(This offline page does not bundle the full C99 compiler or WASM runtime.)";
+          } else {
+            reportEl.textContent = ex.output;
+          }
+        } else if (activeTab === "caps") {
+          reportEl.textContent = ex.caps;
+        } else {
+          reportEl.textContent = ex.notes;
+        }
+      }
+
+      function loadExample(key) {
+        var ex = EXAMPLES[key] || EXAMPLES.lambdas;
+        filenameEl.textContent = ex.filename;
+        sourceEl.value = ex.code;
+        syncEditor();
+        renderReport(false);
+      }
+
+      sampleSel.addEventListener("change", function () {
+        loadExample(sampleSel.value);
+      });
+      sourceEl.addEventListener("input", function () {
+        syncEditor();
+        renderReport(false);
+      });
+      sourceEl.addEventListener("keydown", function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          activeTab = "output";
+          updateTabs();
+          renderReport(true);
+        }
+      });
+
+      document.getElementById("reset").addEventListener("click", function () {
+        loadExample(sampleSel.value);
+      });
+      document.getElementById("run").addEventListener("click", function () {
+        activeTab = "output";
+        updateTabs();
+        renderReport(true);
+      });
+      document.getElementById("copy").addEventListener("click", function () {
+        var btn = document.getElementById("copy");
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(sourceEl.value).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = "Copy"; }, 1200);
+          });
+        }
+      });
+      document.getElementById("save").addEventListener("click", function () {
+        var ex = currentExample();
+        var blob = new Blob([sourceEl.value], { type: "text/plain;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = ex.filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      });
+
+      function updateTabs() {
+        tabButtons.forEach(function (btn) {
+          var isActive = btn.getAttribute("data-tab") === activeTab;
+          btn.className = isActive ? "tab active" : "tab";
+          btn.setAttribute("aria-selected", isActive ? "true" : "false");
+        });
+      }
+
+      tabButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeTab = btn.getAttribute("data-tab");
+          updateTabs();
+          renderReport(false);
+        });
+      });
+
+      loadExample("lambdas");
+    }());
+  </script>
+</body>
+</html>
