@@ -1,0 +1,7 @@
+[package]
+name = "isurus_config_12factor"
+version = "0.1.0"
+entry = "src/lib.isr"
+
+[policy]
+allow = []

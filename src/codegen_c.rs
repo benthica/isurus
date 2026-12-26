@@ -6814,6 +6814,39 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         format!("isurus_str_len({})", rc)
                     }
                     (Type::Vec(_), "len") => format!("{}_len({})", self.c_type(&recv_ty), rc),
+                    (Type::Vec(_), "is_empty") => format!("({}_len({}) == 0)", self.c_type(&recv_ty), rc),
+                    (Type::Vec(_), "first") => format!("{}_get({}, 0)", self.c_type(&recv_ty), rc),
+                    (Type::Vec(_), "last") => {
+                        let vc = self.c_type(&recv_ty);
+                        let ltmp = self.fresh_tmp("vlen");
+                        prelude.push_str(&format!("{pad}int64_t {ltmp} = {vc}_len({rc});
+"));
+                        format!("({ltmp} > 0 ? {vc}_get({rc}, {ltmp} - 1) : {vc}_get({rc}, -1))")
+                    }
+                    (Type::Map(_, _), "is_empty") => format!("({}_len({}) == 0)", self.c_type(&recv_ty), rc),
+                    (Type::Str, "is_empty") => {
+                        let rc = self.maybe_materialize_temp(receiver, rc, indent, prelude);
+                        format!("(isurus_str_len({}) == 0)", rc)
+                    }
+                    (Type::Str, "starts_with") => {
+                        let rc = self.maybe_materialize_temp(receiver, rc, indent, prelude);
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        let ac = self.maybe_materialize_temp(&args[0], ac, indent, prelude);
+                        format!("isurus_str_starts_with({}, {})", rc, ac)
+                    }
+                    (Type::Str, "ends_with") => {
+                        let rc = self.maybe_materialize_temp(receiver, rc, indent, prelude);
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        let ac = self.maybe_materialize_temp(&args[0], ac, indent, prelude);
+                        format!("isurus_str_ends_with({}, {})", rc, ac)
+                    }
+                    (Type::Str, "contains") => {
+                        let rc = self.maybe_materialize_temp(receiver, rc, indent, prelude);
+                        let ac = self.emit_expr(&args[0], f, indent, prelude);
+                        let ac = self.maybe_materialize_temp(&args[0], ac, indent, prelude);
+                        format!("isurus_str_contains({}, {})", rc, ac)
+                    }
+
                     (Type::Vec(_), "get") => {
                         let idx_c = self.emit_expr(&args[0], f, indent, prelude);
                         format!("{}_get({}, {})", self.c_type(&recv_ty), rc, idx_c)
@@ -6952,12 +6985,19 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         let elem_c = self.c_type(elem);
                         let recv_managed = self.is_managed_ty(&recv_ty);
                         let elem_managed = self.is_managed_ty(elem);
-                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let is_borrowed_container_get = matches!(
+                            &receiver.kind,
+                            ExprKind::MethodCall { method: m, .. }
+                                if matches!(m.as_str(), "get" | "first" | "last")
+                        );
+                        let recv_owned = recv_managed
+                            && !Self::is_borrowed_alias(&receiver.kind)
+                            && !is_borrowed_container_get;
                         let ttmp = self.fresh_tmp("opt_uwo");
                         let rtmp = self.fresh_tmp("opt_val");
                         prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
                         prelude.push_str(&format!("{pad}{elem_c} {rtmp};\n"));
-                        let ok_val = if elem_managed && (recv_owned || Self::is_borrowed_alias(&receiver.kind)) {
+                        let ok_val = if elem_managed {
                             format!("{elem_c}_inc({ttmp}.value)")
                         } else {
                             format!("{ttmp}.value")
@@ -6980,12 +7020,19 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         let ok_c = self.c_type(ok_ty);
                         let recv_managed = self.is_managed_ty(&recv_ty);
                         let ok_managed = self.is_managed_ty(ok_ty);
-                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let is_borrowed_container_get = matches!(
+                            &receiver.kind,
+                            ExprKind::MethodCall { method: m, .. }
+                                if matches!(m.as_str(), "get" | "first" | "last")
+                        );
+                        let recv_owned = recv_managed
+                            && !Self::is_borrowed_alias(&receiver.kind)
+                            && !is_borrowed_container_get;
                         let ttmp = self.fresh_tmp("res_uwo");
                         let rtmp = self.fresh_tmp("res_val");
                         prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
                         prelude.push_str(&format!("{pad}{ok_c} {rtmp};\n"));
-                        let ok_val = if ok_managed && (recv_owned || Self::is_borrowed_alias(&receiver.kind)) {
+                        let ok_val = if ok_managed {
                             format!("{ok_c}_inc({ttmp}.data.ok)")
                         } else {
                             format!("{ttmp}.data.ok")
