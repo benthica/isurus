@@ -1,0 +1,56 @@
+# Multi-stage hardened production Dockerfile for Isurus Wave 8 product daemons.
+#
+# Stage 1 (builder): Compiles all 7 zero-dependency ISO C99 binaries via
+#                    Makefile.products (no -lm, no external runtime libraries).
+# Stage 2 (runtime): Minimal non-root Debian slim image ready for a read-only
+#                    root filesystem. Override ENTRYPOINT/CMD to run any of:
+#                      isurus-gateway, isurus-kv, isurus-ledgerd,
+#                      isurus-telemetryd, isurus-searchd, isurus-authd,
+#                      isurus-mq
+
+FROM debian:bookworm-slim AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libc6-dev \
+        make \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY Makefile.products ./
+COPY runtime/ ./runtime/
+COPY products/ ./products/
+
+RUN make -f Makefile.products CC=gcc all \
+    && make -f Makefile.products test
+
+FROM debian:bookworm-slim AS runtime
+
+# No external shared libraries required; create non-root system user/group.
+RUN groupadd --system --gid 10001 isurus \
+    && useradd --system --uid 10001 --gid isurus \
+        --home /var/lib/isurus --shell /usr/sbin/nologin isurus \
+    && mkdir -p /var/lib/isurus \
+    && chown -R isurus:isurus /var/lib/isurus \
+    && chmod 0750 /var/lib/isurus
+
+COPY --from=builder --chmod=0555 /src/bin/isurus-gateway    /usr/local/bin/isurus-gateway
+COPY --from=builder --chmod=0555 /src/bin/isurus-kv         /usr/local/bin/isurus-kv
+COPY --from=builder --chmod=0555 /src/bin/isurus-ledgerd    /usr/local/bin/isurus-ledgerd
+COPY --from=builder --chmod=0555 /src/bin/isurus-telemetryd /usr/local/bin/isurus-telemetryd
+COPY --from=builder --chmod=0555 /src/bin/isurus-searchd    /usr/local/bin/isurus-searchd
+COPY --from=builder --chmod=0555 /src/bin/isurus-authd      /usr/local/bin/isurus-authd
+COPY --from=builder --chmod=0555 /src/bin/isurus-mq         /usr/local/bin/isurus-mq
+
+# Designed for: docker run --read-only --tmpfs /tmp -v isurus_data:/var/lib/isurus ...
+USER 10001:10001
+WORKDIR /var/lib/isurus
+
+EXPOSE 8080
+
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/isurus-gateway", "--self-test"]
+
+ENTRYPOINT ["/usr/local/bin/isurus-gateway"]

@@ -1,6 +1,6 @@
-# Production Backend Stack Reference (Waves 1–7)
+# Production Backend Stack Reference (Waves 1–8)
 
-Authoritative engineering index of all 70 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, and full-stack E2E suites) built across Waves 1–7 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
+Authoritative engineering index of all 80 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, turnkey products, SDK, and full-stack E2E suites) built across Waves 1–8 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
 
 ## 1. Strict C99 Compile Baseline
 
@@ -94,6 +94,21 @@ Common optional feature flags:
 | #69 | `runtime/isurus_compress.h` | Pure C99 lossless compression codecs (LZ4-style block, RLE, Varint) |
 | #70 | `tests/test_wave6_distributed_e2e.c` | Wave 6 distributed systems C99 E2E test exercising QUIC v1/HTTP/3/QPACK, WebAuthn Ed25519, distributed lock + fencing tokens, Saga + transactional outbox, MQTT 5.0 + wildcards, AMQP 0-9-1 Basic.Publish, CRDTs + HLC, Bloom/HLL/Latency sketches & Okapi BM25 |
 
+### Wave 8 Tracks (#71–#80)
+
+| Track | Artifact | Responsibility |
+| --- | --- | --- |
+| #71 | `isurus-gateway` | Turnkey edge API gateway (HTTP/2, QUIC/HTTP/3, WebSocket, X.509/SAN mTLS, rate-limit/CB, JWT/JWKS, JSON Schema/RFC 9457, W3C redacted logs) |
+| #72 | `isurus-kv` | Turnkey sharded LSM-tree KV daemon (CRC32C WAL, SSTable compaction, RESP2/RESP3, Ketama/Jump consistent hash, LZ4/Gzip, Raft, leases) |
+| #73 | `isurus-ledgerd` | Turnkey FinTech double-entry ledger daemon (fixed-point `i64`, banker's rounding, idempotency keys, overdraft guards, trial balance, Saga/outbox) |
+| #74 | `isurus-telemetryd` | Turnkey observability & TSDB daemon (Gorilla/DoD compression, range queries, rollups, Prometheus metrics, sketches, SSE) |
+| #75 | `isurus-searchd` | Turnkey full-text & geospatial search daemon (Okapi BM25, Geohash, Haversine K-NN radius search, deterministic feature flags) |
+| #76 | `isurus-authd` | Turnkey identity & policy daemon (OAuth 2.0/OIDC PKCE/TOTP, WebAuthn/FIDO2 Ed25519, JWT/JWKS, X.509 DER/PEM, RBAC/ABAC) |
+| #77 | `isurus-mq` | Turnkey multi-protocol broker (NATS, Kafka RecordBatch v2, MQTT 3.1.1/5.0, AMQP 0-9-1, priority jobs/DLQ/cron, CRDTs) |
+| #78 | `runtime/isurus_stack.h` | Single-include umbrella SDK exposing the Waves 1–7 production backend runtime headers |
+| #79 | `Makefile.products` / packaging | Turnkey product build targets, Docker & systemd hardening templates (see `docs/PRODUCTS.md`) |
+| #80 | `tests/test_wave7_storage_fintech_e2e.c` + `docs/PRODUCTS.md` | Wave 7 storage/security/FinTech C99 E2E test exercising X.509 v3 DER/PEM + SAN wildcard, JSON Schema/Patch/RFC 9457, Feature Flags, Ketama/Jump consistent hashing, Geohash + Haversine, double-entry ledger + banker's rounding, LZ4/Gzip, CRC32C WAL/LSM-KV & Gorilla TSDB rollups; plus full product suite catalog |
+
 Existing security/PQC/SIMD headers retained alongside the stack: `runtime/isurus_ed25519.h`, `runtime/isurus_mlkem.h`, `runtime/isurus_mldsa.h`, `runtime/isurus_xwing.h`, `runtime/isurus_xwing_core.h`, `runtime/isurus_hybrid_sig.h`, `runtime/isurus_hybrid_sig_core.h`, `runtime/isurus_simd.h`.
 
 ## 3. Pure `.isr` Backend Packages (`packages/`)
@@ -156,6 +171,9 @@ cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runti
 
 # Wave 7 #70 Wave 6 distributed systems E2E test (ASan + UBSan)
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_wave6_distributed_e2e.c -o /tmp/test_wave6_distributed_e2e && /tmp/test_wave6_distributed_e2e && rm -f /tmp/test_wave6_distributed_e2e
+
+# Wave 8 #80 Wave 7 storage/security/FinTech E2E test (ASan + UBSan, no -lm)
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_wave7_storage_fintech_e2e.c -o /tmp/test_wave7_storage_fintech_e2e && /tmp/test_wave7_storage_fintech_e2e && rm -f /tmp/test_wave7_storage_fintech_e2e
 
 # Workspace test CLI on a root manifest
 isurus test --workspace --manifest isurus.toml

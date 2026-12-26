@@ -186,7 +186,7 @@ static inline void isurus_oauth_store_be64(uint8_t *p, uint64_t v) {
 
 /* ── SHA-1 (FIPS 180-4) ──────────────────────────────────────────────────── */
 
-static inline void isurus_oauth_sha1_transform(uint32_t state[5], const uint8_t block[64]) {
+static inline void isurus_oauth_sha1_transform(uint32_t state[5], const uint8_t *block) {
     uint32_t w[80];
     for (int i = 0; i < 16; i++) {
         w[i] = isurus_oauth_load_be32(block + (size_t)i * 4U);

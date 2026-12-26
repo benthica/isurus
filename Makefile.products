@@ -1,0 +1,70 @@
+# Zero-dependency ISO C99 build system for Isurus Wave 8 product daemons.
+# Usage:
+#   make -f Makefile.products all
+#   make -f Makefile.products test
+#   make -f Makefile.products test-asan
+#   make -f Makefile.products clean
+#   make -f Makefile.products bin/isurus-gateway
+
+CC      ?= cc
+CFLAGS  ?= -std=c99 -O2 -Wall -Wextra -Werror -pthread -I runtime
+LDFLAGS ?=
+
+ASAN_CFLAGS ?= -std=c99 -O1 -g -Wall -Wextra -Werror -pthread \
+               -fsanitize=address,undefined -fno-omit-frame-pointer -I runtime
+ASAN_DIR    ?= $(BIN_DIR)/asan
+
+BIN_DIR ?= bin
+
+PRODUCTS := gateway kv ledgerd telemetryd searchd authd mq
+BINARIES := $(addprefix $(BIN_DIR)/isurus-,$(PRODUCTS))
+
+.PHONY: all clean test test-asan
+
+all: $(BINARIES)
+
+$(BIN_DIR):
+	@mkdir -p $(BIN_DIR)
+
+$(ASAN_DIR):
+	@mkdir -p $(ASAN_DIR)
+
+# Per-product binary targets (zero -lm, zero external libraries).
+# Each product lives in products/isurus-<name>/ with a main.c entrypoint.
+define PRODUCT_RULE
+$(BIN_DIR)/isurus-$(1): | $(BIN_DIR)
+	$$(CC) $$(CFLAGS) -I products/isurus-$(1) -o $$@ $$(wildcard products/isurus-$(1)/main.c) $$(filter-out products/isurus-$(1)/test_%.c products/isurus-$(1)/main.c,$$(wildcard products/isurus-$(1)/*.c)) $$(LDFLAGS)
+endef
+
+$(foreach p,$(PRODUCTS),$(eval $(call PRODUCT_RULE,$(p))))
+
+# Run --self-test on every built product binary.
+test: all
+	@set -e; \
+	for bin in $(BINARIES); do \
+		echo "[self-test] $$bin --self-test"; \
+		"$$bin" --self-test; \
+	done
+
+# Build and run each product's test_*.c suite under ASan + UBSan.
+test-asan: | $(ASAN_DIR)
+	@set -e; \
+	for p in $(PRODUCTS); do \
+		found=0; \
+		for t in products/isurus-$$p/test_*.c; do \
+			[ -f "$$t" ] || continue; \
+			found=1; \
+			base=$$(basename "$$t" .c); \
+			out="$(ASAN_DIR)/isurus-$$p-$$base"; \
+			echo "[asan-build] $$t -> $$out"; \
+			$(CC) $(ASAN_CFLAGS) -I "products/isurus-$$p" -o "$$out" "$$t" $(LDFLAGS); \
+			echo "[asan-run]   $$out"; \
+			"$$out"; \
+		done; \
+		if [ "$$found" -eq 0 ]; then \
+			echo "[asan-skip]  products/isurus-$$p (no test_*.c found)"; \
+		fi; \
+	done
+
+clean:
+	@rm -rf $(BIN_DIR)
