@@ -1,0 +1,10 @@
+[package]
+name = "isurus_saas_api"
+version = "0.1.0"
+entry = "src/main.isr"
+
+[policy]
+allow = ["IO", "Env"]
+deny = ["Proc", "FS.Read", "FS.Write", "Net.Http", "Net.Https", "Net.Listen", "FFI"]
+allow_env = ["SAAS_API_NAME", "SAAS_DEFAULT_LIMIT"]
+allow_cmds = []

@@ -243,11 +243,33 @@ pub fn analyze_module_hints(text: &str) -> Vec<FnHintInfo> {
                 let sig_tail = text[rparen + 1..open_idx].trim();
                 let (ret_ty, declared_uses) = if let Some(arrow) = sig_tail.find("->") {
                     let after_arrow = sig_tail[arrow + 2..].trim();
-                    let ret_end = after_arrow
-                        .find("uses")
-                        .or_else(|| after_arrow.find("pre"))
-                        .or_else(|| after_arrow.find("post"))
-                        .unwrap_or(after_arrow.len());
+                    let find_clause = |s: &str, kw: &str| -> Option<usize> {
+                        let mut from = 0;
+                        while let Some(rel) = s[from..].find(kw) {
+                            let idx = from + rel;
+                            let end = idx + kw.len();
+                            let prev_ok = idx == 0
+                                || (!s.as_bytes()[idx - 1].is_ascii_alphanumeric()
+                                    && s.as_bytes()[idx - 1] != b'_');
+                            let next_ok = end == s.len()
+                                || (!s.as_bytes()[end].is_ascii_alphanumeric()
+                                    && s.as_bytes()[end] != b'_');
+                            if prev_ok && next_ok {
+                                return Some(idx);
+                            }
+                            from = idx + 1;
+                        }
+                        None
+                    };
+                    let ret_end = [
+                        find_clause(after_arrow, "uses"),
+                        find_clause(after_arrow, "pre"),
+                        find_clause(after_arrow, "post"),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .unwrap_or(after_arrow.len());
                     (
                         after_arrow[..ret_end].trim().to_string(),
                         parse_uses_clause(&after_arrow[ret_end..]),

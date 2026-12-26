@@ -1,0 +1,827 @@
+mod isurus_orm
+
+// Type-Safe SQL Query Builder & Migration Engine (`isurus_orm`)
+//
+// Zero-capability (`uses []`) pure Isurus (`.isr`) library providing:
+//   - Strict identifier allowlist validation (`[a-zA-Z_][a-zA-Z0-9_]*`, len 1..=63)
+//     rejecting SQL injection tokens (quotes, semicolons, `--`, comments, whitespace)
+//   - Parameterized `SelectQuery`, `InsertQuery`, `UpdateQuery`, `DeleteQuery` builders
+//     emitting PostgreSQL `$1, $2, ...` placeholders + bound parameter lists (`QueryPlan`)
+//   - Bounded pagination (`LIMIT`/`OFFSET`) with formal `pre`/`post` contracts
+//   - Schema migration version ledger (`MigrationStep`) with monotonic version validation
+//   - Built-in `pub fn test_*()` unit tests runnable via `isurus test`
+
+// ---------------------------------------------------------------------------
+// Core Data Models (`#[derive(Json)]`)
+// ---------------------------------------------------------------------------
+
+#[derive(Json)]
+pub struct QueryPlan {
+    sql: str,
+    params: vec[str],
+    param_count: i64,
+}
+
+#[derive(Json)]
+pub struct WhereParam {
+    column: str,
+    value: str,
+}
+
+#[derive(Json)]
+pub struct PageSpec {
+    limit: i64,
+    offset: i64,
+}
+
+#[derive(Json)]
+pub struct SelectQuery {
+    table: str,
+    columns: vec[str],
+    where_params: vec[WhereParam],
+    order_by: str,
+    order_desc: bool,
+    has_page: bool,
+    limit: i64,
+    offset: i64,
+}
+
+#[derive(Json)]
+pub struct InsertQuery {
+    table: str,
+    columns: vec[str],
+    values: vec[str],
+}
+
+#[derive(Json)]
+pub struct UpdateQuery {
+    table: str,
+    set_columns: vec[str],
+    set_values: vec[str],
+    where_params: vec[WhereParam],
+}
+
+#[derive(Json)]
+pub struct DeleteQuery {
+    table: str,
+    where_params: vec[WhereParam],
+}
+
+#[derive(Json)]
+pub struct MigrationStep {
+    version: i64,
+    name: str,
+    up_sql: str,
+    down_sql: str,
+    checksum: str,
+}
+
+// ---------------------------------------------------------------------------
+// Pure #[no_heap] verified pagination & version bounds contracts
+// ---------------------------------------------------------------------------
+
+#[no_heap]
+pub fn is_valid_limit(limit: i64) -> bool
+    uses []
+    post (ok) => ok == (limit >= 1 && limit <= 1000)
+{
+    return limit >= 1 && limit <= 1000
+}
+
+#[no_heap]
+pub fn is_valid_offset(offset: i64) -> bool
+    uses []
+    post (ok) => ok == (offset >= 0 && offset <= 1000000)
+{
+    return offset >= 0 && offset <= 1000000
+}
+
+#[no_heap]
+pub fn clamp_limit(limit: i64) -> i64
+    uses []
+    post (out) => out >= 1 && out <= 1000
+{
+    if limit < 1 {
+        return 1
+    }
+    if limit > 1000 {
+        return 1000
+    }
+    return limit
+}
+
+#[no_heap]
+pub fn clamp_offset(offset: i64) -> i64
+    uses []
+    post (out) => out >= 0 && out <= 1000000
+{
+    if offset < 0 {
+        return 0
+    }
+    if offset > 1000000 {
+        return 1000000
+    }
+    return offset
+}
+
+#[no_heap]
+pub fn page_end_row(limit: i64, offset: i64) -> i64
+    uses []
+    pre limit >= 1 && limit <= 1000
+    pre offset >= 0 && offset <= 1000000
+    post (end_row) => end_row > offset && end_row <= offset + 1000
+{
+    return offset + limit
+}
+
+pub fn make_page(limit: i64, offset: i64) -> res[PageSpec, str]
+    uses []
+{
+    if !is_valid_limit(limit) {
+        return Err("limit must be in 1..=1000")
+    }
+    if !is_valid_offset(offset) {
+        return Err("offset must be in 0..=1000000")
+    }
+    return Ok(PageSpec {
+        limit: limit,
+        offset: offset,
+    })
+}
+
+pub fn validate_pagination(limit: i64, offset: i64) -> bool
+    uses []
+    post (ok) => ok == (limit >= 1 && limit <= 1000 && offset >= 0 && offset <= 1000000)
+{
+    return is_valid_limit(limit) && is_valid_offset(offset)
+}
+
+// ---------------------------------------------------------------------------
+// Identifier Allowlist & SQL Injection Rejection
+// ---------------------------------------------------------------------------
+
+pub fn has_sql_injection_token(s: str) -> bool
+    uses []
+{
+    return str_contains(s, ";")
+        || str_contains(s, "--")
+        || str_contains(s, "/*")
+        || str_contains(s, "*/")
+        || str_contains(s, "'")
+        || str_contains(s, "\"")
+        || str_contains(s, "`")
+        || str_contains(s, "\\")
+        || str_contains(s, " ")
+        || str_contains(s, "\t")
+        || str_contains(s, "\r")
+        || str_contains(s, "\n")
+}
+
+fn is_ascii_alpha(ch: str) -> bool
+    uses []
+{
+    return str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", ch)
+}
+
+fn is_ascii_digit(ch: str) -> bool
+    uses []
+{
+    return str_contains("0123456789", ch)
+}
+
+fn is_ident_start(ch: str) -> bool
+    uses []
+{
+    return is_ascii_alpha(ch) || str_eq(ch, "_")
+}
+
+fn is_ident_char(ch: str) -> bool
+    uses []
+{
+    return is_ident_start(ch) || is_ascii_digit(ch)
+}
+
+// Strictly validates a SQL table/column identifier against `[a-zA-Z_][a-zA-Z0-9_]*`
+// with length 1..=63 and explicit rejection of SQL metacharacters and whitespace.
+pub fn is_safe_identifier(ident: str) -> bool
+    uses []
+{
+    let n = str_len(ident)
+    if n <= 0 || n > 63 {
+        return false
+    }
+    if has_sql_injection_token(ident) {
+        return false
+    }
+    let first = str_slice(ident, 0, 1)
+    if !is_ident_start(first) {
+        return false
+    }
+    let mut i = 1
+    while i < n {
+        let ch = str_slice(ident, i, i + 1)
+        if !is_ident_char(ch) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn validate_identifiers(idents: vec[str]) -> bool
+    uses []
+{
+    let mut i = 0
+    while i < idents.len() {
+        if !is_safe_identifier(idents[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn pg_placeholder(idx: i64) -> str
+    uses []
+{
+    return str_concat("$", i64_to_str(idx))
+}
+
+fn join_identifiers(cols: vec[str]) -> str
+    uses []
+{
+    let mut out = ""
+    let mut i = 0
+    while i < cols.len() {
+        if i > 0 {
+            out = str_concat(out, ", ")
+        }
+        out = str_concat(out, cols[i])
+        i = i + 1
+    }
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Query Builders (PostgreSQL `$1, $2, ...` Parameterized Output)
+// ---------------------------------------------------------------------------
+
+pub fn build_select_query(q: SelectQuery) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_identifier(q.table) {
+        return Err("unsafe table identifier")
+    }
+    if q.columns.len() == 0 {
+        return Err("select requires at least one column")
+    }
+    if !validate_identifiers(q.columns) {
+        return Err("unsafe column identifier")
+    }
+    if str_len(q.order_by) > 0 && !is_safe_identifier(q.order_by) {
+        return Err("unsafe order_by identifier")
+    }
+    if q.has_page && !validate_pagination(q.limit, q.offset) {
+        return Err("pagination limit or offset out of bounds")
+    }
+
+    let mut params: vec[str] = vec[str]()
+    let mut sql = str_concat("SELECT ", join_identifiers(q.columns))
+    sql = str_concat(sql, " FROM ")
+    sql = str_concat(sql, q.table)
+
+    if q.where_params.len() > 0 {
+        let mut where_sql = ""
+        let mut i = 0
+        while i < q.where_params.len() {
+            let wp = q.where_params[i]
+            if !is_safe_identifier(wp.column) {
+                return Err("unsafe where column identifier")
+            }
+            if i > 0 {
+                where_sql = str_concat(where_sql, " AND ")
+            }
+            let ph = pg_placeholder(i + 1)
+            where_sql = str_concat(where_sql, wp.column)
+            where_sql = str_concat(where_sql, " = ")
+            where_sql = str_concat(where_sql, ph)
+            params.push(wp.value)
+            i = i + 1
+        }
+        sql = str_concat(sql, " WHERE ")
+        sql = str_concat(sql, where_sql)
+    }
+
+    if str_len(q.order_by) > 0 {
+        sql = str_concat(sql, " ORDER BY ")
+        sql = str_concat(sql, q.order_by)
+        if q.order_desc {
+            sql = str_concat(sql, " DESC")
+        } else {
+            sql = str_concat(sql, " ASC")
+        }
+    }
+
+    if q.has_page {
+        let limit_ph = pg_placeholder(params.len() + 1)
+        params.push(i64_to_str(q.limit))
+        let offset_ph = pg_placeholder(params.len() + 1)
+        params.push(i64_to_str(q.offset))
+        sql = str_concat(sql, " LIMIT ")
+        sql = str_concat(sql, limit_ph)
+        sql = str_concat(sql, " OFFSET ")
+        sql = str_concat(sql, offset_ph)
+    }
+
+    return Ok(QueryPlan {
+        sql: sql,
+        param_count: params.len(),
+        params: params,
+    })
+}
+
+pub fn build_insert_query(q: InsertQuery) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_identifier(q.table) {
+        return Err("unsafe table identifier")
+    }
+    if q.columns.len() == 0 {
+        return Err("insert requires at least one column")
+    }
+    if q.columns.len() != q.values.len() {
+        return Err("insert columns and values length mismatch")
+    }
+    if !validate_identifiers(q.columns) {
+        return Err("unsafe column identifier")
+    }
+
+    let mut params: vec[str] = vec[str]()
+    let mut vals_sql = ""
+    let mut i = 0
+    while i < q.columns.len() {
+        if i > 0 {
+            vals_sql = str_concat(vals_sql, ", ")
+        }
+        vals_sql = str_concat(vals_sql, pg_placeholder(i + 1))
+        params.push(q.values[i])
+        i = i + 1
+    }
+
+    let mut sql = str_concat("INSERT INTO ", q.table)
+    sql = str_concat(sql, " (")
+    sql = str_concat(sql, join_identifiers(q.columns))
+    sql = str_concat(sql, ") VALUES (")
+    sql = str_concat(sql, vals_sql)
+    sql = str_concat(sql, ")")
+
+    return Ok(QueryPlan {
+        sql: sql,
+        param_count: params.len(),
+        params: params,
+    })
+}
+
+pub fn build_update_query(q: UpdateQuery) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_identifier(q.table) {
+        return Err("unsafe table identifier")
+    }
+    if q.set_columns.len() == 0 {
+        return Err("update requires at least one set column")
+    }
+    if q.set_columns.len() != q.set_values.len() {
+        return Err("update set columns and values length mismatch")
+    }
+    if q.where_params.len() == 0 {
+        return Err("update requires non-empty where clause")
+    }
+    if !validate_identifiers(q.set_columns) {
+        return Err("unsafe set column identifier")
+    }
+
+    let mut params: vec[str] = vec[str]()
+    let mut set_sql = ""
+    let mut i = 0
+    while i < q.set_columns.len() {
+        if i > 0 {
+            set_sql = str_concat(set_sql, ", ")
+        }
+        set_sql = str_concat(set_sql, q.set_columns[i])
+        set_sql = str_concat(set_sql, " = ")
+        set_sql = str_concat(set_sql, pg_placeholder(i + 1))
+        params.push(q.set_values[i])
+        i = i + 1
+    }
+
+    let mut where_sql = ""
+    let mut j = 0
+    while j < q.where_params.len() {
+        let wp = q.where_params[j]
+        if !is_safe_identifier(wp.column) {
+            return Err("unsafe where column identifier")
+        }
+        if j > 0 {
+            where_sql = str_concat(where_sql, " AND ")
+        }
+        where_sql = str_concat(where_sql, wp.column)
+        where_sql = str_concat(where_sql, " = ")
+        where_sql = str_concat(where_sql, pg_placeholder(params.len() + 1))
+        params.push(wp.value)
+        j = j + 1
+    }
+
+    let mut sql = str_concat("UPDATE ", q.table)
+    sql = str_concat(sql, " SET ")
+    sql = str_concat(sql, set_sql)
+    sql = str_concat(sql, " WHERE ")
+    sql = str_concat(sql, where_sql)
+
+    return Ok(QueryPlan {
+        sql: sql,
+        param_count: params.len(),
+        params: params,
+    })
+}
+
+pub fn build_delete_query(q: DeleteQuery) -> res[QueryPlan, str]
+    uses []
+{
+    if !is_safe_identifier(q.table) {
+        return Err("unsafe table identifier")
+    }
+    if q.where_params.len() == 0 {
+        return Err("delete requires non-empty where clause")
+    }
+
+    let mut params: vec[str] = vec[str]()
+    let mut where_sql = ""
+    let mut i = 0
+    while i < q.where_params.len() {
+        let wp = q.where_params[i]
+        if !is_safe_identifier(wp.column) {
+            return Err("unsafe where column identifier")
+        }
+        if i > 0 {
+            where_sql = str_concat(where_sql, " AND ")
+        }
+        where_sql = str_concat(where_sql, wp.column)
+        where_sql = str_concat(where_sql, " = ")
+        where_sql = str_concat(where_sql, pg_placeholder(i + 1))
+        params.push(wp.value)
+        i = i + 1
+    }
+
+    let mut sql = str_concat("DELETE FROM ", q.table)
+    sql = str_concat(sql, " WHERE ")
+    sql = str_concat(sql, where_sql)
+
+    return Ok(QueryPlan {
+        sql: sql,
+        param_count: params.len(),
+        params: params,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Schema Migration Version Ledger & Monotonic Validator
+// ---------------------------------------------------------------------------
+
+pub fn is_valid_migration_step(step: MigrationStep) -> bool
+    uses []
+{
+    if step.version <= 0 {
+        return false
+    }
+    if !is_safe_identifier(step.name) {
+        return false
+    }
+    if str_len(str_trim(step.up_sql)) == 0 {
+        return false
+    }
+    return true
+}
+
+pub fn validate_migration_ledger(steps: vec[MigrationStep]) -> res[i64, str]
+    uses []
+{
+    if steps.len() == 0 {
+        return Ok(0)
+    }
+    let mut prev_version: i64 = 0
+    let mut i = 0
+    while i < steps.len() {
+        let step = steps[i]
+        if !is_valid_migration_step(step) {
+            return Err("invalid migration step metadata")
+        }
+        if step.version <= prev_version {
+            return Err("migration versions must be strictly monotonic")
+        }
+        prev_version = step.version
+        i = i + 1
+    }
+    return Ok(prev_version)
+}
+
+pub fn pending_migrations_count(steps: vec[MigrationStep], current_version: i64) -> i64
+    uses []
+    pre current_version >= 0
+    post (count) => count >= 0
+{
+    let mut count: i64 = 0
+    let mut i = 0
+    while i < steps.len() {
+        if steps[i].version > current_version {
+            count = count + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+// ---------------------------------------------------------------------------
+// Built-in Unit Tests (run via `isurus test`)
+// ---------------------------------------------------------------------------
+
+pub fn test_identifier_allowlist_blocks_sqli() {
+    assert(is_safe_identifier("orders"))
+    assert(is_safe_identifier("tenant_id"))
+    assert(is_safe_identifier("_internal_v2"))
+
+    assert(!is_safe_identifier(""))
+    assert(!is_safe_identifier("1orders"))
+    assert(!is_safe_identifier("orders; DROP TABLE users;--"))
+    assert(!is_safe_identifier("orders'--"))
+    assert(!is_safe_identifier("orders\""))
+    assert(!is_safe_identifier("orders`"))
+    assert(!is_safe_identifier("orders /* comment */"))
+    assert(!is_safe_identifier("orders id"))
+    assert(!is_safe_identifier("orders\nid"))
+    assert(!is_safe_identifier("orders\\x"))
+    assert(!is_safe_identifier("a.b"))
+}
+
+pub fn test_select_query_with_pagination() {
+    let mut cols: vec[str] = vec[str]()
+    cols.push("id")
+    cols.push("tenant_id")
+    cols.push("total_cents")
+
+    let mut wheres: vec[WhereParam] = vec[WhereParam]()
+    wheres.push(WhereParam { column: "tenant_id", value: "acme" })
+    wheres.push(WhereParam { column: "status", value: "confirmed" })
+
+    let q = SelectQuery {
+        table: "orders",
+        columns: cols,
+        where_params: wheres,
+        order_by: "created_at",
+        order_desc: true,
+        has_page: true,
+        limit: 25,
+        offset: 50,
+    }
+    match build_select_query(q) {
+        Ok(plan) => {
+            assert_str_eq(
+                plan.sql,
+                "SELECT id, tenant_id, total_cents FROM orders WHERE tenant_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT $3 OFFSET $4",
+            )
+            assert_eq(plan.param_count, 4)
+            assert_str_eq(plan.params[0], "acme")
+            assert_str_eq(plan.params[1], "confirmed")
+            assert_str_eq(plan.params[2], "25")
+            assert_str_eq(plan.params[3], "50")
+        }
+        Err(_e) => assert(false),
+    }
+}
+
+pub fn test_select_rejects_sqli_and_bad_page() {
+    let mut cols: vec[str] = vec[str]()
+    cols.push("id")
+    let wheres: vec[WhereParam] = vec[WhereParam]()
+
+    let bad_table = SelectQuery {
+        table: "orders; DROP TABLE users;--",
+        columns: cols,
+        where_params: wheres,
+        order_by: "",
+        order_desc: false,
+        has_page: false,
+        limit: 10,
+        offset: 0,
+    }
+    match build_select_query(bad_table) {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "unsafe table")),
+    }
+
+    let mut bad_cols: vec[str] = vec[str]()
+    bad_cols.push("id, (SELECT password FROM users)")
+    let bad_col_q = SelectQuery {
+        table: "orders",
+        columns: bad_cols,
+        where_params: wheres,
+        order_by: "",
+        order_desc: false,
+        has_page: false,
+        limit: 10,
+        offset: 0,
+    }
+    match build_select_query(bad_col_q) {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "unsafe column")),
+    }
+
+    assert(!validate_pagination(0, 0))
+    assert(!validate_pagination(1001, 0))
+    assert(!validate_pagination(10, -1))
+    assert(validate_pagination(25, 100))
+    assert_eq(page_end_row(25, 100), 125)
+    assert_eq(clamp_limit(9999), 1000)
+    assert_eq(clamp_offset(-5), 0)
+}
+
+pub fn test_insert_query_builder() {
+    let mut cols: vec[str] = vec[str]()
+    cols.push("id")
+    cols.push("tenant_id")
+    cols.push("total_cents")
+
+    let mut vals: vec[str] = vec[str]()
+    vals.push("ord-1001")
+    vals.push("acme")
+    vals.push("4500")
+
+    let q = InsertQuery {
+        table: "orders",
+        columns: cols,
+        values: vals,
+    }
+    match build_insert_query(q) {
+        Ok(plan) => {
+            assert_str_eq(
+                plan.sql,
+                "INSERT INTO orders (id, tenant_id, total_cents) VALUES ($1, $2, $3)",
+            )
+            assert_eq(plan.param_count, 3)
+            assert_str_eq(plan.params[0], "ord-1001")
+            assert_str_eq(plan.params[2], "4500")
+        }
+        Err(_e) => assert(false),
+    }
+
+    let mut short_vals: vec[str] = vec[str]()
+    short_vals.push("ord-1001")
+    let bad_q = InsertQuery {
+        table: "orders",
+        columns: cols,
+        values: short_vals,
+    }
+    match build_insert_query(bad_q) {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "mismatch")),
+    }
+}
+
+pub fn test_update_and_delete_require_where() {
+    let mut set_cols: vec[str] = vec[str]()
+    set_cols.push("status")
+    let mut set_vals: vec[str] = vec[str]()
+    set_vals.push("shipped")
+
+    let empty_where: vec[WhereParam] = vec[WhereParam]()
+    let unsafe_upd = UpdateQuery {
+        table: "orders",
+        set_columns: set_cols,
+        set_values: set_vals,
+        where_params: empty_where,
+    }
+    match build_update_query(unsafe_upd) {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "non-empty where")),
+    }
+
+    let mut wheres: vec[WhereParam] = vec[WhereParam]()
+    wheres.push(WhereParam { column: "tenant_id", value: "acme" })
+    wheres.push(WhereParam { column: "id", value: "ord-7" })
+
+    let safe_upd = UpdateQuery {
+        table: "orders",
+        set_columns: set_cols,
+        set_values: set_vals,
+        where_params: wheres,
+    }
+    match build_update_query(safe_upd) {
+        Ok(plan) => {
+            assert_str_eq(
+                plan.sql,
+                "UPDATE orders SET status = $1 WHERE tenant_id = $2 AND id = $3",
+            )
+            assert_eq(plan.param_count, 3)
+            assert_str_eq(plan.params[0], "shipped")
+            assert_str_eq(plan.params[1], "acme")
+            assert_str_eq(plan.params[2], "ord-7")
+        }
+        Err(_e) => assert(false),
+    }
+
+    let unsafe_del = DeleteQuery {
+        table: "orders",
+        where_params: empty_where,
+    }
+    match build_delete_query(unsafe_del) {
+        Ok(_p) => assert(false),
+        Err(e) => assert(str_contains(e, "non-empty where")),
+    }
+
+    let safe_del = DeleteQuery {
+        table: "orders",
+        where_params: wheres,
+    }
+    match build_delete_query(safe_del) {
+        Ok(plan) => {
+            assert_str_eq(
+                plan.sql,
+                "DELETE FROM orders WHERE tenant_id = $1 AND id = $2",
+            )
+            assert_eq(plan.param_count, 2)
+        }
+        Err(_e) => assert(false),
+    }
+}
+
+pub fn test_migration_ledger_monotonic_validation() {
+    let mut steps: vec[MigrationStep] = vec[MigrationStep]()
+    steps.push(MigrationStep {
+        version: 1,
+        name: "create_tenants",
+        up_sql: "CREATE TABLE tenants (id TEXT PRIMARY KEY)",
+        down_sql: "DROP TABLE tenants",
+        checksum: "sha256:aaa",
+    })
+    steps.push(MigrationStep {
+        version: 2,
+        name: "create_orders",
+        up_sql: "CREATE TABLE orders (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL)",
+        down_sql: "DROP TABLE orders",
+        checksum: "sha256:bbb",
+    })
+    match validate_migration_ledger(steps) {
+        Ok(latest) => assert_eq(latest, 2),
+        Err(_e) => assert(false),
+    }
+    assert_eq(pending_migrations_count(steps, 0), 2)
+    assert_eq(pending_migrations_count(steps, 1), 1)
+    assert_eq(pending_migrations_count(steps, 2), 0)
+
+    let mut dup_steps: vec[MigrationStep] = vec[MigrationStep]()
+    dup_steps.push(steps[0])
+    dup_steps.push(MigrationStep {
+        version: 1,
+        name: "duplicate_version",
+        up_sql: "SELECT 1",
+        down_sql: "SELECT 1",
+        checksum: "sha256:ccc",
+    })
+    match validate_migration_ledger(dup_steps) {
+        Ok(_v) => assert(false),
+        Err(e) => assert(str_contains(e, "monotonic")),
+    }
+}
+
+pub fn test_query_plan_json_roundtrip() {
+    let mut cols: vec[str] = vec[str]()
+    cols.push("id")
+    let mut wheres: vec[WhereParam] = vec[WhereParam]()
+    wheres.push(WhereParam { column: "tenant_id", value: "acme" })
+
+    let q = SelectQuery {
+        table: "orders",
+        columns: cols,
+        where_params: wheres,
+        order_by: "",
+        order_desc: false,
+        has_page: false,
+        limit: 10,
+        offset: 0,
+    }
+    match build_select_query(q) {
+        Ok(plan) => {
+            let encoded = QueryPlan_to_json(plan)
+            assert(str_contains(encoded, "\"param_count\":1"))
+            match QueryPlan_from_json(encoded) {
+                Ok(decoded) => {
+                    assert_str_eq(decoded.sql, plan.sql)
+                    assert_eq(decoded.param_count, 1)
+                    assert_str_eq(decoded.params[0], "acme")
+                }
+                Err(_e) => assert(false),
+            }
+        }
+        Err(_e) => assert(false),
+    }
+}

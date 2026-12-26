@@ -6919,6 +6919,90 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                             format!("{}_push({}, {})", vc, rc, arg_c)
                         }
                     }
+                    (Type::Opt(_), "is_some") | (Type::Opt(_), "is_none") => {
+                        let neg = if method == "is_none" { "!" } else { "" };
+                        if self.is_managed_ty(&recv_ty) && !Self::is_borrowed_alias(&receiver.kind) {
+                            let recv_c = self.c_type(&recv_ty);
+                            let ttmp = self.fresh_tmp("opt_chk");
+                            let rtmp = self.fresh_tmp("opt_b");
+                            prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                            prelude.push_str(&format!("{pad}bool {rtmp} = {neg}{ttmp}.is_some;\n"));
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                            rtmp
+                        } else {
+                            format!("({neg}({}).is_some)", rc)
+                        }
+                    }
+                    (Type::Res(_, _), "is_ok") | (Type::Res(_, _), "is_err") => {
+                        let neg = if method == "is_err" { "!" } else { "" };
+                        if self.is_managed_ty(&recv_ty) && !Self::is_borrowed_alias(&receiver.kind) {
+                            let recv_c = self.c_type(&recv_ty);
+                            let ttmp = self.fresh_tmp("res_chk");
+                            let rtmp = self.fresh_tmp("res_b");
+                            prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                            prelude.push_str(&format!("{pad}bool {rtmp} = {neg}{ttmp}.is_ok;\n"));
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                            rtmp
+                        } else {
+                            format!("({neg}({}).is_ok)", rc)
+                        }
+                    }
+                    (Type::Opt(elem), "unwrap_or") => {
+                        let recv_c = self.c_type(&recv_ty);
+                        let elem_c = self.c_type(elem);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let elem_managed = self.is_managed_ty(elem);
+                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let ttmp = self.fresh_tmp("opt_uwo");
+                        let rtmp = self.fresh_tmp("opt_val");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{elem_c} {rtmp};\n"));
+                        let ok_val = if elem_managed && (recv_owned || Self::is_borrowed_alias(&receiver.kind)) {
+                            format!("{elem_c}_inc({ttmp}.value)")
+                        } else {
+                            format!("{ttmp}.value")
+                        };
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_some) {{\n{pad}    {rtmp} = {ok_val};\n{pad}}} else {{\n"));
+                        let mut def_prelude = String::new();
+                        let mut def_c = self.emit_expr(&args[0], f, indent + 1, &mut def_prelude);
+                        if elem_managed && Self::is_borrowed_alias(&args[0].kind) {
+                            def_c = format!("{elem_c}_inc({def_c})");
+                        }
+                        prelude.push_str(&def_prelude);
+                        prelude.push_str(&format!("{pad}    {rtmp} = {def_c};\n{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Res(ok_ty, _), "unwrap_or") => {
+                        let recv_c = self.c_type(&recv_ty);
+                        let ok_c = self.c_type(ok_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let ok_managed = self.is_managed_ty(ok_ty);
+                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let ttmp = self.fresh_tmp("res_uwo");
+                        let rtmp = self.fresh_tmp("res_val");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{ok_c} {rtmp};\n"));
+                        let ok_val = if ok_managed && (recv_owned || Self::is_borrowed_alias(&receiver.kind)) {
+                            format!("{ok_c}_inc({ttmp}.data.ok)")
+                        } else {
+                            format!("{ttmp}.data.ok")
+                        };
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_ok) {{\n{pad}    {rtmp} = {ok_val};\n{pad}}} else {{\n"));
+                        let mut def_prelude = String::new();
+                        let mut def_c = self.emit_expr(&args[0], f, indent + 1, &mut def_prelude);
+                        if ok_managed && Self::is_borrowed_alias(&args[0].kind) {
+                            def_c = format!("{ok_c}_inc({def_c})");
+                        }
+                        prelude.push_str(&def_prelude);
+                        prelude.push_str(&format!("{pad}    {rtmp} = {def_c};\n{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
                     _ => {
                         if let Some(mangled) = self.type_info.resolved_methods.get(&(f.name.clone(), expr.span)).cloned() {
                             let mut call_args = vec![rc];

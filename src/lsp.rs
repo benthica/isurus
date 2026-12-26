@@ -224,6 +224,34 @@ fn diagnostics_notification(uri: &str, text: &str) -> String {
     )
 }
 
+fn format_fn_signature(f: &crate::ast::FnDecl) -> String {
+    let vis = if f.is_pub { "pub " } else { "" };
+    let tparams = if f.type_params.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", f.type_params.join(", "))
+    };
+    let params: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, p.ty.display()))
+        .collect();
+    let uses_clause = if f.uses.is_empty() {
+        String::new()
+    } else {
+        format!(" uses [{}]", f.uses.join(", "))
+    };
+    format!(
+        "{}fn {}{}({}) -> {}{}",
+        vis,
+        f.name,
+        tparams,
+        params.join(", "),
+        f.ret_ty.display(),
+        uses_clause
+    )
+}
+
 fn format_fn_hover(f: &crate::ast::FnDecl) -> String {
     let caps = if f.uses.is_empty() {
         "pure".to_string()
@@ -235,28 +263,33 @@ fn format_fn_hover(f: &crate::ast::FnDecl) -> String {
         .iter()
         .map(|p| format!("{}: {}", p.name, p.ty.display()))
         .collect();
-    if params.is_empty() {
-        format!(
-            "fn {} ({}) — {} pre, {} post\n\n`fn {}() -> {}`",
-            f.name,
-            caps,
-            f.pre.len(),
-            f.post.len(),
-            f.name,
-            f.ret_ty.display()
-        )
-    } else {
-        format!(
-            "fn {} ({}) — {} pre, {} post\n\n`fn {}({}) -> {}`",
-            f.name,
-            caps,
-            f.pre.len(),
-            f.post.len(),
-            f.name,
-            params.join(", "),
-            f.ret_ty.display()
-        )
+    let heap_tag = if f.is_no_heap { " #[no_heap]" } else { "" };
+    let mut md = format!(
+        "fn {} ({}){} — {} pre, {} post\n\n`fn {}({}) -> {}{}`",
+        f.name,
+        caps,
+        heap_tag,
+        f.pre.len(),
+        f.post.len(),
+        f.name,
+        params.join(", "),
+        f.ret_ty.display(),
+        if f.uses.is_empty() {
+            String::new()
+        } else {
+            format!(" uses [{}]", f.uses.join(", "))
+        }
+    );
+    if !f.pre.is_empty() || !f.post.is_empty() {
+        md.push_str("\n\nContracts:");
+        for p in &f.pre {
+            md.push_str(&format!("\n- `pre`: `{}`", p.raw));
+        }
+        for p in &f.post {
+            md.push_str(&format!("\n- `post({})`: `{}`", p.result_name, p.raw));
+        }
     }
+    md
 }
 
 fn format_fn_hover_with_v31(f: &crate::ast::FnDecl, text: &str) -> String {
@@ -280,26 +313,84 @@ fn hover_info(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Opti
                 return Some(format_fn_hover_with_v31(f, text));
             }
         }
+        for imp in &module.impls {
+            for m in &imp.methods {
+                if m.name == ident {
+                    return Some(format!(
+                        "impl {} for {}\n\n{}",
+                        imp.trait_name,
+                        imp.target_ty.display(),
+                        format_fn_hover(m)
+                    ));
+                }
+            }
+        }
         for s in &module.structs {
             if s.name == ident {
                 let kind = if s.is_linear { "linear struct" } else { "struct" };
+                let tparams = if s.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", s.type_params.join(", "))
+                };
                 let fields: Vec<String> = s
                     .fields
                     .iter()
                     .map(|fd| format!("{}: {}", fd.name, fd.ty.display()))
                     .collect();
-                return Some(format!("{} {} {{ {} }}", kind, s.name, fields.join(", ")));
+                return Some(format!(
+                    "{} {}{} {{ {} }}",
+                    kind,
+                    s.name,
+                    tparams,
+                    fields.join(", ")
+                ));
             }
         }
         for e in &module.enums {
             if e.name == ident {
-                let vars: Vec<String> = e.variants.iter().map(|v| v.name.clone()).collect();
-                return Some(format!("enum {} {{ {} }}", e.name, vars.join(", ")));
+                let tparams = if e.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", e.type_params.join(", "))
+                };
+                let vars: Vec<String> = e
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        if let Some(ref p) = v.payload {
+                            format!("{}({})", v.name, p.display())
+                        } else {
+                            v.name.clone()
+                        }
+                    })
+                    .collect();
+                return Some(format!("enum {}{} {{ {} }}", e.name, tparams, vars.join(", ")));
             }
         }
         for t in &module.traits {
             if t.name == ident {
-                return Some(format!("trait {} ({} methods)", t.name, t.methods.len()));
+                let meths: Vec<String> = t.methods.iter().map(|m| m.name.clone()).collect();
+                if meths.is_empty() {
+                    return Some(format!("trait {} (0 methods)", t.name));
+                }
+                return Some(format!(
+                    "trait {} ({} methods): {}",
+                    t.name,
+                    t.methods.len(),
+                    meths.join(", ")
+                ));
+            }
+        }
+        for e in &module.enums {
+            for v in &e.variants {
+                if v.name == ident {
+                    return if let Some(ref p) = v.payload {
+                        Some(format!("variant {}::{}({})", e.name, v.name, p.display()))
+                    } else {
+                        Some(format!("variant {}::{}", e.name, v.name))
+                    };
+                }
             }
         }
     }
@@ -358,6 +449,17 @@ fn definition_line_col(
             ));
         }
     }
+    for imp in &module.impls {
+        for m in &imp.methods {
+            if m.name == ident {
+                return Some((
+                    m.span.line.saturating_sub(1),
+                    m.span.col.saturating_sub(1),
+                    ident.len(),
+                ));
+            }
+        }
+    }
     for s in &module.structs {
         if s.name == ident {
             return Some((
@@ -383,6 +485,17 @@ fn definition_line_col(
                 t.span.col.saturating_sub(1),
                 ident.len(),
             ));
+        }
+    }
+    for e in &module.enums {
+        for v in &e.variants {
+            if v.name == ident {
+                return Some((
+                    v.span.line.saturating_sub(1),
+                    v.span.col.saturating_sub(1),
+                    ident.len(),
+                ));
+            }
         }
     }
     None
@@ -423,24 +536,96 @@ fn document_symbols_json(uri: &str, text: &str) -> String {
     for f in &module.functions {
         push_sym(&mut items, &f.name, 12, f.span);
     }
+    for imp in &module.impls {
+        for m in &imp.methods {
+            let full_name = format!("{}.{}", imp.target_ty.display(), m.name);
+            push_sym(&mut items, &full_name, 6, m.span);
+        }
+    }
     format!("[{}]", items.join(","))
 }
 
 const ISURUS_KEYWORDS: &[&str] = &[
-    "mod", "import", "pub", "struct", "enum", "fn", "uses", "pre", "post", "let", "mut", "if",
-    "else", "while", "for", "in", "match", "scope", "spawn", "return", "continue", "break", "true",
-    "false", "Some", "None", "Ok", "Err",
+    "mod", "import", "pub", "struct", "linear", "enum", "trait", "impl", "extern", "fn", "uses",
+    "pre", "post", "invariant", "let", "mut", "if", "else", "while", "for", "in", "match",
+    "scope", "spawn", "mock", "return", "continue", "break", "true", "false", "Some", "None",
+    "Ok", "Err",
 ];
 
 const ISURUS_TYPES: &[&str] = &[
-    "i64", "u8", "u32", "u64", "f32", "f64", "bool", "str", "unit", "bytes", "tensor", "secret",
-    "untrusted", "canary", "uncertain", "opt", "res", "vec", "map",
+    "i64", "u8", "u32", "u64", "f32", "f64", "bool", "str", "unit", "ptr", "bytes", "tensor",
+    "secret", "untrusted", "canary", "uncertain", "opt", "res", "vec", "chan", "map",
 ];
+
+fn is_type_completion_context(text: &str, line_zero: usize, char_zero: usize) -> bool {
+    let Some(line) = text.lines().nth(line_zero) else {
+        return false;
+    };
+    let end = char_zero.min(line.len());
+    let before = line[..end].trim_end();
+    // Trim trailing identifier chars being typed
+    let before_ident = before.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    let trimmed = before_ident.trim_end();
+    (trimmed.ends_with(':') && !trimmed.ends_with("::")) || trimmed.ends_with("->")
+}
 
 fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> String {
     let prefix = word_at(text, line_zero, char_zero).unwrap_or_default();
     let matches_prefix = |label: &str| prefix.is_empty() || label.starts_with(&prefix);
+    let type_ctx = is_type_completion_context(text, line_zero, char_zero);
     let mut items = Vec::new();
+    let module = lexer::tokenize(uri, text)
+        .and_then(|t| parser::parse_module(uri, &t))
+        .ok();
+
+    let push_types_and_decls = |items: &mut Vec<String>| {
+        for ty in ISURUS_TYPES {
+            if matches_prefix(ty) {
+                items.push(format!(
+                    "{{\"label\":\"{}\",\"kind\":25}}",
+                    json_escape(ty)
+                ));
+            }
+        }
+        if let Some(ref m) = module {
+            for s in &m.structs {
+                if matches_prefix(&s.name) {
+                    let detail = format!("struct ({} fields)", s.fields.len());
+                    items.push(format!(
+                        "{{\"label\":\"{}\",\"kind\":22,\"detail\":\"{}\"}}",
+                        json_escape(&s.name),
+                        json_escape(&detail)
+                    ));
+                }
+            }
+            for e in &m.enums {
+                if matches_prefix(&e.name) {
+                    let detail = format!("enum ({} variants)", e.variants.len());
+                    items.push(format!(
+                        "{{\"label\":\"{}\",\"kind\":13,\"detail\":\"{}\"}}",
+                        json_escape(&e.name),
+                        json_escape(&detail)
+                    ));
+                }
+            }
+            for t in &m.traits {
+                if matches_prefix(&t.name) {
+                    let detail = format!("trait ({} methods)", t.methods.len());
+                    items.push(format!(
+                        "{{\"label\":\"{}\",\"kind\":8,\"detail\":\"{}\"}}",
+                        json_escape(&t.name),
+                        json_escape(&detail)
+                    ));
+                }
+            }
+        }
+    };
+
+    if type_ctx {
+        push_types_and_decls(&mut items);
+        return format!("[{}]", items.join(","));
+    }
+
     for kw in ISURUS_KEYWORDS {
         if matches_prefix(kw) {
             items.push(format!(
@@ -449,18 +634,11 @@ fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usi
             ));
         }
     }
-    for ty in ISURUS_TYPES {
-        if matches_prefix(ty) {
-            items.push(format!(
-                "{{\"label\":\"{}\",\"kind\":25}}",
-                json_escape(ty)
-            ));
-        }
-    }
-    if let Ok(module) = lexer::tokenize(uri, text).and_then(|t| parser::parse_module(uri, &t)) {
-        for f in &module.functions {
+    push_types_and_decls(&mut items);
+    if let Some(ref m) = module {
+        for f in &m.functions {
             if matches_prefix(&f.name) {
-                let detail = format!("fn({}) -> {}", f.params.len(), f.ret_ty.display());
+                let detail = format_fn_signature(f);
                 items.push(format!(
                     "{{\"label\":\"{}\",\"kind\":3,\"detail\":\"{}\"}}",
                     json_escape(&f.name),
@@ -468,28 +646,28 @@ fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usi
                 ));
             }
         }
-        for s in &module.structs {
-            if matches_prefix(&s.name) {
-                items.push(format!(
-                    "{{\"label\":\"{}\",\"kind\":22}}",
-                    json_escape(&s.name)
-                ));
+        for imp in &m.impls {
+            for method in &imp.methods {
+                if matches_prefix(&method.name) {
+                    let detail = format_fn_signature(method);
+                    items.push(format!(
+                        "{{\"label\":\"{}\",\"kind\":2,\"detail\":\"{}\"}}",
+                        json_escape(&method.name),
+                        json_escape(&detail)
+                    ));
+                }
             }
         }
-        for e in &module.enums {
-            if matches_prefix(&e.name) {
-                items.push(format!(
-                    "{{\"label\":\"{}\",\"kind\":13}}",
-                    json_escape(&e.name)
-                ));
-            }
-        }
-        for t in &module.traits {
-            if matches_prefix(&t.name) {
-                items.push(format!(
-                    "{{\"label\":\"{}\",\"kind\":8}}",
-                    json_escape(&t.name)
-                ));
+        for e in &m.enums {
+            for v in &e.variants {
+                if matches_prefix(&v.name) {
+                    let detail = format!("variant of {}", e.name);
+                    items.push(format!(
+                        "{{\"label\":\"{}\",\"kind\":20,\"detail\":\"{}\"}}",
+                        json_escape(&v.name),
+                        json_escape(&detail)
+                    ));
+                }
             }
         }
     }

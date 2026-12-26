@@ -5904,6 +5904,90 @@ impl<'a> FnChecker<'a> {
                         }
                         Some(Type::Opt(elem.clone()))
                     }
+                    (Type::Opt(_), "is_some") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "opt.is_some() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Opt(_), "is_none") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "opt.is_none() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Opt(elem), "unwrap_or") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "opt.unwrap_or(default) expects 1 argument",
+                            );
+                        } else if let Some(at) = self.check_expr(&args[0], Some(elem)) {
+                            if at != **elem {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "opt.unwrap_or() default must be {}, got {}",
+                                        elem.display(),
+                                        at.display()
+                                    ),
+                                );
+                            }
+                        }
+                        Some((**elem).clone())
+                    }
+                    (Type::Res(_, _), "is_ok") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.is_ok() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Res(_, _), "is_err") => {
+                        if !args.is_empty() {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.is_err() takes 0 arguments",
+                            );
+                        }
+                        Some(Type::Bool)
+                    }
+                    (Type::Res(ok_ty, _), "unwrap_or") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.unwrap_or(default) expects 1 argument",
+                            );
+                        } else if let Some(at) = self.check_expr(&args[0], Some(ok_ty)) {
+                            if at != **ok_ty {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!(
+                                        "res.unwrap_or() default must be {}, got {}",
+                                        ok_ty.display(),
+                                        at.display()
+                                    ),
+                                );
+                            }
+                        }
+                        Some((**ok_ty).clone())
+                    }
                     (Type::Tensor(elem, dims), method) => {
                         let recv_ty_full = recv_ty.clone();
                         let check_i64_arg = |this: &mut Self, arg: &Expr, label: &str| {
