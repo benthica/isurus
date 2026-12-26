@@ -34,6 +34,13 @@ class Isurus < Formula
     bin.install "isurus"
   end
 
+  def caveats
+    <<~EOS
+      `isurus run` and `isurus build` require a C99 compiler (for example,
+      Xcode Command Line Tools on macOS, or `gcc`/`clang` on Linux).
+    EOS
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/isurus --version")
   end

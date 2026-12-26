@@ -15,9 +15,10 @@
   ],
   "keywords": [
     "isurus",
-    "isurus",
+    "isr",
     "compiler",
-    "capabilities"
+    "capabilities",
+    "lsp"
   ],
   "repository": {
     "type": "git",
@@ -55,7 +56,7 @@
     "grammars": [
       {
         "language": "isurus",
-        "scopeName": "source.isr",
+        "scopeName": "source.isurus",
         "path": "./syntaxes/isurus.tmLanguage.json"
       }
     ],

@@ -35,11 +35,15 @@ mod prove;
 mod publish;
 mod registry;
 mod resolver;
+#[allow(dead_code)]
+mod sbom_spdx;
 mod semver;
 mod sha256;
 #[allow(dead_code)]
 mod simd;
 mod tester;
+#[allow(dead_code)]
+mod workspace;
 
 use std::env;
 use std::fs;

@@ -283,6 +283,82 @@ impl<'a> SmtCtx<'a> {
         Ok(sym)
     }
 
+    fn ensure_vec_len_declared(&mut self) -> &'static str {
+        const SYM: &str = "isurus_vec_len";
+        if self.declared_fns.insert(SYM.to_string()) {
+            self.has_uf = true;
+            self.has_int = true;
+            self.decls
+                .push("(declare-fun isurus_vec_len (Int) Int)".to_string());
+            self.decls
+                .push("; vec length non-negativity axiom".to_string());
+            self.decls
+                .push("(assert (forall ((__v Int)) (>= (isurus_vec_len __v) 0)))".to_string());
+        }
+        SYM
+    }
+
+    fn ensure_str_len_declared(&mut self) -> &'static str {
+        const SYM: &str = "isurus_str_len";
+        if self.declared_fns.insert(SYM.to_string()) {
+            self.has_uf = true;
+            self.has_int = true;
+            self.decls
+                .push("(declare-fun isurus_str_len (Int) Int)".to_string());
+            self.decls
+                .push("; str length non-negativity axiom".to_string());
+            self.decls
+                .push("(assert (forall ((__s Int)) (>= (isurus_str_len __s) 0)))".to_string());
+        }
+        SYM
+    }
+
+    fn ensure_vec_get_declared(&mut self) -> &'static str {
+        const SYM: &str = "isurus_vec_get";
+        if self.declared_fns.insert(SYM.to_string()) {
+            self.has_uf = true;
+            self.has_int = true;
+            self.ensure_vec_len_declared();
+            self.decls
+                .push("(declare-fun isurus_vec_get (Int Int) Int)".to_string());
+        }
+        SYM
+    }
+
+    fn ensure_vec_bounds_declared(&mut self) -> &'static str {
+        const SYM: &str = "isurus_vec_in_bounds";
+        if self.declared_fns.insert(SYM.to_string()) {
+            self.has_uf = true;
+            self.has_int = true;
+            self.ensure_vec_len_declared();
+            self.decls
+                .push("; vec bounds predicate axiom".to_string());
+            self.decls.push(
+                "(define-fun isurus_vec_in_bounds ((__v Int) (__i Int)) Bool (and (>= __i 0) (< __i (isurus_vec_len __v))))".to_string(),
+            );
+        }
+        SYM
+    }
+
+    fn ensure_slice_len_declared(&mut self) -> &'static str {
+        const SYM: &str = "isurus_slice_len";
+        if self.declared_fns.insert(SYM.to_string()) {
+            self.has_uf = true;
+            self.has_int = true;
+            self.ensure_vec_len_declared();
+            self.decls
+                .push("(declare-fun isurus_slice_len (Int Int Int) Int)".to_string());
+            self.decls.push(
+                "; slice length & bounds axiom: 0 <= start <= end <= len(v) => slice_len(v, start, end) = end - start"
+                    .to_string(),
+            );
+            self.decls.push(
+                "(assert (forall ((__v Int) (__s Int) (__e Int)) (=> (and (>= __s 0) (<= __s __e) (<= __e (isurus_vec_len __v))) (and (= (isurus_slice_len __v __s __e) (- __e __s)) (>= (isurus_slice_len __v __s __e) 0)))))".to_string(),
+            );
+        }
+        SYM
+    }
+
     fn expr_to_smt(&mut self, expr: &Expr, env: &HashMap<String, String>) -> Result<String, String> {
         match &expr.kind {
             ExprKind::Int(n) => {
@@ -414,6 +490,38 @@ impl<'a> SmtCtx<'a> {
                         _ => {}
                     }
                 }
+                match (callee.as_str(), args.len()) {
+                    ("vec_len", 1) => {
+                        let sym = self.ensure_vec_len_declared();
+                        let v = self.expr_to_smt(&args[0], env)?;
+                        return Ok(format!("({} {})", sym, v));
+                    }
+                    ("str_len", 1) => {
+                        let sym = self.ensure_str_len_declared();
+                        let s = self.expr_to_smt(&args[0], env)?;
+                        return Ok(format!("({} {})", sym, s));
+                    }
+                    ("vec_get", 2) => {
+                        let sym = self.ensure_vec_get_declared();
+                        let v = self.expr_to_smt(&args[0], env)?;
+                        let i = self.expr_to_smt(&args[1], env)?;
+                        return Ok(format!("({} {} {})", sym, v, i));
+                    }
+                    ("slice_len", 3) => {
+                        let sym = self.ensure_slice_len_declared();
+                        let v = self.expr_to_smt(&args[0], env)?;
+                        let s = self.expr_to_smt(&args[1], env)?;
+                        let e = self.expr_to_smt(&args[2], env)?;
+                        return Ok(format!("({} {} {} {})", sym, v, s, e));
+                    }
+                    ("in_bounds", 2) => {
+                        let sym = self.ensure_vec_bounds_declared();
+                        let v = self.expr_to_smt(&args[0], env)?;
+                        let i = self.expr_to_smt(&args[1], env)?;
+                        return Ok(format!("({} {} {})", sym, v, i));
+                    }
+                    _ => {}
+                }
                 let sym = self.ensure_callee_declared(callee)?;
                 let mut smt_args = Vec::with_capacity(args.len());
                 for a in args {
@@ -424,6 +532,30 @@ impl<'a> SmtCtx<'a> {
                 } else {
                     Ok(format!("({} {})", sym, smt_args.join(" ")))
                 }
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => match (method.as_str(), args.len()) {
+                ("len", 0) => {
+                    let sym = self.ensure_vec_len_declared();
+                    let r = self.expr_to_smt(receiver, env)?;
+                    Ok(format!("({} {})", sym, r))
+                }
+                ("get", 1) => {
+                    let sym = self.ensure_vec_get_declared();
+                    let r = self.expr_to_smt(receiver, env)?;
+                    let i = self.expr_to_smt(&args[0], env)?;
+                    Ok(format!("({} {} {})", sym, r, i))
+                }
+                _ => Err("unsupported method call in SMT proof model".to_string()),
+            },
+            ExprKind::Index { object, index } => {
+                let sym = self.ensure_vec_get_declared();
+                let o = self.expr_to_smt(object, env)?;
+                let i = self.expr_to_smt(index, env)?;
+                Ok(format!("({} {} {})", sym, o, i))
             }
             _ => Err("unsupported expression in SMT proof model".to_string()),
         }
@@ -693,11 +825,132 @@ impl<'a> SmtCtx<'a> {
                         "struct field mutation not supported in inductive loop prover".to_string(),
                     );
                 }
-                Stmt::While { .. } | Stmt::For { .. } => {
-                    return Err(
-                        "nested loops are not supported in single-loop inductive verification"
-                            .to_string(),
-                    );
+                Stmt::While {
+                    cond,
+                    invariants,
+                    body,
+                    ..
+                } => {
+                    let mut mutated = Vec::new();
+                    Self::collect_assigned_vars(body, &mut mutated);
+                    if !invariants.is_empty() {
+                        // Summarize nested loop by assuming its invariants and negated guard after havoc.
+                        let mut post_clauses = Vec::new();
+                        for name in &mutated {
+                            let is_real = self.real_vars.contains(name);
+                            let sort = if is_real { self.float_sort() } else { "Int" };
+                            let sym = self.next_fresh("nloop", name);
+                            self.decls.push(format!("(declare-const {} {})", sym, sort));
+                            env.insert(name.clone(), sym);
+                            var_sorts.insert(name.clone(), sort);
+                        }
+                        for inv in invariants {
+                            post_clauses.push(self.expr_to_smt(inv, env)?);
+                        }
+                        let guard_exit = self.expr_to_smt(cond, env)?;
+                        post_clauses.push(format!("(not {})", guard_exit));
+                        self.decls.push(format!(
+                            "; nested while loop summarized via invariant (mutated: {})",
+                            mutated.join(", ")
+                        ));
+                        self.decls
+                            .push(format!("(assert {})", combine_conj(&post_clauses)));
+                    } else {
+                        self.decls.push(format!(
+                            "; nested while loop over-approximated (havoc: {})",
+                            mutated.join(", ")
+                        ));
+                        for name in mutated {
+                            let is_real = self.real_vars.contains(&name);
+                            let sort = if is_real { self.float_sort() } else { "Int" };
+                            let sym = self.next_fresh("nloop", &name);
+                            self.decls.push(format!("(declare-const {} {})", sym, sort));
+                            env.insert(name.clone(), sym);
+                            var_sorts.insert(name, sort);
+                        }
+                    }
+                }
+                Stmt::For {
+                    var,
+                    iter,
+                    invariants,
+                    body,
+                    ..
+                } => {
+                    let mut mutated = Vec::new();
+                    Self::collect_assigned_vars(body, &mut mutated);
+                    if !invariants.is_empty() {
+                        let range_bounds = if let ExprKind::Range {
+                            start,
+                            end,
+                            inclusive,
+                        } = &iter.kind
+                        {
+                            Some((
+                                self.expr_to_smt(start, env)?,
+                                self.expr_to_smt(end, env)?,
+                                *inclusive,
+                            ))
+                        } else {
+                            None
+                        };
+                        let vsym = self.next_fresh("nfor", var);
+                        self.has_int = true;
+                        self.decls.push(format!("(declare-const {} Int)", vsym));
+                        let saved_var = env.insert(var.clone(), vsym.clone());
+                        for name in &mutated {
+                            if name == var {
+                                continue;
+                            }
+                            let is_real = self.real_vars.contains(name);
+                            let sort = if is_real { self.float_sort() } else { "Int" };
+                            let sym = self.next_fresh("nloop", name);
+                            self.decls.push(format!("(declare-const {} {})", sym, sort));
+                            env.insert(name.clone(), sym);
+                            var_sorts.insert(name.clone(), sort);
+                        }
+                        let mut post_clauses = Vec::new();
+                        for inv in invariants {
+                            post_clauses.push(self.expr_to_smt(inv, env)?);
+                        }
+                        if let Some((start_smt, end_smt, inclusive)) = range_bounds {
+                            post_clauses.push(format!("(>= {} {})", vsym, start_smt));
+                            let exit_cmp = if inclusive {
+                                format!("(> {} {})", vsym, end_smt)
+                            } else {
+                                format!("(>= {} {})", vsym, end_smt)
+                            };
+                            post_clauses.push(exit_cmp);
+                        }
+                        self.decls.push(format!(
+                            "; nested for loop summarized via invariant (iter: {}, mutated: {})",
+                            var,
+                            mutated.join(", ")
+                        ));
+                        self.decls
+                            .push(format!("(assert {})", combine_conj(&post_clauses)));
+                        match saved_var {
+                            Some(prev) => {
+                                env.insert(var.clone(), prev);
+                            }
+                            None => {
+                                env.remove(var);
+                            }
+                        }
+                    } else {
+                        self.decls.push(format!(
+                            "; nested for loop over-approximated (havoc: {})",
+                            mutated.join(", ")
+                        ));
+                        for name in mutated {
+                            let is_real = self.real_vars.contains(&name);
+                            let sort = if is_real { self.float_sort() } else { "Int" };
+                            let sym = self.next_fresh("nloop", &name);
+                            self.decls.push(format!("(declare-const {} {})", sym, sort));
+                            env.insert(name.clone(), sym);
+                            var_sorts.insert(name, sort);
+                        }
+                    }
                 }
                 Stmt::Return { .. } => {
                     return Err(

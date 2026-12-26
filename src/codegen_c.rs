@@ -64,6 +64,7 @@ pub fn emit_with_hook_options(
         rc_scopes: Vec::new(),
         zeroize_scopes: Vec::new(),
         loop_rc_depths: Vec::new(),
+        hoisted_str_lens: Vec::new(),
         temp_drops: Vec::new(),
         returned_payloads: HashSet::new(),
         moved_locals: HashSet::new(),
@@ -481,6 +482,8 @@ struct CGen<'a> {
     rc_scopes: Vec<Vec<(String, String)>>,
     zeroize_scopes: Vec<Vec<String>>,
     loop_rc_depths: Vec<usize>,
+    /// Loop-hoisted immutable `str_len(var)` cache: stack of maps `var -> tmp_name`.
+    hoisted_str_lens: Vec<HashMap<String, String>>,
     /// Owned temporaries, with their C type, to release after the statement.
     temp_drops: Vec<Vec<(String, String)>>,
     /// Payload expressions that leave the function inside a returned value. They
@@ -733,6 +736,355 @@ impl<'a> CGen<'a> {
         let then_c = self.emit_pure_i64_select_expr(then_val)?;
         let else_c = self.emit_pure_i64_select_expr(else_val)?;
         Some((then_name.as_str(), then_c, else_c))
+    }
+
+    fn lookup_hoisted_str_len(&self, name: &str) -> Option<&str> {
+        for scope in self.hoisted_str_lens.iter().rev() {
+            if let Some(tmp) = scope.get(name) {
+                return Some(tmp.as_str());
+            }
+        }
+        None
+    }
+
+    fn collect_str_len_idents_expr(&self, expr: &Expr, out: &mut Vec<String>) {
+        match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                if callee == "str_len" && args.len() == 1 {
+                    if let ExprKind::Ident(var) = &args[0].kind {
+                        if !out.contains(var) {
+                            out.push(var.clone());
+                        }
+                    }
+                }
+                for a in args {
+                    self.collect_str_len_idents_expr(a, out);
+                }
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                if method == "len"
+                    && args.is_empty()
+                    && matches!(self.type_info.expr_types.get(&receiver.span), Some(Type::Str))
+                {
+                    if let ExprKind::Ident(var) = &receiver.kind {
+                        if !out.contains(var) {
+                            out.push(var.clone());
+                        }
+                    }
+                }
+                self.collect_str_len_idents_expr(receiver, out);
+                for a in args {
+                    self.collect_str_len_idents_expr(a, out);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.collect_str_len_idents_expr(left, out);
+                self.collect_str_len_idents_expr(right, out);
+            }
+            ExprKind::Unary { expr: inner, .. } => self.collect_str_len_idents_expr(inner, out),
+            ExprKind::FieldAccess { object, .. } => self.collect_str_len_idents_expr(object, out),
+            ExprKind::Index { object, index } => {
+                self.collect_str_len_idents_expr(object, out);
+                self.collect_str_len_idents_expr(index, out);
+            }
+            ExprKind::Range { start, end, .. } => {
+                self.collect_str_len_idents_expr(start, out);
+                self.collect_str_len_idents_expr(end, out);
+            }
+            ExprKind::StructLit { fields, .. } => {
+                for (_, fe) in fields {
+                    self.collect_str_len_idents_expr(fe, out);
+                }
+            }
+            ExprKind::EnumLit {
+                payload: Some(p), ..
+            } => self.collect_str_len_idents_expr(p, out),
+            ExprKind::VecLit { elems, .. } => {
+                for it in elems {
+                    self.collect_str_len_idents_expr(it, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_str_len_idents_stmt(&self, stmt: &Stmt, out: &mut Vec<String>) {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::Assign { value, .. }
+            | Stmt::FieldAssign { value, .. } => {
+                self.collect_str_len_idents_expr(value, out);
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                self.collect_str_len_idents_expr(cond, out);
+                for s in then_body {
+                    self.collect_str_len_idents_stmt(s, out);
+                }
+                for s in else_body {
+                    self.collect_str_len_idents_stmt(s, out);
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                self.collect_str_len_idents_expr(cond, out);
+                for s in body {
+                    self.collect_str_len_idents_stmt(s, out);
+                }
+            }
+            Stmt::For { iter, body, .. } => {
+                self.collect_str_len_idents_expr(iter, out);
+                for s in body {
+                    self.collect_str_len_idents_stmt(s, out);
+                }
+            }
+            Stmt::Scope { body, .. } => {
+                for s in body {
+                    self.collect_str_len_idents_stmt(s, out);
+                }
+            }
+            Stmt::Match { scrutinee, arms, .. } => {
+                self.collect_str_len_idents_expr(scrutinee, out);
+                for arm in arms {
+                    for s in &arm.body {
+                        self.collect_str_len_idents_stmt(s, out);
+                    }
+                }
+            }
+            Stmt::Return { value: Some(v), .. } => self.collect_str_len_idents_expr(v, out),
+            Stmt::Expr { expr, .. } => self.collect_str_len_idents_expr(expr, out),
+            Stmt::Return { value: None, .. }
+            | Stmt::Break { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Spawn { .. } => {}
+            Stmt::Mock { body, .. } => {
+                for s in body {
+                    self.collect_str_len_idents_stmt(s, out);
+                }
+            }
+        }
+    }
+
+    fn collect_mutated_or_shadowed_idents(stmts: &[Stmt], out: &mut HashSet<String>) {
+        for s in stmts {
+            match s {
+                Stmt::Let { name, .. } | Stmt::Assign { name, .. } => {
+                    out.insert(name.clone());
+                }
+                Stmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    Self::collect_mutated_or_shadowed_idents(then_body, out);
+                    Self::collect_mutated_or_shadowed_idents(else_body, out);
+                }
+                Stmt::While { body, .. } | Stmt::Scope { body, .. } => {
+                    Self::collect_mutated_or_shadowed_idents(body, out);
+                }
+                Stmt::For {
+                    var, val_var, body, ..
+                } => {
+                    out.insert(var.clone());
+                    if let Some(vv) = val_var {
+                        out.insert(vv.clone());
+                    }
+                    Self::collect_mutated_or_shadowed_idents(body, out);
+                }
+                Stmt::Match { arms, .. } => {
+                    for arm in arms {
+                        match &arm.pattern {
+                            Pattern::EnumVariant {
+                                binding: Some(b), ..
+                            }
+                            | Pattern::OptSome(Some(b))
+                            | Pattern::ResOk(Some(b))
+                            | Pattern::ResErr(Some(b)) => {
+                                out.insert(b.clone());
+                            }
+                            _ => {}
+                        }
+                        Self::collect_mutated_or_shadowed_idents(&arm.body, out);
+                    }
+                }
+                Stmt::Mock { body, .. } => {
+                    Self::collect_mutated_or_shadowed_idents(body, out);
+                }
+                Stmt::FieldAssign { .. }
+                | Stmt::Return { .. }
+                | Stmt::Expr { .. }
+                | Stmt::Break { .. }
+                | Stmt::Continue { .. }
+                | Stmt::Spawn { .. } => {}
+            }
+        }
+    }
+
+    fn match_while_gt_one(cond: &Expr) -> Option<&str> {
+        match &cond.kind {
+            ExprKind::Binary {
+                op: BinOp::Gt,
+                left,
+                right,
+            } => match (&left.kind, &right.kind) {
+                (ExprKind::Ident(n), ExprKind::Int(k)) if *k >= 1 => Some(n.as_str()),
+                _ => None,
+            },
+            ExprKind::Binary {
+                op: BinOp::Ge,
+                left,
+                right,
+            } => match (&left.kind, &right.kind) {
+                (ExprKind::Ident(n), ExprKind::Int(k)) if *k >= 2 => Some(n.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn match_even_parity_cond(cond: &Expr, var: &str) -> bool {
+        let ExprKind::Binary {
+            op: BinOp::Eq,
+            left,
+            right,
+        } = &cond.kind
+        else {
+            return false;
+        };
+        let is_zero = matches!(right.kind, ExprKind::Int(0));
+        if !is_zero {
+            return false;
+        }
+        match &left.kind {
+            ExprKind::Binary {
+                op: BinOp::Mod,
+                left: l,
+                right: r,
+            } => {
+                matches!(&l.kind, ExprKind::Ident(n) if n == var)
+                    && matches!(r.kind, ExprKind::Int(2))
+            }
+            ExprKind::Binary {
+                op: BinOp::BitAnd,
+                left: l,
+                right: r,
+            } => {
+                matches!(&l.kind, ExprKind::Ident(n) if n == var)
+                    && matches!(r.kind, ExprKind::Int(1))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_div_by_two(expr: &Expr, var: &str) -> bool {
+        matches!(
+            &expr.kind,
+            ExprKind::Binary {
+                op: BinOp::Div,
+                left,
+                right,
+            } if matches!(&left.kind, ExprKind::Ident(n) if n == var)
+                && matches!(right.kind, ExprKind::Int(2))
+        )
+    }
+
+    fn is_three_n_plus_one(expr: &Expr, var: &str) -> bool {
+        let ExprKind::Binary {
+            op: BinOp::Add,
+            left,
+            right,
+        } = &expr.kind
+        else {
+            return false;
+        };
+        let (mul_part, one_part) = if matches!(right.kind, ExprKind::Int(1)) {
+            (left.as_ref(), right.as_ref())
+        } else if matches!(left.kind, ExprKind::Int(1)) {
+            (right.as_ref(), left.as_ref())
+        } else {
+            return false;
+        };
+        let _ = one_part;
+        match &mul_part.kind {
+            ExprKind::Binary {
+                op: BinOp::Mul,
+                left: l,
+                right: r,
+            } => {
+                (matches!(l.kind, ExprKind::Int(3))
+                    && matches!(&r.kind, ExprKind::Ident(n) if n == var))
+                    || (matches!(r.kind, ExprKind::Int(3))
+                        && matches!(&l.kind, ExprKind::Ident(n) if n == var))
+            }
+            _ => false,
+        }
+    }
+
+    /// Lowers `if n % 2 == 0 { n = n / 2 } else { n = 3 * n + 1 }` inside a
+    /// `while n > K` (`K >= 1`) loop to a single branchless `isurus_i64_select`
+    /// with an exact overflow trap (`exit(106)`) when `odd && n > (INT64_MAX - 1) / 3`.
+    fn try_emit_collatz_step_if(
+        &mut self,
+        var: &str,
+        cond: &Expr,
+        then_body: &[Stmt],
+        else_body: &[Stmt],
+        indent: usize,
+    ) -> bool {
+        if !matches!(self.type_info.expr_types.get(&cond.span), Some(Type::Bool)) {
+            return false;
+        }
+        if !Self::match_even_parity_cond(cond, var) {
+            return false;
+        }
+        let (
+            [Stmt::Assign {
+                name: tn,
+                value: tv,
+                ..
+            }],
+            [Stmt::Assign {
+                name: en,
+                value: ev,
+                ..
+            }],
+        ) = (then_body, else_body)
+        else {
+            return false;
+        };
+        if tn != var || en != var {
+            return false;
+        }
+        if !matches!(self.type_info.expr_types.get(&tv.span), Some(Type::I64))
+            || !matches!(self.type_info.expr_types.get(&ev.span), Some(Type::I64))
+        {
+            return false;
+        }
+        if !Self::is_div_by_two(tv, var) || !Self::is_three_n_plus_one(ev, var) {
+            return false;
+        }
+        let pad = "    ".repeat(indent);
+        let odd_tmp = self.fresh_tmp("odd");
+        let even_tmp = self.fresh_tmp("even");
+        let next_odd_tmp = self.fresh_tmp("nodd");
+        self.out.push_str(&format!(
+            "{}{{\n\
+             {pad}    bool {odd_tmp} = ((({var}) & ((int64_t)1LL)) != ((int64_t)0LL));\n\
+             {pad}    if (ISURUS_UNLIKELY({odd_tmp} && (({var}) > ((int64_t)3074457345618258602LL)))) isurus_arith_fail(\"+\");\n\
+             {pad}    int64_t {even_tmp} = (int64_t)((uint64_t)({var}) >> 1);\n\
+             {pad}    int64_t {next_odd_tmp} = (int64_t)(((uint64_t)({var}) * 3ULL) + 1ULL);\n\
+             {pad}    {var} = isurus_i64_select({odd_tmp}, {next_odd_tmp}, {even_tmp});\n\
+             {pad}}}\n",
+            pad
+        ));
+        true
     }
 
     fn stmt_span(stmt: &Stmt) -> Span {
@@ -3345,6 +3697,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.clear();
                 self.loop_rc_depths.clear();
+                self.hoisted_str_lens.clear();
             self.fn_locals.clear();
                 self.zeroize_scopes.push(Vec::new());
                 self.track_secret_parameters(&f.params);
@@ -3399,6 +3752,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.rc_scopes.push(Vec::new());
             self.zeroize_scopes.clear();
             self.loop_rc_depths.clear();
+            self.hoisted_str_lens.clear();
             self.fn_locals.clear();
             self.zeroize_scopes.push(Vec::new());
             self.track_secret_parameters(&f.params);
@@ -4189,6 +4543,32 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.out.push('\n');
             }
             Stmt::While { cond, body, .. } => {
+                // Hoist `str_len(v)` / `v.len()` for immutable `str` locals not reassigned/shadowed in body.
+                let mut str_len_candidates = Vec::new();
+                self.collect_str_len_idents_expr(cond, &mut str_len_candidates);
+                for s in body {
+                    self.collect_str_len_idents_stmt(s, &mut str_len_candidates);
+                }
+                let mut hoisted_map = HashMap::new();
+                if !str_len_candidates.is_empty() {
+                    let mut mutated = HashSet::new();
+                    Self::collect_mutated_or_shadowed_idents(body, &mut mutated);
+                    for var in str_len_candidates {
+                        if !mutated.contains(&var) && self.lookup_hoisted_str_len(&var).is_none() {
+                            let tmp = self.fresh_tmp("slen");
+                            self.out.push_str(&format!(
+                                "{}int64_t {} = isurus_str_len({});\n",
+                                pad, tmp, var
+                            ));
+                            hoisted_map.insert(var, tmp);
+                        }
+                    }
+                }
+                let has_hoisted = !hoisted_map.is_empty();
+                if has_hoisted {
+                    self.hoisted_str_lens.push(hoisted_map);
+                }
+
                 let mut prelude = String::new();
                 self.begin_temp_drops();
                 let cond_c = self.emit_expr(cond, f, indent + 1, &mut prelude);
@@ -4214,11 +4594,35 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.loop_rc_depths.push(self.rc_scopes.len());
                 self.rc_scopes.push(Vec::new());
                 self.zeroize_scopes.push(Vec::new());
+                let mut collatz_var = Self::match_while_gt_one(cond).map(|s| s.to_string());
                 for s in body {
+                    if let Some(cv) = collatz_var.as_deref() {
+                        if let Stmt::If {
+                            cond: ic,
+                            then_body,
+                            else_body,
+                            ..
+                        } = s
+                        {
+                            if self.try_emit_collatz_step_if(cv, ic, then_body, else_body, indent + 1)
+                            {
+                                collatz_var = None;
+                                continue;
+                            }
+                        }
+                        let mut stmt_mut = HashSet::new();
+                        Self::collect_mutated_or_shadowed_idents(std::slice::from_ref(s), &mut stmt_mut);
+                        if stmt_mut.contains(cv) {
+                            collatz_var = None;
+                        }
+                    }
                     self.emit_stmt(s, f, indent + 1);
                 }
                 self.emit_dec_top_scope(indent + 1);
                 self.loop_rc_depths.pop();
+                if has_hoisted {
+                    self.hoisted_str_lens.pop();
+                }
                 self.out.push_str(&format!("{}}}\n", pad));
             }
             Stmt::For {
@@ -6042,6 +6446,13 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     let count = self.emit_bit_count(&args[1], &ac[1]);
                     return format!("isurus_{tag}_{callee}({}, {count})", ac[0]);
                 }
+                if callee == "str_len" && args.len() == 1 {
+                    if let ExprKind::Ident(var) = &args[0].kind {
+                        if let Some(tmp) = self.lookup_hoisted_str_len(var) {
+                            return tmp.to_string();
+                        }
+                    }
+                }
                 let c_name = if self.mocked_ops.contains(callee.as_str()) {
                     format!("__isurus_call_{}", callee)
                 } else {
@@ -6394,6 +6805,11 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         format!("isurus_bytes_set(({}).data, {}, {}, {})", rc, n, idx_c, val_c)
                     }
                     (Type::Str, "len") => {
+                        if let ExprKind::Ident(var) = &receiver.kind {
+                            if let Some(tmp) = self.lookup_hoisted_str_len(var) {
+                                return tmp.to_string();
+                            }
+                        }
                         let rc = self.maybe_materialize_temp(receiver, rc, indent, prelude);
                         format!("isurus_str_len({})", rc)
                     }
@@ -6773,6 +7189,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 let saved_rc = std::mem::take(&mut self.rc_scopes);
                 let saved_z = std::mem::take(&mut self.zeroize_scopes);
                 let saved_loop_rc = std::mem::take(&mut self.loop_rc_depths);
+                let saved_hoisted_str_lens = std::mem::take(&mut self.hoisted_str_lens);
                 let saved_scopes = std::mem::take(&mut self.scope_stack);
                 let saved_mocks = std::mem::take(&mut self.mock_stack);
                 let saved_temps = std::mem::take(&mut self.temp_drops);
@@ -6842,6 +7259,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 self.rc_scopes = saved_rc;
                 self.zeroize_scopes = saved_z;
                 self.loop_rc_depths = saved_loop_rc;
+                self.hoisted_str_lens = saved_hoisted_str_lens;
                 self.scope_stack = saved_scopes;
                 self.mock_stack = saved_mocks;
                 self.temp_drops = saved_temps;

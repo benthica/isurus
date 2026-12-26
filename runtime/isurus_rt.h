@@ -463,7 +463,7 @@ static inline int64_t isurus_i64_wrapping_neg(int64_t a) {
 /* Portable branchless i64 select: returns `a` if `cond` is true, else `b`. */
 static inline int64_t isurus_i64_select(bool cond, int64_t a, int64_t b) {
     uint64_t mask = (uint64_t)0 - (uint64_t)(cond != 0);
-    return (int64_t)((uint64_t)b ^ (((uint64_t)a ^ (uint64_t)b) & mask));
+    return (int64_t)(((uint64_t)a & mask) | ((uint64_t)b & ~mask));
 }
 
 static inline void isurus_arith_fail_ty(const char* ty, const char* op) {
