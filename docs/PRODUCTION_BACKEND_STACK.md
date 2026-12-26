@@ -1,6 +1,6 @@
-# Production Backend Stack Reference (Waves 1–5)
+# Production Backend Stack Reference (Waves 1–6)
 
-Authoritative engineering index of all 50 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, and full-stack E2E suite) built across Waves 1–5 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
+Authoritative engineering index of all 60 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, and full-stack E2E suites) built across Waves 1–6 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
 
 ## 1. Strict C99 Compile Baseline
 
@@ -64,6 +64,21 @@ Common optional feature flags:
 | #49 | `runtime/isurus_rbac_abac.h` | Policy evaluation engine combining RBAC roles and ABAC attribute predicates |
 | #50 | `tests/test_full_backend_e2e.c` | Full-stack integrated C99 E2E test exercising config, migrate, DB pool, JWT/JWKS, rate-limit/CB/bulkhead, GraphQL, LRU+RESP3, jobs, SSE, metrics, W3C redacted logs & graceful shutdown |
 
+### Wave 6 Tracks (#51–#60)
+
+| Track | Artifact | Responsibility |
+| --- | --- | --- |
+| #51 | `runtime/isurus_quic_h3.h` | QUIC / HTTP/3 varint, packet header & frame wire codec |
+| #52 | `runtime/isurus_mqtt_wire.h` | MQTT 3.1.1 / 5.0 wire codec (CONNECT, PUBLISH, SUBSCRIBE, topic matching) |
+| #53 | `runtime/isurus_amqp_wire.h` | AMQP 0-9-1 binary frame, method & property codec |
+| #54 | `runtime/isurus_webauthn.h` | WebAuthn / FIDO2 CBOR, authenticatorData & attestation helpers |
+| #55 | `runtime/isurus_crdt.h` | Conflict-free replicated data types (GCounter, PNCounter, LWW-Register, OR-Set) |
+| #56 | `runtime/isurus_sketches.h` | Probabilistic streaming sketches (Bloom filter, HyperLogLog, Count-Min Sketch) |
+| #57 | `runtime/isurus_bm25_search.h` | In-memory inverted index & BM25 full-text ranking engine |
+| #58 | `runtime/isurus_dlock_lease.h` | Distributed lock & fencing-token lease manager |
+| #59 | `runtime/isurus_saga_outbox.h` | Saga orchestration state machine & transactional outbox helper |
+| #60 | `tests/test_enterprise_mesh_e2e.c` | Enterprise distributed mesh C99 E2E test exercising Raft, DNS SRV+cache, OAuth2 PKCE/TOTP/CSRF, multi-tenant RBAC/ABAC, PostgreSQL v3, MySQL v10, NATS HPUB/HMSG, Kafka RecordBatch v2 (CRC32C), Stripe webhook+SSRF guard & dot-stuffed SMTP/MIME |
+
 Existing security/PQC/SIMD headers retained alongside the stack: `runtime/isurus_ed25519.h`, `runtime/isurus_mlkem.h`, `runtime/isurus_mldsa.h`, `runtime/isurus_xwing.h`, `runtime/isurus_xwing_core.h`, `runtime/isurus_hybrid_sig.h`, `runtime/isurus_hybrid_sig_core.h`, `runtime/isurus_simd.h`.
 
 ## 3. Pure `.isr` Backend Packages (`packages/`)
@@ -120,6 +135,9 @@ cc -std=c99 -Wall -Wextra -Werror -pthread -D_POSIX_C_SOURCE=200809L -DISURUS_HE
 
 # Wave 5 #50 full-stack integrated backend E2E test (ASan + UBSan)
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_full_backend_e2e.c -o /tmp/test_full_backend_e2e && /tmp/test_full_backend_e2e && rm -f /tmp/test_full_backend_e2e
+
+# Wave 6 #60 enterprise distributed mesh E2E test (ASan + UBSan)
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread -I runtime tests/test_enterprise_mesh_e2e.c -o /tmp/test_enterprise_mesh_e2e && /tmp/test_enterprise_mesh_e2e && rm -f /tmp/test_enterprise_mesh_e2e
 
 # Workspace test CLI on a root manifest
 isurus test --workspace --manifest isurus.toml
