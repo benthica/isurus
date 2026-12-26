@@ -61,7 +61,6 @@ impl CapDiff {
     }
 
     /// Concise single-line capability change summary for package update logs.
-    #[allow(dead_code)]
     pub fn render_human_compact(&self) -> String {
         if self.added.is_empty() && self.removed.is_empty() {
             return "capabilities unchanged".to_string();
@@ -82,7 +81,6 @@ impl CapDiff {
 
     /// Renders an actionable multi-line warning block when escalated capabilities
     /// are detected, or an empty string when no escalation occurred.
-    #[allow(dead_code)]
     pub fn render_warning(
         &self,
         dep_name: &str,

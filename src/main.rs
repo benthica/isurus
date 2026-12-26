@@ -35,7 +35,6 @@ mod prove;
 mod publish;
 mod registry;
 mod resolver;
-#[allow(dead_code)]
 mod sbom_spdx;
 mod semver;
 mod sha256;
@@ -90,6 +89,7 @@ fn print_usage() {
     eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
     eprintln!("  isurus cache stats [--manifest <isurus.toml>] [--json]");
     eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
+    eprintln!("  isurus sbom [--format <cyclonedx|spdx>] [--manifest <isurus.toml>] [--out <file>]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -2412,22 +2412,23 @@ fn print_dep_cap_changes(changes: &[lockfile::DepCapChange]) -> bool {
         if escalated {
             has_escalation = true;
         }
-        let mut parts: Vec<String> = Vec::new();
-        if !c.diff.added.is_empty() {
-            parts.push(format!("+{}", c.diff.added.join(", +")));
-        }
-        if !c.diff.removed.is_empty() {
-            parts.push(format!("-{}", c.diff.removed.join(", -")));
-        }
+        println!(
+            "  {}{}{}: {}",
+            c.name,
+            ver_part,
+            rev_part,
+            c.diff.render_human_compact()
+        );
         if escalated {
-            parts.push(format!("ESCALATED: {}", c.diff.escalated.join(", ")));
+            eprint!(
+                "{}",
+                c.diff.render_warning(
+                    &c.name,
+                    c.old_version.as_deref(),
+                    c.new_version.as_deref(),
+                )
+            );
         }
-        let caps_summary = if parts.is_empty() {
-            "caps unchanged".to_string()
-        } else {
-            parts.join("; ")
-        };
-        println!("  {}{}{}: {}", c.name, ver_part, rev_part, caps_summary);
     }
     has_escalation
 }
@@ -2557,6 +2558,209 @@ fn cmd_update(args: &[String]) -> i32 {
     0
 }
 
+fn current_iso_utc() -> String {
+    let secs = env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        });
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let hour = sod / 3600;
+    let min = (sod % 3600) / 60;
+    let sec = sod % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (Gregorian UTC).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, m, d, hour, min, sec)
+}
+
+fn render_cyclonedx_for_project(
+    manifest_path: &Path,
+    locked: &[lockfile::LockedDep],
+) -> Result<String, String> {
+    let m = manifest::Manifest::load(manifest_path).map_err(|d| d.message)?;
+    let root_ref = format!("isurus-root:{}@{}", m.name, m.version);
+    let mut deps_sorted: Vec<&lockfile::LockedDep> = locked.iter().collect();
+    deps_sorted.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.version.cmp(&b.version)));
+
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str("  \"bomFormat\": \"CycloneDX\",\n");
+    out.push_str("  \"specVersion\": \"1.5\",\n");
+    out.push_str("  \"version\": 1,\n");
+    out.push_str("  \"metadata\": {\n");
+    out.push_str("    \"component\": {\n");
+    out.push_str(&format!(
+        "      \"bom-ref\": \"{}\",\n      \"name\": \"{}\",\n      \"type\": \"application\",\n      \"version\": \"{}\"\n",
+        diag::json_escape(&root_ref),
+        diag::json_escape(&m.name),
+        diag::json_escape(&m.version),
+    ));
+    out.push_str("    },\n");
+    out.push_str(&format!(
+        "    \"tools\": {{\"components\": [{{\"name\": \"isurus\", \"type\": \"application\", \"version\": \"{}\"}}]}}\n",
+        diag::json_escape(env!("CARGO_PKG_VERSION")),
+    ));
+    out.push_str("  },\n");
+    out.push_str("  \"components\": [");
+    for (i, dep) in deps_sorted.iter().enumerate() {
+        let ver = dep.version.as_deref().unwrap_or("0.0.0");
+        let bom_ref = format!("isurus:{}@{}", dep.name, ver);
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("\n    {\n");
+        out.push_str(&format!(
+            "      \"bom-ref\": \"{}\",\n      \"name\": \"{}\",\n      \"type\": \"library\",\n      \"version\": \"{}\"",
+            diag::json_escape(&bom_ref),
+            diag::json_escape(&dep.name),
+            diag::json_escape(ver),
+        ));
+        if let Some(cs) = dep.checksum.as_deref().and_then(sbom_spdx::extract_sha256_hex) {
+            out.push_str(&format!(
+                ",\n      \"hashes\": [{{\"alg\": \"SHA-256\", \"content\": \"{}\"}}]",
+                diag::json_escape(&cs)
+            ));
+        }
+        out.push_str("\n    }");
+    }
+    if !deps_sorted.is_empty() {
+        out.push_str("\n  ");
+    }
+    out.push_str("],\n");
+    out.push_str("  \"dependencies\": [\n");
+    out.push_str(&format!("    {{\"ref\": \"{}\"", diag::json_escape(&root_ref)));
+    if !deps_sorted.is_empty() {
+        let dep_refs: Vec<String> = deps_sorted
+            .iter()
+            .map(|d| {
+                let ver = d.version.as_deref().unwrap_or("0.0.0");
+                format!("\"{}\"", diag::json_escape(&format!("isurus:{}@{}", d.name, ver)))
+            })
+            .collect();
+        out.push_str(&format!(", \"dependsOn\": [{}]", dep_refs.join(", ")));
+    }
+    out.push('}');
+    for dep in &deps_sorted {
+        let ver = dep.version.as_deref().unwrap_or("0.0.0");
+        let bom_ref = format!("isurus:{}@{}", dep.name, ver);
+        out.push_str(&format!(",\n    {{\"ref\": \"{}\"}}", diag::json_escape(&bom_ref)));
+    }
+    out.push_str("\n  ]\n}\n");
+    Ok(out)
+}
+
+fn cmd_sbom(args: &[String]) -> i32 {
+    let mut format = "cyclonedx".to_string();
+    let mut manifest_opt: Option<String> = None;
+    let mut out_opt: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" if i + 1 < args.len() => {
+                format = args[i + 1].to_ascii_lowercase();
+                i += 1;
+            }
+            s if s.starts_with("--format=") => {
+                format = s["--format=".len()..].to_ascii_lowercase();
+            }
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--out" | "-o" if i + 1 < args.len() => {
+                out_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            other if is_unknown_flag(other) => {
+                eprintln!("unknown flag '{}' for isurus sbom", other);
+                return 2;
+            }
+            other => {
+                eprintln!("unexpected argument '{}' for isurus sbom", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let lock_path = mp
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("isurus.lock");
+    let locked = if lock_path.is_file() {
+        let content = match fs::read_to_string(&lock_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: failed to read '{}': {}", lock_path.display(), e);
+                return 1;
+            }
+        };
+        match lockfile::parse_lockfile(&lock_path, &content) {
+            Ok(deps) => deps,
+            Err(diags) => {
+                for d in &diags {
+                    eprintln!("{}", d.format_human());
+                }
+                return 1;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    let rendered = match format.as_str() {
+        "spdx" | "spdx-json" | "spdx-2.3" => {
+            let created = current_iso_utc();
+            match sbom_spdx::build_spdx_for_project(&mp, &created, &locked) {
+                Ok(doc) => doc.render_json(),
+                Err(msg) => {
+                    eprintln!("error: {}", msg);
+                    return 1;
+                }
+            }
+        }
+        "cyclonedx" | "cdx" | "cyclonedx-json" => {
+            match render_cyclonedx_for_project(&mp, &locked) {
+                Ok(json) => json,
+                Err(msg) => {
+                    eprintln!("error: {}", msg);
+                    return 1;
+                }
+            }
+        }
+        other => {
+            eprintln!("error: unsupported SBOM format '{}' (expected 'cyclonedx' or 'spdx')", other);
+            return 2;
+        }
+    };
+
+    if let Some(out_path) = out_opt {
+        if let Err(e) = fs::write(&out_path, &rendered) {
+            eprintln!("error: failed to write '{}': {}", out_path, e);
+            return 1;
+        }
+    } else {
+        print!("{}", rendered);
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -2572,6 +2776,9 @@ fn main() {
                 env!("ISURUS_GIT_SHA"),
                 env!("ISURUS_BUILD_DATE")
             );
+        }
+        "sbom" => {
+            exit(cmd_sbom(&args[2..]));
         }
         "cap-diff" => {
             exit(cmd_cap_diff(&args[2..]));

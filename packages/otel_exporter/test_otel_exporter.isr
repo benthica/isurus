@@ -101,3 +101,38 @@ pub fn test_export_empty_and_invalid_endpoint() -> bool
         && !bad_ep.ok && str_eq(bad_ep.err, "invalid_endpoint")
         && !crlf_ep.ok && str_eq(crlf_ep.err, "invalid_endpoint")
 }
+
+pub fn test_encode_typed_attrs() -> bool {
+    let int_attr = encode_int_attr_json("http.status_code", 200)
+    let neg_attr = encode_int_attr_json("offset", -42)
+    let true_attr = encode_bool_attr_json("error", true)
+    let false_attr = encode_bool_attr_json("cached", false)
+    return str_eq(int_attr, "{\"key\":\"http.status_code\",\"value\":{\"intValue\":\"200\"}}")
+        && str_eq(neg_attr, "{\"key\":\"offset\",\"value\":{\"intValue\":\"-42\"}}")
+        && str_eq(true_attr, "{\"key\":\"error\",\"value\":{\"boolValue\":true}}")
+        && str_eq(false_attr, "{\"key\":\"cached\",\"value\":{\"boolValue\":false}}")
+}
+
+pub fn test_encode_event_json() -> bool {
+    let mut attrs: vec[OtlpAttr] = []
+    attrs.push(OtlpAttr { key: "exception.type", value: "timeout" })
+    attrs.push(OtlpAttr { key: "detail", value: "a\"b" })
+    let ev = OtlpEvent {
+        name: "exception",
+        time_unix_nano: 123456789,
+        attributes: attrs,
+    }
+    let encoded = encode_event_json(ev)
+    let empty_attrs: vec[OtlpAttr] = []
+    let empty_ev = OtlpEvent {
+        name: "retry",
+        time_unix_nano: 999,
+        attributes: empty_attrs,
+    }
+    let empty_encoded = encode_event_json(empty_ev)
+    return str_contains(encoded, "\"timeUnixNano\":\"123456789\"")
+        && str_contains(encoded, "\"name\":\"exception\"")
+        && str_contains(encoded, "{\"key\":\"exception.type\",\"value\":{\"stringValue\":\"timeout\"}}")
+        && str_contains(encoded, "{\"key\":\"detail\",\"value\":{\"stringValue\":\"a\\\"b\"}}")
+        && str_eq(empty_encoded, "{\"timeUnixNano\":\"999\",\"name\":\"retry\",\"attributes\":[]}")
+}

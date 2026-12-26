@@ -6,6 +6,13 @@ pub struct OtlpAttr {
     value: str,
 }
 
+// Single OTLP span event with nanosecond timestamp and string attributes.
+pub struct OtlpEvent {
+    name: str,
+    time_unix_nano: i64,
+    attributes: vec[OtlpAttr],
+}
+
 // OTLP/HTTP JSON span representation matching OpenTelemetry Trace proto JSON mapping.
 pub struct OtlpSpan {
     trace_id: str,
@@ -287,6 +294,52 @@ pub fn encode_attr_json(attr: OtlpAttr) -> str
         str_concat(str_concat("{\"key\":", k), ",\"value\":{\"stringValue\":"),
         str_concat(v, "}}")
     )
+}
+
+// Encodes an integer attribute as OTLP ProtoJSON (`intValue` encoded as string).
+pub fn encode_int_attr_json(key: str, value: i64) -> str
+    uses []
+{
+    let k = json_quote(key)
+    let v = json_quote(i64_to_str(value))
+    return str_concat(
+        str_concat(str_concat("{\"key\":", k), ",\"value\":{\"intValue\":"),
+        str_concat(v, "}}")
+    )
+}
+
+// Encodes a boolean attribute as OTLP ProtoJSON (`boolValue`).
+pub fn encode_bool_attr_json(key: str, value: bool) -> str
+    uses []
+{
+    let k = json_quote(key)
+    let mut v = "false"
+    if value {
+        v = "true"
+    }
+    return str_concat(
+        str_concat(str_concat("{\"key\":", k), ",\"value\":{\"boolValue\":"),
+        str_concat(v, "}}")
+    )
+}
+
+// Encodes a single OtlpEvent as OTLP JSON.
+pub fn encode_event_json(event: OtlpEvent) -> str
+    uses []
+{
+    let mut out = str_concat("{\"timeUnixNano\":", json_quote(i64_to_str(event.time_unix_nano)))
+    out = str_concat(out, str_concat(",\"name\":", json_quote(event.name)))
+    out = str_concat(out, ",\"attributes\":[")
+    let mut i = 0
+    while i < event.attributes.len() {
+        if i > 0 {
+            out = str_concat(out, ",")
+        }
+        out = str_concat(out, encode_attr_json(event.attributes[i]))
+        i = i + 1
+    }
+    out = str_concat(out, "]}")
+    return out
 }
 
 // Encodes a single OtlpSpan as OTLP JSON.

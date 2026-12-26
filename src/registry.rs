@@ -840,19 +840,17 @@ fn registry_cache_dir(project_dir: &Path, url: &str) -> PathBuf {
 }
 
 /// Resolves the effective registry URL from an explicit dependency override,
-/// `ISURUS_REGISTRY`, or the built-in central registry default.
+/// `ISURUS_REGISTRY`, `ISURUS_REGISTRY_MIRROR`, or the built-in central registry default.
 pub fn effective_registry_url(explicit: Option<&str>) -> String {
-    if let Some(u) = explicit {
-        if !u.trim().is_empty() {
-            return u.trim().to_string();
-        }
-    }
-    if let Ok(env_url) = std::env::var("ISURUS_REGISTRY") {
-        if !env_url.trim().is_empty() {
-            return env_url.trim().to_string();
-        }
-    }
-    DEFAULT_REGISTRY_URL.to_string()
+    let env_registry = std::env::var("ISURUS_REGISTRY").ok();
+    let env_mirror = std::env::var("ISURUS_REGISTRY_MIRROR").ok();
+    let mirrors = BTreeMap::new();
+    crate::workspace::effective_registry_url_with_mirrors(
+        explicit,
+        env_registry.as_deref(),
+        env_mirror.as_deref(),
+        &mirrors,
+    )
 }
 
 fn local_registry_path(base_dir: &Path, url: &str) -> Option<PathBuf> {

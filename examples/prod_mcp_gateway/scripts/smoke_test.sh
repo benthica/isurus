@@ -13,7 +13,9 @@ ISURUS_BIN="${1:-${REPO_ROOT}/target/release/isurus}"
 SOAK_REQUESTS="${2:-30}"
 PORT="${GATEWAY_PORT:-18091}"
 TMP_DIR="$(mktemp -d)"
-AUDIT_FILE="${TMP_DIR}/audit.jsonl"
+mkdir -p "${TMP_DIR}/data"
+AUDIT_REL="./data/audit.jsonl"
+AUDIT_FILE="${TMP_DIR}/data/audit.jsonl"
 GW_BIN="${TMP_DIR}/prod_mcp_gateway"
 GW_LOG="${TMP_DIR}/gateway.log"
 GW_PID=""
@@ -40,13 +42,17 @@ echo "[1/5] Building prod_mcp_gateway..."
 )
 
 echo "[2/5] Starting gateway on 127.0.0.1:${PORT}..."
-GATEWAY_HOST="127.0.0.1" \
-GATEWAY_PORT="${PORT}" \
-GATEWAY_RATE_CAPACITY=5 \
-GATEWAY_RATE_REFILL_PER_SEC=1 \
-GATEWAY_AUDIT_PATH="${AUDIT_FILE}" \
-GATEWAY_LOG_LEVEL="info" \
-"${GW_BIN}" >"${GW_LOG}" 2>&1 &
+(
+    cd "${TMP_DIR}"
+    exec env \
+        GATEWAY_HOST="127.0.0.1" \
+        GATEWAY_PORT="${PORT}" \
+        GATEWAY_RATE_CAPACITY=5 \
+        GATEWAY_RATE_REFILL_PER_SEC=1 \
+        GATEWAY_AUDIT_PATH="${AUDIT_REL}" \
+        GATEWAY_LOG_LEVEL="info" \
+        "${GW_BIN}"
+) >"${GW_LOG}" 2>&1 &
 GW_PID=$!
 
 # Wait for listener readiness
