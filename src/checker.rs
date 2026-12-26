@@ -246,6 +246,7 @@ fn subst_self_ty(ty: &Type, target: &Type) -> Type {
             Box::new(subst_self_ty(b, target)),
         ),
         Type::Vec(i) => Type::Vec(Box::new(subst_self_ty(i, target))),
+        Type::Iter(i) => Type::Iter(Box::new(subst_self_ty(i, target))),
         Type::Chan(i) => Type::Chan(Box::new(subst_self_ty(i, target))),
         Type::Task(i) => Type::Task(Box::new(subst_self_ty(i, target))),
         Type::Map(k, v) => Type::Map(
@@ -706,6 +707,22 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     );
     fns.insert(
         "str_rc_live".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "backtrace_capture".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::Str,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "backtrace_depth".to_string(),
         FnSig {
             params: vec![],
             ret: Type::I64,
@@ -1620,6 +1637,111 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             uses: vec!["Net".to_string()],
         },
     );
+    // Structured async built-ins (Wave 15 Track 6)
+    fns.insert(
+        "cancel_token_new".to_string(),
+        FnSig {
+            params: vec![],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "cancel_token_child".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "cancel_token_cancel".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "cancel_token_is_cancelled".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "cancel_token_close".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_sleep_ms".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_chan_new".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_chan_send".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64, Type::I64],
+            ret: Type::Bool,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_chan_recv".to_string(),
+        FnSig {
+            params: vec![Type::I64, Type::I64],
+            ret: Type::Opt(Box::new(Type::I64)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_chan_close".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_chan_free".to_string(),
+        FnSig {
+            params: vec![Type::I64],
+            ret: Type::Unit,
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_timeout_task".to_string(),
+        FnSig {
+            params: vec![Type::Task(Box::new(Type::I64)), Type::I64],
+            ret: Type::Opt(Box::new(Type::I64)),
+            uses: vec![],
+        },
+    );
+    fns.insert(
+        "async_race_2".to_string(),
+        FnSig {
+            params: vec![Type::Task(Box::new(Type::I64)), Type::Task(Box::new(Type::I64))],
+            ret: Type::I64,
+            uses: vec![],
+        },
+    );
     fns.insert(
         "http_serve_once".to_string(),
         FnSig {
@@ -1939,9 +2061,13 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
     // Collect function signatures
     for f in &module.functions {
         for p in &f.params {
-            validate_type(file, &p.ty, p.span, &structs, &enums, &mut diags);
+            if f.type_params.is_empty() {
+                validate_type(file, &p.ty, p.span, &structs, &enums, &mut diags);
+            }
         }
-        validate_type(file, &f.ret_ty, f.span, &structs, &enums, &mut diags);
+        if f.type_params.is_empty() {
+            validate_type(file, &f.ret_ty, f.span, &structs, &enums, &mut diags);
+        }
 
         for cap in &f.uses {
             let (base, _) = split_cap(cap);
@@ -2006,6 +2132,32 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         }
         for req in &tr.methods {
             let Some(got) = impl_by_name.get(req.name.as_str()) else {
+                if !req.is_extern {
+                    let mangled = format!(
+                        "isurus_trait_{}_{}_{}",
+                        im.trait_name,
+                        im.target_ty.c_mangled(),
+                        req.name
+                    );
+                    let params: Vec<Type> = req
+                        .params
+                        .iter()
+                        .map(|p| subst_self_ty(&p.ty, &im.target_ty))
+                        .collect();
+                    let ret = subst_self_ty(&req.ret_ty, &im.target_ty);
+                    trait_methods.insert(
+                        (im.target_ty.c_mangled(), req.name.clone()),
+                        (
+                            mangled,
+                            FnSig {
+                                params,
+                                ret,
+                                uses: req.uses.clone(),
+                            },
+                        ),
+                    );
+                    continue;
+                }
                 diags.push(Diagnostic::new(
                     "E229_MISSING_TRAIT_IMPL",
                     file,
@@ -2160,6 +2312,9 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
             fns: &fns,
             fn_contracts: &fn_contracts,
             trait_methods: &trait_methods,
+            traits_map: &traits_map,
+            type_param_bounds: &f.type_param_bounds,
+            seen_impls: &seen_impls,
             structs: &structs,
             enums: &enums,
             diags: &mut diags,
@@ -2235,10 +2390,13 @@ pub fn check_module(file: &str, module: &Module) -> CheckResult {
         for f in &im.methods {
             let mut fc = FnChecker {
                 file,
-                current_fn: f.name.clone(),
+                current_fn: format!("__trait_{}_{}_{}", im.trait_name, im.target_ty.c_mangled(), f.name),
                 fns: &fns,
                 fn_contracts: &fn_contracts,
                 trait_methods: &trait_methods,
+                traits_map: &traits_map,
+                type_param_bounds: &f.type_param_bounds,
+                seen_impls: &seen_impls,
                 structs: &structs,
                 enums: &enums,
                 diags: &mut diags,
@@ -3050,7 +3208,8 @@ fn validate_type(
             }
             validate_type(file, ret, span, structs, enums, diags);
         }
-        Type::Opt(inner) | Type::Vec(inner) | Type::Chan(inner) | Type::Task(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
+        Type::DynTrait(_) => {}
+        Type::Opt(inner) | Type::Vec(inner) | Type::Iter(inner) | Type::Chan(inner) | Type::Task(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => {
             validate_type(file, inner, span, structs, enums, diags);
         }
         Type::Res(ok, err) => {
@@ -3079,6 +3238,9 @@ struct FnChecker<'a> {
     fns: &'a HashMap<String, FnSig>,
     fn_contracts: &'a HashMap<String, FnContract>,
     trait_methods: &'a HashMap<(String, String), (String, FnSig)>,
+    traits_map: &'a HashMap<String, &'a TraitDecl>,
+    type_param_bounds: &'a [(String, Vec<String>)],
+    seen_impls: &'a HashSet<(String, String)>,
     structs: &'a HashMap<String, &'a StructDecl>,
     enums: &'a HashMap<String, &'a EnumDecl>,
     diags: &'a mut Vec<Diagnostic>,
@@ -3096,6 +3258,20 @@ struct FnChecker<'a> {
 }
 
 impl<'a> FnChecker<'a> {
+    fn can_coerce_to_dyn(&self, expected: &Type, actual: &Type) -> bool {
+        if let Type::DynTrait(tr_name) = expected {
+            if *actual == *expected {
+                return true;
+            }
+            return self.seen_impls.contains(&(tr_name.clone(), actual.c_mangled()));
+        }
+        false
+    }
+
+    fn can_assign(&self, expected: &Type, actual: &Type) -> bool {
+        fn_types_assignable(expected, actual) || self.can_coerce_to_dyn(expected, actual)
+    }
+
     fn lookup_interval(&self, name: &str) -> Option<Interval> {
         for scope in self.intervals.iter().rev() {
             if let Some(iv) = scope.get(name) {
@@ -3399,7 +3575,7 @@ impl<'a> FnChecker<'a> {
                 let inferred = self.check_expr(value, ty.as_ref());
                 let final_ty = match (ty, inferred) {
                     (Some(annotated), Some(actual)) => {
-                        if *annotated != actual {
+                        if !self.can_assign(annotated, &actual) {
                             self.err(
                                 *span,
                                 "E202_TYPE_MISMATCH",
@@ -4152,7 +4328,7 @@ impl<'a> FnChecker<'a> {
                                     ),
                                 );
                             }
-                        } else if actual != self.ret_ty {
+                        } else if !self.can_assign(&self.ret_ty, &actual) {
                             self.err(
                                 *span,
                                 "E202_TYPE_MISMATCH",
@@ -4634,7 +4810,7 @@ impl<'a> FnChecker<'a> {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Bytes(_) => true,
             Type::Ptr => false,
             Type::Tensor(elem, _) => self.is_send_type(elem),
-            Type::Vec(_) | Type::Map(_, _) => false,
+            Type::Vec(_) | Type::Iter(_) | Type::Map(_, _) => false,
             Type::Chan(inner) => self.is_send_type(inner),
             Type::Task(inner) => self.is_send_type(inner),
             Type::Opt(inner) | Type::Secret(inner) | Type::Untrusted(inner) | Type::Canary(inner) | Type::Uncertain(inner) => self.is_send_type(inner),
@@ -4650,6 +4826,7 @@ impl<'a> FnChecker<'a> {
                 }
             }
             Type::GenericInst(_, args) => args.iter().all(|a| self.is_send_type(a)),
+            Type::DynTrait(_) => false,
         }
     }
 
@@ -5664,7 +5841,7 @@ impl<'a> FnChecker<'a> {
                                     ),
                                     "unwrap via settle(val, min_confidence) and match on Some(...)/None",
                                 );
-                            } else if !fn_types_assignable(exp, &actual) {
+                            } else if !self.can_assign(exp, &actual) {
                                 self.err(
                                     arg.span,
                                     "E202_TYPE_MISMATCH",
@@ -6167,7 +6344,7 @@ impl<'a> FnChecker<'a> {
                                 "vec.push(x) expects 1 argument",
                             );
                         } else if let Some(at) = self.check_expr(&args[0], Some(elem)) {
-                            if at != **elem {
+                            if !self.can_assign(elem, &at) {
                                 self.err(
                                     args[0].span,
                                     "E202_TYPE_MISMATCH",
@@ -6340,6 +6517,121 @@ impl<'a> FnChecker<'a> {
                         }
                         Some((**elem).clone())
                     }
+                    (Type::Opt(elem), "map") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "opt.map(f) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        let hint = Type::Fn(vec![(**elem).clone()], Box::new(Type::infer()), Vec::new());
+                        let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                        match fn_ty {
+                            Type::Fn(params, ret, _) => {
+                                if params.len() != 1 {
+                                    self.err(
+                                        args[0].span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("opt.map(f) expects a 1-arg function, got {}", params.len()),
+                                    );
+                                    return None;
+                                }
+                                if params[0] != **elem {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "opt.map(f) callback parameter must be {}, got {}",
+                                            elem.display(),
+                                            params[0].display()
+                                        ),
+                                    );
+                                    return None;
+                                }
+                                Some(Type::Opt(ret))
+                            }
+                            other => {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("opt.map(f) expects a function, got {}", other.display()),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    (Type::Opt(elem), "and_then") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "opt.and_then(f) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        let hint = Type::Fn(vec![(**elem).clone()], Box::new(Type::infer()), Vec::new());
+                        let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                        match fn_ty {
+                            Type::Fn(params, ret, _) => {
+                                if params.len() != 1 {
+                                    self.err(
+                                        args[0].span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("opt.and_then(f) expects a 1-arg function, got {}", params.len()),
+                                    );
+                                    return None;
+                                }
+                                if params[0] != **elem {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "opt.and_then(f) callback parameter must be {}, got {}",
+                                            elem.display(),
+                                            params[0].display()
+                                        ),
+                                    );
+                                    return None;
+                                }
+                                match *ret {
+                                    Type::Opt(u) => Some(Type::Opt(u)),
+                                    other => {
+                                        self.err(
+                                            args[0].span,
+                                            "E202_TYPE_MISMATCH",
+                                            format!(
+                                                "opt.and_then(f) callback must return opt[_], got {}",
+                                                other.display()
+                                            ),
+                                        );
+                                        None
+                                    }
+                                }
+                            }
+                            other => {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("opt.and_then(f) expects a function, got {}", other.display()),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    (Type::Opt(elem), "ok_or") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "opt.ok_or(err) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        let err_ty = self.check_expr(&args[0], None)?;
+                        Some(Type::Res(elem.clone(), Box::new(err_ty)))
+                    }
                     (Type::Vec(_), "is_empty") => {
                         if !args.is_empty() {
                             self.err(expr.span, "E205_ARITY_MISMATCH", "vec.is_empty() takes 0 arguments");
@@ -6362,6 +6654,26 @@ impl<'a> FnChecker<'a> {
                     | (Type::Vec(elem), "count")
                     | (Type::Vec(elem), "flat_map") => {
                         self.check_vec_hof_method(expr.span, elem, method, args)
+                    }
+                    // --- Wave 15 Track 3: Zero-Allocation Lazy Iterator Fusion ---
+                    (Type::Vec(elem), "iter") => {
+                        if !args.is_empty() {
+                            self.err(expr.span, "E205_ARITY_MISMATCH", "vec.iter() takes 0 arguments");
+                        }
+                        Some(Type::Iter(elem.clone()))
+                    }
+                    (Type::Iter(elem), "filter")
+                    | (Type::Iter(elem), "map")
+                    | (Type::Iter(elem), "take")
+                    | (Type::Iter(elem), "skip")
+                    | (Type::Iter(elem), "collect")
+                    | (Type::Iter(elem), "fold")
+                    | (Type::Iter(elem), "sum")
+                    | (Type::Iter(elem), "count")
+                    | (Type::Iter(elem), "any")
+                    | (Type::Iter(elem), "all")
+                    | (Type::Iter(elem), "find") => {
+                        self.check_iter_method(expr.span, elem, method, args)
                     }
                     (Type::Map(_, _), "is_empty") => {
                         if !args.is_empty() {
@@ -6426,6 +6738,200 @@ impl<'a> FnChecker<'a> {
                             }
                         }
                         Some((**ok_ty).clone())
+                    }
+                    (Type::Res(ok_ty, err_ty), "map") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.map(f) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        let hint = Type::Fn(vec![(**ok_ty).clone()], Box::new(Type::infer()), Vec::new());
+                        let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                        match fn_ty {
+                            Type::Fn(params, ret, _) => {
+                                if params.len() != 1 {
+                                    self.err(
+                                        args[0].span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("res.map(f) expects a 1-arg function, got {}", params.len()),
+                                    );
+                                    return None;
+                                }
+                                if params[0] != **ok_ty {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "res.map(f) callback parameter must be {}, got {}",
+                                            ok_ty.display(),
+                                            params[0].display()
+                                        ),
+                                    );
+                                    return None;
+                                }
+                                Some(Type::Res(ret, err_ty.clone()))
+                            }
+                            other => {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("res.map(f) expects a function, got {}", other.display()),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    (Type::Res(ok_ty, err_ty), "map_err") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.map_err(f) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        let hint = Type::Fn(vec![(**err_ty).clone()], Box::new(Type::infer()), Vec::new());
+                        let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                        match fn_ty {
+                            Type::Fn(params, ret, _) => {
+                                if params.len() != 1 {
+                                    self.err(
+                                        args[0].span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("res.map_err(f) expects a 1-arg function, got {}", params.len()),
+                                    );
+                                    return None;
+                                }
+                                if params[0] != **err_ty {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "res.map_err(f) callback parameter must be {}, got {}",
+                                            err_ty.display(),
+                                            params[0].display()
+                                        ),
+                                    );
+                                    return None;
+                                }
+                                Some(Type::Res(ok_ty.clone(), ret))
+                            }
+                            other => {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("res.map_err(f) expects a function, got {}", other.display()),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    (Type::Res(ok_ty, err_ty), "and_then") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.and_then(f) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        let hint = Type::Fn(vec![(**ok_ty).clone()], Box::new(Type::infer()), Vec::new());
+                        let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                        match fn_ty {
+                            Type::Fn(params, ret, _) => {
+                                if params.len() != 1 {
+                                    self.err(
+                                        args[0].span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("res.and_then(f) expects a 1-arg function, got {}", params.len()),
+                                    );
+                                    return None;
+                                }
+                                if params[0] != **ok_ty {
+                                    self.err(
+                                        args[0].span,
+                                        "E202_TYPE_MISMATCH",
+                                        format!(
+                                            "res.and_then(f) callback parameter must be {}, got {}",
+                                            ok_ty.display(),
+                                            params[0].display()
+                                        ),
+                                    );
+                                    return None;
+                                }
+                                match *ret {
+                                    Type::Res(u, f_err) => {
+                                        if f_err != *err_ty {
+                                            self.err(
+                                                args[0].span,
+                                                "E202_TYPE_MISMATCH",
+                                                format!(
+                                                    "res.and_then(f) error type mismatch: expected {}, got {}",
+                                                    err_ty.display(),
+                                                    f_err.display()
+                                                ),
+                                            );
+                                            return None;
+                                        }
+                                        Some(Type::Res(u, err_ty.clone()))
+                                    }
+                                    other => {
+                                        self.err(
+                                            args[0].span,
+                                            "E202_TYPE_MISMATCH",
+                                            format!(
+                                                "res.and_then(f) callback must return res[_, {}], got {}",
+                                                err_ty.display(),
+                                                other.display()
+                                            ),
+                                        );
+                                        None
+                                    }
+                                }
+                            }
+                            other => {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("res.and_then(f) expects a function, got {}", other.display()),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    (Type::Res(ok_ty, err_ty), "context") => {
+                        if args.len() != 1 {
+                            self.err(
+                                expr.span,
+                                "E205_ARITY_MISMATCH",
+                                "res.context(msg) expects 1 argument",
+                            );
+                            return None;
+                        }
+                        if **err_ty != Type::Str {
+                            self.err(
+                                expr.span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "res.context(msg) requires error type str, got {}",
+                                    err_ty.display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if let Some(at) = self.check_expr(&args[0], Some(&Type::Str)) {
+                            if at != Type::Str {
+                                self.err(
+                                    args[0].span,
+                                    "E202_TYPE_MISMATCH",
+                                    format!("res.context(msg) expects str, got {}", at.display()),
+                                );
+                            }
+                        }
+                        Some(Type::Res(ok_ty.clone(), Box::new(Type::Str)))
                     }
                     (Type::Tensor(elem, dims), method) => {
                         let recv_ty_full = recv_ty.clone();
@@ -6684,6 +7190,56 @@ impl<'a> FnChecker<'a> {
                         }
                     }
                     _ => {
+                        if let Type::DynTrait(tr_name) = &recv_ty {
+                            if let Some(tr) = self.traits_map.get(tr_name) {
+                                if let Some(m) = tr.methods.iter().find(|m| m.name == *method) {
+                                    let expected_extra = m.params.len().saturating_sub(1);
+                                    if args.len() != expected_extra {
+                                        self.err(
+                                            expr.span,
+                                            "E205_ARITY_MISMATCH",
+                                            format!("method '{}' expects {} argument(s), got {}", method, expected_extra, args.len()),
+                                        );
+                                    }
+                                    for (arg, param) in args.iter().zip(m.params.iter().skip(1)) {
+                                        if let Some(aty) = self.check_expr(arg, Some(&param.ty)) {
+                                            if !self.can_assign(&param.ty, &aty) {
+                                                self.err(
+                                                    arg.span,
+                                                    "E202_TYPE_MISMATCH",
+                                                    format!("expected {}, got {}", param.ty.display(), aty.display()),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    for req in &m.uses {
+                                        if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                                            self.err_patch(
+                                                expr.span,
+                                                "E204_MISSING_CAPABILITY",
+                                                format!("call to dyn trait method '{}' requires capability '{}'", method, req),
+                                                format!("add '{}' to caller signature: uses [{}]", req, req),
+                                            );
+                                        }
+                                    }
+                                    let dyn_tag = format!("__dyn_{}_{}", tr_name, method);
+                                    self.type_info.resolved_methods.insert((self.current_fn.clone(), expr.span), dyn_tag);
+                                    return Some(m.ret_ty.clone());
+                                }
+                                self.err(
+                                    expr.span,
+                                    "E201_UNKNOWN_SYMBOL",
+                                    format!("trait '{}' has no method '{}'", tr_name, method),
+                                );
+                                return None;
+                            }
+                            self.err(
+                                expr.span,
+                                "E201_UNKNOWN_SYMBOL",
+                                format!("unknown trait '{}'", tr_name),
+                            );
+                            return None;
+                        }
                         let key = (recv_ty.c_mangled(), method.clone());
                         if let Some((mangled, sig)) = self.trait_methods.get(&key) {
                             let expected_extra = sig.params.len().saturating_sub(1);
@@ -6717,6 +7273,76 @@ impl<'a> FnChecker<'a> {
                             }
                             self.type_info.resolved_methods.insert((self.current_fn.clone(), expr.span), mangled.clone());
                             Some(sig.ret.clone())
+                        } else if let Type::Named(tp_name) = &recv_ty {
+                            let mut found_bound: Option<(String, FnSig)> = None;
+                            for (b_tp, b_traits) in self.type_param_bounds {
+                                if b_tp == tp_name {
+                                    for tr_name in b_traits {
+                                        if let Some(tr) = self.traits_map.get(tr_name) {
+                                            if let Some(m) = tr.methods.iter().find(|m| m.name == *method) {
+                                                let params: Vec<Type> = m
+                                                    .params
+                                                    .iter()
+                                                    .map(|p| subst_self_ty(&p.ty, &recv_ty))
+                                                    .collect();
+                                                let ret = subst_self_ty(&m.ret_ty, &recv_ty);
+                                                found_bound = Some((
+                                                    format!("isurus_trait_{}_{}_{}", tr_name, recv_ty.c_mangled(), m.name),
+                                                    FnSig {
+                                                        params,
+                                                        ret,
+                                                        uses: m.uses.clone(),
+                                                    },
+                                                ));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                if found_bound.is_some() {
+                                    break;
+                                }
+                            }
+                            if let Some((mangled, sig)) = found_bound {
+                                let expected_extra = sig.params.len().saturating_sub(1);
+                                if args.len() != expected_extra {
+                                    self.err(
+                                        expr.span,
+                                        "E205_ARITY_MISMATCH",
+                                        format!("method '{}' expects {} argument(s), got {}", method, expected_extra, args.len()),
+                                    );
+                                }
+                                for (arg, pty) in args.iter().zip(sig.params.iter().skip(1)) {
+                                    if let Some(aty) = self.check_expr(arg, Some(pty)) {
+                                        if aty != *pty {
+                                            self.err(
+                                                arg.span,
+                                                "E202_TYPE_MISMATCH",
+                                                format!("expected {}, got {}", pty.display(), aty.display()),
+                                            );
+                                        }
+                                    }
+                                }
+                                for req in &sig.uses {
+                                    if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                                        self.err_patch(
+                                            expr.span,
+                                            "E204_MISSING_CAPABILITY",
+                                            format!("call to trait method '{}' requires capability '{}'", method, req),
+                                            format!("add '{}' to caller signature: uses [{}]", req, req),
+                                        );
+                                    }
+                                }
+                                self.type_info.resolved_methods.insert((self.current_fn.clone(), expr.span), mangled);
+                                Some(sig.ret)
+                            } else {
+                                self.err(
+                                    expr.span,
+                                    "E201_UNKNOWN_SYMBOL",
+                                    format!("no method '{}' on type {}", method, recv_ty.display()),
+                                );
+                                None
+                            }
                         } else if let (Type::Vec(elem), "at") = (&recv_ty, method.as_str()) {
                             self.err_patch(
                                 expr.span,
@@ -7465,13 +8091,269 @@ impl<'a> FnChecker<'a> {
             _ => None,
         }
     }
+
+    fn check_iter_method(
+        &mut self,
+        span: Span,
+        elem: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Type> {
+        match method {
+            "map" => {
+                if args.len() != 1 {
+                    self.err(span, "E205_ARITY_MISMATCH", "iter.map(f) expects 1 argument");
+                    return None;
+                }
+                let hint = Type::Fn(vec![elem.clone()], Box::new(Type::infer()), Vec::new());
+                let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 1 {
+                            self.err(
+                                args[0].span,
+                                "E205_ARITY_MISMATCH",
+                                format!("iter.map(f) expects a 1-arg function, got {}", params.len()),
+                            );
+                            return None;
+                        }
+                        if params[0] != *elem {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "iter.map(f) callback parameter must be {}, got {}",
+                                    elem.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        Some(Type::Iter(ret))
+                    }
+                    other => {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!("iter.map(f) expects a function, got {}", other.display()),
+                        );
+                        None
+                    }
+                }
+            }
+            "filter" | "any" | "all" | "find" => {
+                if args.len() != 1 {
+                    self.err(
+                        span,
+                        "E205_ARITY_MISMATCH",
+                        format!("iter.{}(pred) expects 1 argument", method),
+                    );
+                    return None;
+                }
+                let hint = Type::Fn(vec![elem.clone()], Box::new(Type::Bool), Vec::new());
+                let fn_ty = self.check_expr(&args[0], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 1 {
+                            self.err(
+                                args[0].span,
+                                "E205_ARITY_MISMATCH",
+                                format!(
+                                    "iter.{}(pred) expects a 1-arg function, got {}",
+                                    method,
+                                    params.len()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[0] != *elem {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "iter.{}(pred) callback parameter must be {}, got {}",
+                                    method,
+                                    elem.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if *ret != Type::Bool {
+                            self.err(
+                                args[0].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "iter.{}(pred) callback must return bool, got {}",
+                                    method,
+                                    ret.display()
+                                ),
+                            );
+                            return None;
+                        }
+                        match method {
+                            "filter" => Some(Type::Iter(Box::new(elem.clone()))),
+                            "find" => Some(Type::Opt(Box::new(elem.clone()))),
+                            _ => Some(Type::Bool),
+                        }
+                    }
+                    other => {
+                        self.err(
+                            args[0].span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "iter.{}(pred) expects a function, got {}",
+                                method,
+                                other.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            "take" | "skip" => {
+                if args.len() != 1 {
+                    self.err(
+                        span,
+                        "E205_ARITY_MISMATCH",
+                        format!("iter.{}(n) expects 1 argument", method),
+                    );
+                    return None;
+                }
+                let n_ty = self.check_expr(&args[0], Some(&Type::I64))?;
+                if n_ty != Type::I64 {
+                    self.err(
+                        args[0].span,
+                        "E202_TYPE_MISMATCH",
+                        format!(
+                            "iter.{}(n) expects i64, got {}",
+                            method,
+                            n_ty.display()
+                        ),
+                    );
+                    return None;
+                }
+                Some(Type::Iter(Box::new(elem.clone())))
+            }
+            "collect" => {
+                if !args.is_empty() {
+                    self.err(span, "E205_ARITY_MISMATCH", "iter.collect() takes 0 arguments");
+                }
+                Some(Type::Vec(Box::new(elem.clone())))
+            }
+            "count" => {
+                if !args.is_empty() {
+                    self.err(span, "E205_ARITY_MISMATCH", "iter.count() takes 0 arguments");
+                }
+                Some(Type::I64)
+            }
+            "sum" => {
+                if !args.is_empty() {
+                    self.err(span, "E205_ARITY_MISMATCH", "iter.sum() takes 0 arguments");
+                }
+                match elem {
+                    Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 => {
+                        Some(elem.clone())
+                    }
+                    other => {
+                        self.err(
+                            span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "iter.sum() requires numeric element type, got {}",
+                                other.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            "fold" => {
+                if args.len() != 2 {
+                    self.err(span, "E205_ARITY_MISMATCH", "iter.fold(init, f) expects 2 arguments");
+                    return None;
+                }
+                let acc_ty = self.check_expr(&args[0], None)?;
+                let hint = Type::Fn(
+                    vec![acc_ty.clone(), elem.clone()],
+                    Box::new(acc_ty.clone()),
+                    Vec::new(),
+                );
+                let fn_ty = self.check_expr(&args[1], Some(&hint))?;
+                match fn_ty {
+                    Type::Fn(params, ret, _) => {
+                        if params.len() != 2 {
+                            self.err(
+                                args[1].span,
+                                "E205_ARITY_MISMATCH",
+                                format!(
+                                    "iter.fold(init, f) expects a 2-arg function, got {}",
+                                    params.len()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[0] != acc_ty {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "iter.fold(init, f) accumulator parameter must be {}, got {}",
+                                    acc_ty.display(),
+                                    params[0].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if params[1] != *elem {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "iter.fold(init, f) element parameter must be {}, got {}",
+                                    elem.display(),
+                                    params[1].display()
+                                ),
+                            );
+                            return None;
+                        }
+                        if *ret != acc_ty {
+                            self.err(
+                                args[1].span,
+                                "E202_TYPE_MISMATCH",
+                                format!(
+                                    "iter.fold(init, f) callback must return {}, got {}",
+                                    acc_ty.display(),
+                                    ret.display()
+                                ),
+                            );
+                            return None;
+                        }
+                        Some(acc_ty)
+                    }
+                    other => {
+                        self.err(
+                            args[1].span,
+                            "E202_TYPE_MISMATCH",
+                            format!(
+                                "iter.fold(init, f) expects a function, got {}",
+                                other.display()
+                            ),
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
 }
 
 
 fn collect_named_deps(ty: &Type, out: &mut Vec<String>) {
     match ty {
         Type::Named(n) => out.push(n.clone()),
-        Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Task(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
+        Type::Opt(i) | Type::Vec(i) | Type::Iter(i) | Type::Chan(i) | Type::Task(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => {
             collect_named_deps(i, out);
         }
         Type::Res(a, b) | Type::Map(a, b) => {
@@ -8044,5 +8926,106 @@ struct Bad {
             bad_fields
         );
         assert!(bad_fields.iter().any(|d| d.message.contains("secret[T]")));
+    }
+
+    #[test]
+    fn trait_default_methods_and_unsatisfied_bounds_checked() {
+        fn check_with_mono(src: &str) -> Vec<Diagnostic> {
+            let tokens = lexer::tokenize("test.isr", src).expect("lex");
+            let mut module = parser::parse_module("test.isr", &tokens).expect("parse");
+            crate::mono::monomorphize_module(&mut module);
+            check_module("test.isr", &module).diags
+        }
+
+        // 1. Default method inheritance + override passes
+        let ok = check_with_mono(
+            r#"
+mod default_ok
+struct A { label: str }
+struct B { label: str }
+trait Describable {
+    fn name(self: Self) -> str
+    fn describe(self: Self) -> str {
+        return self.name()
+    }
+}
+impl Describable for A {
+    fn name(self: A) -> str { return self.label }
+}
+impl Describable for B {
+    fn name(self: B) -> str { return self.label }
+    fn describe(self: B) -> str { return str_concat("custom:", self.label) }
+}
+pub fn main() -> str {
+    let a: A = A { label: "alpha" }
+    let b: B = B { label: "beta" }
+    return str_concat(a.describe(), str_concat(",", b.describe()))
+}
+"#,
+        );
+        assert!(ok.is_empty(), "expected no diagnostics, got: {:?}", ok);
+
+        // 2. Missing bodyless required method still produces E229_MISSING_TRAIT_IMPL
+        let miss_req = check_with_mono(
+            r#"
+mod default_miss_req
+struct C { label: str }
+trait Describable {
+    fn name(self: Self) -> str
+    fn describe(self: Self) -> str {
+        return self.name()
+    }
+}
+impl Describable for C {}
+pub fn main() -> i64 { return 0 }
+"#,
+        );
+        assert!(
+            miss_req.iter().any(|d| d.code == "E229_MISSING_TRAIT_IMPL"),
+            "expected E229_MISSING_TRAIT_IMPL, got: {:?}",
+            miss_req
+        );
+
+        // 3. Unsatisfied generic trait bound fails with E260_TRAIT_BOUND_NOT_SATISFIED
+        let bad_bound = check_with_mono(
+            r#"
+mod bad_bound
+struct Unbound { x: i64 }
+trait Describable {
+    fn name(self: Self) -> str
+    fn describe(self: Self) -> str {
+        return self.name()
+    }
+}
+fn show[T: Describable](x: T) -> str {
+    return x.describe()
+}
+pub fn main() -> str {
+    let u: Unbound = Unbound { x: 7 }
+    return show(u)
+}
+"#,
+        );
+        assert!(
+            bad_bound
+                .iter()
+                .any(|d| d.code == "E260_TRAIT_BOUND_NOT_SATISFIED"),
+            "expected E260_TRAIT_BOUND_NOT_SATISFIED, got: {:?}",
+            bad_bound
+        );
+
+        // 4. Generic function checked directly without mono allows bounded trait method call
+        let direct = check_src(
+            r#"
+mod direct_bound
+trait Describable {
+    fn describe(self: Self) -> str
+}
+fn show[T: Describable](x: T) -> str {
+    return x.describe()
+}
+"#,
+        );
+        assert!(direct.is_empty(), "expected no diagnostics, got: {:?}", direct);
     }
 }

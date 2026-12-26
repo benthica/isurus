@@ -160,7 +160,7 @@ impl<'a> Parser<'a> {
                         self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
-                    if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, false, span) {
+                    if let Some(f) = self.parse_fn(is_pub, true, is_no_heap, false, false, span) {
                         functions.push(f);
                     }
                 }
@@ -187,7 +187,7 @@ impl<'a> Parser<'a> {
                         self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
                     self.advance();
-                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, true, span) {
+                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, true, false, span) {
                         functions.push(f);
                     }
                 }
@@ -195,7 +195,7 @@ impl<'a> Parser<'a> {
                     if !attrs.derives.is_empty() {
                         self.err(span, "#[derive(...)] is only supported on struct and enum declarations");
                     }
-                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, false, span) {
+                    if let Some(f) = self.parse_fn(is_pub, false, is_no_heap, false, false, span) {
                         functions.push(f);
                     }
                 }
@@ -287,7 +287,7 @@ impl<'a> Parser<'a> {
             if !attrs.derives.is_empty() {
                 self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
-            if let Some(m) = self.parse_fn(true, true, attrs.is_no_heap, false, mspan) {
+            if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, false, true, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -309,7 +309,7 @@ impl<'a> Parser<'a> {
             if !attrs.derives.is_empty() {
                 self.err(mspan, "#[derive(...)] is only supported on struct and enum declarations");
             }
-            if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, false, mspan) {
+            if let Some(m) = self.parse_fn(true, false, attrs.is_no_heap, false, false, mspan) {
                 methods.push(m);
             } else {
                 self.advance();
@@ -482,6 +482,11 @@ impl<'a> Parser<'a> {
 
     fn parse_type(&mut self) -> Option<Type> {
         let tok = self.peek().clone();
+        if tok.kind == TokenKind::Dyn {
+            self.advance();
+            let (trait_name, _) = self.expect_ident("trait name after 'dyn'")?;
+            return Some(Type::DynTrait(trait_name));
+        }
         if tok.kind == TokenKind::Fn {
             self.advance();
             self.expect(TokenKind::LParen, "'(' after 'fn'");
@@ -717,7 +722,7 @@ impl<'a> Parser<'a> {
         Some(cap)
     }
 
-    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, is_no_heap: bool, is_async: bool, span: Span) -> Option<FnDecl> {
+    fn parse_fn(&mut self, is_pub: bool, is_extern: bool, is_no_heap: bool, is_async: bool, allow_default_body: bool, span: Span) -> Option<FnDecl> {
         if !self.expect(TokenKind::Fn, "'fn'") {
             return None;
         }
@@ -850,13 +855,22 @@ impl<'a> Parser<'a> {
             }
         }
 
-        let body = if is_extern {
+        let (is_extern, body) = if is_extern {
             if self.peek().kind == TokenKind::Semi {
                 self.advance();
             }
-            Vec::new()
+            (true, Vec::new())
+        } else if allow_default_body {
+            if self.peek().kind == TokenKind::LBrace {
+                (false, self.parse_block()?)
+            } else {
+                if self.peek().kind == TokenKind::Semi {
+                    self.advance();
+                }
+                (true, Vec::new())
+            }
         } else {
-            self.parse_block()?
+            (false, self.parse_block()?)
         };
 
         Some(FnDecl {

@@ -1,0 +1,7 @@
+[package]
+name = "isurus_errors"
+version = "0.1.0"
+entry = "src/lib.isr"
+
+[policy]
+allow = []

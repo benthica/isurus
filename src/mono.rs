@@ -27,7 +27,9 @@ fn subst_type(ty: &Type, subst: &HashMap<String, Type>) -> Type {
             Box::new(subst_type(err, subst)),
         ),
         Type::Vec(inner) => Type::Vec(Box::new(subst_type(inner, subst))),
+        Type::Iter(inner) => Type::Iter(Box::new(subst_type(inner, subst))),
         Type::Chan(inner) => Type::Chan(Box::new(subst_type(inner, subst))),
+        Type::Task(inner) => Type::Task(Box::new(subst_type(inner, subst))),
         Type::Map(k, v) => Type::Map(
             Box::new(subst_type(k, subst)),
             Box::new(subst_type(v, subst)),
@@ -82,6 +84,7 @@ fn unify_type(
             unify_type(a2, b2, tp_set, mangled_origin, subst);
         }
         (Type::Vec(a), Type::Vec(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
+        (Type::Iter(a), Type::Iter(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
         (Type::Chan(a), Type::Chan(b)) => unify_type(a, b, tp_set, mangled_origin, subst),
         (Type::Map(k1, v1), Type::Map(k2, v2)) => {
             unify_type(k1, k2, tp_set, mangled_origin, subst);
@@ -526,6 +529,7 @@ impl MonoCtx {
                 Box::new(self.resolve_type(err)),
             ),
             Type::Vec(inner) => Type::Vec(Box::new(self.resolve_type(inner))),
+            Type::Iter(inner) => Type::Iter(Box::new(self.resolve_type(inner))),
             Type::Chan(inner) => Type::Chan(Box::new(self.resolve_type(inner))),
             Type::Map(k, v) => Type::Map(
                 Box::new(self.resolve_type(k)),
@@ -979,7 +983,54 @@ impl MonoCtx {
     }
 }
 
+fn synthesize_default_trait_methods(module: &mut Module) {
+    let mut trait_defaults: HashMap<String, Vec<FnDecl>> = HashMap::new();
+    for tr in &module.traits {
+        let defaults: Vec<FnDecl> = tr
+            .methods
+            .iter()
+            .filter(|m| !m.is_extern)
+            .cloned()
+            .collect();
+        if !defaults.is_empty() {
+            trait_defaults.insert(tr.name.clone(), defaults);
+        }
+    }
+    if trait_defaults.is_empty() {
+        return;
+    }
+    for im in &mut module.impls {
+        let Some(defaults) = trait_defaults.get(&im.trait_name) else {
+            continue;
+        };
+        let existing: HashSet<String> = im.methods.iter().map(|m| m.name.clone()).collect();
+        let mut self_subst = HashMap::new();
+        self_subst.insert("Self".to_string(), im.target_ty.clone());
+        for def in defaults {
+            if existing.contains(&def.name) {
+                continue;
+            }
+            let mut synth = def.clone();
+            for p in &mut synth.params {
+                p.ty = subst_type(&p.ty, &self_subst);
+            }
+            synth.ret_ty = subst_type(&synth.ret_ty, &self_subst);
+            for pre in &mut synth.pre {
+                subst_expr(&mut pre.expr, &self_subst);
+            }
+            for post in &mut synth.post {
+                subst_expr(&mut post.expr, &self_subst);
+            }
+            for s in &mut synth.body {
+                subst_stmt(s, &self_subst);
+            }
+            im.methods.push(synth);
+        }
+    }
+}
+
 pub fn monomorphize_module(module: &mut Module) {
+    synthesize_default_trait_methods(module);
     let has_generics = module.functions.iter().any(|f| !f.type_params.is_empty())
         || module.structs.iter().any(|s| !s.type_params.is_empty())
         || module.enums.iter().any(|e| !e.type_params.is_empty());

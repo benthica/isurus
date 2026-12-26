@@ -87,6 +87,7 @@ pub fn emit_with_hook_options(
         emits_pqc_bridge_mlkem: false,
         emits_pqc_bridge_xwing: false,
         emits_http_server_live: false,
+        emits_structured_async: false,
         pending_stdlib_wrappers: Vec::new(),
         pending_opt_res_rc_defs: Vec::new(),
         hardened,
@@ -520,6 +521,7 @@ struct CGen<'a> {
     emits_pqc_bridge_mlkem: bool,
     emits_pqc_bridge_xwing: bool,
     emits_http_server_live: bool,
+    emits_structured_async: bool,
     pending_stdlib_wrappers: Vec<(&'static str, &'static str)>,
     pending_opt_res_rc_defs: Vec<String>,
     hardened: bool,
@@ -1185,18 +1187,20 @@ impl<'a> CGen<'a> {
             Type::Opt(inner) => format!("isurus_opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("isurus_res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("isurus_vec_{}", inner.c_mangled()),
+            Type::Iter(inner) => format!("isurus_iter_{}", inner.c_mangled()),
             Type::Chan(inner) => format!("isurus_chan_{}", inner.c_mangled()),
             Type::Task(_) => "isurus_task_handle_t".to_string(),
             Type::Map(k, v) => format!("isurus_map_{}_{}", k.c_mangled(), v.c_mangled()),
             Type::Fn(_, _, _) => format!("isurus_{}", ty.c_mangled()),
+            Type::DynTrait(name) => format!("IsurusDyn_{}", name),
         }
     }
 
     fn uses_user_type(ty: &Type) -> bool {
         match ty {
             Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Str | Type::Unit | Type::Ptr | Type::Bytes(_) | Type::Tensor(_, _) => false,
-            Type::Named(_) | Type::GenericInst(_, _) => true,
-            Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Task(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
+            Type::Named(_) | Type::GenericInst(_, _) | Type::DynTrait(_) => true,
+            Type::Opt(i) | Type::Vec(i) | Type::Iter(i) | Type::Chan(i) | Type::Task(i) | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) => Self::uses_user_type(i),
             Type::Res(o, e) | Type::Map(o, e) => Self::uses_user_type(o) || Self::uses_user_type(e),
             Type::Fn(ps, r, _) => ps.iter().any(Self::uses_user_type) || Self::uses_user_type(r),
         }
@@ -2770,7 +2774,7 @@ impl<'a> CGen<'a> {
                         ordered.push(ty.clone());
                     }
                 }
-                Type::Task(inner) => {
+                Type::Iter(inner) | Type::Task(inner) => {
                     visit(inner, seen, ordered);
                 }
                 Type::Chan(inner) => {
@@ -2790,6 +2794,7 @@ impl<'a> CGen<'a> {
                         ordered.push(ty.clone());
                     }
                 }
+                Type::DynTrait(_) => {}
             }
         }
 
@@ -3132,6 +3137,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "typedef struct {{ {rc} (*fn)({pstr}); void* env; }} {name};\n                     static inline {name} {name}_inc({name} c) {{ isurus_closure_env_inc(c.env); return c; }}\n                     static inline void {name}_dec({name} c) {{ isurus_closure_env_dec(c.env); }}\n"
                 ));
             }
+            Type::DynTrait(_) => {}
             Type::Secret(inner) => {
                 let name = self.c_type(ty);
                 let ic = self.c_type(inner);
@@ -3304,8 +3310,10 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 Type::Named(n) => deferred_names.contains(n.as_str()),
                 Type::GenericInst(_, _) => deferred_names.contains(ty.c_mangled().as_str()),
                 Type::Fn(_, _, _) => CGen::uses_user_type(ty),
+                Type::DynTrait(_) => true,
                 Type::Opt(i)
                 | Type::Vec(i)
+                | Type::Iter(i)
                 | Type::Chan(i)
                 | Type::Task(i)
                 | Type::Secret(i)
@@ -3580,6 +3588,68 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             self.out.push('\n');
         }
 
+        // 3d. Dynamic trait vtable & fat-pointer typedefs (before deferred vec[dyn Trait])
+        let mut used_dyn_traits: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut scan_dyn_ty = |t: &Type| {
+            fn walk(ty: &Type, out: &mut std::collections::BTreeSet<String>) {
+                match ty {
+                    Type::DynTrait(n) => { out.insert(n.clone()); }
+                    Type::Opt(i) | Type::Vec(i) | Type::Chan(i) | Type::Task(i)
+                    | Type::Secret(i) | Type::Untrusted(i) | Type::Canary(i)
+                    | Type::Uncertain(i) | Type::Tensor(i, _) => walk(i, out),
+                    Type::Res(a, b) | Type::Map(a, b) => { walk(a, out); walk(b, out); }
+                    Type::GenericInst(_, args) => { for a in args { walk(a, out); } }
+                    Type::Fn(ps, r, _) => { for p in ps { walk(p, out); } walk(r, out); }
+                    _ => {}
+                }
+            }
+            walk(t, &mut used_dyn_traits);
+        };
+        for s in &self.module.structs {
+            for fld in &s.fields { scan_dyn_ty(&fld.ty); }
+        }
+        for e in &self.module.enums {
+            for v in &e.variants {
+                if let Some(ref p) = v.payload { scan_dyn_ty(p); }
+            }
+        }
+        for f in &self.module.functions {
+            for p in &f.params { scan_dyn_ty(&p.ty); }
+            scan_dyn_ty(&f.ret_ty);
+        }
+        for im in &self.module.impls {
+            for m in &im.methods {
+                for p in &m.params { scan_dyn_ty(&p.ty); }
+                scan_dyn_ty(&m.ret_ty);
+            }
+        }
+        for t in self.type_info.let_types.values() { scan_dyn_ty(t); }
+        for t in self.type_info.expr_types.values() { scan_dyn_ty(t); }
+        for tr_name in &used_dyn_traits {
+            if let Some(tr) = self.module.traits.iter().find(|t| &t.name == tr_name) {
+                self.out.push_str(&format!("typedef struct {{\n    void (*rc_inc)(void*);\n    void (*rc_dec)(void*);\n"));
+                for m in &tr.methods {
+                    let rc = self.c_type(&m.ret_ty);
+                    let mut ps = vec!["void*".to_string()];
+                    for p in m.params.iter().skip(1) {
+                        ps.push(self.c_type(&p.ty));
+                    }
+                    self.out.push_str(&format!("    {} (*{})({});\n", rc, m.name, ps.join(", ")));
+                }
+                self.out.push_str(&format!("}} IsurusVTable_{tr_name};\n"));
+                self.out.push_str(&format!(
+                    "typedef struct {{\n    void* data;\n    const IsurusVTable_{tr_name}* vtable;\n}} IsurusDyn_{tr_name};\n\
+                     static inline IsurusDyn_{tr_name} IsurusDyn_{tr_name}_inc(IsurusDyn_{tr_name} d) {{\n\
+                         if (d.vtable && d.vtable->rc_inc && d.data) d.vtable->rc_inc(d.data);\n\
+                         return d;\n\
+                     }}\n\
+                     static inline void IsurusDyn_{tr_name}_dec(IsurusDyn_{tr_name} d) {{\n\
+                         if (d.vtable && d.vtable->rc_dec && d.data) d.vtable->rc_dec(d.data);\n\
+                     }}\n\n"
+                ));
+            }
+        }
+
         // 4. Deferred compound opt/res/vec/map templates (referencing deferred structs or compound Fn)
         for c_idx in &deferred_compound_indices {
             self.emit_generic_def(&compound_generics[*c_idx]);
@@ -3700,6 +3770,82 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
         self.out.push('\n');
 
+        // 5b. Dynamic trait boxes, RC helpers, thunks, static const vtables & constructors
+        if !used_dyn_traits.is_empty() {
+            let mut emitted_boxes: HashSet<String> = HashSet::new();
+            for im in &self.module.impls {
+                if !used_dyn_traits.contains(&im.trait_name) {
+                    continue;
+                }
+                let tm = im.target_ty.c_mangled();
+                let tc = self.c_type(&im.target_ty);
+                if emitted_boxes.insert(tm.clone()) {
+                    let drop_inner = if self.is_managed_ty(&im.target_ty) {
+                        format!("        {tc}_dec(box->value);\n")
+                    } else {
+                        String::new()
+                    };
+                    self.out.push_str(&format!(
+                        "typedef struct {{\n    int64_t rc;\n    {tc} value;\n}} IsurusDynBox_{tm};\n\
+                         static void IsurusDynBox_{tm}_rc_inc(void* data) {{\n\
+                             if (data) (void)isurus_rc_add(&((IsurusDynBox_{tm}*)data)->rc, 1);\n\
+                         }}\n\
+                         static void IsurusDynBox_{tm}_rc_dec(void* data) {{\n\
+                             if (!data) return;\n\
+                             IsurusDynBox_{tm}* box = (IsurusDynBox_{tm}*)data;\n\
+                             if (isurus_rc_add(&box->rc, -1) == 0) {{\n\
+                         {drop_inner}        (void)isurus_rc_add(&isurus_rc_live_allocs, -1);\n\
+                                 free(box);\n\
+                             }}\n\
+                         }}\n"
+                    ));
+                }
+                let tr_name = &im.trait_name;
+                if let Some(tr) = self.module.traits.iter().find(|t| &t.name == tr_name) {
+                    let mut vtable_entries = vec![
+                        format!("IsurusDynBox_{tm}_rc_inc"),
+                        format!("IsurusDynBox_{tm}_rc_dec"),
+                    ];
+                    for m in &tr.methods {
+                        let rc = self.c_type(&m.ret_ty);
+                        let mut ps = vec!["void* __isurus_dyn_self".to_string()];
+                        let mut call_args = vec!["__box->value".to_string()];
+                        for (pi, p) in m.params.iter().skip(1).enumerate() {
+                            ps.push(format!("{} __arg{}", self.c_type(&p.ty), pi));
+                            call_args.push(format!("__arg{}", pi));
+                        }
+                        let thunk_name = format!("isurus_dyn_thunk_{tr_name}_{tm}_{}", m.name);
+                        let ret_kw = if m.ret_ty == Type::Unit { "" } else { "return " };
+                        self.out.push_str(&format!(
+                            "static {rc} {thunk_name}({}) {{\n\
+                                 IsurusDynBox_{tm}* __box = (IsurusDynBox_{tm}*)__isurus_dyn_self;\n\
+                                 {ret_kw}isurus_trait_{tr_name}_{tm}_{}({});\n\
+                             }}\n",
+                            ps.join(", "),
+                            m.name,
+                            call_args.join(", ")
+                        ));
+                        vtable_entries.push(thunk_name);
+                    }
+                    self.out.push_str(&format!(
+                        "static const IsurusVTable_{tr_name} IsurusVTable_{tr_name}_{tm} = {{ {} }};\n\
+                         static inline IsurusDyn_{tr_name} IsurusDyn_{tr_name}_from_{tm}({tc} val) {{\n\
+                             IsurusDynBox_{tm}* box = (IsurusDynBox_{tm}*)malloc(sizeof(IsurusDynBox_{tm}));\n\
+                             if (!box) isurus_oom();\n\
+                             box->rc = 1;\n\
+                             box->value = val;\n\
+                             (void)isurus_rc_add(&isurus_rc_live_allocs, 1);\n\
+                             IsurusDyn_{tr_name} d;\n\
+                             d.data = (void*)box;\n\
+                             d.vtable = &IsurusVTable_{tr_name}_{tm};\n\
+                             return d;\n\
+                         }}\n\n",
+                        vtable_entries.join(", ")
+                    ));
+                }
+            }
+        }
+
         let tramp_insert_pos = self.out.len();
 
         // 6. Function definitions
@@ -3731,7 +3877,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     self.out.push_str(" {\n");
                 }
                 for s in &f.body {
-                    self.emit_stmt(s, f, 1);
+                    self.emit_stmt(s, &fclone, 1);
                 }
                 let top_rc = self.rc_scopes.pop().unwrap_or_default();
                 for (vname, cty) in top_rc.into_iter().rev() {
@@ -3982,6 +4128,36 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                  static inline bool isurus_stdlib_http_server_respond(int64_t conn_id, int64_t status, isurus_str content_type, isurus_str body) { return isurus_http_srv_respond(conn_id, status, content_type, body) != 0; }\n\
                  static inline bool isurus_stdlib_http_server_close(int64_t srv) { return isurus_http_srv_close(srv) != 0; }\n"
             );
+        }
+        if self.emits_structured_async {
+            pqc_sources.push_str(include_str!("../runtime/isurus_structured_async_bridge.h"));
+            pqc_sources.push_str(
+                "static inline int64_t isurus_stdlib_cancel_token_new(void) { return isurus_sa_cancel_new(); }\n\
+                 static inline int64_t isurus_stdlib_cancel_token_child(int64_t parent) { return isurus_sa_cancel_child(parent); }\n\
+                 static inline void isurus_stdlib_cancel_token_cancel(int64_t tok) { isurus_sa_cancel_cancel(tok); }\n\
+                 static inline bool isurus_stdlib_cancel_token_is_cancelled(int64_t tok) { return isurus_sa_cancel_is_cancelled(tok) != 0; }\n\
+                 static inline void isurus_stdlib_cancel_token_close(int64_t tok) { isurus_sa_cancel_close(tok); }\n\
+                 static inline bool isurus_stdlib_async_sleep_ms(int64_t ms, int64_t tok) { return isurus_sa_sleep_ms(ms, tok) != 0; }\n\
+                 static inline int64_t isurus_stdlib_async_chan_new(int64_t cap) { return isurus_sa_chan_new(cap); }\n\
+                 static inline bool isurus_stdlib_async_chan_send(int64_t ch, int64_t val, int64_t tok) { return isurus_sa_chan_send(ch, val, tok) != 0; }\n\
+                 static inline void isurus_stdlib_async_chan_close(int64_t ch) { isurus_sa_chan_close(ch); }\n\
+                 static inline void isurus_stdlib_async_chan_free(int64_t ch) { isurus_sa_chan_free(ch); }\n"
+            );
+            if contains_c_ident(&self.out, "isurus_stdlib_async_chan_recv") {
+                pqc_sources.push_str(
+                    "static inline isurus_opt_i64 isurus_stdlib_async_chan_recv(int64_t ch, int64_t tok) { int64_t v = 0; return isurus_sa_chan_recv(ch, tok, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n"
+                );
+            }
+            if contains_c_ident(&self.out, "isurus_stdlib_async_timeout_task") {
+                pqc_sources.push_str(
+                    "static inline isurus_opt_i64 isurus_stdlib_async_timeout_task(isurus_task_handle_t task, int64_t timeout_ms) { int64_t v = 0; return isurus_sa_timeout_task_i64(task, timeout_ms, &v) ? isurus_opt_i64_some(v) : isurus_opt_i64_none(); }\n"
+                );
+            }
+            if contains_c_ident(&self.out, "isurus_stdlib_async_race_2") {
+                pqc_sources.push_str(
+                    "static inline int64_t isurus_stdlib_async_race_2(isurus_task_handle_t t1, isurus_task_handle_t t2) { return isurus_sa_race_2_i64(t1, t2); }\n"
+                );
+            }
         }
         self.out.insert_str(pqc_insert_pos, &pqc_sources);
         if !self.pending_stdlib_wrappers.is_empty() {
@@ -4462,14 +4638,33 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     resolved_ty == Type::Str && self.is_immortal_str_expr(&value.kind);
                 // If aliasing an existing RC vec/map/str/struct variable or borrowing a field/index, increment refcount (Perceus RC)
                 let is_managed = self.is_managed_ty(&resolved_ty);
-                let skip_for_borrow = !*mutable
+                let src_ty_opt = self.type_info.expr_types.get(&value.span).cloned();
+                let dyn_coerce = match (&resolved_ty, &src_ty_opt) {
+                    (Type::DynTrait(tr_name), Some(src_ty)) if *src_ty != resolved_ty => {
+                        let src_m = src_ty.c_mangled();
+                        let src_c = self.c_type(src_ty);
+                        let inner_arg = if self.is_managed_ty(src_ty) && Self::is_borrowed_alias(&value.kind) {
+                            format!("{src_c}_inc({val_c})")
+                        } else {
+                            val_c.clone()
+                        };
+                        Some(format!("IsurusDyn_{tr_name}_from_{src_m}({inner_arg})"))
+                    }
+                    _ => None,
+                };
+                let skip_for_borrow = dyn_coerce.is_none()
+                    && !*mutable
                     && matches!(&value.kind, ExprKind::Ident(_))
                     && self.perceus.can_skip_rc_inc(&f.name, &val_c);
-                let needs_inc = is_managed
+                let needs_inc = dyn_coerce.is_none()
+                    && is_managed
                     && Self::is_borrowed_alias(&value.kind)
                     && !is_immortal_str
                     && !skip_for_borrow;
-                if needs_inc {
+                if let Some(coerced) = dyn_coerce {
+                    self.out
+                        .push_str(&format!("{}{} {} = {};\n", pad, ct, name, coerced));
+                } else if needs_inc {
                     self.out.push_str(&format!(
                         "{}{} {} = {}_inc({});\n",
                         pad, ct, name, ct, val_c
@@ -5355,7 +5550,42 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                             .any(|sc| sc.iter().any(|(vn, _)| vn == v))
                     };
                     let ret_is_managed = self.is_managed_ty(&f.ret_ty);
-                    let val_c = match &expr.kind {
+                    let ret_src_ty = self.type_info.expr_types.get(&expr.span).cloned();
+                    let val_c = if let (Type::DynTrait(tr_name), Some(src_ty)) = (&f.ret_ty, &ret_src_ty) {
+                        if *src_ty != f.ret_ty {
+                            let src_m = src_ty.c_mangled();
+                            let src_c = self.c_type(src_ty);
+                            // If src is a local var in rc_scopes, Stmt::Return keeps it alive in moved_vars
+                            // only if collect_returned_vars caught it; to be 100% leak- and UAF-safe,
+                            // inc borrowed/in-scope managed values so emit_dec_all_scopes can dec the local cleanly.
+                            let need_inc = self.is_managed_ty(src_ty)
+                                && match &expr.kind {
+                                    ExprKind::Ident(v) => !moved_vars.iter().any(|mv| mv == v) || !in_rc_scope(v) || self.is_borrowed_binding(v),
+                                    ExprKind::FieldAccess { .. } | ExprKind::Index { .. } => true,
+                                    _ => false,
+                                };
+                            let inner_arg = if need_inc {
+                                format!("{src_c}_inc({raw_val_c})")
+                            } else {
+                                raw_val_c
+                            };
+                            format!("IsurusDyn_{tr_name}_from_{src_m}({inner_arg})")
+                        } else {
+                            match &expr.kind {
+                                ExprKind::Ident(v)
+                                    if ret_is_managed && (!in_rc_scope(v) || self.is_borrowed_binding(v)) =>
+                                {
+                                    let ct = self.c_type(&f.ret_ty);
+                                    format!("{}_inc({})", ct, raw_val_c)
+                                }
+                                ExprKind::FieldAccess { .. } | ExprKind::Index { .. } if ret_is_managed => {
+                                    let ct = self.c_type(&f.ret_ty);
+                                    format!("{}_inc({})", ct, raw_val_c)
+                                }
+                                _ => raw_val_c,
+                            }
+                        }
+                    } else { match &expr.kind {
                         ExprKind::Ident(v)
                             if ret_is_managed && (!in_rc_scope(v) || self.is_borrowed_binding(v)) =>
                         {
@@ -5386,7 +5616,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                             format!("{}_inc({})", ct, raw_val_c)
                         }
                         _ => raw_val_c,
-                    };
+                    } };
                     let rt = if f.name == "main" {
                         "int".to_string()
                     } else {
@@ -5548,18 +5778,47 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                                 _ => unreachable!(),
                             };
                             let arg_c = self.emit_expr(&args[0], f, indent, &mut prelude);
-                            let a_dec = self.type_info.expr_types.get(&args[0].span).cloned()
-                                .filter(|t| {
-                                    self.is_managed_ty(t)
-                                        && !Self::is_borrowed_alias(&args[0].kind)
-                                        && !self.is_immortal_str_expr(&args[0].kind)
-                                })
-                                .map(|t| (self.fresh_tmp("varg"), self.c_type(&t)));
-                            let elem_arg = if let Some((ref tmp, ref ct)) = a_dec {
-                                prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, arg_c));
-                                tmp.clone()
+                            let arg_ty_opt = self.type_info.expr_types.get(&args[0].span).cloned();
+                            let dyn_elem_tr = match &vec_ty {
+                                Type::Vec(elem) => match elem.as_ref() {
+                                    Type::DynTrait(tr) => Some(tr.clone()),
+                                    _ => None,
+                                },
+                                _ => None,
+                            };
+                            let (elem_arg, a_dec) = if let (Some(tr_name), Some(src_ty)) = (&dyn_elem_tr, &arg_ty_opt) {
+                                if !matches!(src_ty, Type::DynTrait(_)) {
+                                    let src_m = src_ty.c_mangled();
+                                    let src_c = self.c_type(src_ty);
+                                    let inner_arg = if self.is_managed_ty(src_ty) && Self::is_borrowed_alias(&args[0].kind) {
+                                        format!("{src_c}_inc({arg_c})")
+                                    } else {
+                                        arg_c
+                                    };
+                                    let tmp = self.fresh_tmp("vdyn");
+                                    let dyn_ct = format!("IsurusDyn_{tr_name}");
+                                    prelude.push_str(&format!(
+                                        "{}{} {} = IsurusDyn_{}_from_{}({});\n",
+                                        pad, dyn_ct, tmp, tr_name, src_m, inner_arg
+                                    ));
+                                    (tmp.clone(), Some((tmp, dyn_ct)))
+                                } else {
+                                    (arg_c, None)
+                                }
                             } else {
-                                arg_c
+                                let d = arg_ty_opt
+                                    .filter(|t| {
+                                        self.is_managed_ty(t)
+                                            && !Self::is_borrowed_alias(&args[0].kind)
+                                            && !self.is_immortal_str_expr(&args[0].kind)
+                                    })
+                                    .map(|t| (self.fresh_tmp("varg"), self.c_type(&t)));
+                                if let Some((ref tmp, ref ct)) = d {
+                                    prelude.push_str(&format!("{}{} {} = {};\n", pad, ct, tmp, arg_c));
+                                    (tmp.clone(), d)
+                                } else {
+                                    (arg_c, None)
+                                }
                             };
                             self.out.push_str(&prelude);
                             self.out.push_str(&format!(
@@ -6062,11 +6321,43 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     callee.as_str(),
                     "uncertain" | "secret" | "untrusted" | "canary"
                 );
+                let callee_param_ty_fn = |idx: usize| -> Option<Type> {
+                    self.module
+                        .functions
+                        .iter()
+                        .find(|fd| fd.name == *callee)
+                        .and_then(|fd| fd.params.get(idx))
+                        .map(|p| p.ty.clone())
+                };
                 let mut ac = Vec::new();
                 for (arg_idx, a) in args.iter().enumerate() {
                     let raw = self.emit_expr(a, f, indent, prelude);
                     let _is_borrowed_arg = self.perceus.is_param_borrowed(callee, arg_idx);
-                    let arg_c = if builds_wrapper {
+                    let arg_c = if let (Some(Type::DynTrait(tr_name)), Some(src_ty)) =
+                        (callee_param_ty_fn(arg_idx), self.type_info.expr_types.get(&a.span).cloned())
+                    {
+                        if !matches!(src_ty, Type::DynTrait(_)) {
+                            let src_m = src_ty.c_mangled();
+                            let src_c = self.c_type(&src_ty);
+                            let inner_arg = if self.is_managed_ty(&src_ty) && Self::is_borrowed_alias(&a.kind) {
+                                format!("{src_c}_inc({raw})")
+                            } else {
+                                raw
+                            };
+                            let tmp = self.fresh_tmp("cdyn");
+                            let dyn_ct = format!("IsurusDyn_{tr_name}");
+                            let pad = "    ".repeat(indent);
+                            prelude.push_str(&format!(
+                                "{pad}{dyn_ct} {tmp} = IsurusDyn_{tr_name}_from_{src_m}({inner_arg});\n"
+                            ));
+                            if let Some(top) = self.temp_drops.last_mut() {
+                                top.push((tmp.clone(), dyn_ct));
+                            }
+                            tmp
+                        } else {
+                            self.maybe_materialize_temp(a, raw, indent, prelude)
+                        }
+                    } else if builds_wrapper {
                         match self.type_info.expr_types.get(&a.span).cloned() {
                             Some(ty) if self.payload_needs_retain(a, &ty) => {
                                 format!("{}_inc({})", self.c_type(&ty), raw)
@@ -6717,6 +7008,8 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "rc_live" => "isurus_rc_live".to_string(),
                     "rc_reuses" => "isurus_rc_reuses".to_string(),
                     "str_rc_live" => "isurus_str_rc_live".to_string(),
+                    "backtrace_capture" => "isurus_backtrace_capture".to_string(),
+                    "backtrace_depth" => "isurus_backtrace_depth".to_string(),
                     "fs_read" => "isurus_stdlib_fs_read".to_string(),
                     "fs_write" => "isurus_stdlib_fs_write".to_string(),
                     "fs_exists" => "isurus_fs_exists".to_string(),
@@ -6812,6 +7105,60 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     "http_server_close" => {
                         self.emits_http_server_live = true;
                         "isurus_stdlib_http_server_close".to_string()
+                    }
+                    "cancel_token_new" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_cancel_token_new".to_string()
+                    }
+                    "cancel_token_child" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_cancel_token_child".to_string()
+                    }
+                    "cancel_token_cancel" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_cancel_token_cancel".to_string()
+                    }
+                    "cancel_token_is_cancelled" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_cancel_token_is_cancelled".to_string()
+                    }
+                    "cancel_token_close" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_cancel_token_close".to_string()
+                    }
+                    "async_sleep_ms" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_sleep_ms".to_string()
+                    }
+                    "async_chan_new" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_chan_new".to_string()
+                    }
+                    "async_chan_send" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_chan_send".to_string()
+                    }
+                    "async_chan_recv" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_chan_recv".to_string()
+                    }
+                    "async_chan_close" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_chan_close".to_string()
+                    }
+                    "async_chan_free" => {
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_chan_free".to_string()
+                    }
+                    "async_timeout_task" => {
+                        self.emits_async_runtime = true;
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_timeout_task".to_string()
+                    }
+                    "async_race_2" => {
+                        self.emits_async_runtime = true;
+                        self.emits_structured_async = true;
+                        "isurus_stdlib_async_race_2".to_string()
                     }
                     "http_serve_once" => "isurus_stdlib_http_serve_once".to_string(),
                     "http_serve_n" => "isurus_stdlib_http_serve_n".to_string(),
@@ -6982,6 +7329,17 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     .get(&receiver.span)
                     .cloned()
                     .unwrap_or(Type::I64);
+                // --- Wave 15 Track 3: Zero-Allocation Lazy Iterator Fusion ---
+                if matches!(&recv_ty, Type::Iter(_))
+                    && matches!(
+                        method.as_str(),
+                        "collect" | "fold" | "sum" | "count" | "any" | "all" | "find"
+                    )
+                {
+                    return self.emit_fused_iter_pipeline(
+                        expr, receiver, method, args, f, indent, prelude,
+                    );
+                }
                 let rc = self.emit_expr(receiver, f, indent, prelude);
                 match (&recv_ty, method.as_str()) {
                     (Type::Tensor(_, dims), "rank") => format!("((void)({rc}), (int64_t){})", dims.len()),
@@ -7406,8 +7764,396 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         }
                         rtmp
                     }
+                    (Type::Opt(elem), "map") => {
+                        let out_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&expr.span)
+                            .cloned()
+                            .unwrap_or_else(|| recv_ty.clone());
+                        let out_elem_ty = match &out_ty {
+                            Type::Opt(u) => (**u).clone(),
+                            _ => (**elem).clone(),
+                        };
+                        let recv_c = self.c_type(&recv_ty);
+                        let out_c = self.c_type(&out_ty);
+                        let out_elem_c = self.c_type(&out_elem_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let is_borrowed_container_get = matches!(
+                            &receiver.kind,
+                            ExprKind::MethodCall { method: m, .. }
+                                if matches!(m.as_str(), "get" | "first" | "last")
+                        );
+                        let recv_owned = recv_managed
+                            && !Self::is_borrowed_alias(&receiver.kind)
+                            && !is_borrowed_container_get;
+                        let fn_arg = &args[0];
+                        let fn_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&fn_arg.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Fn(vec![(**elem).clone()], Box::new(out_elem_ty.clone()), Vec::new()));
+                        let fn_ct = self.c_type(&fn_ty);
+                        let ttmp = self.fresh_tmp("opt_map");
+                        let rtmp = self.fresh_tmp("opt_mres");
+                        let fn_tmp = self.fresh_tmp("om_fn");
+                        let mv = self.fresh_tmp("om_v");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{out_c} {rtmp};\n"));
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_some) {{\n"));
+                        let mut br_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let fn_c = self.emit_expr(fn_arg, f, indent + 1, &mut br_prelude);
+                        let br_drops = self.temp_drops.pop().unwrap_or_default();
+                        prelude.push_str(&br_prelude);
+                        prelude.push_str(&format!("{pad}    {fn_ct} {fn_tmp} = {fn_c};\n"));
+                        prelude.push_str(&format!("{pad}    {out_elem_c} {mv} = {fn_tmp}.fn({fn_tmp}.env, {ttmp}.value);\n"));
+                        prelude.push_str(&format!("{pad}    {rtmp} = {out_c}_some({mv});\n"));
+                        if !Self::is_borrowed_alias(&fn_arg.kind) {
+                            prelude.push_str(&format!("{pad}    {fn_ct}_dec({fn_tmp});\n"));
+                        }
+                        for (dtmp, dct) in br_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        prelude.push_str(&format!("{pad}}} else {{\n{pad}    {rtmp} = {out_c}_none();\n{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Opt(elem), "and_then") => {
+                        let out_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&expr.span)
+                            .cloned()
+                            .unwrap_or_else(|| recv_ty.clone());
+                        let recv_c = self.c_type(&recv_ty);
+                        let out_c = self.c_type(&out_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let is_borrowed_container_get = matches!(
+                            &receiver.kind,
+                            ExprKind::MethodCall { method: m, .. }
+                                if matches!(m.as_str(), "get" | "first" | "last")
+                        );
+                        let recv_owned = recv_managed
+                            && !Self::is_borrowed_alias(&receiver.kind)
+                            && !is_borrowed_container_get;
+                        let fn_arg = &args[0];
+                        let fn_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&fn_arg.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Fn(vec![(**elem).clone()], Box::new(out_ty.clone()), Vec::new()));
+                        let fn_ct = self.c_type(&fn_ty);
+                        let ttmp = self.fresh_tmp("opt_at");
+                        let rtmp = self.fresh_tmp("opt_atres");
+                        let fn_tmp = self.fresh_tmp("oa_fn");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{out_c} {rtmp};\n"));
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_some) {{\n"));
+                        let mut br_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let fn_c = self.emit_expr(fn_arg, f, indent + 1, &mut br_prelude);
+                        let br_drops = self.temp_drops.pop().unwrap_or_default();
+                        prelude.push_str(&br_prelude);
+                        prelude.push_str(&format!("{pad}    {fn_ct} {fn_tmp} = {fn_c};\n"));
+                        prelude.push_str(&format!("{pad}    {rtmp} = {fn_tmp}.fn({fn_tmp}.env, {ttmp}.value);\n"));
+                        if !Self::is_borrowed_alias(&fn_arg.kind) {
+                            prelude.push_str(&format!("{pad}    {fn_ct}_dec({fn_tmp});\n"));
+                        }
+                        for (dtmp, dct) in br_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        prelude.push_str(&format!("{pad}}} else {{\n{pad}    {rtmp} = {out_c}_none();\n{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Opt(elem), "ok_or") => {
+                        let out_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&expr.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Res(elem.clone(), Box::new(Type::Str)));
+                        let err_ty = match &out_ty {
+                            Type::Res(_, e) => (**e).clone(),
+                            _ => Type::Str,
+                        };
+                        let recv_c = self.c_type(&recv_ty);
+                        let out_c = self.c_type(&out_ty);
+                        let elem_c = self.c_type(elem);
+                        let err_c = self.c_type(&err_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let elem_managed = self.is_managed_ty(elem);
+                        let err_managed = self.is_managed_ty(&err_ty);
+                        let is_borrowed_container_get = matches!(
+                            &receiver.kind,
+                            ExprKind::MethodCall { method: m, .. }
+                                if matches!(m.as_str(), "get" | "first" | "last")
+                        );
+                        let recv_owned = recv_managed
+                            && !Self::is_borrowed_alias(&receiver.kind)
+                            && !is_borrowed_container_get;
+                        let ttmp = self.fresh_tmp("opt_oko");
+                        let rtmp = self.fresh_tmp("opt_okores");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{out_c} {rtmp};\n"));
+                        let ok_val = if elem_managed {
+                            format!("{elem_c}_inc({ttmp}.value)")
+                        } else {
+                            format!("{ttmp}.value")
+                        };
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_some) {{\n{pad}    {rtmp} = {out_c}_ok({ok_val});\n{pad}}} else {{\n"));
+                        let mut err_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let mut err_expr = self.emit_expr(&args[0], f, indent + 1, &mut err_prelude);
+                        let else_drops = self.temp_drops.pop().unwrap_or_default();
+                        if err_managed
+                            && (Self::is_borrowed_alias(&args[0].kind)
+                                || self.is_immortal_str_expr(&args[0].kind))
+                        {
+                            err_expr = format!("{err_c}_inc({err_expr})");
+                        }
+                        prelude.push_str(&err_prelude);
+                        prelude.push_str(&format!("{pad}    {rtmp} = {out_c}_err({err_expr});\n"));
+                        for (dtmp, dct) in else_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        prelude.push_str(&format!("{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Res(ok_ty, err_ty), "map") => {
+                        let out_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&expr.span)
+                            .cloned()
+                            .unwrap_or_else(|| recv_ty.clone());
+                        let out_ok_ty = match &out_ty {
+                            Type::Res(u, _) => (**u).clone(),
+                            _ => (**ok_ty).clone(),
+                        };
+                        let recv_c = self.c_type(&recv_ty);
+                        let out_c = self.c_type(&out_ty);
+                        let out_ok_c = self.c_type(&out_ok_ty);
+                        let err_c = self.c_type(err_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let err_managed = self.is_managed_ty(err_ty);
+                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let fn_arg = &args[0];
+                        let fn_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&fn_arg.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Fn(vec![(**ok_ty).clone()], Box::new(out_ok_ty.clone()), Vec::new()));
+                        let fn_ct = self.c_type(&fn_ty);
+                        let ttmp = self.fresh_tmp("res_map");
+                        let rtmp = self.fresh_tmp("res_mres");
+                        let fn_tmp = self.fresh_tmp("rm_fn");
+                        let mv = self.fresh_tmp("rm_v");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{out_c} {rtmp};\n"));
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_ok) {{\n"));
+                        let mut br_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let fn_c = self.emit_expr(fn_arg, f, indent + 1, &mut br_prelude);
+                        let br_drops = self.temp_drops.pop().unwrap_or_default();
+                        prelude.push_str(&br_prelude);
+                        prelude.push_str(&format!("{pad}    {fn_ct} {fn_tmp} = {fn_c};\n"));
+                        prelude.push_str(&format!("{pad}    {out_ok_c} {mv} = {fn_tmp}.fn({fn_tmp}.env, {ttmp}.data.ok);\n"));
+                        prelude.push_str(&format!("{pad}    {rtmp} = {out_c}_ok({mv});\n"));
+                        if !Self::is_borrowed_alias(&fn_arg.kind) {
+                            prelude.push_str(&format!("{pad}    {fn_ct}_dec({fn_tmp});\n"));
+                        }
+                        for (dtmp, dct) in br_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        let err_val = if err_managed {
+                            format!("{err_c}_inc({ttmp}.data.err)")
+                        } else {
+                            format!("{ttmp}.data.err")
+                        };
+                        prelude.push_str(&format!("{pad}}} else {{\n{pad}    {rtmp} = {out_c}_err({err_val});\n{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Res(ok_ty, err_ty), "map_err") => {
+                        let out_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&expr.span)
+                            .cloned()
+                            .unwrap_or_else(|| recv_ty.clone());
+                        let out_err_ty = match &out_ty {
+                            Type::Res(_, fe) => (**fe).clone(),
+                            _ => (**err_ty).clone(),
+                        };
+                        let recv_c = self.c_type(&recv_ty);
+                        let out_c = self.c_type(&out_ty);
+                        let ok_c = self.c_type(ok_ty);
+                        let out_err_c = self.c_type(&out_err_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let ok_managed = self.is_managed_ty(ok_ty);
+                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let fn_arg = &args[0];
+                        let fn_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&fn_arg.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Fn(vec![(**err_ty).clone()], Box::new(out_err_ty.clone()), Vec::new()));
+                        let fn_ct = self.c_type(&fn_ty);
+                        let ttmp = self.fresh_tmp("res_me");
+                        let rtmp = self.fresh_tmp("res_meres");
+                        let fn_tmp = self.fresh_tmp("rme_fn");
+                        let mv = self.fresh_tmp("rme_v");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{out_c} {rtmp};\n"));
+                        let ok_val = if ok_managed {
+                            format!("{ok_c}_inc({ttmp}.data.ok)")
+                        } else {
+                            format!("{ttmp}.data.ok")
+                        };
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_ok) {{\n{pad}    {rtmp} = {out_c}_ok({ok_val});\n{pad}}} else {{\n"));
+                        let mut br_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let fn_c = self.emit_expr(fn_arg, f, indent + 1, &mut br_prelude);
+                        let br_drops = self.temp_drops.pop().unwrap_or_default();
+                        prelude.push_str(&br_prelude);
+                        prelude.push_str(&format!("{pad}    {fn_ct} {fn_tmp} = {fn_c};\n"));
+                        prelude.push_str(&format!("{pad}    {out_err_c} {mv} = {fn_tmp}.fn({fn_tmp}.env, {ttmp}.data.err);\n"));
+                        prelude.push_str(&format!("{pad}    {rtmp} = {out_c}_err({mv});\n"));
+                        if !Self::is_borrowed_alias(&fn_arg.kind) {
+                            prelude.push_str(&format!("{pad}    {fn_ct}_dec({fn_tmp});\n"));
+                        }
+                        for (dtmp, dct) in br_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        prelude.push_str(&format!("{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Res(ok_ty, err_ty), "and_then") => {
+                        let out_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&expr.span)
+                            .cloned()
+                            .unwrap_or_else(|| recv_ty.clone());
+                        let recv_c = self.c_type(&recv_ty);
+                        let out_c = self.c_type(&out_ty);
+                        let err_c = self.c_type(err_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let err_managed = self.is_managed_ty(err_ty);
+                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let fn_arg = &args[0];
+                        let fn_ty = self
+                            .type_info
+                            .expr_types
+                            .get(&fn_arg.span)
+                            .cloned()
+                            .unwrap_or_else(|| Type::Fn(vec![(**ok_ty).clone()], Box::new(out_ty.clone()), Vec::new()));
+                        let fn_ct = self.c_type(&fn_ty);
+                        let ttmp = self.fresh_tmp("res_at");
+                        let rtmp = self.fresh_tmp("res_atres");
+                        let fn_tmp = self.fresh_tmp("rat_fn");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{out_c} {rtmp};\n"));
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_ok) {{\n"));
+                        let mut br_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let fn_c = self.emit_expr(fn_arg, f, indent + 1, &mut br_prelude);
+                        let br_drops = self.temp_drops.pop().unwrap_or_default();
+                        prelude.push_str(&br_prelude);
+                        prelude.push_str(&format!("{pad}    {fn_ct} {fn_tmp} = {fn_c};\n"));
+                        prelude.push_str(&format!("{pad}    {rtmp} = {fn_tmp}.fn({fn_tmp}.env, {ttmp}.data.ok);\n"));
+                        if !Self::is_borrowed_alias(&fn_arg.kind) {
+                            prelude.push_str(&format!("{pad}    {fn_ct}_dec({fn_tmp});\n"));
+                        }
+                        for (dtmp, dct) in br_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        let err_val = if err_managed {
+                            format!("{err_c}_inc({ttmp}.data.err)")
+                        } else {
+                            format!("{ttmp}.data.err")
+                        };
+                        prelude.push_str(&format!("{pad}}} else {{\n{pad}    {rtmp} = {out_c}_err({err_val});\n{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
+                    (Type::Res(ok_ty, _), "context") => {
+                        let recv_c = self.c_type(&recv_ty);
+                        let ok_c = self.c_type(ok_ty);
+                        let recv_managed = self.is_managed_ty(&recv_ty);
+                        let ok_managed = self.is_managed_ty(ok_ty);
+                        let recv_owned = recv_managed && !Self::is_borrowed_alias(&receiver.kind);
+                        let ttmp = self.fresh_tmp("res_ctx");
+                        let rtmp = self.fresh_tmp("res_ctxres");
+                        let ctx_str = self.fresh_tmp("ctx_s");
+                        prelude.push_str(&format!("{pad}{recv_c} {ttmp} = {rc};\n"));
+                        prelude.push_str(&format!("{pad}{recv_c} {rtmp};\n"));
+                        let ok_val = if ok_managed {
+                            format!("{ok_c}_inc({ttmp}.data.ok)")
+                        } else {
+                            format!("{ttmp}.data.ok")
+                        };
+                        prelude.push_str(&format!("{pad}if ({ttmp}.is_ok) {{\n{pad}    {rtmp} = {recv_c}_ok({ok_val});\n{pad}}} else {{\n"));
+                        let mut msg_prelude = String::new();
+                        self.temp_drops.push(Vec::new());
+                        let raw_msg = self.emit_expr(&args[0], f, indent + 1, &mut msg_prelude);
+                        let msg_c = self.maybe_materialize_temp(&args[0], raw_msg, indent + 1, &mut msg_prelude);
+                        let else_drops = self.temp_drops.pop().unwrap_or_default();
+                        prelude.push_str(&msg_prelude);
+                        prelude.push_str(&format!("{pad}    isurus_str {ctx_str} = isurus_str_context({msg_c}, {ttmp}.data.err);\n"));
+                        prelude.push_str(&format!("{pad}    {rtmp} = {recv_c}_err({ctx_str});\n"));
+                        for (dtmp, dct) in else_drops.into_iter().rev() {
+                            prelude.push_str(&format!("{pad}    {dct}_dec({dtmp});\n"));
+                        }
+                        prelude.push_str(&format!("{pad}}}\n"));
+                        if recv_owned {
+                            prelude.push_str(&format!("{pad}{recv_c}_dec({ttmp});\n"));
+                        }
+                        rtmp
+                    }
                     _ => {
-                        if let Some(mangled) = self.type_info.resolved_methods.get(&(f.name.clone(), expr.span)).cloned() {
+                        if let Type::DynTrait(tr_name) = &recv_ty {
+                            let mut call_args = Vec::new();
+                            let dyn_recv_owned = !Self::is_borrowed_alias(&receiver.kind);
+                            let recv_expr = if dyn_recv_owned {
+                                let dtmp = self.fresh_tmp("dynr");
+                                let dct = format!("IsurusDyn_{tr_name}");
+                                prelude.push_str(&format!("{pad}{dct} {dtmp} = {rc};\n"));
+                                if let Some(top) = self.temp_drops.last_mut() {
+                                    top.push((dtmp.clone(), dct));
+                                }
+                                dtmp
+                            } else {
+                                rc
+                            };
+                            call_args.push(format!("{recv_expr}.data"));
+                            for a in args {
+                                let raw = self.emit_expr(a, f, indent, prelude);
+                                let arg_c = self.maybe_materialize_temp(a, raw, indent, prelude);
+                                call_args.push(arg_c);
+                            }
+                            format!("{recv_expr}.vtable->{method}({})", call_args.join(", "))
+                        } else if let Some(mangled) = self.type_info.resolved_methods.get(&(f.name.clone(), expr.span)).cloned() {
                             let mut call_args = vec![rc];
                             for a in args {
                                 let raw = self.emit_expr(a, f, indent, prelude);
@@ -8648,6 +9394,516 @@ impl<'a> CGen<'a> {
             }
             _ => rc.to_string(),
         }
+    }
+
+    // --- Wave 15 Track 3: Zero-Allocation Lazy Iterator Fusion ---
+    fn emit_fused_iter_pipeline(
+        &mut self,
+        call_expr: &Expr,
+        receiver: &Expr,
+        terminal: &str,
+        term_args: &[Expr],
+        f: &FnDecl,
+        indent: usize,
+        prelude: &mut String,
+    ) -> String {
+        enum IterStage<'a> {
+            Filter {
+                fn_arg: &'a Expr,
+                elem_ty: Type,
+            },
+            Map {
+                fn_arg: &'a Expr,
+                in_ty: Type,
+                out_ty: Type,
+            },
+            Take {
+                n_arg: &'a Expr,
+            },
+            Skip {
+                n_arg: &'a Expr,
+            },
+        }
+
+        let pad = "    ".repeat(indent);
+
+        // Unwind the lazy iterator chain backwards back to `<vec>.iter()`.
+        let mut stages: Vec<IterStage<'_>> = Vec::new();
+        let mut cur = receiver;
+        let root_vec_expr: &Expr = loop {
+            match &cur.kind {
+                ExprKind::MethodCall {
+                    receiver: inner_recv,
+                    method,
+                    args,
+                } => match method.as_str() {
+                    "iter" => {
+                        break inner_recv;
+                    }
+                    "filter" => {
+                        let elem_ty = match self.type_info.expr_types.get(&cur.span) {
+                            Some(Type::Iter(inner)) => (**inner).clone(),
+                            _ => Type::I64,
+                        };
+                        stages.push(IterStage::Filter {
+                            fn_arg: &args[0],
+                            elem_ty,
+                        });
+                        cur = inner_recv;
+                    }
+                    "map" => {
+                        let in_ty = match self.type_info.expr_types.get(&inner_recv.span) {
+                            Some(Type::Iter(inner)) => (**inner).clone(),
+                            _ => Type::I64,
+                        };
+                        let out_ty = match self.type_info.expr_types.get(&cur.span) {
+                            Some(Type::Iter(inner)) => (**inner).clone(),
+                            _ => in_ty.clone(),
+                        };
+                        stages.push(IterStage::Map {
+                            fn_arg: &args[0],
+                            in_ty,
+                            out_ty,
+                        });
+                        cur = inner_recv;
+                    }
+                    "take" => {
+                        stages.push(IterStage::Take { n_arg: &args[0] });
+                        cur = inner_recv;
+                    }
+                    "skip" => {
+                        stages.push(IterStage::Skip { n_arg: &args[0] });
+                        cur = inner_recv;
+                    }
+                    other => panic!("unsupported lazy iterator stage: {}", other),
+                },
+                _ => panic!("lazy iterator pipeline must originate from vec.iter()"),
+            }
+        };
+        stages.reverse();
+
+        let src_vec_ty = self
+            .type_info
+            .expr_types
+            .get(&root_vec_expr.span)
+            .cloned()
+            .unwrap_or_else(|| Type::Vec(Box::new(Type::I64)));
+        let src_elem_ty = match &src_vec_ty {
+            Type::Vec(inner) => (**inner).clone(),
+            _ => Type::I64,
+        };
+        let src_vc = self.c_type(&src_vec_ty);
+        let src_elem_ct = self.c_type(&src_elem_ty);
+
+        let src_raw = self.emit_expr(root_vec_expr, f, indent, prelude);
+        let src = self.maybe_materialize_temp(root_vec_expr, src_raw, indent, prelude);
+
+        // Pre-emit stage state variables & closures outside the fused loop.
+        struct PreparedStage {
+            kind: PreparedStageKind,
+        }
+        enum PreparedStageKind {
+            Filter {
+                fn_tmp: String,
+            },
+            Map {
+                fn_tmp: String,
+                out_ty: Type,
+                out_ct: String,
+            },
+            Take {
+                limit_tmp: String,
+                seen_tmp: String,
+            },
+            Skip {
+                limit_tmp: String,
+                seen_tmp: String,
+            },
+        }
+
+        let mut prepared_stages = Vec::with_capacity(stages.len());
+        let mut owned_closures: Vec<(String, String)> = Vec::new(); // (c_type, tmp_var)
+
+        for st in &stages {
+            match st {
+                IterStage::Filter { fn_arg, elem_ty } => {
+                    let fn_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&fn_arg.span)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            Type::Fn(vec![elem_ty.clone()], Box::new(Type::Bool), Vec::new())
+                        });
+                    let fn_ct = self.c_type(&fn_ty);
+                    let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                    let fn_tmp = self.fresh_tmp("ifn");
+                    prelude.push_str(&format!("{pad}{fn_ct} {fn_tmp} = {fn_c};\n"));
+                    if !Self::is_borrowed_alias(&fn_arg.kind) {
+                        owned_closures.push((fn_ct, fn_tmp.clone()));
+                    }
+                    prepared_stages.push(PreparedStage {
+                        kind: PreparedStageKind::Filter { fn_tmp },
+                    });
+                }
+                IterStage::Map {
+                    fn_arg,
+                    in_ty,
+                    out_ty,
+                } => {
+                    let fn_ty = self
+                        .type_info
+                        .expr_types
+                        .get(&fn_arg.span)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            Type::Fn(vec![in_ty.clone()], Box::new(out_ty.clone()), Vec::new())
+                        });
+                    let fn_ct = self.c_type(&fn_ty);
+                    let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                    let fn_tmp = self.fresh_tmp("ifn");
+                    prelude.push_str(&format!("{pad}{fn_ct} {fn_tmp} = {fn_c};\n"));
+                    if !Self::is_borrowed_alias(&fn_arg.kind) {
+                        owned_closures.push((fn_ct, fn_tmp.clone()));
+                    }
+                    let out_ct = self.c_type(out_ty);
+                    prepared_stages.push(PreparedStage {
+                        kind: PreparedStageKind::Map {
+                            fn_tmp,
+                            out_ty: out_ty.clone(),
+                            out_ct,
+                        },
+                    });
+                }
+                IterStage::Take { n_arg } => {
+                    let n_c = self.emit_expr(n_arg, f, indent, prelude);
+                    let limit_tmp = self.fresh_tmp("itakelim");
+                    let seen_tmp = self.fresh_tmp("itakeseen");
+                    prelude.push_str(&format!("{pad}int64_t {limit_tmp} = {n_c};\n"));
+                    prelude.push_str(&format!("{pad}int64_t {seen_tmp} = 0;\n"));
+                    prepared_stages.push(PreparedStage {
+                        kind: PreparedStageKind::Take {
+                            limit_tmp,
+                            seen_tmp,
+                        },
+                    });
+                }
+                IterStage::Skip { n_arg } => {
+                    let n_c = self.emit_expr(n_arg, f, indent, prelude);
+                    let limit_tmp = self.fresh_tmp("iskiplim");
+                    let seen_tmp = self.fresh_tmp("iskipseen");
+                    prelude.push_str(&format!("{pad}int64_t {limit_tmp} = {n_c};\n"));
+                    prelude.push_str(&format!("{pad}int64_t {seen_tmp} = 0;\n"));
+                    prepared_stages.push(PreparedStage {
+                        kind: PreparedStageKind::Skip {
+                            limit_tmp,
+                            seen_tmp,
+                        },
+                    });
+                }
+            }
+        }
+
+        // Determine final element type leaving the stage pipeline.
+        let final_elem_ty = match self.type_info.expr_types.get(&receiver.span) {
+            Some(Type::Iter(inner)) => (**inner).clone(),
+            _ => src_elem_ty.clone(),
+        };
+        let final_elem_ct = self.c_type(&final_elem_ty);
+
+        // Pre-emit terminal accumulator / closure outside the fused loop.
+        let res_var: String;
+        let mut term_fn_tmp = String::new();
+        let mut acc_ty_opt: Option<Type> = None;
+        let mut out_vc_opt: Option<String> = None;
+        let mut opt_ct_opt: Option<String> = None;
+
+        match terminal {
+            "collect" => {
+                let out_ty = Type::Vec(Box::new(final_elem_ty.clone()));
+                let out_vc = self.c_type(&out_ty);
+                res_var = self.fresh_tmp("icol");
+                prelude.push_str(&format!("{pad}{out_vc} {res_var} = {out_vc}_new();\n"));
+                out_vc_opt = Some(out_vc);
+            }
+            "count" => {
+                res_var = self.fresh_tmp("icnt");
+                prelude.push_str(&format!("{pad}int64_t {res_var} = 0;\n"));
+            }
+            "sum" => {
+                res_var = self.fresh_tmp("isum");
+                let zero = match final_elem_ty {
+                    Type::F32 => "0.0f",
+                    Type::F64 => "0.0",
+                    _ => "0",
+                };
+                prelude.push_str(&format!("{pad}{final_elem_ct} {res_var} = {zero};\n"));
+            }
+            "fold" => {
+                let init_arg = &term_args[0];
+                let fn_arg = &term_args[1];
+                let acc_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&call_expr.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        self.type_info
+                            .expr_types
+                            .get(&init_arg.span)
+                            .cloned()
+                            .unwrap_or(Type::I64)
+                    });
+                let acc_ct = self.c_type(&acc_ty);
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&fn_arg.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(
+                            vec![acc_ty.clone(), final_elem_ty.clone()],
+                            Box::new(acc_ty.clone()),
+                            Vec::new(),
+                        )
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+                let init_c = self.emit_expr(init_arg, f, indent, prelude);
+                res_var = self.fresh_tmp("iacc");
+                prelude.push_str(&format!("{pad}{acc_ct} {res_var} = {init_c};\n"));
+                if self.is_managed_ty(&acc_ty)
+                    && (Self::is_borrowed_alias(&init_arg.kind)
+                        || self.is_immortal_str_expr(&init_arg.kind))
+                {
+                    prelude.push_str(&format!("{pad}{res_var} = {acc_ct}_inc({res_var});\n"));
+                }
+                let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                term_fn_tmp = self.fresh_tmp("ifn");
+                prelude.push_str(&format!("{pad}{fn_ct} {term_fn_tmp} = {fn_c};\n"));
+                if !Self::is_borrowed_alias(&fn_arg.kind) {
+                    owned_closures.push((fn_ct, term_fn_tmp.clone()));
+                }
+                acc_ty_opt = Some(acc_ty);
+            }
+            "any" | "all" => {
+                let is_any = terminal == "any";
+                let fn_arg = &term_args[0];
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&fn_arg.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(
+                            vec![final_elem_ty.clone()],
+                            Box::new(Type::Bool),
+                            Vec::new(),
+                        )
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+                let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                term_fn_tmp = self.fresh_tmp("ifn");
+                prelude.push_str(&format!("{pad}{fn_ct} {term_fn_tmp} = {fn_c};\n"));
+                if !Self::is_borrowed_alias(&fn_arg.kind) {
+                    owned_closures.push((fn_ct, term_fn_tmp.clone()));
+                }
+                res_var = self.fresh_tmp("ibool");
+                prelude.push_str(&format!(
+                    "{pad}bool {res_var} = {};\n",
+                    if is_any { "false" } else { "true" }
+                ));
+            }
+            "find" => {
+                let fn_arg = &term_args[0];
+                let fn_ty = self
+                    .type_info
+                    .expr_types
+                    .get(&fn_arg.span)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        Type::Fn(
+                            vec![final_elem_ty.clone()],
+                            Box::new(Type::Bool),
+                            Vec::new(),
+                        )
+                    });
+                let fn_ct = self.c_type(&fn_ty);
+                let fn_c = self.emit_expr(fn_arg, f, indent, prelude);
+                term_fn_tmp = self.fresh_tmp("ifn");
+                prelude.push_str(&format!("{pad}{fn_ct} {term_fn_tmp} = {fn_c};\n"));
+                if !Self::is_borrowed_alias(&fn_arg.kind) {
+                    owned_closures.push((fn_ct, term_fn_tmp.clone()));
+                }
+                let opt_ty = Type::Opt(Box::new(final_elem_ty.clone()));
+                let opt_ct = self.c_type(&opt_ty);
+                res_var = self.fresh_tmp("ifind");
+                prelude.push_str(&format!("{pad}{opt_ct} {res_var} = {opt_ct}_none();\n"));
+                opt_ct_opt = Some(opt_ct);
+            }
+            other => panic!("unsupported iterator terminal: {}", other),
+        }
+
+        // Emit ONE single fused C99 `for` loop!
+        let idx = self.fresh_tmp("ii");
+        let len_tmp = self.fresh_tmp("ilen");
+        let mut cur_var = self.fresh_tmp("ie");
+        let mut cur_ty = src_elem_ty.clone();
+        let mut cur_ct = src_elem_ct.clone();
+        let mut cur_owned = false; // vc_at() borrows element from source vec
+
+        prelude.push_str(&format!("{pad}int64_t {len_tmp} = {src_vc}_len({src});\n"));
+        prelude.push_str(&format!(
+            "{pad}for (int64_t {idx} = 0; {idx} < {len_tmp}; {idx}++) {{\n"
+        ));
+        prelude.push_str(&format!(
+            "{pad}    {cur_ct} {cur_var} = {src_vc}_at({src}, {idx});\n"
+        ));
+
+        for st in &prepared_stages {
+            match &st.kind {
+                PreparedStageKind::Skip {
+                    limit_tmp,
+                    seen_tmp,
+                } => {
+                    let dec_stmt = if cur_owned && self.is_managed_ty(&cur_ty) {
+                        format!("{cur_ct}_dec({cur_var}); ")
+                    } else {
+                        String::new()
+                    };
+                    prelude.push_str(&format!(
+                        "{pad}    if ({seen_tmp} < {limit_tmp}) {{ {seen_tmp}++; {dec_stmt}continue; }}\n"
+                    ));
+                }
+                PreparedStageKind::Take {
+                    limit_tmp,
+                    seen_tmp,
+                } => {
+                    let dec_stmt = if cur_owned && self.is_managed_ty(&cur_ty) {
+                        format!("{cur_ct}_dec({cur_var}); ")
+                    } else {
+                        String::new()
+                    };
+                    prelude.push_str(&format!(
+                        "{pad}    if ({seen_tmp} >= {limit_tmp}) {{ {dec_stmt}break; }}\n"
+                    ));
+                    prelude.push_str(&format!("{pad}    {seen_tmp}++;\n"));
+                }
+                PreparedStageKind::Filter { fn_tmp } => {
+                    let dec_stmt = if cur_owned && self.is_managed_ty(&cur_ty) {
+                        format!("{cur_ct}_dec({cur_var}); ")
+                    } else {
+                        String::new()
+                    };
+                    prelude.push_str(&format!(
+                        "{pad}    if (!{fn_tmp}.fn({fn_tmp}.env, {cur_var})) {{ {dec_stmt}continue; }}\n"
+                    ));
+                }
+                PreparedStageKind::Map {
+                    fn_tmp,
+                    out_ty,
+                    out_ct,
+                } => {
+                    let next_var = self.fresh_tmp("im");
+                    prelude.push_str(&format!(
+                        "{pad}    {out_ct} {next_var} = {fn_tmp}.fn({fn_tmp}.env, {cur_var});\n"
+                    ));
+                    if cur_owned && self.is_managed_ty(&cur_ty) {
+                        prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                    }
+                    cur_var = next_var;
+                    cur_ty = out_ty.clone();
+                    cur_ct = out_ct.clone();
+                    cur_owned = true;
+                }
+            }
+        }
+
+        // Terminal consumer body inside the same fused loop.
+        match terminal {
+            "collect" => {
+                let out_vc = out_vc_opt.as_ref().unwrap();
+                prelude.push_str(&format!(
+                    "{pad}    {res_var} = {out_vc}_push({res_var}, {cur_var});\n"
+                ));
+                if cur_owned && self.is_managed_ty(&cur_ty) {
+                    prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                }
+            }
+            "count" => {
+                prelude.push_str(&format!("{pad}    {res_var}++;\n"));
+                if cur_owned && self.is_managed_ty(&cur_ty) {
+                    prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                }
+            }
+            "sum" => {
+                prelude.push_str(&format!("{pad}    {res_var} += {cur_var};\n"));
+            }
+            "fold" => {
+                let acc_ty = acc_ty_opt.as_ref().unwrap();
+                let acc_ct = self.c_type(acc_ty);
+                let next_acc = self.fresh_tmp("inext");
+                prelude.push_str(&format!(
+                    "{pad}    {acc_ct} {next_acc} = {term_fn_tmp}.fn({term_fn_tmp}.env, {res_var}, {cur_var});\n"
+                ));
+                if self.is_managed_ty(acc_ty) {
+                    prelude.push_str(&format!("{pad}    {acc_ct}_dec({res_var});\n"));
+                }
+                prelude.push_str(&format!("{pad}    {res_var} = {next_acc};\n"));
+                if cur_owned && self.is_managed_ty(&cur_ty) {
+                    prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                }
+            }
+            "any" => {
+                let dec_stmt = if cur_owned && self.is_managed_ty(&cur_ty) {
+                    format!("{cur_ct}_dec({cur_var}); ")
+                } else {
+                    String::new()
+                };
+                prelude.push_str(&format!(
+                    "{pad}    if ({term_fn_tmp}.fn({term_fn_tmp}.env, {cur_var})) {{ {dec_stmt}{res_var} = true; break; }}\n"
+                ));
+                if cur_owned && self.is_managed_ty(&cur_ty) {
+                    prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                }
+            }
+            "all" => {
+                let dec_stmt = if cur_owned && self.is_managed_ty(&cur_ty) {
+                    format!("{cur_ct}_dec({cur_var}); ")
+                } else {
+                    String::new()
+                };
+                prelude.push_str(&format!(
+                    "{pad}    if (!{term_fn_tmp}.fn({term_fn_tmp}.env, {cur_var})) {{ {dec_stmt}{res_var} = false; break; }}\n"
+                ));
+                if cur_owned && self.is_managed_ty(&cur_ty) {
+                    prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                }
+            }
+            "find" => {
+                let opt_ct = opt_ct_opt.as_ref().unwrap();
+                let some_val = if !self.is_managed_ty(&cur_ty) || cur_owned {
+                    cur_var.clone()
+                } else {
+                    format!("{cur_ct}_inc({cur_var})")
+                };
+                prelude.push_str(&format!(
+                    "{pad}    if ({term_fn_tmp}.fn({term_fn_tmp}.env, {cur_var})) {{ {res_var} = {opt_ct}_some({some_val}); break; }}\n"
+                ));
+                if cur_owned && self.is_managed_ty(&cur_ty) {
+                    prelude.push_str(&format!("{pad}    {cur_ct}_dec({cur_var});\n"));
+                }
+            }
+            _ => unreachable!(),
+        }
+
+        prelude.push_str(&format!("{pad}}}\n"));
+
+        // Release all owned closure environments hoisted before the loop.
+        for (fn_ct, fn_tmp) in owned_closures.into_iter().rev() {
+            prelude.push_str(&format!("{pad}{fn_ct}_dec({fn_tmp});\n"));
+        }
+
+        res_var
     }
 }
 

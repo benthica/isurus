@@ -332,11 +332,18 @@ impl<'a> Printer<'a> {
         }
         let prefix = match context {
             FnContext::TopLevel => format!(
-                "{}{}",
+                "{}{}{}",
                 if f.is_pub { "pub " } else { "" },
-                if f.is_extern { "extern " } else { "" }
+                if f.is_extern { "extern " } else { "" },
+                if f.is_async { "async " } else { "" }
             ),
-            FnContext::Trait | FnContext::Impl => String::new(),
+            FnContext::Trait | FnContext::Impl => {
+                if f.is_async {
+                    "async ".to_string()
+                } else {
+                    String::new()
+                }
+            }
         };
         let header = format!(
             "{prefix}fn {}{}({}){}",
@@ -347,7 +354,7 @@ impl<'a> Printer<'a> {
         );
         let has_body = match context {
             FnContext::TopLevel => !f.is_extern,
-            FnContext::Trait => false,
+            FnContext::Trait => !f.body.is_empty(),
             FnContext::Impl => true,
         };
         let has_clauses = !f.uses.is_empty() || !f.pre.is_empty() || !f.post.is_empty();
@@ -370,14 +377,14 @@ impl<'a> Printer<'a> {
                 );
             }
             for pre in &f.pre {
-                let text = format!("pre  {}", expr_to_string(&pre.expr));
+                let text = format!("pre  {}", fmt_expr(&pre.expr));
                 self.emit(out, indent + 1, pre.span.line, &text);
             }
             for post in &f.post {
                 let text = format!(
                     "post ({}) => {}",
                     post.result_name,
-                    expr_to_string(&post.expr)
+                    fmt_expr(&post.expr)
                 );
                 self.emit(out, indent + 1, post.span.line, &text);
             }
@@ -452,7 +459,7 @@ impl<'a> Printer<'a> {
                     out,
                     indent,
                     then_open,
-                    &format!("if {} {{", expr_to_string(cond)),
+                    &format!("if {} {{", fmt_expr(cond)),
                 );
                 self.write_block(then_body, indent + 1, then_close, out);
                 if else_body.is_empty() {
@@ -480,9 +487,9 @@ impl<'a> Printer<'a> {
             } => {
                 let inv_suffix: String = invariants
                     .iter()
-                    .map(|inv| format!(" invariant {}", expr_to_string(inv)))
+                    .map(|inv| format!(" invariant {}", fmt_expr(inv)))
                     .collect();
-                let header = format!("while {}{} {{", expr_to_string(cond), inv_suffix);
+                let header = format!("while {}{} {{", fmt_expr(cond), inv_suffix);
                 self.block_stmt(out, indent, span, &header, body);
             }
             Stmt::For {
@@ -499,12 +506,12 @@ impl<'a> Printer<'a> {
                 };
                 let inv_suffix: String = invariants
                     .iter()
-                    .map(|inv| format!(" invariant {}", expr_to_string(inv)))
+                    .map(|inv| format!(" invariant {}", fmt_expr(inv)))
                     .collect();
                 let header = format!(
                     "for {} in {}{} {{",
                     binding,
-                    expr_to_string(iter),
+                    fmt_expr(iter),
                     inv_suffix
                 );
                 self.block_stmt(out, indent, span, &header, body);
@@ -517,7 +524,7 @@ impl<'a> Printer<'a> {
                     out,
                     indent,
                     open,
-                    &format!("match {} {{", expr_to_string(scrutinee)),
+                    &format!("match {} {{", fmt_expr(scrutinee)),
                 );
                 for arm in arms {
                     self.match_arm(arm, indent + 1, out);
@@ -597,7 +604,10 @@ impl<'a> Printer<'a> {
 
     fn match_arm(&mut self, arm: &MatchArm, indent: usize, out: &mut String) {
         self.leading(arm.span.line, indent, out);
-        let pattern = pattern_to_string(&arm.pattern);
+        let mut pattern = pattern_to_string(&arm.pattern);
+        if let Some(guard) = &arm.guard {
+            pattern.push_str(&format!(" if {}", fmt_expr(guard)));
+        }
         let (open, close) = self.brace_lines(self.arm_braces(arm.span), arm.span.line);
         let is_compound = matches!(
             arm.body.first(),
@@ -656,7 +666,7 @@ impl<'a> Printer<'a> {
     fn value(&mut self, expr: &Expr, indent: usize) -> String {
         match expr.kind {
             ExprKind::Closure { .. } => self.closure(expr, indent),
-            _ => expr_to_string(expr),
+            _ => fmt_expr(expr),
         }
     }
 
@@ -670,7 +680,7 @@ impl<'a> Printer<'a> {
             body,
         } = &expr.kind
         else {
-            return expr_to_string(expr);
+            return fmt_expr(expr);
         };
         let (open, close) = self.brace_lines(self.braces_from_span(expr.span), expr.span.line);
         let mut text = format!("fn({}){}", params_text(params), ret_text(ret_ty));
@@ -782,6 +792,168 @@ fn type_params_text(params: &[String], bounds: &[(String, Vec<String>)]) -> Stri
         )
         .collect();
     format!("[{}]", items.join(", "))
+}
+
+fn fmt_operand(expr: &Expr, prec: u8, is_right: bool) -> String {
+    let needs_parens = match &expr.kind {
+        ExprKind::Binary { op, .. } => {
+            op.precedence() < prec || (is_right && op.precedence() == prec)
+        }
+        ExprKind::MatchExpr { .. } | ExprKind::Closure { .. } => true,
+        _ => false,
+    };
+    if needs_parens {
+        format!("({})", fmt_expr(expr))
+    } else {
+        fmt_expr(expr)
+    }
+}
+
+fn fmt_postfix_base(expr: &Expr) -> String {
+    match &expr.kind {
+        ExprKind::Binary { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::MatchExpr { .. }
+        | ExprKind::Closure { .. } => format!("({})", fmt_expr(expr)),
+        _ => fmt_expr(expr),
+    }
+}
+
+/// Formats an expression while preserving Wave 14/15 constructs such as
+/// match-expression guards without changing `parser::expr_to_string`.
+fn fmt_expr(expr: &Expr) -> String {
+    match &expr.kind {
+        ExprKind::Spawn(inner) => format!("spawn {}", fmt_expr(inner)),
+        ExprKind::Await(inner) => format!("await {}", fmt_expr(inner)),
+        ExprKind::FStr(parts) => {
+            let mut out = String::from("f\"");
+            for part in parts {
+                match part {
+                    FStrPart::Literal(s) => {
+                        let esc = parser::escape_str(s).replace('{', "{{").replace('}', "}}");
+                        out.push_str(&esc);
+                    }
+                    FStrPart::Expr(e) => {
+                        out.push('{');
+                        out.push_str(&fmt_expr(e));
+                        out.push('}');
+                    }
+                }
+            }
+            out.push('"');
+            out
+        }
+        ExprKind::Unary { op, expr } => {
+            let sym = match op {
+                UnaryOp::Neg => "-",
+                UnaryOp::Not => "!",
+                UnaryOp::BitNot => "~",
+            };
+            format!("{}{}", sym, fmt_operand(expr, u8::MAX, false))
+        }
+        ExprKind::Binary { op, left, right } => format!(
+            "{} {} {}",
+            fmt_operand(left, op.precedence(), false),
+            op.symbol(),
+            fmt_operand(right, op.precedence(), true)
+        ),
+        ExprKind::Call { callee, args } => {
+            let a: Vec<String> = args.iter().map(fmt_expr).collect();
+            format!("{}({})", callee, a.join(", "))
+        }
+        ExprKind::StructLit {
+            name,
+            type_args,
+            fields,
+        } => {
+            let ta = if type_args.is_empty() {
+                String::new()
+            } else {
+                let ts: Vec<String> = type_args.iter().map(|t| t.display()).collect();
+                format!("[{}]", ts.join(", "))
+            };
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|(k, v)| format!("{}: {}", k, fmt_expr(v)))
+                .collect();
+            format!("{}{} {{ {} }}", name, ta, fs.join(", "))
+        }
+        ExprKind::EnumLit {
+            enum_name,
+            type_args,
+            variant,
+            payload,
+        } => {
+            let ta = if type_args.is_empty() {
+                String::new()
+            } else {
+                let ts: Vec<String> = type_args.iter().map(|t| t.display()).collect();
+                format!("[{}]", ts.join(", "))
+            };
+            match payload {
+                Some(p) => format!("{}{}.{}({})", enum_name, ta, variant, fmt_expr(p)),
+                None => format!("{}{}.{}", enum_name, ta, variant),
+            }
+        }
+        ExprKind::FieldAccess { object, field } => {
+            format!("{}.{}", fmt_postfix_base(object), field)
+        }
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } => {
+            let a: Vec<String> = args.iter().map(fmt_expr).collect();
+            format!("{}.{}({})", fmt_postfix_base(receiver), method, a.join(", "))
+        }
+        ExprKind::Index { object, index } => {
+            format!("{}[{}]", fmt_postfix_base(object), fmt_expr(index))
+        }
+        ExprKind::VecLit { elem_ty, elems } => {
+            if elems.is_empty() {
+                if let Some(t) = elem_ty {
+                    return format!("vec[{}]()", t.display());
+                }
+            }
+            let es: Vec<String> = elems.iter().map(fmt_expr).collect();
+            format!("[{}]", es.join(", "))
+        }
+        ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } => {
+            let op = if *inclusive { "..=" } else { ".." };
+            format!("{}{}{}", fmt_expr(start), op, fmt_expr(end))
+        }
+        ExprKind::OptSome(inner) => format!("Some({})", fmt_expr(inner)),
+        ExprKind::ResOk(inner) => format!("Ok({})", fmt_expr(inner)),
+        ExprKind::ResErr(inner) => format!("Err({})", fmt_expr(inner)),
+        ExprKind::Try(inner) => format!("{}?", fmt_postfix_base(inner)),
+        ExprKind::Closure { .. } => closure_to_string(expr),
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            let a: Vec<String> = arms
+                .iter()
+                .map(|arm| {
+                    let pat = pattern_to_string(&arm.pattern);
+                    let guard = match &arm.guard {
+                        Some(g) => format!(" if {}", fmt_expr(g)),
+                        None => String::new(),
+                    };
+                    format!("{}{} => {}", pat, guard, fmt_expr(&arm.expr))
+                })
+                .collect();
+            format!("match {} {{ {} }}", fmt_expr(scrutinee), a.join(", "))
+        }
+        ExprKind::Int(_)
+        | ExprKind::UInt(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Ident(_)
+        | ExprKind::OptNone
+        | ExprKind::MapLit { .. } => expr_to_string(expr),
+    }
 }
 
 #[cfg(test)]

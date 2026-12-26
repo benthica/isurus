@@ -1246,6 +1246,61 @@ static inline char* isurus_str_own_cap(char* ptr, size_t len, size_t cap) {
     return ptr;
 }
 
+static inline int64_t isurus_backtrace_depth(void) {
+#if defined(ISURUS_HARDENED)
+    return 0;
+#else
+    if (isurus_frame_top <= 0) return 0;
+    return (int64_t)(isurus_frame_top < ISURUS_MAX_FRAMES ? isurus_frame_top : ISURUS_MAX_FRAMES);
+#endif
+}
+
+static inline isurus_str isurus_backtrace_capture(void) {
+#if defined(ISURUS_HARDENED)
+    return "";
+#else
+    int n = isurus_frame_top < ISURUS_MAX_FRAMES ? isurus_frame_top : ISURUS_MAX_FRAMES;
+    if (n <= 0) return "";
+    size_t total = 0U;
+    for (int i = n - 1; i >= 0; i--) {
+        const char* fn = isurus_frames[i].fn ? isurus_frames[i].fn : "<unknown>";
+        const char* file = isurus_frames[i].file ? isurus_frames[i].file : "<unknown>";
+        int needed = snprintf(NULL, 0, "  at %s (%s:%d)\n", fn, file, isurus_frames[i].line);
+        if (needed > 0) total += (size_t)needed;
+    }
+    char* out = (char*)malloc(total + 1U);
+    if (!out) isurus_oom();
+    size_t pos = 0U;
+    for (int i = n - 1; i >= 0; i--) {
+        const char* fn = isurus_frames[i].fn ? isurus_frames[i].fn : "<unknown>";
+        const char* file = isurus_frames[i].file ? isurus_frames[i].file : "<unknown>";
+        int written = snprintf(out + pos, (total + 1U) - pos, "  at %s (%s:%d)\n", fn, file, isurus_frames[i].line);
+        if (written > 0) {
+            size_t step = (size_t)written;
+            if (step > total - pos) step = total - pos;
+            pos += step;
+        }
+    }
+    out[pos] = '\0';
+    return isurus_str_own_cap(out, pos, total + 1U);
+#endif
+}
+
+static inline isurus_str isurus_str_context(isurus_str msg, isurus_str err) {
+    const char* sm = msg ? msg : "";
+    const char* se = err ? err : "";
+    size_t lm = strlen(sm);
+    size_t le = strlen(se);
+    size_t total = lm + 2U + le;
+    char* out = (char*)malloc(total + 1U);
+    if (!out) isurus_oom();
+    memcpy(out, sm, lm);
+    out[lm] = ':';
+    out[lm + 1U] = ' ';
+    memcpy(out + lm + 2U, se, le + 1U);
+    return isurus_str_own_cap(out, total, total + 1U);
+}
+
 static inline size_t isurus_str_next_cap(size_t current, size_t needed) {
     size_t cap = current < 64U ? 64U : current;
     while (cap < needed) {
