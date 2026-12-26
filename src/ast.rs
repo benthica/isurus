@@ -29,10 +29,12 @@ pub enum Type {
     Opt(Box<Type>),
     Res(Box<Type>, Box<Type>),
     Vec(Box<Type>),
+    Iter(Box<Type>),
     Chan(Box<Type>),
     Task(Box<Type>),
     Map(Box<Type>, Box<Type>),
     Fn(Vec<Type>, Box<Type>, Vec<String>),
+    DynTrait(String),
 }
 
 impl Type {
@@ -65,6 +67,7 @@ impl Type {
             Type::Opt(inner) => format!("opt[{}]", inner.display()),
             Type::Res(ok, err) => format!("res[{}, {}]", ok.display(), err.display()),
             Type::Vec(inner) => format!("vec[{}]", inner.display()),
+            Type::Iter(inner) => format!("Iter[{}]", inner.display()),
             Type::Chan(inner) => format!("chan[{}]", inner.display()),
             Type::Task(inner) => format!("Task[{}]", inner.display()),
             Type::Map(k, v) => format!("map[{}, {}]", k.display(), v.display()),
@@ -76,6 +79,7 @@ impl Type {
                     format!("fn({}) -> {} uses [{}]", ps.join(", "), ret.display(), uses.join(", "))
                 }
             }
+            Type::DynTrait(name) => format!("dyn {}", name),
         }
     }
 
@@ -112,6 +116,7 @@ impl Type {
             Type::Opt(inner) => format!("opt_{}", inner.c_mangled()),
             Type::Res(ok, err) => format!("res_{}_{}", ok.c_mangled(), err.c_mangled()),
             Type::Vec(inner) => format!("vec_{}", inner.c_mangled()),
+            Type::Iter(inner) => format!("iter_{}", inner.c_mangled()),
             Type::Chan(inner) => format!("chan_{}", inner.c_mangled()),
             Type::Task(inner) => format!("task_{}", inner.c_mangled()),
             Type::Map(k, v) => format!("map_{}_{}", k.c_mangled(), v.c_mangled()),
@@ -123,11 +128,15 @@ impl Type {
                     format!("fn_{}_to_{}", ps.join("_"), ret.c_mangled())
                 }
             }
+            Type::DynTrait(name) => format!("dyn_{}", name),
         }
     }
 
     pub fn is_rc(&self) -> bool {
-        matches!(self, Type::Vec(_) | Type::Chan(_) | Type::Map(_, _) | Type::Fn(_, _, _))
+        matches!(
+            self,
+            Type::Vec(_) | Type::Chan(_) | Type::Map(_, _) | Type::Fn(_, _, _) | Type::DynTrait(_)
+        )
     }
 
     // --- Wave 13 Track 3: Higher-Order & Closures ---

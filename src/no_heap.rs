@@ -109,11 +109,16 @@ fn type_heap_reason_inner(
         | Type::Bytes(_) => None,
         Type::Str => Some("`str` is heap/RC-allocated".to_string()),
         Type::Vec(_) => Some(format!("`{}` is a heap/RC dynamic list", ty.display())),
+        Type::Iter(_) => None,
         Type::Chan(_) => Some(format!("`{}` is a heap/RC bounded channel", ty.display())),
         Type::Task(_) => Some(format!("`{}` is an async task handle requiring heap/threads", ty.display())),
         Type::Map(_, _) => Some(format!("`{}` is a heap/RC dynamic map", ty.display())),
         Type::Fn(_, _, _) => Some(format!(
             "`{}` is a heap/RC closure or function value",
+            ty.display()
+        )),
+        Type::DynTrait(_) => Some(format!(
+            "`{}` is a heap/RC trait object",
             ty.display()
         )),
         Type::Tensor(elem, _)

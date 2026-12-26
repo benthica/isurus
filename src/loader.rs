@@ -646,6 +646,7 @@ fn rewrite_type(ty: &mut Type, map: &RenameMap) {
         }
         Type::Opt(inner)
         | Type::Vec(inner)
+        | Type::Iter(inner)
         | Type::Chan(inner)
         | Type::Tensor(inner, _)
         | Type::Secret(inner)

@@ -156,6 +156,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Uncertain(inner)
         | Type::Opt(inner)
         | Type::Vec(inner)
+        | Type::Iter(inner)
         | Type::Chan(inner)
         | Type::Task(inner)
         | Type::Tensor(inner, _) => type_fallback_reason(inner),
@@ -185,6 +186,7 @@ fn type_fallback_reason(ty: &Type) -> Option<&'static str> {
         | Type::Ptr
         | Type::Bytes(_)
         | Type::Named(_) => None,
+        Type::DynTrait(_) => Some("dyn Trait"),
     }
 }
 

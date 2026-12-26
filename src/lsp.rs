@@ -393,6 +393,9 @@ fn hover_info(uri: &str, text: &str, line_zero: usize, char_zero: usize) -> Opti
                 }
             }
         }
+        if let Some(doc) = wave15_hover_doc(&ident) {
+            return Some(doc.to_string());
+        }
     }
     let target_line = line_zero + 1;
     for f in &module.functions {
@@ -548,14 +551,106 @@ fn document_symbols_json(uri: &str, text: &str) -> String {
 const ISURUS_KEYWORDS: &[&str] = &[
     "mod", "import", "pub", "struct", "linear", "enum", "trait", "impl", "extern", "fn", "uses",
     "pre", "post", "invariant", "let", "mut", "if", "else", "while", "for", "in", "match",
-    "scope", "spawn", "mock", "return", "continue", "break", "true", "false", "Some", "None",
-    "Ok", "Err",
+    "scope", "spawn", "async", "await", "dyn", "mock", "return", "continue", "break", "true",
+    "false", "Some", "None", "Ok", "Err",
 ];
 
 const ISURUS_TYPES: &[&str] = &[
     "i64", "u8", "u32", "u64", "f32", "f64", "bool", "str", "unit", "ptr", "bytes", "tensor",
-    "secret", "untrusted", "canary", "uncertain", "opt", "res", "vec", "chan", "map",
+    "secret", "untrusted", "canary", "uncertain", "opt", "res", "vec", "chan", "map", "Task",
 ];
+
+const ISURUS_BUILTINS: &[(&str, &str)] = &[
+    (
+        "iter",
+        "method / builtin — Creates a lazy iterator over a collection (vec, range, or string) for chaining `.map`, `.filter`, `.fold`, `.collect`.",
+    ),
+    (
+        "backtrace_capture",
+        "fn backtrace_capture() -> str — Captures the current call stack trace as a formatted string.",
+    ),
+    (
+        "backtrace_depth",
+        "fn backtrace_depth() -> i64 — Returns the number of active frames in the current call stack.",
+    ),
+    (
+        "cancel_token_new",
+        "fn cancel_token_new() -> i64 — Allocates a new cooperative cancellation token handle for async tasks.",
+    ),
+    (
+        "cancel_token_cancel",
+        "fn cancel_token_cancel(token: i64) -> unit — Marks a cancellation token as cancelled, signalling cooperative tasks to stop.",
+    ),
+    (
+        "cancel_token_is_cancelled",
+        "fn cancel_token_is_cancelled(token: i64) -> bool — Returns `true` if the given cancellation token has been cancelled.",
+    ),
+    (
+        "async_timeout_task",
+        "fn async_timeout_task(task: Task[T], timeout_ms: i64) -> opt[T] — Awaits `task` up to `timeout_ms` milliseconds, returning `None` on timeout.",
+    ),
+    (
+        "async_race_2",
+        "fn async_race_2(a: Task[T], b: Task[T]) -> T — Awaits two tasks concurrently and returns the result of whichever completes first.",
+    ),
+    (
+        "async_chan_new",
+        "fn async_chan_new() -> chan[T] — Creates an asynchronous bounded/unbounded channel for passing values between spawned tasks.",
+    ),
+    (
+        "pqc_mldsa_keygen",
+        "fn pqc_mldsa_keygen() -> str uses [Crypto.Rng] — Generates a FIPS 204 ML-DSA-65 keypair encoded as `pk_hex:sk_hex`.",
+    ),
+    (
+        "pqc_mlkem_keygen",
+        "fn pqc_mlkem_keygen() -> str uses [Crypto.Rng] — Generates a FIPS 203 ML-KEM-768 keypair encoded as `pk_hex:sk_hex`.",
+    ),
+    (
+        "pqc_xwing_keygen",
+        "fn pqc_xwing_keygen() -> str uses [Crypto.Rng] — Generates an X-Wing hybrid ML-KEM-768 + X25519 keypair encoded as `pk_hex:sk_hex`.",
+    ),
+    (
+        "http_server_bind",
+        "fn http_server_bind(addr: str) -> i64 uses [Net.Listen] — Binds a TCP listening socket for the built-in HTTP server and returns the server handle.",
+    ),
+];
+
+const ISURUS_KEYWORD_DOCS: &[(&str, &str)] = &[
+    (
+        "dyn",
+        "keyword `dyn` — Trait object dynamic dispatch qualifier (e.g., `dyn Trait`).",
+    ),
+    (
+        "async",
+        "keyword `async` — Declares an asynchronous function (`async fn`) executable via `spawn` or `await`.",
+    ),
+    (
+        "spawn",
+        "keyword `spawn` — Spawns an async call concurrently, returning a `Task[T]` handle.",
+    ),
+    (
+        "await",
+        "keyword `await` — Suspends execution until a `Task[T]` or `async fn` call resolves to `T`.",
+    ),
+    (
+        "Task",
+        "type `Task[T]` — Handle to a spawned asynchronous computation producing a value of type `T`.",
+    ),
+];
+
+fn wave15_hover_doc(ident: &str) -> Option<&'static str> {
+    for &(name, doc) in ISURUS_KEYWORD_DOCS {
+        if name == ident {
+            return Some(doc);
+        }
+    }
+    for &(name, doc) in ISURUS_BUILTINS {
+        if name == ident {
+            return Some(doc);
+        }
+    }
+    None
+}
 
 fn is_type_completion_context(text: &str, line_zero: usize, char_zero: usize) -> bool {
     let Some(line) = text.lines().nth(line_zero) else {
@@ -631,6 +726,16 @@ fn completion_items_json(uri: &str, text: &str, line_zero: usize, char_zero: usi
             items.push(format!(
                 "{{\"label\":\"{}\",\"kind\":14}}",
                 json_escape(kw)
+            ));
+        }
+    }
+    for &(name, doc) in ISURUS_BUILTINS {
+        if matches_prefix(name) {
+            items.push(format!(
+                "{{\"label\":\"{}\",\"kind\":3,\"detail\":\"{}\",\"documentation\":\"{}\"}}",
+                json_escape(name),
+                json_escape(doc),
+                json_escape(doc)
             ));
         }
     }

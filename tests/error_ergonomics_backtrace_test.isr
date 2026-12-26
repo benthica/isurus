@@ -1,0 +1,251 @@
+mod error_ergonomics_backtrace_test
+
+// --- 1. Programmable Backtraces ---
+
+fn bt_leaf() -> str {
+    let d = backtrace_depth()
+    assert(d >= 3)
+    return backtrace_capture()
+}
+
+fn bt_middle() -> str {
+    return bt_leaf()
+}
+
+fn bt_outer() -> str {
+    return bt_middle()
+}
+
+fn test_backtrace_chain() {
+    let trace = bt_outer()
+    assert(trace.contains("bt_leaf"))
+    assert(trace.contains("bt_middle"))
+    assert(trace.contains("bt_outer"))
+    assert(trace.contains("error_ergonomics_backtrace_test.isr"))
+    assert(backtrace_depth() >= 1)
+}
+
+// --- 2. Result[T, E] Combinators ---
+
+fn make_ok_int(v: i64) -> res[i64, str] {
+    return Ok(v)
+}
+
+fn make_err_int(msg: str) -> res[i64, str] {
+    return Err(msg)
+}
+
+fn make_ok_str(s: str) -> res[str, str] {
+    return Ok(s)
+}
+
+fn double_if_pos(x: i64) -> res[i64, str] {
+    if x > 0 {
+        return Ok(x * 2)
+    }
+    return Err("must be positive")
+}
+
+fn test_result_combinators() {
+    let factor = 3
+    let r1 = make_ok_int(10).map(|v| v * factor + 1)
+    assert(r1.is_ok())
+    assert_eq(r1.unwrap_or(0), 31)
+
+    let r2 = make_err_int("boom").map(|v| v * factor)
+    assert(r2.is_err())
+    assert_eq(r2.unwrap_or(-1), -1)
+
+    let prefix = f"ERR_{factor}:"
+    let r3 = make_err_int("bad input").map_err(|e| f"{prefix}{e}")
+    assert(r3.is_err())
+    match r3 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "ERR_3:bad input") },
+    }
+
+    let r4 = make_ok_int(7).map_err(|e| f"{prefix}{e}")
+    assert(r4.is_ok())
+    assert_eq(r4.unwrap_or(0), 7)
+
+    let r5 = make_ok_int(5).and_then(|v| double_if_pos(v))
+    assert(r5.is_ok())
+    assert_eq(r5.unwrap_or(0), 10)
+
+    let r6 = make_ok_int(-2).and_then(|v| double_if_pos(v))
+    assert(r6.is_err())
+    match r6 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "must be positive") },
+    }
+
+    let r7 = make_err_int("io fail").context("load config")
+    assert(r7.is_err())
+    match r7 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "load config: io fail") },
+    }
+
+    let r8 = make_ok_str("hello").context("load config")
+    assert(r8.is_ok())
+    assert_str_eq(r8.unwrap_or(""), "hello")
+
+    // Dynamic context string
+    let stage = f"step-{factor}"
+    let r9 = make_err_int("timeout").context(stage)
+    match r9 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "step-3: timeout") },
+    }
+}
+
+// --- 3. Option[T] Combinators ---
+
+fn make_some_int(v: i64) -> opt[i64] {
+    return Some(v)
+}
+
+fn make_none_int() -> opt[i64] {
+    return None
+}
+
+fn make_some_str(s: str) -> opt[str] {
+    return Some(s)
+}
+
+fn checked_half(x: i64) -> opt[i64] {
+    if x % 2 == 0 {
+        return Some(x / 2)
+    }
+    return None
+}
+
+fn test_option_combinators() {
+    let bump = 5
+    let o1 = make_some_int(10).map(|v| v + bump)
+    assert(o1.is_some())
+    assert_eq(o1.unwrap_or(0), 15)
+
+    let o2 = make_none_int().map(|v| v + bump)
+    assert(o2.is_none())
+    assert_eq(o2.unwrap_or(-1), -1)
+
+    let o3 = make_some_int(8).and_then(|v| checked_half(v))
+    assert(o3.is_some())
+    assert_eq(o3.unwrap_or(0), 4)
+
+    let o4 = make_some_int(7).and_then(|v| checked_half(v))
+    assert(o4.is_none())
+
+    let o5 = make_some_str("cfg").ok_or("missing key")
+    assert(o5.is_ok())
+    assert_str_eq(o5.unwrap_or(""), "cfg")
+
+    let o6 = make_none_int().ok_or("missing key")
+    assert(o6.is_err())
+    match o6 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "missing key") },
+    }
+
+    let dyn_err = f"missing-{bump}"
+    let o7 = make_none_int().ok_or(dyn_err)
+    match o7 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "missing-5") },
+    }
+}
+
+// --- 4. Chained `?` Propagation with Owned Locals ---
+
+fn parse_positive(raw: str) -> res[str, str] {
+    if raw == "42" {
+        return Ok(f"num:{raw}")
+    }
+    return Err(f"invalid:{raw}")
+}
+
+fn load_and_check(raw: str, label: str) -> res[bool, str] {
+    let owned_local = f"[{label}]"
+    let items = [owned_local, raw]
+    let found = parse_positive(raw)?.contains("42")
+    assert(items.len() == 2)
+    return Ok(found)
+}
+
+fn res_step1(x: i64) -> res[i64, str] {
+    if x > 0 {
+        return Ok(x + 1)
+    }
+    return Err(f"neg:{x}")
+}
+
+fn res_step2(x: i64) -> res[str, str] {
+    if x < 100 {
+        return Ok(f"val={x}")
+    }
+    return Err(f"big:{x}")
+}
+
+fn chain_res_fn(x: i64) -> res[str, str] {
+    let tag = f"tag-{x}"
+    let s1 = res_step1(x)?
+    let out = res_step2(s1)?
+    return Ok(f"{tag}:{out}")
+}
+
+fn chain_opt_fn(x: i64) -> opt[str] {
+    let tag = f"opt-{x}"
+    let a = checked_half(x)?
+    let b = checked_half(a)?
+    return Some(f"{tag}:{b}")
+}
+
+fn test_chained_try() {
+    let r_ok = chain_res_fn(10)
+    assert(r_ok.is_ok())
+    assert_str_eq(r_ok.unwrap_or(""), "tag-10:val=11")
+
+    let r_e1 = chain_res_fn(-5)
+    assert(r_e1.is_err())
+    match r_e1 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "neg:-5") },
+    }
+
+    let r_e2 = chain_res_fn(120)
+    assert(r_e2.is_err())
+    match r_e2 {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "big:121") },
+    }
+
+    let o_ok = chain_opt_fn(16)
+    assert(o_ok.is_some())
+    assert_str_eq(o_ok.unwrap_or(""), "opt-16:4")
+
+    let o_none1 = chain_opt_fn(3)
+    assert(o_none1.is_none())
+
+    let o_none2 = chain_opt_fn(6)
+    assert(o_none2.is_none())
+
+    let lc_ok = load_and_check("42", "ok")
+    assert(lc_ok.is_ok())
+    assert(lc_ok.unwrap_or(false))
+
+    let lc_err = load_and_check("bad", "err")
+    assert(lc_err.is_err())
+    match lc_err {
+        Ok(_) => { assert(false) },
+        Err(e) => { assert_str_eq(e, "invalid:bad") },
+    }
+}
+
+fn main() uses [IO] {
+    test_backtrace_chain()
+    test_result_combinators()
+    test_option_combinators()
+    test_chained_try()
+    print("ALL ERROR ERGONOMICS & BACKTRACE TESTS PASSED")
+}
