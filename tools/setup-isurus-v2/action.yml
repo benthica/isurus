@@ -1,0 +1,451 @@
+name: Setup Isurus
+description: Install the Isurus compiler across Linux, macOS, and Windows with SHA-256 verification and optional toolchain caching.
+author: benthica
+branding:
+  icon: terminal
+  color: blue
+
+inputs:
+  version:
+    description: Release version to install (e.g. 3.3.0, v3.3.0, 3.2.0, or latest).
+    required: false
+    default: 'latest'
+  prefix:
+    description: Installation prefix; binary is installed to <prefix>/bin/isurus(.exe). Defaults to ~/.local (Unix) or %LOCALAPPDATA%\Programs\isurus (Windows).
+    required: false
+    default: ''
+  cache:
+    description: Enable GitHub Actions cache for downloaded Isurus compiler binaries (recommended for pinned versions).
+    required: false
+    default: 'true'
+  cache-key-suffix:
+    description: Optional suffix appended to the cache key to force a cache bust.
+    required: false
+    default: ''
+  add-to-path:
+    description: Append the installed binary directory to GITHUB_PATH.
+    required: false
+    default: 'true'
+  allow-insecure:
+    description: Allow installation if SHA-256 verification cannot be performed (NOT recommended).
+    required: false
+    default: 'false'
+  github-token:
+    description: Optional GitHub token used only to resolve 'latest' via the GitHub Releases API when caching is enabled.
+    required: false
+    default: ''
+
+outputs:
+  version:
+    description: Resolved release version tag (e.g. v3.2.0 or latest).
+    value: ${{ steps.resolve.outputs.version }}
+  binary-path:
+    description: Full path to the installed isurus (or isurus.exe) binary.
+    value: ${{ steps.install.outputs.binary-path || steps.verify-cache.outputs.binary-path }}
+  bin-dir:
+    description: Directory containing the installed isurus binary.
+    value: ${{ steps.resolve.outputs.bin-dir }}
+  sha256-verified:
+    description: Whether SHA256SUMS verification succeeded on install or cache restore ('true' or 'false').
+    value: ${{ steps.install.outputs.sha256-verified || steps.verify-cache.outputs.sha256-verified }}
+  cache-hit:
+    description: Whether the toolchain binary was restored from cache ('true' or 'false').
+    value: ${{ steps.cache.outputs.cache-hit || 'false' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve target, version, and install path
+      id: resolve
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PREFIX: ${{ inputs.prefix }}
+        INPUT_CACHE: ${{ inputs.cache }}
+        INPUT_CACHE_KEY_SUFFIX: ${{ inputs.cache-key-suffix }}
+        INPUT_ADD_TO_PATH: ${{ inputs.add-to-path }}
+        INPUT_ALLOW_INSECURE: ${{ inputs.allow-insecure }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+
+        REPO="benthica/isurus"
+
+        die() {
+          printf 'setup-isurus: error: %s\n' "$*" >&2
+          exit 1
+        }
+
+        raw_version="${INPUT_VERSION:-latest}"
+        raw_prefix="${INPUT_PREFIX:-}"
+        raw_cache="${INPUT_CACHE:-true}"
+        raw_suffix="${INPUT_CACHE_KEY_SUFFIX:-}"
+        raw_add_path="${INPUT_ADD_TO_PATH:-true}"
+        raw_insecure="${INPUT_ALLOW_INSECURE:-false}"
+
+        # Reject newlines to prevent GITHUB_OUTPUT / GITHUB_PATH injection.
+        case "$raw_version$raw_prefix$raw_cache$raw_suffix$raw_add_path$raw_insecure" in
+          *$'\n'*|*$'\r'*)
+            die "inputs must not contain newline characters"
+            ;;
+        esac
+
+        for pair in "cache:$raw_cache" "add-to-path:$raw_add_path" "allow-insecure:$raw_insecure"; do
+          name="${pair%%:*}"
+          val="${pair#*:}"
+          case "$val" in
+            true|false) ;;
+            *) die "$name must be 'true' or 'false' (got: $val)" ;;
+          esac
+        done
+
+        # Validate version strictly to prevent URL/path traversal.
+        if [ "$raw_version" = "latest" ]; then
+          version="latest"
+        elif printf '%s' "$raw_version" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.+-]+)?$'; then
+          case "$raw_version" in
+            v*) version="$raw_version" ;;
+            *) version="v$raw_version" ;;
+          esac
+        else
+          die "invalid version format: $raw_version (expected 'latest' or semver like v3.2.0)"
+        fi
+
+        # Resolve 'latest' to an immutable release tag when caching is enabled
+        # (best-effort via GitHub API; falls back to 'latest' download URL).
+        if [ "$version" = "latest" ] && [ "$raw_cache" = "true" ] && command -v curl >/dev/null 2>&1; then
+          api_url="https://api.github.com/repos/$REPO/releases/latest"
+          auth_args=()
+          if [ -n "${INPUT_GITHUB_TOKEN:-}" ]; then
+            auth_args=(-H "Authorization: Bearer ${INPUT_GITHUB_TOKEN}")
+          fi
+          tag="$(curl -fsSL --proto '=https' --tlsv1.2 "${auth_args[@]}" "$api_url" \
+            | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+          if [ -n "$tag" ] && printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.+-]+)?$'; then
+            version="$tag"
+          fi
+        fi
+
+        os="$(uname -s 2>/dev/null || printf 'unknown')"
+        arch="$(uname -m 2>/dev/null || printf 'unknown')"
+
+        case "$os" in
+          Linux)
+            os_name="linux"
+            archive_ext="tar.gz"
+            bin_name="isurus"
+            ;;
+          Darwin)
+            os_name="macos"
+            archive_ext="tar.gz"
+            bin_name="isurus"
+            ;;
+          MINGW*|MSYS*|CYGWIN*)
+            os_name="windows"
+            archive_ext="zip"
+            bin_name="isurus.exe"
+            ;;
+          *)
+            die "unsupported operating system: $os"
+            ;;
+        esac
+
+        case "$arch" in
+          x86_64|amd64)
+            arch_name="x86_64"
+            ;;
+          arm64|aarch64)
+            arch_name="arm64"
+            ;;
+          *)
+            die "unsupported CPU architecture: $arch (on $os)"
+            ;;
+        esac
+
+        if [ "$os_name" = "windows" ]; then
+          if [ "$arch_name" != "x86_64" ]; then
+            die "unsupported Windows architecture: $arch (only isurus-windows-x86_64.zip is published)"
+          fi
+          asset="isurus-windows-x86_64.zip"
+          if [ -n "$raw_prefix" ]; then
+            bin_dir="$raw_prefix/bin"
+          else
+            bin_dir="${LOCALAPPDATA:-${HOME:-.}/AppData/Local}/Programs/isurus"
+          fi
+        else
+          asset="isurus-${os_name}-${arch_name}.${archive_ext}"
+          if [ -n "$raw_prefix" ]; then
+            bin_dir="$raw_prefix/bin"
+          else
+            bin_dir="${HOME:-/usr/local}/.local/bin"
+          fi
+        fi
+
+        install_path="$bin_dir/$bin_name"
+        cache_enabled="false"
+        if [ "$raw_cache" = "true" ] && [ "$version" != "latest" ]; then
+          cache_enabled="true"
+        fi
+        cache_key="isurus-v2-${os_name}-${arch_name}-${version}"
+        if [ -n "$raw_suffix" ]; then
+          cache_key="${cache_key}-${raw_suffix}"
+        fi
+
+        {
+          printf 'version=%s\n' "$version"
+          printf 'os-name=%s\n' "$os_name"
+          printf 'arch-name=%s\n' "$arch_name"
+          printf 'asset=%s\n' "$asset"
+          printf 'bin-name=%s\n' "$bin_name"
+          printf 'bin-dir=%s\n' "$bin_dir"
+          printf 'install-path=%s\n' "$install_path"
+          printf 'cache-enabled=%s\n' "$cache_enabled"
+          printf 'cache-key=%s\n' "$cache_key"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore Isurus toolchain from cache
+      id: cache
+      if: steps.resolve.outputs.cache-enabled == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.resolve.outputs.install-path }}
+        key: ${{ steps.resolve.outputs.cache-key }}
+
+    - name: Verify cached binary
+      id: verify-cache
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        INSTALL_PATH: ${{ steps.resolve.outputs.install-path }}
+        BIN_DIR: ${{ steps.resolve.outputs.bin-dir }}
+        ADD_TO_PATH: ${{ inputs.add-to-path }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$INSTALL_PATH" ]; then
+          printf 'setup-isurus: error: cache hit reported but binary missing at %s\n' "$INSTALL_PATH" >&2
+          exit 1
+        fi
+        "$INSTALL_PATH" --version
+        if [ "$ADD_TO_PATH" = "true" ]; then
+          printf '%s\n' "$BIN_DIR" >> "$GITHUB_PATH"
+        fi
+        {
+          printf 'binary-path=%s\n' "$INSTALL_PATH"
+          printf 'sha256-verified=true\n'
+        } >> "$GITHUB_OUTPUT"
+        printf 'setup-isurus: restored cached binary at %s\n' "$INSTALL_PATH" >&2
+
+    - name: Download, verify SHA-256, and install Isurus
+      id: install
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ steps.resolve.outputs.version }}
+        OS_NAME: ${{ steps.resolve.outputs.os-name }}
+        ASSET: ${{ steps.resolve.outputs.asset }}
+        BIN_NAME: ${{ steps.resolve.outputs.bin-name }}
+        BIN_DIR: ${{ steps.resolve.outputs.bin-dir }}
+        INSTALL_PATH: ${{ steps.resolve.outputs.install-path }}
+        ADD_TO_PATH: ${{ inputs.add-to-path }}
+        ALLOW_INSECURE: ${{ inputs.allow-insecure }}
+      run: |
+        set -euo pipefail
+
+        REPO="benthica/isurus"
+
+        log() {
+          printf 'setup-isurus: %s\n' "$*" >&2
+        }
+
+        die() {
+          printf 'setup-isurus: error: %s\n' "$*" >&2
+          exit 1
+        }
+
+        if [ "$VERSION" = "latest" ]; then
+          base_url="https://github.com/$REPO/releases/latest/download"
+        else
+          base_url="https://github.com/$REPO/releases/download/$VERSION"
+        fi
+
+        archive_url="$base_url/$ASSET"
+        checksums_url="$base_url/SHA256SUMS"
+
+        find_downloader() {
+          if command -v curl >/dev/null 2>&1; then
+            printf 'curl'
+          elif command -v wget >/dev/null 2>&1; then
+            printf 'wget'
+          else
+            die "neither curl nor wget is available"
+          fi
+        }
+
+        download_file() {
+          local downloader="$1" url="$2" dest="$3"
+          case "$downloader" in
+            curl)
+              curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -o "$dest" "$url"
+              ;;
+            wget)
+              wget -q --https-only --secure-protocol=TLSv1_2 --tries=3 -O "$dest" "$url"
+              ;;
+            *)
+              die "unknown downloader: $downloader"
+              ;;
+          esac
+        }
+
+        find_sha256_tool() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf 'sha256sum'
+          elif command -v shasum >/dev/null 2>&1; then
+            printf 'shasum'
+          elif command -v pwsh >/dev/null 2>&1; then
+            printf 'pwsh'
+          else
+            printf 'none'
+          fi
+        }
+
+        compute_sha256() {
+          local tool="$1" file="$2"
+          case "$tool" in
+            sha256sum)
+              sha256sum "$file" | awk '{print $1}'
+              ;;
+            shasum)
+              shasum -a 256 "$file" | awk '{print $1}'
+              ;;
+            pwsh)
+              local target="$file"
+              if command -v cygpath >/dev/null 2>&1; then
+                target="$(cygpath -w "$file")"
+              fi
+              ISURUS_HASH_TARGET="$target" pwsh -NoProfile -NonInteractive -Command \
+                '(Get-FileHash -Algorithm SHA256 -LiteralPath $env:ISURUS_HASH_TARGET).Hash.ToLowerInvariant()'
+              ;;
+            *)
+              die "no SHA-256 tool available"
+              ;;
+          esac
+        }
+
+        extract_expected_sha256() {
+          local sums_file="$1" target="$2"
+          awk -v target="$target" '
+            {
+              name = $2
+              sub(/^\*/, "", name)
+              if (name == target) {
+                print $1
+                exit 0
+              }
+            }
+          ' "$sums_file"
+        }
+
+        extract_archive() {
+          local archive_path="$1" dest_dir="$2"
+          case "$archive_path" in
+            *.tar.gz)
+              tar -xzf "$archive_path" -C "$dest_dir"
+              ;;
+            *.zip)
+              if command -v unzip >/dev/null 2>&1; then
+                unzip -q "$archive_path" -d "$dest_dir"
+              else
+                local ps_bin ps_src ps_dst
+                if command -v pwsh >/dev/null 2>&1; then
+                  ps_bin="pwsh"
+                elif command -v powershell.exe >/dev/null 2>&1; then
+                  ps_bin="powershell.exe"
+                elif command -v powershell >/dev/null 2>&1; then
+                  ps_bin="powershell"
+                else
+                  die "neither unzip nor PowerShell is available to extract $archive_path"
+                fi
+                ps_src="$archive_path"
+                ps_dst="$dest_dir"
+                if command -v cygpath >/dev/null 2>&1; then
+                  ps_src="$(cygpath -w "$archive_path")"
+                  ps_dst="$(cygpath -w "$dest_dir")"
+                fi
+                ISURUS_ZIP_SRC="$ps_src" ISURUS_ZIP_DST="$ps_dst" "$ps_bin" \
+                  -NoProfile -NonInteractive -Command \
+                  'Expand-Archive -LiteralPath $env:ISURUS_ZIP_SRC -DestinationPath $env:ISURUS_ZIP_DST -Force'
+              fi
+              ;;
+            *)
+              die "unsupported archive format: $archive_path"
+              ;;
+          esac
+        }
+
+        downloader="$(find_downloader)"
+        sha_tool="$(find_sha256_tool)"
+        tmp_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/setup-isurus.XXXXXX")"
+        cleanup() {
+          rm -rf "$tmp_dir"
+        }
+        trap cleanup EXIT INT TERM
+
+        archive_path="$tmp_dir/$ASSET"
+        sums_path="$tmp_dir/SHA256SUMS"
+        verified="false"
+
+        log "Downloading $archive_url"
+        download_file "$downloader" "$archive_url" "$archive_path"
+
+        if [ "$ALLOW_INSECURE" = "true" ]; then
+          log "WARNING: allow-insecure=true; skipping SHA-256 verification"
+        else
+          if [ "$sha_tool" = "none" ]; then
+            die "no SHA-256 tool found (sha256sum, shasum, or pwsh); refusing unverified install (set allow-insecure: true to override)"
+          fi
+          log "Downloading $checksums_url"
+          if ! download_file "$downloader" "$checksums_url" "$sums_path"; then
+            die "failed to download SHA256SUMS; refusing unverified install (set allow-insecure: true to override)"
+          fi
+          expected_sha="$(extract_expected_sha256 "$sums_path" "$ASSET")"
+          if [ -z "$expected_sha" ]; then
+            die "checksum entry for $ASSET not found in SHA256SUMS; refusing unverified install (set allow-insecure: true to override)"
+          fi
+          case "$expected_sha" in
+            *[!0-9a-fA-F]*)
+              die "invalid checksum format in SHA256SUMS for $ASSET"
+              ;;
+          esac
+          if [ "${#expected_sha}" -ne 64 ]; then
+            die "unexpected checksum length in SHA256SUMS for $ASSET"
+          fi
+          actual_sha="$(compute_sha256 "$sha_tool" "$archive_path")"
+          expected_lower="$(printf '%s' "$expected_sha" | tr 'A-F' 'a-f')"
+          actual_lower="$(printf '%s' "$actual_sha" | tr 'A-F' 'a-f')"
+          if [ "$expected_lower" != "$actual_lower" ]; then
+            die "SHA-256 mismatch for $ASSET (expected $expected_lower, got $actual_lower)"
+          fi
+          verified="true"
+          log "SHA-256 verified ($sha_tool): $actual_lower"
+        fi
+
+        extract_archive "$archive_path" "$tmp_dir"
+        [ -f "$tmp_dir/$BIN_NAME" ] || die "expected binary '$BIN_NAME' not found inside $ASSET"
+
+        mkdir -p "$BIN_DIR"
+        if [ "$OS_NAME" = "windows" ]; then
+          cp "$tmp_dir/$BIN_NAME" "$INSTALL_PATH"
+        else
+          install -m 0755 "$tmp_dir/$BIN_NAME" "$INSTALL_PATH"
+        fi
+
+        if [ "$ADD_TO_PATH" = "true" ]; then
+          printf '%s\n' "$BIN_DIR" >> "$GITHUB_PATH"
+        fi
+        {
+          printf 'binary-path=%s\n' "$INSTALL_PATH"
+          printf 'sha256-verified=%s\n' "$verified"
+        } >> "$GITHUB_OUTPUT"
+
+        "$INSTALL_PATH" --version
+        log "Installed to $INSTALL_PATH (sha256-verified=$verified)"

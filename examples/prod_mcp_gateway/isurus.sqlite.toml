@@ -1,0 +1,20 @@
+[package]
+name = "prod_mcp_gateway_sqlite"
+version = "0.1.0"
+entry = "src/audit_sqlite.isr"
+
+[dependencies]
+ffi_sqlite = "../../packages/ffi_sqlite/lib.isr"
+
+[policy]
+allow = ["IO", "FS.Read", "FS.Write", "FFI(\"sqlite3\")"]
+deny = ["Proc", "Net.Http", "Net.Https"]
+allow_ffi = ["sqlite3"]
+allow_paths = ["./data", "./data/audit.db", "/var/lib/isurus-gateway/audit.db"]
+
+[native]
+native_id = "sqlite3"
+native_mode = "system_lib"
+native_defines = ["SQLITE_OMIT_LOAD_EXTENSION=1", "SQLITE_DQS=0"]
+native_link_libs = ["sqlite3"]
+native_min_cc = "any"

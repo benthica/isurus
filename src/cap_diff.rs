@@ -59,6 +59,51 @@ impl CapDiff {
             self.has_escalation()
         )
     }
+
+    /// Concise single-line capability change summary for package update logs.
+    pub fn render_human_compact(&self) -> String {
+        if self.added.is_empty() && self.removed.is_empty() {
+            return "capabilities unchanged".to_string();
+        }
+        let mut parts = Vec::new();
+        for c in &self.added {
+            if self.escalated.contains(c) {
+                parts.push(format!("!{}", c));
+            } else {
+                parts.push(format!("+{}", c));
+            }
+        }
+        for c in &self.removed {
+            parts.push(format!("-{}", c));
+        }
+        parts.join(", ")
+    }
+
+    /// Renders an actionable multi-line warning block when escalated capabilities
+    /// are detected, or an empty string when no escalation occurred.
+    pub fn render_warning(
+        &self,
+        dep_name: &str,
+        old_ver: Option<&str>,
+        new_ver: Option<&str>,
+    ) -> String {
+        if !self.has_escalation() {
+            return String::new();
+        }
+        let transition = match (old_ver, new_ver) {
+            (Some(o), Some(n)) if o != n => format!(" ({} -> {})", o, n),
+            (None, Some(n)) => format!(" (new {})", n),
+            (Some(o), None) => format!(" (was {})", o),
+            _ => String::new(),
+        };
+        format!(
+            "WARNING [cap-diff]: capability escalation in '{}'{}\n  escalated ({}): {}\n  action: review before upgrading, constrain via [dep_caps], or pass --fail-on-escalation to block.\n",
+            dep_name,
+            transition,
+            self.escalated.len(),
+            self.escalated.join(", ")
+        )
+    }
 }
 
 /// Parses a comma-separated list of capabilities, trimming whitespace,
@@ -274,5 +319,26 @@ mod tests {
         let esc_human = esc.render_human();
         assert!(esc_human.contains("escalated (1): Net.Connect"));
         assert!(esc_human.contains("status: ESCALATION DETECTED"));
+    }
+
+    #[test]
+    fn warning_and_compact_formatting() {
+        let same = diff_caps_csv("IO, FS.Read", "FS.Read, IO");
+        assert_eq!(same.render_human_compact(), "capabilities unchanged");
+        assert_eq!(same.render_warning("foo", Some("1.0.0"), Some("1.0.1")), "");
+
+        let benign = diff_caps_csv("IO, Env", "IO, Log");
+        assert_eq!(benign.render_human_compact(), "+Log, -Env");
+        assert_eq!(benign.render_warning("foo", Some("1.0.0"), Some("1.1.0")), "");
+
+        let esc = diff_caps_csv("IO", "IO, Log, Net.Connect");
+        assert_eq!(esc.render_human_compact(), "+Log, !Net.Connect");
+        let warn = esc.render_warning("sonar", Some("0.2.0"), Some("0.3.0"));
+        assert!(warn.contains("WARNING [cap-diff]: capability escalation in 'sonar' (0.2.0 -> 0.3.0)"));
+        assert!(warn.contains("escalated (1): Net.Connect"));
+        assert!(warn.contains("--fail-on-escalation"));
+
+        let new_dep = esc.render_warning("new_pkg", None, Some("0.1.0"));
+        assert!(new_dep.contains("in 'new_pkg' (new 0.1.0)"));
     }
 }

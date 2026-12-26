@@ -1,0 +1,43 @@
+[Unit]
+Description=Isurus Product API Gateway
+Documentation=https://github.com/benthica/isurus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=isurus-gateway
+WorkingDirectory=/var/lib/isurus-gateway
+EnvironmentFile=-/etc/isurus/gateway.env
+ExecStart=/usr/local/bin/isurus-gateway
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+# Resource limits
+MemoryMax=256M
+TasksMax=256
+
+# Hardening & sandboxing
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=isurus-gateway
+
+[Install]
+WantedBy=multi-user.target

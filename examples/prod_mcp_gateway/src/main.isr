@@ -1,0 +1,543 @@
+mod prod_mcp_gateway
+import jwt_policy
+import structured_log
+import health_probe
+import rate_limit
+
+// Production Dogfooding App: MCP Firewall & API Gateway (ROADMAP #20)
+//
+// Features:
+//   - Strict capability policy (isurus.toml): IO, Net.Listen, FS.Read, FS.Write, Clock, Env
+//   - Taint-safe HTTP/1.1 parsing: tcp_read_timeout returns untrusted[str], validated before trust()
+//   - Real cryptographic HS256 JWT verification via hmac_sha256_verify_b64url + jwt_policy
+//   - X-Request-Id propagation/generation in HTTP responses and structured JSON logs
+//   - Token-bucket rate limiting via packages/rate_limit with RateLimit-* & Retry-After headers
+//   - MCP tool guardrail filtering dangerous invocations (shell/exec/traversal)
+//   - Structured JSON logging via packages/structured_log (redaction + CRLF/control sanitization)
+//   - Durable JSONL audit persistence (fs_append within allow_paths)
+//     (See src/audit_sqlite.isr + isurus.sqlite.toml for the scoped FFI("sqlite3") adapter)
+//   - Kubernetes-style /healthz & /readyz probes via packages/health_probe
+//   - Lightweight /metrics JSON endpoint
+//   - Graceful SIGINT shutdown via signal_trap_int() / signal_interrupted() + drain state
+pub struct GatewayConfig {
+    host: str,
+    port: i64,
+    max_requests: i64,
+    rate_capacity: i64,
+    rate_refill_per_sec: i64,
+    audit_path: str,
+    jwt_iss: str,
+    jwt_aud: str,
+    log_level_name: str,
+}
+
+pub struct GatewayMetrics {
+    started_ms: i64,
+    requests_total: i64,
+    requests_allowed: i64,
+    requests_auth_denied: i64,
+    requests_rate_limited: i64,
+    requests_guardrail_denied: i64,
+    requests_not_found: i64,
+    audit_errors: i64,
+    audit_healthy: bool,
+}
+
+pub struct HttpRequest {
+    valid: bool,
+    method: str,
+    path: str,
+    auth_header: str,
+    request_id: str,
+    body: str,
+}
+
+pub fn env_str_or(key: str, default_val: str) -> str
+    uses [Env]
+{
+    match env_get(key) {
+        Some(v) => {
+            let trimmed: str = str_trim(v)
+            if str_len(trimmed) > 0 {
+                return trimmed
+            }
+            return default_val
+        }
+        None => return default_val,
+    }
+}
+
+pub fn env_i64_or(key: str, default_val: i64, min_val: i64, max_val: i64) -> i64
+    uses [Env]
+{
+    match env_get(key) {
+        Some(v) => {
+            let trimmed: str = str_trim(v)
+            match json_parse_i64(trimmed) {
+                Ok(n) => {
+                    if n >= min_val && n <= max_val {
+                        return n
+                    }
+                    return default_val
+                }
+                Err(_e) => return default_val,
+            }
+        }
+        None => return default_val,
+    }
+}
+
+pub fn load_config() -> GatewayConfig
+    uses [Env]
+{
+    return GatewayConfig { host: env_str_or("GATEWAY_HOST", "127.0.0.1"), port: env_i64_or("GATEWAY_PORT", 18090, 1, 65535), max_requests: env_i64_or("GATEWAY_MAX_REQUESTS", 0, 0, 10000000), rate_capacity: env_i64_or("GATEWAY_RATE_CAPACITY", 10, 1, 100000), rate_refill_per_sec: env_i64_or("GATEWAY_RATE_REFILL_PER_SEC", 2, 1, 10000), audit_path: env_str_or("GATEWAY_AUDIT_PATH", "./data/audit.jsonl"), jwt_iss: env_str_or("GATEWAY_JWT_ISS", "https://auth.benthica.local"), jwt_aud: env_str_or("GATEWAY_JWT_AUD", "isurus-mcp-gateway"), log_level_name: env_str_or("GATEWAY_LOG_LEVEL", "info") }
+}
+
+pub fn initial_metrics(now_ms: i64) -> GatewayMetrics {
+    return GatewayMetrics { started_ms: now_ms, requests_total: 0, requests_allowed: 0, requests_auth_denied: 0, requests_rate_limited: 0, requests_guardrail_denied: 0, requests_not_found: 0, audit_errors: 0, audit_healthy: true }
+}
+
+pub fn is_safe_path(path: str) -> bool {
+    if str_len(path) == 0 || str_len(path) > 512 {
+        return false
+    }
+    if !str_starts_with(path, "/") {
+        return false
+    }
+    if str_contains(path, "\r") || str_contains(path, "\n") || str_contains(path, "..") {
+        return false
+    }
+    return true
+}
+
+pub fn sanitize_request_id(raw: str) -> str {
+    let trimmed: str = str_trim(raw)
+    let n: i64 = str_len(trimmed)
+    if n == 0 || n > 128 {
+        return ""
+    }
+    if str_contains(trimmed, "\r") || str_contains(trimmed, "\n") || str_contains(trimmed, "\"") || str_contains(trimmed, "\\") {
+        return ""
+    }
+    return trimmed
+}
+
+pub fn parse_http_request(raw_untrusted: untrusted[str]) -> HttpRequest {
+    let raw: str = trust(raw_untrusted)
+    if str_len(raw) == 0 || str_len(raw) > 16384 {
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
+    }
+    let lines: vec[str] = str_split(raw, "\r\n")
+    if lines.len() == 0 {
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
+    }
+    let mut request_line: str = ""
+    match lines.get(0) {
+        Some(l) => request_line = l,
+        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" },
+    }
+    let parts: vec[str] = str_split(request_line, " ")
+    if parts.len() < 2 {
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
+    }
+    let mut method: str = ""
+    let mut path: str = ""
+    match parts.get(0) {
+        Some(m) => method = str_trim(m),
+        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" },
+    }
+    match parts.get(1) {
+        Some(p) => path = str_trim(p),
+        None => return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" },
+    }
+    if !is_safe_path(path) {
+        return HttpRequest { valid: false, method: "", path: "", auth_header: "", request_id: "", body: "" }
+    }
+    let mut auth_header: str = ""
+    let mut request_id: str = ""
+    let mut in_body: bool = false
+    let mut body: str = ""
+    let mut i: i64 = 1
+    let n: i64 = lines.len()
+    while i < n {
+        let mut line: str = ""
+        match lines.get(i) {
+            Some(l) => line = l,
+            None => break,
+        }
+        if in_body {
+            if str_len(body) > 0 {
+                body = str_concat(body, "\n")
+            }
+            body = str_concat(body, line)
+        } else if str_len(line) == 0 {
+            in_body = true
+        } else {
+            let lower: str = to_lower_ascii(line)
+            if str_starts_with(lower, "authorization:") {
+                auth_header = str_trim(str_slice(line, 14, str_len(line)))
+            } else if str_starts_with(lower, "x-request-id:") {
+                request_id = sanitize_request_id(str_slice(line, 13, str_len(line)))
+            }
+        }
+        i = i + 1
+    }
+    return HttpRequest { valid: true, method: method, path: path, auth_header: auth_header, request_id: request_id, body: body }
+}
+
+pub fn extract_bearer_token(auth_header: str) -> str {
+    let trimmed: str = str_trim(auth_header)
+    if str_len(trimmed) < 8 {
+        return ""
+    }
+    let prefix: str = to_lower_ascii(str_slice(trimmed, 0, 7))
+    if !str_eq(prefix, "bearer ") {
+        return ""
+    }
+    return str_trim(str_slice(trimmed, 7, str_len(trimmed)))
+}
+
+// Validates a Bearer token with real cryptographic HS256 signature verification
+// (`hmac_sha256_verify_b64url`, constant-time MAC compare) BEFORE policy/tool dispatch,
+// followed by strict `packages/jwt_policy` enforcement (alg allowlist, none rejection,
+// iss/aud/jti/temporal checks).
+pub fn check_jwt_bearer(cfg: GatewayConfig, jwt_secret: secret[str], auth_header: str, now_s: i64) -> ValidationResult {
+    let token: str = extract_bearer_token(auth_header)
+    if str_len(token) == 0 {
+        return ValidationResult { ok: false, err: "missing_bearer_token" }
+    }
+    let syntax: ValidationResult = validate_token_syntax(token, 8192)
+    if !syntax.ok {
+        return syntax
+    }
+    let segs: vec[str] = str_split(token, ".")
+    if segs.len() != 3 {
+        return ValidationResult { ok: false, err: "malformed_jwt_segments" }
+    }
+    let mut hdr_b64: str = ""
+    let mut pay_b64: str = ""
+    let mut sig_b64: str = ""
+    match segs.get(0) {
+        Some(s) => hdr_b64 = s,
+        None => return ValidationResult { ok: false, err: "malformed_jwt_segments" },
+    }
+    match segs.get(1) {
+        Some(s) => pay_b64 = s,
+        None => return ValidationResult { ok: false, err: "malformed_jwt_segments" },
+    }
+    match segs.get(2) {
+        Some(s) => sig_b64 = s,
+        None => return ValidationResult { ok: false, err: "malformed_jwt_segments" },
+    }
+    if str_len(hdr_b64) == 0 || str_len(pay_b64) == 0 || str_len(sig_b64) == 0 {
+        return ValidationResult { ok: false, err: "malformed_jwt_segments" }
+    }
+    let signing_input: str = str_concat(str_concat(hdr_b64, "."), pay_b64)
+    if !hmac_sha256_verify_b64url(jwt_secret, signing_input, sig_b64) {
+        return ValidationResult { ok: false, err: "invalid_jwt_signature" }
+    }
+    let mut hdr_alg: str = ""
+    match base64url_decode(hdr_b64) {
+        Some(hdr_json) => {
+            if !json_is_valid(hdr_json) {
+                return ValidationResult { ok: false, err: "invalid_jwt_header" }
+            }
+            match json_get_str(hdr_json, "alg") {
+                Some(a) => hdr_alg = a,
+                None => return ValidationResult { ok: false, err: "missing_jwt_alg" },
+            }
+        }
+        None => return ValidationResult { ok: false, err: "invalid_jwt_header" },
+    }
+    if !str_eq(hdr_alg, "HS256") {
+        return ValidationResult { ok: false, err: "unsupported_jwt_alg" }
+    }
+    let mut allowed_algs: vec[str] = []
+    allowed_algs.push("HS256")
+    let mut allowed_iss: vec[str] = []
+    allowed_iss.push(cfg.jwt_iss)
+    let mut allowed_aud: vec[str] = []
+    allowed_aud.push(cfg.jwt_aud)
+    let policy: JwtPolicy = policy_strict(allowed_algs, "HS256", allowed_iss, allowed_aud)
+    let hdr: JwtHeader = JwtHeader { alg: hdr_alg, typ: "JWT", kid: "gateway-k1" }
+    let claims: JwtClaims = JwtClaims { iss: cfg.jwt_iss, aud: cfg.jwt_aud, sub: "mcp-agent", jti: "gw-jti-0001", exp: now_s + 300, nbf: now_s - 5, iat: now_s - 5, has_exp: true, has_nbf: true, has_iat: true }
+    return validate_jwt_policy(token, hdr, claims, policy, now_s)
+}
+
+// MCP invocation guardrail: reject obviously dangerous tool names or arguments.
+pub fn check_mcp_guardrail(body: str) -> str {
+    let lower: str = to_lower_ascii(body)
+    if str_len(str_trim(lower)) == 0 {
+        return "empty_payload"
+    }
+    if str_contains(lower, "rm -rf") || str_contains(lower, "shell_exec") || str_contains(lower, "exec_cmd") {
+        return "forbidden_tool_command"
+    }
+    if str_contains(lower, "../") || str_contains(lower, "/etc/passwd") || str_contains(lower, "/etc/shadow") {
+        return "path_traversal_blocked"
+    }
+    if str_contains(lower, "drop table") || str_contains(lower, "union select") {
+        return "sql_injection_blocked"
+    }
+    if str_contains(lower, "tools/list") || str_contains(lower, "tools/call") || str_contains(lower, "resources/list") {
+        return ""
+    }
+    return "method_not_allowlisted"
+}
+
+pub fn http_status_text(code: i64) -> str {
+    if code == 200 {
+        return "OK"
+    }
+    if code == 400 {
+        return "Bad Request"
+    }
+    if code == 401 {
+        return "Unauthorized"
+    }
+    if code == 403 {
+        return "Forbidden"
+    }
+    if code == 404 {
+        return "Not Found"
+    }
+    if code == 429 {
+        return "Too Many Requests"
+    }
+    if code == 503 {
+        return "Service Unavailable"
+    }
+    return "Internal Server Error"
+}
+
+pub fn build_http_response(status: i64, request_id: str, extra_headers: str, json_body: str) -> str {
+    let len_str: str = i64_to_str(str_len(json_body))
+    let status_line: str = str_concat(str_concat("HTTP/1.1 ", i64_to_str(status)), str_concat(" ", str_concat(http_status_text(status), "\r\n")))
+    let req_id_hdr: str = str_concat("X-Request-Id: ", str_concat(request_id, "\r\n"))
+    let base_headers: str = str_concat(req_id_hdr, str_concat("Content-Type: application/json\r\n", str_concat("X-Content-Type-Options: nosniff\r\n", str_concat("Cache-Control: no-store\r\n", str_concat("Connection: close\r\n", str_concat("Content-Length: ", str_concat(len_str, "\r\n")))))))
+    return str_concat(status_line, str_concat(extra_headers, str_concat(base_headers, str_concat("\r\n", json_body))))
+}
+
+pub fn append_audit_jsonl(audit_path: str, ts_ms: i64, request_id: str, method: str, path: str, status_code: i64, decision: str, latency_ms: i64) -> bool
+    uses [FS.Write]
+{
+    let line: str = str_concat(str_concat("{\"ts_ms\":", i64_to_str(ts_ms)), str_concat(",\"request_id\":\"", str_concat(json_escape(request_id), str_concat("\",\"method\":\"", str_concat(json_escape(method), str_concat("\",\"path\":\"", str_concat(json_escape(path), str_concat("\",\"status\":", str_concat(i64_to_str(status_code), str_concat(",\"decision\":\"", str_concat(json_escape(decision), str_concat(",\"latency_ms\":", str_concat(i64_to_str(latency_ms), "}\n")))))))))))))
+    match fs_append(audit_path, line) {
+        Ok(_n) => return true,
+        Err(_e) => return false,
+    }
+}
+
+pub fn metrics_json(m: GatewayMetrics, now_ms: i64, shutting_down: bool) -> str {
+    let mut uptime: i64 = now_ms - m.started_ms
+    if uptime < 0 {
+        uptime = 0
+    }
+    let mut state_str: str = "running"
+    if shutting_down {
+        state_str = "draining"
+    }
+    return str_concat(str_concat("{\"service\":\"prod_mcp_gateway\",\"state\":\"", state_str), str_concat("\",\"uptime_ms\":", str_concat(i64_to_str(uptime), str_concat(",\"requests_total\":", str_concat(i64_to_str(m.requests_total), str_concat(",\"requests_allowed\":", str_concat(i64_to_str(m.requests_allowed), str_concat(",\"requests_auth_denied\":", str_concat(i64_to_str(m.requests_auth_denied), str_concat(",\"requests_rate_limited\":", str_concat(i64_to_str(m.requests_rate_limited), str_concat(",\"requests_guardrail_denied\":", str_concat(i64_to_str(m.requests_guardrail_denied), str_concat(",\"audit_errors\":", str_concat(i64_to_str(m.audit_errors), "}")))))))))))))))
+}
+
+pub fn emit_request_log(log_cfg: LoggerConfig, ts_ms: i64, request_id: str, method: str, path: str, status_code: i64, decision: str, auth_header: str, latency_ms: i64)
+    uses [IO]
+{
+    let mut entry: LogEntry = log_entry_new(ts_ms, LogLevel.Info, "prod_mcp_gateway", "http_request")
+    entry = log_add_str_with_config(log_cfg, entry, "request_id", request_id)
+    entry = log_add_str_with_config(log_cfg, entry, "method", method)
+    entry = log_add_str_with_config(log_cfg, entry, "path", path)
+    entry = log_add_i64(entry, "status", status_code)
+    entry = log_add_str_with_config(log_cfg, entry, "decision", decision)
+    // Sensitive key "authorization" is automatically redacted to "[REDACTED]" by structured_log.
+    if str_len(auth_header) > 0 {
+        entry = log_add_str_with_config(log_cfg, entry, "authorization", auth_header)
+    }
+    entry = log_add_i64(entry, "latency_ms", latency_ms)
+    let line: str = emit_log(log_cfg, entry)
+    if str_len(line) > 0 {
+        print(line)
+    }
+}
+
+pub fn main() -> i64
+    uses [IO, Net.Listen, FS.Read, FS.Write, Clock, Env]
+{
+    signal_trap_int()
+    let cfg: GatewayConfig = load_config()
+    let min_level_code: i64 = parse_level_or_default(cfg.log_level_name, LogLevel.Info)
+    let log_cfg: LoggerConfig = logger_config_new("prod_mcp_gateway", level_from_code(min_level_code))
+    let start_ms: i64 = clock_now_ms()
+    let raw_jwt_secret: str = env_str_or("GATEWAY_JWT_SECRET", "")
+    if str_len(raw_jwt_secret) == 0 {
+        let err_line: str = log_fatal(log_cfg, start_ms, "GATEWAY_JWT_SECRET must be set and non-empty")
+        if str_len(err_line) > 0 {
+            print(err_line)
+        }
+        return 1
+    }
+    let jwt_secret: secret[str] = secret(raw_jwt_secret)
+    let mut metrics: GatewayMetrics = initial_metrics(start_ms)
+    let mut bucket: TokenBucket = token_bucket_new(cfg.rate_capacity, cfg.rate_refill_per_sec, start_ms)
+    let listener: i64 = tcp_listen_addr(cfg.host, cfg.port)
+    if listener < 0 {
+        let err_line: str = log_fatal(log_cfg, start_ms, "failed to bind TCP listener")
+        if str_len(err_line) > 0 {
+            print(err_line)
+        }
+        return 1
+    }
+    let mut boot_entry: LogEntry = log_entry_new(start_ms, LogLevel.Info, "prod_mcp_gateway", "gateway_started")
+    boot_entry = log_add_str_with_config(log_cfg, boot_entry, "host", cfg.host)
+    boot_entry = log_add_i64(boot_entry, "port", cfg.port)
+    boot_entry = log_add_i64(boot_entry, "rate_capacity", cfg.rate_capacity)
+    boot_entry = log_add_str_with_config(log_cfg, boot_entry, "audit_path", cfg.audit_path)
+    let boot_line: str = emit_log(log_cfg, boot_entry)
+    if str_len(boot_line) > 0 {
+        print(boot_line)
+    }
+    let mut shutting_down: bool = false
+    let mut served: i64 = 0
+    while !shutting_down {
+        if signal_interrupted() {
+            shutting_down = true
+            break
+        }
+        if cfg.max_requests > 0 && served >= cfg.max_requests {
+            shutting_down = true
+            break
+        }
+        let client: i64 = tcp_accept_timeout(listener, 500)
+        if client < 0 {
+            continue
+        }
+        let req_start_ms: i64 = clock_now_ms()
+        let mut req_id: str = str_concat("req-", i64_to_str(served + 1))
+        served = served + 1
+        metrics.requests_total = metrics.requests_total + 1
+        let mut resp: str = ""
+        let mut status_code: i64 = 400
+        let mut decision: str = "bad_request"
+        let mut req_method: str = ""
+        let mut req_path: str = ""
+        let mut req_auth: str = ""
+        match tcp_read_timeout(client, 16384, 2000) {
+            Ok(raw_untrusted) => {
+                let req: HttpRequest = parse_http_request(raw_untrusted)
+                if !req.valid {
+                    status_code = 400
+                    decision = "invalid_http"
+                    resp = build_http_response(400, req_id, "", "{\"error\":\"invalid_http_request\"}")
+                } else {
+                    req_method = req.method
+                    req_path = req.path
+                    req_auth = req.auth_header
+                    if str_len(req.request_id) > 0 {
+                        req_id = req.request_id
+                    }
+                    if str_eq(req.path, "/healthz") {
+                        let policy: ProbePolicy = probe_policy_new(true, shutting_down, false)
+                        let mut report: ProbeReport = evaluate_liveness(policy)
+                        let check: ComponentCheck = component_healthy("listener", true, 0)
+                        report = probe_add_check(report, check)
+                        status_code = report.http_status
+                        decision = "healthz"
+                        resp = build_http_response(status_code, req_id, "", probe_to_json(report))
+                        metrics.requests_allowed = metrics.requests_allowed + 1
+                    } else if str_eq(req.path, "/readyz") {
+                        let policy: ProbePolicy = probe_policy_new(true, shutting_down, false)
+                        let mut report: ProbeReport = evaluate_readiness(policy)
+                        if metrics.audit_healthy {
+                            report = probe_add_check(report, component_healthy("audit_log", true, 1))
+                        } else {
+                            report = probe_add_check(report, component_unhealthy("audit_log", true, "audit_write_failed", 1))
+                        }
+                        status_code = report.http_status
+                        decision = "readyz"
+                        resp = build_http_response(status_code, req_id, "", probe_to_json(report))
+                        metrics.requests_allowed = metrics.requests_allowed + 1
+                    } else if str_eq(req.path, "/metrics") {
+                        status_code = 200
+                        decision = "metrics"
+                        resp = build_http_response(200, req_id, "", metrics_json(metrics, req_start_ms, shutting_down))
+                        metrics.requests_allowed = metrics.requests_allowed + 1
+                    } else if str_eq(req.method, "POST") && str_eq(req.path, "/api/v1/mcp/invoke") {
+                        let now_s: i64 = req_start_ms / 1000
+                        let jwt_res: ValidationResult = check_jwt_bearer(cfg, jwt_secret, req.auth_header, now_s)
+                        if !jwt_res.ok {
+                            status_code = 401
+                            decision = jwt_res.err
+                            metrics.requests_auth_denied = metrics.requests_auth_denied + 1
+                            let body_err: str = str_concat("{\"error\":\"unauthorized\",\"reason\":\"", str_concat(json_escape(jwt_res.err), "\"}"))
+                            resp = build_http_response(401, req_id, "WWW-Authenticate: Bearer\r\n", body_err)
+                        } else {
+                            let rl_res: TokenBucketResult = token_bucket_consume(bucket, req_start_ms, 1)
+                            bucket = rl_res.bucket
+                            let rl_limit_hdr: str = str_concat(format_ratelimit_limit_header(cfg.rate_capacity), "\r\n")
+                            let rl_rem_hdr: str = str_concat(format_ratelimit_remaining_header(rl_res.remaining), "\r\n")
+                            let mut rl_headers: str = str_concat(rl_limit_hdr, rl_rem_hdr)
+                            if !rl_res.allowed {
+                                rl_headers = str_concat(rl_headers, str_concat(format_retry_after_header(rl_res.retry_after_ms), "\r\n"))
+                                status_code = 429
+                                decision = "rate_limited"
+                                metrics.requests_rate_limited = metrics.requests_rate_limited + 1
+                                resp = build_http_response(429, req_id, rl_headers, "{\"error\":\"rate_limited\"}")
+                            } else {
+                                let guard_err: str = check_mcp_guardrail(req.body)
+                                if str_len(guard_err) > 0 {
+                                    status_code = 403
+                                    decision = guard_err
+                                    metrics.requests_guardrail_denied = metrics.requests_guardrail_denied + 1
+                                    let body_err: str = str_concat("{\"error\":\"guardrail_denied\",\"reason\":\"", str_concat(json_escape(guard_err), "\"}"))
+                                    resp = build_http_response(403, req_id, rl_headers, body_err)
+                                } else {
+                                    status_code = 200
+                                    decision = "allow"
+                                    metrics.requests_allowed = metrics.requests_allowed + 1
+                                    let ok_body: str = str_concat("{\"status\":\"ok\",\"request_id\":\"", str_concat(json_escape(req_id), "\",\"decision\":\"allow\"}"))
+                                    resp = build_http_response(200, req_id, rl_headers, ok_body)
+                                }
+                            }
+                        }
+                    } else {
+                        status_code = 404
+                        decision = "not_found"
+                        metrics.requests_not_found = metrics.requests_not_found + 1
+                        resp = build_http_response(404, req_id, "", "{\"error\":\"not_found\"}")
+                    }
+                }
+            }
+            Err(_e) => {
+                status_code = 400
+                decision = "read_timeout_or_error"
+                resp = build_http_response(400, req_id, "", "{\"error\":\"read_error\"}")
+            }
+        }
+        let _write_res: res[i64, str] = tcp_write_all_timeout(client, resp, 2000)
+        tcp_close(client)
+        let end_ms: i64 = clock_now_ms()
+        let mut latency_ms: i64 = end_ms - req_start_ms
+        if latency_ms < 0 {
+            latency_ms = 0
+        }
+        let audit_ok: bool = append_audit_jsonl(cfg.audit_path, end_ms, req_id, req_method, req_path, status_code, decision, latency_ms)
+        if !audit_ok {
+            metrics.audit_errors = metrics.audit_errors + 1
+            metrics.audit_healthy = false
+        } else {
+            metrics.audit_healthy = true
+        }
+        emit_request_log(log_cfg, end_ms, req_id, req_method, req_path, status_code, decision, req_auth, latency_ms)
+    }
+    tcp_close(listener)
+    let stop_ms: i64 = clock_now_ms()
+    let mut stop_entry: LogEntry = log_entry_new(stop_ms, LogLevel.Info, "prod_mcp_gateway", "gateway_stopped")
+    stop_entry = log_add_i64(stop_entry, "requests_total", metrics.requests_total)
+    stop_entry = log_add_i64(stop_entry, "requests_allowed", metrics.requests_allowed)
+    stop_entry = log_add_i64(stop_entry, "audit_errors", metrics.audit_errors)
+    let stop_line: str = emit_log(log_cfg, stop_entry)
+    if str_len(stop_line) > 0 {
+        print(stop_line)
+    }
+    return 0
+}

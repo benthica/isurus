@@ -35,11 +35,13 @@ mod prove;
 mod publish;
 mod registry;
 mod resolver;
+mod sbom_spdx;
 mod semver;
 mod sha256;
 #[allow(dead_code)]
 mod simd;
 mod tester;
+mod workspace;
 
 use std::env;
 use std::fs;
@@ -65,14 +67,14 @@ fn print_usage() {
     eprintln!("  isurus fmt [--check | --stdout] <file.isr>");
     eprintln!("  isurus doc <file.isr> [--out <path>]");
     eprintln!("  isurus bindgen <header.h> --cap <cap_name> [--out <file.isr>] [--mod <name>]");
-    eprintln!("  isurus check [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus check [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
     eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
     eprintln!("  isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]");
     eprintln!("  isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
     eprintln!("  isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
     eprintln!("  isurus context <file.isr> [<fn_name>]");
-    eprintln!("  isurus test [--ai] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
+    eprintln!("  isurus test [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
     eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
@@ -86,6 +88,7 @@ fn print_usage() {
     eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
     eprintln!("  isurus cache stats [--manifest <isurus.toml>] [--json]");
     eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
+    eprintln!("  isurus sbom [--format <cyclonedx|spdx>] [--manifest <isurus.toml>] [--out <file>]");
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -403,6 +406,7 @@ struct ParsedArgs {
     seed_opt: Option<u64>,
     seeds_opt: Option<usize>,
     no_cache: bool,
+    workspace: bool,
     positional: Vec<String>,
     pass_args: Vec<String>,
 }
@@ -490,6 +494,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut seed_opt: Option<u64> = None;
     let mut seeds_opt: Option<usize> = None;
     let mut no_cache = false;
+    let mut workspace = false;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
     let mut i = 0;
@@ -504,6 +509,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--hardened" => hardened = true,
             "--debug" | "-g" => debug = true,
             "--no-cache" => no_cache = true,
+            "--workspace" => workspace = true,
             "--no-manifest" => no_manifest = true,
             "--allow" if i + 1 < args.len() => {
                 allow = Some(args[i + 1].clone());
@@ -682,6 +688,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         seed_opt,
         seeds_opt,
         no_cache,
+        workspace,
         positional,
         pass_args,
     }
@@ -2408,22 +2415,23 @@ fn print_dep_cap_changes(changes: &[lockfile::DepCapChange]) -> bool {
         if escalated {
             has_escalation = true;
         }
-        let mut parts: Vec<String> = Vec::new();
-        if !c.diff.added.is_empty() {
-            parts.push(format!("+{}", c.diff.added.join(", +")));
-        }
-        if !c.diff.removed.is_empty() {
-            parts.push(format!("-{}", c.diff.removed.join(", -")));
-        }
+        println!(
+            "  {}{}{}: {}",
+            c.name,
+            ver_part,
+            rev_part,
+            c.diff.render_human_compact()
+        );
         if escalated {
-            parts.push(format!("ESCALATED: {}", c.diff.escalated.join(", ")));
+            eprint!(
+                "{}",
+                c.diff.render_warning(
+                    &c.name,
+                    c.old_version.as_deref(),
+                    c.new_version.as_deref(),
+                )
+            );
         }
-        let caps_summary = if parts.is_empty() {
-            "caps unchanged".to_string()
-        } else {
-            parts.join("; ")
-        };
-        println!("  {}{}{}: {}", c.name, ver_part, rev_part, caps_summary);
     }
     has_escalation
 }
@@ -2553,6 +2561,209 @@ fn cmd_update(args: &[String]) -> i32 {
     0
 }
 
+fn current_iso_utc() -> String {
+    let secs = env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        });
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let hour = sod / 3600;
+    let min = (sod % 3600) / 60;
+    let sec = sod % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (Gregorian UTC).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, m, d, hour, min, sec)
+}
+
+fn render_cyclonedx_for_project(
+    manifest_path: &Path,
+    locked: &[lockfile::LockedDep],
+) -> Result<String, String> {
+    let m = manifest::Manifest::load(manifest_path).map_err(|d| d.message)?;
+    let root_ref = format!("isurus-root:{}@{}", m.name, m.version);
+    let mut deps_sorted: Vec<&lockfile::LockedDep> = locked.iter().collect();
+    deps_sorted.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.version.cmp(&b.version)));
+
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str("  \"bomFormat\": \"CycloneDX\",\n");
+    out.push_str("  \"specVersion\": \"1.5\",\n");
+    out.push_str("  \"version\": 1,\n");
+    out.push_str("  \"metadata\": {\n");
+    out.push_str("    \"component\": {\n");
+    out.push_str(&format!(
+        "      \"bom-ref\": \"{}\",\n      \"name\": \"{}\",\n      \"type\": \"application\",\n      \"version\": \"{}\"\n",
+        diag::json_escape(&root_ref),
+        diag::json_escape(&m.name),
+        diag::json_escape(&m.version),
+    ));
+    out.push_str("    },\n");
+    out.push_str(&format!(
+        "    \"tools\": {{\"components\": [{{\"name\": \"isurus\", \"type\": \"application\", \"version\": \"{}\"}}]}}\n",
+        diag::json_escape(env!("CARGO_PKG_VERSION")),
+    ));
+    out.push_str("  },\n");
+    out.push_str("  \"components\": [");
+    for (i, dep) in deps_sorted.iter().enumerate() {
+        let ver = dep.version.as_deref().unwrap_or("0.0.0");
+        let bom_ref = format!("isurus:{}@{}", dep.name, ver);
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("\n    {\n");
+        out.push_str(&format!(
+            "      \"bom-ref\": \"{}\",\n      \"name\": \"{}\",\n      \"type\": \"library\",\n      \"version\": \"{}\"",
+            diag::json_escape(&bom_ref),
+            diag::json_escape(&dep.name),
+            diag::json_escape(ver),
+        ));
+        if let Some(cs) = dep.checksum.as_deref().and_then(sbom_spdx::extract_sha256_hex) {
+            out.push_str(&format!(
+                ",\n      \"hashes\": [{{\"alg\": \"SHA-256\", \"content\": \"{}\"}}]",
+                diag::json_escape(&cs)
+            ));
+        }
+        out.push_str("\n    }");
+    }
+    if !deps_sorted.is_empty() {
+        out.push_str("\n  ");
+    }
+    out.push_str("],\n");
+    out.push_str("  \"dependencies\": [\n");
+    out.push_str(&format!("    {{\"ref\": \"{}\"", diag::json_escape(&root_ref)));
+    if !deps_sorted.is_empty() {
+        let dep_refs: Vec<String> = deps_sorted
+            .iter()
+            .map(|d| {
+                let ver = d.version.as_deref().unwrap_or("0.0.0");
+                format!("\"{}\"", diag::json_escape(&format!("isurus:{}@{}", d.name, ver)))
+            })
+            .collect();
+        out.push_str(&format!(", \"dependsOn\": [{}]", dep_refs.join(", ")));
+    }
+    out.push('}');
+    for dep in &deps_sorted {
+        let ver = dep.version.as_deref().unwrap_or("0.0.0");
+        let bom_ref = format!("isurus:{}@{}", dep.name, ver);
+        out.push_str(&format!(",\n    {{\"ref\": \"{}\"}}", diag::json_escape(&bom_ref)));
+    }
+    out.push_str("\n  ]\n}\n");
+    Ok(out)
+}
+
+fn cmd_sbom(args: &[String]) -> i32 {
+    let mut format = "cyclonedx".to_string();
+    let mut manifest_opt: Option<String> = None;
+    let mut out_opt: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" if i + 1 < args.len() => {
+                format = args[i + 1].to_ascii_lowercase();
+                i += 1;
+            }
+            s if s.starts_with("--format=") => {
+                format = s["--format=".len()..].to_ascii_lowercase();
+            }
+            "--manifest" if i + 1 < args.len() => {
+                manifest_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--out" | "-o" if i + 1 < args.len() => {
+                out_opt = Some(args[i + 1].clone());
+                i += 1;
+            }
+            other if is_unknown_flag(other) => {
+                eprintln!("unknown flag '{}' for isurus sbom", other);
+                return 2;
+            }
+            other => {
+                eprintln!("unexpected argument '{}' for isurus sbom", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let mp = resolve_pkg_manifest_path(manifest_opt.as_deref());
+    let lock_path = mp
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("isurus.lock");
+    let locked = if lock_path.is_file() {
+        let content = match fs::read_to_string(&lock_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: failed to read '{}': {}", lock_path.display(), e);
+                return 1;
+            }
+        };
+        match lockfile::parse_lockfile(&lock_path, &content) {
+            Ok(deps) => deps,
+            Err(diags) => {
+                for d in &diags {
+                    eprintln!("{}", d.format_human());
+                }
+                return 1;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    let rendered = match format.as_str() {
+        "spdx" | "spdx-json" | "spdx-2.3" => {
+            let created = current_iso_utc();
+            match sbom_spdx::build_spdx_for_project(&mp, &created, &locked) {
+                Ok(doc) => doc.render_json(),
+                Err(msg) => {
+                    eprintln!("error: {}", msg);
+                    return 1;
+                }
+            }
+        }
+        "cyclonedx" | "cdx" | "cyclonedx-json" => {
+            match render_cyclonedx_for_project(&mp, &locked) {
+                Ok(json) => json,
+                Err(msg) => {
+                    eprintln!("error: {}", msg);
+                    return 1;
+                }
+            }
+        }
+        other => {
+            eprintln!("error: unsupported SBOM format '{}' (expected 'cyclonedx' or 'spdx')", other);
+            return 2;
+        }
+    };
+
+    if let Some(out_path) = out_opt {
+        if let Err(e) = fs::write(&out_path, &rendered) {
+            eprintln!("error: failed to write '{}': {}", out_path, e);
+            return 1;
+        }
+    } else {
+        print!("{}", rendered);
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -2568,6 +2779,9 @@ fn main() {
                 env!("ISURUS_GIT_SHA"),
                 env!("ISURUS_BUILD_DATE")
             );
+        }
+        "sbom" => {
+            exit(cmd_sbom(&args[2..]));
         }
         "cap-diff" => {
             exit(cmd_cap_diff(&args[2..]));
@@ -2942,6 +3156,142 @@ fn main() {
         }
         "check" => {
             let parsed = parse_common_args(&args[2..]);
+            if parsed.workspace {
+                let root_manifest = if let Some(mp) = &parsed.manifest_opt {
+                    PathBuf::from(mp)
+                } else {
+                    match env::current_dir().ok().and_then(|d| discover_manifest(&d)) {
+                        Some(p) => p,
+                        None => {
+                            let d = diag::Diagnostic::new(
+                                "E213_INVALID_MANIFEST",
+                                "isurus.toml",
+                                0,
+                                0,
+                                "no root isurus.toml found in current or parent directories for --workspace",
+                            );
+                            print_diags(&[d], parsed.ai_mode);
+                            exit(1);
+                        }
+                    }
+                };
+                let root_str = root_manifest.to_string_lossy().to_string();
+                let src = match fs::read_to_string(&root_manifest) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let d = diag::Diagnostic::new(
+                            "E001_IO_ERROR",
+                            &root_str,
+                            0,
+                            0,
+                            format!("failed to read workspace manifest: {}", e),
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_cfg = match workspace::parse_workspace_section(&root_str, &src) {
+                    Ok(Some(cfg)) => cfg,
+                    Ok(None) => {
+                        let d = diag::Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            &root_str,
+                            0,
+                            0,
+                            "no [workspace] section found in root manifest",
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_root = root_manifest
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let members = match workspace::resolve_workspace_members(ws_root, &ws_cfg) {
+                    Ok(m) => m,
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let mut passed = 0usize;
+                let mut failed = 0usize;
+                let mut all_diags: Vec<diag::Diagnostic> = Vec::new();
+                for member_dir in &members {
+                    let member_manifest = member_dir.join("isurus.toml");
+                    let member_rel = member_dir
+                        .strip_prefix(ws_root)
+                        .unwrap_or(member_dir)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let m = match manifest::Manifest::load(&member_manifest) {
+                        Ok(m) => m,
+                        Err(d) => {
+                            failed += 1;
+                            if parsed.ai_mode {
+                                all_diags.push(d);
+                            } else {
+                                eprintln!("{}", d.format_human());
+                            }
+                            continue;
+                        }
+                    };
+                    let load_ctx = match verify_lock_preflight(&member_manifest, &m) {
+                        Ok(ctx) => ctx,
+                        Err(diags) => {
+                            failed += 1;
+                            if parsed.ai_mode {
+                                all_diags.extend(diags);
+                            } else {
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    let entry = m.entry_path(&member_manifest).to_string_lossy().to_string();
+                    let pol = m.merge_policy(parsed.allow.as_deref(), parsed.deny.as_deref());
+                    match load_and_check_with_policy_ctx(&entry, &pol, Some(&load_ctx)) {
+                        Ok(_) => {
+                            passed += 1;
+                            if !parsed.ai_mode {
+                                println!("ok: {} ({})", member_rel, entry);
+                            }
+                        }
+                        Err(diags) => {
+                            failed += 1;
+                            if parsed.ai_mode {
+                                all_diags.extend(diags);
+                            } else {
+                                eprintln!("fail: {} ({})", member_rel, entry);
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                        }
+                    }
+                }
+                if parsed.ai_mode {
+                    println!("{}", diag::format_json_report(&all_diags));
+                } else {
+                    println!(
+                        "workspace check: {} passed, {} failed ({} total)",
+                        passed,
+                        failed,
+                        members.len()
+                    );
+                }
+                if failed > 0 {
+                    exit(1);
+                }
+                return;
+            }
             let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {
@@ -3201,6 +3551,228 @@ fn main() {
         }
         "test" => {
             let parsed = parse_common_args(&args[2..]);
+            if parsed.workspace {
+                let root_manifest = if let Some(mp) = &parsed.manifest_opt {
+                    PathBuf::from(mp)
+                } else {
+                    match env::current_dir().ok().and_then(|d| discover_manifest(&d)) {
+                        Some(p) => p,
+                        None => {
+                            let d = diag::Diagnostic::new(
+                                "E213_INVALID_MANIFEST",
+                                "isurus.toml",
+                                0,
+                                0,
+                                "no root isurus.toml found in current or parent directories for --workspace",
+                            );
+                            print_diags(&[d], parsed.ai_mode);
+                            exit(1);
+                        }
+                    }
+                };
+                let root_str = root_manifest.to_string_lossy().to_string();
+                let src = match fs::read_to_string(&root_manifest) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let d = diag::Diagnostic::new(
+                            "E001_IO_ERROR",
+                            &root_str,
+                            0,
+                            0,
+                            format!("failed to read workspace manifest: {}", e),
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_cfg = match workspace::parse_workspace_section(&root_str, &src) {
+                    Ok(Some(cfg)) => cfg,
+                    Ok(None) => {
+                        let d = diag::Diagnostic::new(
+                            "E213_INVALID_MANIFEST",
+                            &root_str,
+                            0,
+                            0,
+                            "no [workspace] section found in root manifest",
+                        );
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let ws_root = root_manifest
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let members = match workspace::resolve_workspace_members(ws_root, &ws_cfg) {
+                    Ok(m) => m,
+                    Err(d) => {
+                        print_diags(&[d], parsed.ai_mode);
+                        exit(1);
+                    }
+                };
+                let seeds = parsed.seeds_opt.unwrap_or(tester::DEFAULT_PROPERTY_SEEDS);
+                let seed = parsed.seed_opt.unwrap_or(fuzz::DEFAULT_FUZZ_SEED);
+                let mut passed = 0usize;
+                let mut failed = 0usize;
+                let mut all_diags: Vec<diag::Diagnostic> = Vec::new();
+                let mut agg_all = tester::TestReport {
+                    ok: true,
+                    passed: 0,
+                    failed: 0,
+                    cases: Vec::new(),
+                };
+                for member_dir in &members {
+                    let member_manifest = member_dir.join("isurus.toml");
+                    let member_rel = member_dir
+                        .strip_prefix(ws_root)
+                        .unwrap_or(member_dir)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let m = match manifest::Manifest::load(&member_manifest) {
+                        Ok(m) => m,
+                        Err(d) => {
+                            failed += 1;
+                            agg_all.ok = false;
+                            if parsed.ai_mode {
+                                all_diags.push(d);
+                            } else {
+                                eprintln!("fail: {}", member_rel);
+                                eprintln!("{}", d.format_human());
+                            }
+                            continue;
+                        }
+                    };
+                    let load_ctx = match verify_lock_preflight(&member_manifest, &m) {
+                        Ok(ctx) => ctx,
+                        Err(diags) => {
+                            failed += 1;
+                            agg_all.ok = false;
+                            if parsed.ai_mode {
+                                all_diags.extend(diags);
+                            } else {
+                                eprintln!("fail: {}", member_rel);
+                                for d in &diags {
+                                    eprintln!("{}", d.format_human());
+                                }
+                            }
+                            continue;
+                        }
+                    };
+                    let entry = m.entry_path(&member_manifest).to_string_lossy().to_string();
+                    let pol = m.merge_policy(parsed.allow.as_deref(), parsed.deny.as_deref());
+                    let entry_norm = normalize_path_lexical(Path::new(&entry));
+                    let mut targets = vec![entry.clone()];
+                    let mut extra: Vec<PathBuf> = Vec::new();
+                    if let Ok(entries) = fs::read_dir(member_dir) {
+                        for dir_entry in entries.flatten() {
+                            let p = dir_entry.path();
+                            if !p.is_file() {
+                                continue;
+                            }
+                            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                                continue;
+                            };
+                            if name.starts_with("test_")
+                                && name.ends_with(".isr")
+                                && normalize_path_lexical(&p) != entry_norm
+                            {
+                                extra.push(p);
+                            }
+                        }
+                    }
+                    extra.sort();
+                    targets.extend(extra.into_iter().map(|p| p.to_string_lossy().to_string()));
+
+                    let mut member_ok = true;
+                    let mut member_report = tester::TestReport {
+                        ok: true,
+                        passed: 0,
+                        failed: 0,
+                        cases: Vec::new(),
+                    };
+                    let mut member_diags: Vec<diag::Diagnostic> = Vec::new();
+                    let mut runner_err: Option<String> = None;
+                    for target in &targets {
+                        match load_and_check_with_policy_ctx(target, &pol, Some(&load_ctx)) {
+                            Ok((module, ti)) => {
+                                match tester::run_tests_with_options(&module, &ti, seeds, seed) {
+                                    Ok(report) => {
+                                        member_ok &= report.ok;
+                                        member_report.ok &= report.ok;
+                                        member_report.passed += report.passed;
+                                        member_report.failed += report.failed;
+                                        member_report.cases.extend(report.cases);
+                                    }
+                                    Err(e) => {
+                                        member_ok = false;
+                                        runner_err = Some(e);
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(diags) => {
+                                member_ok = false;
+                                member_diags.extend(diags);
+                                break;
+                            }
+                        }
+                    }
+                    agg_all.ok &= member_ok;
+                    agg_all.passed += member_report.passed;
+                    agg_all.failed += member_report.failed;
+                    agg_all.cases.extend(member_report.cases.clone());
+                    if member_ok {
+                        passed += 1;
+                        if !parsed.ai_mode {
+                            println!(
+                                "ok: {} ({} passed, {} failed)",
+                                member_rel, member_report.passed, member_report.failed
+                            );
+                        }
+                    } else {
+                        failed += 1;
+                        if parsed.ai_mode {
+                            all_diags.extend(member_diags);
+                        } else {
+                            eprintln!(
+                                "fail: {} ({} passed, {} failed)",
+                                member_rel, member_report.passed, member_report.failed
+                            );
+                            if !member_report.cases.is_empty() {
+                                eprint!("{}", member_report.format_human());
+                            }
+                            for d in &member_diags {
+                                eprintln!("{}", d.format_human());
+                            }
+                            if let Some(err) = runner_err {
+                                eprintln!("{}", err);
+                            }
+                        }
+                    }
+                }
+                if parsed.ai_mode {
+                    if !all_diags.is_empty() {
+                        println!("{}", diag::format_json_report(&all_diags));
+                    } else {
+                        println!("{}", agg_all.to_json());
+                    }
+                } else {
+                    println!(
+                        "workspace test: {} passed, {} failed ({} total)",
+                        passed,
+                        failed,
+                        members.len()
+                    );
+                }
+                if failed > 0 {
+                    exit(1);
+                }
+                return;
+            }
             let (path, pol, manifest_opt) = match resolve_target_and_policy(&parsed) {
                 Ok(v) => v,
                 Err(diags) => {

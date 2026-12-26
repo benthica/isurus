@@ -1,0 +1,154 @@
+mod isurus_c_interop_kit
+
+// Isurus C99 Runtime Interop Kit (Wave 10 #100)
+//
+// Demonstrates an Isurus `.isr` application designed to coexist cleanly with
+// the unified 54-header C99 runtime SDK (`runtime/isurus_stack.h`, version
+// "isurus-stack-1.1.0"):
+//   - #[derive(Json)] descriptor matching isurus_stack_capabilities_json()
+//   - #[no_heap] contract-checked module-count and subsystem validation
+//   - Capability-scoped config loading (`uses [Env]`)
+//   - Built-in unit tests runnable with `isurus test`
+
+#[derive(Json)]
+pub struct StackSubsystems {
+    core: bool,
+    network: bool,
+    storage: bool,
+    auth: bool,
+    messaging: bool,
+    observability: bool,
+    fintech: bool,
+}
+
+#[derive(Json)]
+pub struct StackCapabilities {
+    version: str,
+    modules: i64,
+    subsystems: StackSubsystems,
+}
+
+// ---------------------------------------------------------------------------
+// Pure #[no_heap] contract-checked SDK calculations
+// ---------------------------------------------------------------------------
+
+#[no_heap]
+pub fn expected_module_count(include_network: bool) -> i64
+    post (n) => n == 43 || n == 54
+{
+    let base: i64 = 1 + 16 + 9 + 7 + 5 + 3 + 2
+    if include_network {
+        return base + 11
+    }
+    return base
+}
+
+#[no_heap]
+pub fn is_valid_ring_capacity(cap: i64) -> bool
+    pre cap >= 0
+    post (ok) => !ok || cap >= 64
+{
+    if cap < 64 {
+        return false
+    }
+    return (cap & (cap - 1)) == 0
+}
+
+#[no_heap]
+pub fn ring_writable(cap: i64, len: i64) -> i64
+    pre cap >= 0 && len >= 0 && len <= cap
+    post (avail) => avail >= 0 && avail <= cap
+{
+    return cap - len
+}
+
+pub fn default_capabilities() -> StackCapabilities {
+    return StackCapabilities {
+        version: "isurus-stack-1.1.0",
+        modules: expected_module_count(true),
+        subsystems: StackSubsystems {
+            core: true,
+            network: true,
+            storage: true,
+            auth: true,
+            messaging: true,
+            observability: true,
+            fintech: true,
+        },
+    }
+}
+
+pub fn env_or(key: str, fallback: str) -> str
+    uses [Env]
+{
+    match env_get(key) {
+        Some(v) => {
+            let trimmed: str = str_trim(v)
+            if str_len(trimmed) > 0 {
+                return trimmed
+            }
+            return fallback
+        }
+        None => return fallback,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests (`isurus test`)
+// ---------------------------------------------------------------------------
+
+pub fn test_sdk_module_counts() {
+    assert_eq(expected_module_count(true), 54)
+    assert_eq(expected_module_count(false), 43)
+}
+
+pub fn test_ring_buffer_math() {
+    assert(is_valid_ring_capacity(64))
+    assert(is_valid_ring_capacity(16384))
+    assert(!is_valid_ring_capacity(32))
+    assert(!is_valid_ring_capacity(100))
+    assert_eq(ring_writable(64, 40), 24)
+    assert_eq(ring_writable(64, 64), 0)
+}
+
+pub fn test_capabilities_json_roundtrip() {
+    let caps = default_capabilities()
+    let encoded = StackCapabilities_to_json(caps)
+    assert(str_contains(encoded, "\"version\":\"isurus-stack-1.1.0\""))
+    assert(str_contains(encoded, "\"modules\":54"))
+    assert(str_contains(encoded, "\"network\":true"))
+
+    match StackCapabilities_from_json(encoded) {
+        Ok(decoded) => {
+            assert_str_eq(decoded.version, "isurus-stack-1.1.0")
+            assert_eq(decoded.modules, 54)
+            assert(decoded.subsystems.core)
+            assert(decoded.subsystems.network)
+            assert(decoded.subsystems.fintech)
+        }
+        Err(err) => {
+            assert(false)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entrypoint
+// ---------------------------------------------------------------------------
+
+pub fn main() -> i64
+    uses [IO, Env]
+{
+    let ver = env_or("ISURUS_SDK_VERSION", "isurus-stack-1.1.0")
+    let caps = default_capabilities()
+    let encoded = StackCapabilities_to_json(caps)
+
+    assert_eq(caps.modules, expected_module_count(true))
+    assert(is_valid_ring_capacity(16384))
+    assert_eq(ring_writable(64, 40), 24)
+
+    print(f"isurus_c_interop_kit: sdk={ver} modules={caps.modules}")
+    print(f"isurus_c_interop_kit: capabilities={encoded}")
+    print("isurus_c_interop_kit: all checks passed")
+    return 0
+}

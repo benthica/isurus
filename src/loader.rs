@@ -367,6 +367,20 @@ fn canonical_or_raw(p: &Path) -> PathBuf {
     fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
+fn find_unlocked_manifest_with_deps(base_dir: &Path) -> Option<PathBuf> {
+    let manifest_path = base_dir.join("isurus.toml");
+    let lock_path = base_dir.join("isurus.lock");
+    if !manifest_path.exists() || lock_path.exists() {
+        return None;
+    }
+    let content = fs::read_to_string(&manifest_path).ok()?;
+    let manifest = Manifest::parse(&manifest_path.to_string_lossy(), &content).ok()?;
+    if manifest.dependencies.is_empty() {
+        return None;
+    }
+    Some(manifest_path)
+}
+
 fn dfs_load(
     path: &Path,
     ctx: Option<&LoadContext>,
@@ -443,22 +457,32 @@ fn dfs_load(
             (true, None) => sibling,
             (false, Some(target)) => target,
             (false, None) => {
+                let mut msg = format!(
+                    "imported module '{}' not found (expected '{}' or a declared dependency alias)",
+                    imp.name,
+                    sibling.display()
+                );
+                let mut patch = format!(
+                    "create '{}.isr', add a dependency named '{}', or fix import name",
+                    imp.name, imp.name
+                );
+                if let Some(manifest_path) = find_unlocked_manifest_with_deps(base_dir) {
+                    let hint = format!(
+                        "run 'isurus lock --manifest {}' first",
+                        manifest_path.display()
+                    );
+                    msg.push_str(&format!("; hint: {}", hint));
+                    patch = format!("{}, or {}", hint, patch);
+                }
                 diags.push(
                     Diagnostic::new(
                         "E212_IMPORT_NOT_FOUND",
                         &path_str,
                         imp.span.line,
                         imp.span.col,
-                        format!(
-                            "imported module '{}' not found (expected '{}' or a declared dependency alias)",
-                            imp.name,
-                            sibling.display()
-                        ),
+                        msg,
                     )
-                    .with_patch(format!(
-                        "create '{}.isr', add a dependency named '{}', or fix import name",
-                        imp.name, imp.name
-                    )),
+                    .with_patch(patch),
                 );
                 continue;
             }
@@ -1043,5 +1067,40 @@ mod tests {
         let res = load_module_dag(&root.to_string_lossy());
         let _ = fs::remove_dir_all(&dir);
         assert_e263(res, "conflicting trait 'Render'");
+    }
+
+    #[test]
+    fn e212_hints_isurus_lock_when_manifest_has_deps_and_lock_missing() {
+        let dir = make_temp_dir("e212_lock_hint");
+        let manifest_path = dir.join("isurus.toml");
+        fs::write(
+            &manifest_path,
+            "[package]\nname = \"demo\"\nentry = \"main.isr\"\n\n[dependencies]\nhelper = \"../helper/lib.isr\"\n",
+        )
+        .expect("write manifest");
+        let root = write_mod(&dir, "main.isr", "mod main\nimport helper\npub fn main() {}\n");
+
+        let res = load_module_dag(&root.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        let diags = res.expect_err("expected E212_IMPORT_NOT_FOUND");
+        let e212 = diags
+            .iter()
+            .find(|d| d.code == "E212_IMPORT_NOT_FOUND")
+            .unwrap_or_else(|| panic!("expected E212_IMPORT_NOT_FOUND, got: {:?}", diags));
+        let expected = format!("run 'isurus lock --manifest {}' first", manifest_path.display());
+        assert!(
+            e212.message.contains(&expected),
+            "expected message containing {:?}, got: {:?}",
+            expected,
+            e212.message
+        );
+        assert!(
+            e212.suggested_patch
+                .as_deref()
+                .is_some_and(|p| p.contains(&expected)),
+            "expected patch containing {:?}, got: {:?}",
+            expected,
+            e212.suggested_patch
+        );
     }
 }

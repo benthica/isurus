@@ -15,6 +15,10 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef ISURUS_USE_AUDITED_CRYPTO
+#include "isurus_crypto_audited.h"
+#endif
+
 #if defined(ISURUS_RT_BUILD_OBJ)
 #define ISURUS_RT_GLOBAL
 #define ISURUS_RT_API
@@ -463,7 +467,7 @@ static inline int64_t isurus_i64_wrapping_neg(int64_t a) {
 /* Portable branchless i64 select: returns `a` if `cond` is true, else `b`. */
 static inline int64_t isurus_i64_select(bool cond, int64_t a, int64_t b) {
     uint64_t mask = (uint64_t)0 - (uint64_t)(cond != 0);
-    return (int64_t)((uint64_t)b ^ (((uint64_t)a ^ (uint64_t)b) & mask));
+    return (int64_t)(((uint64_t)a & mask) | ((uint64_t)b & ~mask));
 }
 
 static inline void isurus_arith_fail_ty(const char* ty, const char* op) {
@@ -3575,6 +3579,9 @@ static inline void isurus_blake2b_compress(uint64_t h[8], const uint8_t block[12
 }
 
 static inline void isurus_blake2b_256(uint8_t out[32], const uint8_t* msg, size_t msg_len, const uint8_t* key, size_t key_len) {
+#ifdef ISURUS_USE_AUDITED_CRYPTO
+    isurus_audited_blake2b_256(out, msg, msg_len, key, key_len);
+#else
     uint64_t h[8] = {
         0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL,
         0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
@@ -3620,6 +3627,7 @@ static inline void isurus_blake2b_256(uint8_t out[32], const uint8_t* msg, size_
     }
     isurus_zeroize(h, sizeof(h));
     isurus_zeroize(buf, sizeof(buf));
+#endif
 }
 
 static inline isurus_str isurus_bytes_to_hex(const uint8_t* data, size_t len) {
@@ -4279,6 +4287,19 @@ static inline void isurus_xchacha_poly_tag(uint8_t tag[16], const uint8_t poly_k
 static inline isurus_str isurus_crypto_aead_encrypt_raw(const uint8_t key[32], const uint8_t nonce[24], isurus_str plaintext) {
     const uint8_t* pt = (const uint8_t*)(plaintext ? plaintext : "");
     size_t pt_len = strlen((const char*)pt);
+#ifdef ISURUS_USE_AUDITED_CRYPTO
+    uint8_t* out = (uint8_t*)malloc(pt_len + 16U);
+    if (!out) isurus_oom();
+    if (isurus_audited_aead_encrypt(out, out + pt_len, key, nonce, NULL, 0U, pt, pt_len) != ISURUS_CRYPTO_OK) {
+        isurus_audited_zeroize(out, pt_len + 16U);
+        free(out);
+        return NULL;
+    }
+    isurus_str hex = isurus_bytes_to_hex(out, pt_len + 16U);
+    isurus_audited_zeroize(out, pt_len + 16U);
+    free(out);
+    return hex;
+#else
     uint8_t subkey[32];
     uint8_t nonce12[12];
     uint8_t poly_block[64];
@@ -4298,6 +4319,7 @@ static inline isurus_str isurus_crypto_aead_encrypt_raw(const uint8_t key[32], c
     isurus_zeroize(out, pt_len + 16U);
     free(out);
     return hex;
+#endif
 }
 
 static inline char* isurus_crypto_aead_decrypt_raw(const uint8_t key[32], const uint8_t nonce[24], isurus_str ct_hex) {
@@ -4308,6 +4330,19 @@ static inline char* isurus_crypto_aead_decrypt_raw(const uint8_t key[32], const 
         return NULL;
     }
     size_t pt_len = raw_len - 16U;
+#ifdef ISURUS_USE_AUDITED_CRYPTO
+    char* pt = (char*)malloc(pt_len + 1U);
+    if (!pt) isurus_oom();
+    if (isurus_audited_aead_decrypt((uint8_t*)pt, raw + pt_len, key, nonce, NULL, 0U, raw, pt_len) == ISURUS_CRYPTO_OK) {
+        pt[pt_len] = '\0';
+    } else {
+        free(pt);
+        pt = NULL;
+    }
+    isurus_audited_zeroize(raw, raw_len);
+    free(raw);
+    return isurus_str_own(pt);
+#else
     uint8_t subkey[32];
     uint8_t nonce12[12];
     uint8_t poly_block[64];
@@ -4332,6 +4367,7 @@ static inline char* isurus_crypto_aead_decrypt_raw(const uint8_t key[32], const 
     isurus_zeroize(raw, raw_len);
     free(raw);
     return isurus_str_own(pt);
+#endif
 }
 
 static inline void isurus_crypto_kdf_raw(uint8_t out[32], isurus_str password, const uint8_t salt[16], uint32_t rounds) {
@@ -5703,7 +5739,6 @@ static inline int isurus_raw_time_parse_iso8601(const char* s, int64_t* out_epoc
 
 #endif /* ISURUS_RT_NEED_REGEX_TIME_V24 */
 /* === ISURUS_RT_SEC:REGEX_TIME_V24_END === */
-#endif /* ISURUS_RT_H */
 
 /* === ISURUS_RT_SEC:DATA_V24_BEGIN === */
 #if !defined(ISURUS_RT_SLIM) || defined(ISURUS_RT_NEED_DATA_V24)
@@ -10681,4 +10716,6 @@ static inline int isurus_chan_cv_wait_ms(pthread_cond_t* cv, pthread_mutex_t* mu
 #elif defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+
+#endif /* ISURUS_RT_H */
 

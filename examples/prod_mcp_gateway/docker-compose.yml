@@ -1,0 +1,48 @@
+services:
+  prod_mcp_gateway:
+    build:
+      context: ../..
+      dockerfile: examples/prod_mcp_gateway/Dockerfile
+    image: isurus/prod_mcp_gateway:0.1.0
+    container_name: isurus-prod-mcp-gateway
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GATEWAY_HOST: "0.0.0.0"
+      GATEWAY_PORT: "18090"
+      GATEWAY_RATE_CAPACITY: "100"
+      GATEWAY_RATE_REFILL_PER_SEC: "20"
+      GATEWAY_AUDIT_PATH: "/var/lib/isurus-gateway/audit.jsonl"
+      GATEWAY_JWT_ISS: "https://auth.benthica.local"
+      GATEWAY_JWT_AUD: "isurus-mcp-gateway"
+      GATEWAY_LOG_LEVEL: "info"
+    ports:
+      - "127.0.0.1:18090:18090"
+    volumes:
+      - gateway_audit_data:/var/lib/isurus-gateway
+    stop_signal: SIGINT
+    stop_grace_period: 10s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "sh",
+          "-c",
+          "exec 3<>/dev/tcp/127.0.0.1/18090 && printf 'GET /healthz HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 128M
+
+volumes:
+  gateway_audit_data:

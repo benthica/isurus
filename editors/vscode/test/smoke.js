@@ -10,7 +10,8 @@ exports.run = async function () {
     return doc;
   };
   const bad = await open('bad_cap.isr');
-  const extension = vscode.extensions.getExtension('Bitx.isr-lang');
+  const extension = vscode.extensions.getExtension('Bitx.isurus');
+  assert.ok(extension, 'Extension Bitx.isurus not found');
   await extension.activate();
   const execute = vscode.commands.executeCommand;
   for (let n = 0; n < 100 && !vscode.languages.getDiagnostics(bad.uri).length; n++) {

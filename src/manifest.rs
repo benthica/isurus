@@ -92,7 +92,8 @@ impl Manifest {
 
         let mut section = String::new();
 
-        for (idx, raw_line) in src.lines().enumerate() {
+        let mut lines = src.lines().enumerate();
+        while let Some((idx, raw_line)) = lines.next() {
             let line_no = idx + 1;
             let line = strip_comment(raw_line).trim();
             if line.is_empty() {
@@ -113,7 +114,21 @@ impl Manifest {
                 .with_patch("use TOML key = value syntax"));
             };
             let key = k.trim();
-            let val = v.trim();
+            let mut val_buf = v.trim().to_string();
+            if val_buf.starts_with('[') && !is_array_closed(&val_buf) {
+                while let Some((_, next_raw)) = lines.next() {
+                    let next_line = strip_comment(next_raw).trim();
+                    if next_line.is_empty() {
+                        continue;
+                    }
+                    val_buf.push('\n');
+                    val_buf.push_str(next_line);
+                    if is_array_closed(&val_buf) {
+                        break;
+                    }
+                }
+            }
+            let val = val_buf.as_str();
 
             match (section.as_str(), key) {
                 ("package", "name") => {
@@ -503,6 +518,35 @@ fn strip_comment(line: &str) -> &str {
         }
     }
     line
+}
+
+fn is_array_closed(s: &str) -> bool {
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut depth: usize = 0;
+    let mut seen_open = false;
+    for ch in s.chars() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+        } else if ch == '[' {
+            seen_open = true;
+            depth += 1;
+        } else if ch == ']' {
+            depth = depth.saturating_sub(1);
+            if seen_open && depth == 0 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn parse_toml_string(path_str: &str, line_no: usize, val: &str) -> Result<String, Diagnostic> {
@@ -981,5 +1025,72 @@ bar = ["Log"]
         write_manifest_atomic(&path, BASE_MANIFEST).expect("write valid manifest");
         assert_eq!(fs::read_to_string(&path).unwrap(), BASE_MANIFEST);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_multiline_array_with_comments_and_trailing_comma() {
+        let src = r#"[package]
+name = "demo"
+entry = "src/main.isr"
+
+[policy]
+allow = [ # header comment
+  "IO", # stdout
+  # comment-only line
+  "FS.Read", # read files
+] # closing comment
+allow_paths = [
+  "/var/log",
+  "./data", # trailing comma + comment
+]
+deny = ["Proc"]
+"#;
+        let parsed = Manifest::parse("isurus.toml", src).expect("valid multiline arrays");
+        assert_eq!(
+            parsed.allow,
+            Some(vec!["IO".to_string(), "FS.Read".to_string()])
+        );
+        assert_eq!(
+            parsed.allow_paths,
+            vec!["/var/log".to_string(), "./data".to_string()]
+        );
+        assert_eq!(parsed.deny, vec!["Proc".to_string()]);
+    }
+
+    #[test]
+    fn parse_multiline_empty_array_and_bracket_in_string() {
+        let src = r#"[package]
+name = "demo"
+entry = "src/main.isr"
+
+[policy]
+allow = [
+  # empty for now
+]
+allow_paths = [
+  "/tmp/dir[1]",
+  "/tmp/dir#2",
+]
+"#;
+        let parsed = Manifest::parse("isurus.toml", src).expect("valid multiline edge cases");
+        assert_eq!(parsed.allow, Some(Vec::new()));
+        assert_eq!(
+            parsed.allow_paths,
+            vec!["/tmp/dir[1]".to_string(), "/tmp/dir#2".to_string()]
+        );
+    }
+
+    #[test]
+    fn parse_unclosed_multiline_array_errors() {
+        let src = r#"[package]
+name = "demo"
+entry = "src/main.isr"
+
+[policy]
+allow_paths = [
+  "/var/log",
+"#;
+        let err = Manifest::parse("isurus.toml", src).expect_err("expected E213_INVALID_MANIFEST");
+        assert_eq!(err.code, "E213_INVALID_MANIFEST");
     }
 }

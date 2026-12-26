@@ -60,6 +60,8 @@ fn comment_texts(comments: &[Comment]) -> Vec<&str> {
 struct Printer<'a> {
     tokens: &'a [Token],
     comments: &'a [Comment],
+    /// Precomputed index of the matching `}` for each `{` token, in O(T) time.
+    matching_rbrace: Vec<Option<usize>>,
     next_comment: usize,
     /// Greater than zero while a statement is printed on the same line as its
     /// match arm. Its comments then wait until the arm's comma is written.
@@ -99,9 +101,23 @@ impl Item<'_> {
 
 impl<'a> Printer<'a> {
     fn new(tokens: &'a [Token], comments: &'a [Comment]) -> Self {
+        let mut matching_rbrace = vec![None; tokens.len()];
+        let mut stack: Vec<usize> = Vec::new();
+        for (i, token) in tokens.iter().enumerate() {
+            match token.kind {
+                TokenKind::LBrace => stack.push(i),
+                TokenKind::RBrace => {
+                    if let Some(open) = stack.pop() {
+                        matching_rbrace[open] = Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
         Printer {
             tokens,
             comments,
+            matching_rbrace,
             next_comment: 0,
             inline_depth: 0,
         }
@@ -617,13 +633,12 @@ impl<'a> Printer<'a> {
     /// Whether a comment that has not been written yet lies on a line from
     /// `first` to `last`, both included. An unknown `last` (0) matches nothing.
     fn comment_within(&self, first: usize, last: usize) -> bool {
-        last != 0
-            && self
-                .comments
-                .get(self.next_comment..)
-                .unwrap_or_default()
-                .iter()
-                .any(|comment| comment.line >= first && comment.line <= last)
+        if last == 0 {
+            return false;
+        }
+        let rest = self.comments.get(self.next_comment..).unwrap_or_default();
+        let idx = rest.partition_point(|comment| comment.line < first);
+        rest.get(idx).is_some_and(|comment| comment.line <= last)
     }
 
     /// Prints one statement on the current line, without its comments. Those
@@ -689,21 +704,8 @@ impl<'a> Printer<'a> {
                 .get(start..)?
                 .iter()
                 .position(|t| t.kind == TokenKind::LBrace)?;
-        let mut depth = 0usize;
-        for (index, token) in self.tokens.iter().enumerate().skip(open) {
-            match token.kind {
-                TokenKind::LBrace => depth += 1,
-                TokenKind::RBrace => {
-                    // The first token is `{`, so depth is at least 1 here.
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((open, index));
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+        let close = (*self.matching_rbrace.get(open)?)?;
+        Some((open, close))
     }
 
     /// The `else` block after the `if` block whose braces are `then`.

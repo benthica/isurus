@@ -24,7 +24,7 @@ allow_ffi = ["sqlite3"]
 
 ```isr
 mod example
-use ffi_sqlite
+import ffi_sqlite
 
 fn insert_user(db_path: str, id: i64, name: str) -> i64
     uses [FFI("sqlite3"), FS.Read, FS.Write]
