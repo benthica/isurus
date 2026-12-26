@@ -1,13 +1,17 @@
 name: Verify WinGet package
+
 on:
-  push:
-    paths: ['packaging/winget/**', '.github/workflows/winget.yml']
   workflow_dispatch:
+  release:
+    types: [ published ]
+
 permissions:
   contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   install:
     runs-on: windows-latest

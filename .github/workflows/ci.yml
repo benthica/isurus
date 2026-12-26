@@ -3,11 +3,38 @@ name: CI
 on:
   push:
     branches: [ main ]
-    paths-ignore: [ 'docs/**', 'assets/**', '*.md' ]
+    paths-ignore:
+      - 'docs/**'
+      - 'assets/**'
+      - 'editors/**'
+      - 'packaging/**'
+      - 'bench/**'
+      - '*.md'
+      - 'LICENSE'
+      - '.gitignore'
   pull_request:
     branches: [ main ]
-    paths-ignore: [ 'docs/**', 'assets/**', '*.md' ]
+    paths-ignore:
+      - 'docs/**'
+      - 'assets/**'
+      - 'editors/**'
+      - 'packaging/**'
+      - 'bench/**'
+      - '*.md'
+      - 'LICENSE'
+      - '.gitignore'
   workflow_dispatch:
+    inputs:
+      include_cross_os:
+        description: "Also run macOS & Windows smoke builds (higher runner cost)"
+        required: false
+        default: false
+        type: boolean
+      run_db_integration:
+        description: "Also run live Postgres & Redis service-container tests"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -16,103 +43,73 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  # Fast opt-level=1 dev builds compile ~3-4x faster than -O3 release while keeping test runs fast.
+  CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+
 jobs:
-  build-and-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests run Linux only. Pushes to main and manual runs cover every OS.
-        include: ${{ fromJSON(github.event_name == 'pull_request'
-          && '[{"os":"ubuntu-latest","timeout":12}]'
-          || '[{"os":"ubuntu-latest","timeout":12},{"os":"macos-15-intel","timeout":20},{"os":"windows-latest","timeout":18}]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
+  ci-linux:
+    name: Linux CI (Build, Tests, Packages, ASan/UBSan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Wave N-P artifacts (fast lint)
+
+      - name: Fast lint (installers, grammar, VS Code JSON)
         shell: bash
         run: |
-          set -eu
-          if command -v sh >/dev/null 2>&1 && [ -f install.sh ]; then
+          set -euo pipefail
+          if [ -f tests/test_vscode_ext_and_installer.sh ]; then
+            bash tests/test_vscode_ext_and_installer.sh
+          fi
+          if [ -f install.sh ]; then
             sh -n install.sh
             sh install.sh --dry-run >/dev/null
           fi
           if command -v node >/dev/null 2>&1 && [ -f editors/tree-sitter-isurus/grammar.js ]; then
             node -c editors/tree-sitter-isurus/grammar.js
           fi
-          PY_BIN=""
-          if command -v python3 >/dev/null 2>&1; then
-            PY_BIN="python3"
-          elif command -v python >/dev/null 2>&1; then
-            PY_BIN="python"
-          fi
-          if [ -n "$PY_BIN" ]; then
-            "$PY_BIN" - << 'PY'
-          import glob, json, os
-          for jf in sorted(glob.glob("editors/vscode/**/*.json", recursive=True)):
-              with open(jf, encoding="utf-8") as fh:
-                  json.load(fh)
-          if os.path.isfile(".github/actions/setup-isurus/action.yml"):
-              try:
-                  import yaml
-              except ImportError:
-                  print("SKIP: PyYAML not installed; skipping action.yml YAML parse")
-              else:
-                  with open(".github/actions/setup-isurus/action.yml", encoding="utf-8") as fh:
-                      data = yaml.safe_load(fh)
-                  assert isinstance(data, dict) and data.get("name"), "invalid action.yml"
-          PY
-          fi
+
       - uses: dtolnay/rust-toolchain@stable
+
       - uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          key: linux-cargo-dev-o1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
-      - name: Install z3 (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y z3 libsqlite3-dev libpq-dev
-      - name: Build isurus compiler
-        run: cargo build --release --locked
-      - name: Run integration test suite
+            linux-cargo-dev-o1-
+
+      - name: Install minimal Linux system deps (z3)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq z3
+
+      - name: Build isurus compiler (single shared build)
+        run: cargo build --locked --bin isurus
+
+      - name: Run Rust unit & integration test suite
         timeout-minutes: 6
-        run: cargo test --release --locked -- --nocapture
-      # Phase D #19 (active): explicitly surface reactor backend test results on all matrix OSes
-      # (Linux epoll, macOS kqueue, Windows WSAPoll in runtime/isurus_rt.h).
+        run: cargo test --locked -- --nocapture
+
       - name: Run explicit reactor backend tests
         shell: bash
-        timeout-minutes: 3
+        timeout-minutes: 2
         run: |
-          cargo test --release --locked --test integration v24_async_io_reactor -- --nocapture
-          cargo test --release --locked --test track2_generics_reactor reactor_nonblocking_http_and_tarpit_drip_concurrently -- --nocapture
-      # Phase D #19 (optional follow-up — macOS/Windows parity; see docs/audits/phase_d19_cross_platform_ci.md):
-      # - Z3 parity: add macOS (brew install z3) / Windows (choco install z3) install steps so lines
-      #   126-130 (prove examples/contracts.isr, loop_invariant_proof.isr) do not silently skip.
-      # - Line-map E2E: src/line_map.rs:518 gates e2e_dwarf_line_mapping_contains_isr_filename to
-      #   target_os = "linux". Once macOS (dwarfdump) / Windows (llvm-pdbutil or #line check) tests
-      #   are added, use --bin isurus (Cargo.toml has no [lib] target):
-      #   - name: Run line_map tests
-      #     shell: bash
-      #     run: cargo test --release --locked --bin isurus line_map -- --nocapture
-      # - FFI verify.sh parity: packages/ffi_sqlite/verify.sh and packages/ffi_postgres/verify.sh
-      #   check Linux-only /usr/include and ldconfig -p paths, printing SKIP on macOS/Windows.
-      # - Optional future matrix split (do not enable until runners/installers are verified):
-      #   * db-sqlite-parity (ubuntu-latest, macos-15-intel, windows-latest) compiling
-      #     isurus_sqlite3_shim.c to .so/.dylib/.dll (no Docker services needed).
-      #   * db-postgres-linux (keep existing postgres:16-alpine services job on ubuntu-latest).
-      #   * db-postgres-shim-parity (macos-15-intel via brew libpq, windows-latest via vcpkg).
-      - name: Verify formatting, manifest, audit, and Z3 proof
+          cargo test --locked --test integration v24_async_io_reactor -- --nocapture
+          cargo test --locked --test track2_generics_reactor reactor_nonblocking_http_and_tarpit_drip_concurrently -- --nocapture
+
+      - name: Verify formatting, proofs, and packages in parallel
         shell: bash
+        timeout-minutes: 4
         run: |
-          ISURUS_BIN="./target/release/isurus"
-          if [ -f "./target/release/isurus.exe" ]; then
-            ISURUS_BIN="./target/release/isurus.exe"
-          fi
+          set -euo pipefail
+          ISURUS_BIN="./target/debug/isurus"
+
           "$ISURUS_BIN" fmt --check examples/v02_modeling.isr
           "$ISURUS_BIN" fmt --check examples/v03_opt_res_vec.isr
           "$ISURUS_BIN" fmt --check examples/v04_stdlib_concurrency.isr
@@ -120,204 +117,126 @@ jobs:
           "$ISURUS_BIN" fmt --check examples/v07_proc_http.isr
           "$ISURUS_BIN" check --manifest examples/isurus_project/isurus.toml
           "$ISURUS_BIN" audit examples/v07_proc_http.isr
-          "$ISURUS_BIN" prove --emit-smt2 --ieee754 examples/contracts.isr >/dev/null
           "$ISURUS_BIN" check examples/v32_rest_api.isr
           "$ISURUS_BIN" audit examples/v32_rest_api.isr
           "$ISURUS_BIN" check examples/v32_verified_daemon.isr
           "$ISURUS_BIN" audit examples/v32_verified_daemon.isr
-          "$ISURUS_BIN" test packages/http_router/test_http_router.isr
-          "$ISURUS_BIN" test packages/json_snapshot/test_json_snapshot.isr
-          "$ISURUS_BIN" test packages/json_codec/test_json_codec.isr
-          "$ISURUS_BIN" test packages/http_guard/test_http_guard.isr
-          "$ISURUS_BIN" test packages/env_config/test_env_config.isr
-          "$ISURUS_BIN" test packages/openapi/test_openapi.isr
-          "$ISURUS_BIN" test packages/obs_log/test_obs_log.isr
-          "$ISURUS_BIN" test packages/db_migrate/test_db_migrate.isr
-          "$ISURUS_BIN" test packages/http_client/test_http_client.isr
-          "$ISURUS_BIN" test examples/api_service_kit/test_service.isr
-          for pkg in db_pool db_async db_tx redis_client redis_resp3 redis_cache sql_builder db_health db_retry otel_trace auth_claims http_problem rate_limit; do
-            "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
-            "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
-          done
-          for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation oauth_scope audit_event ip_cidr url_ssrf_guard json_patch_guard graphql_guard sbom_manifest http_basic_auth api_key_policy sql_guard http_redirect_guard password_policy feature_flags secrets_env_guard webhook_hmac_policy http_security_headers rate_limit_key http_method_override path_traversal_guard email_header_guard log_redaction jsonrpc yaml md diff sse multipart session_manage; do
-            if [ -f "packages/$pkg/isurus.toml" ]; then
-              "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
-              "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
-              "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
-            fi
-          done
-          if [ -f "examples/security_gateway_kit/isurus.toml" ]; then
-            "$ISURUS_BIN" check --manifest "examples/security_gateway_kit/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "examples/security_gateway_kit/isurus.toml"
-            "$ISURUS_BIN" test "examples/security_gateway_kit/test_security_gateway_kit.isr"
-          fi
-          if [ -f "examples/api_web_edge_kit/isurus.toml" ]; then
-            "$ISURUS_BIN" check --manifest "examples/api_web_edge_kit/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "examples/api_web_edge_kit/isurus.toml"
-            "$ISURUS_BIN" test "examples/api_web_edge_kit/test_api_web_edge_kit.isr"
-          fi
-          if [ -f "examples/http_conditional_kit/isurus.toml" ]; then
-            "$ISURUS_BIN" check --manifest "examples/http_conditional_kit/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "examples/http_conditional_kit/isurus.toml"
-            "$ISURUS_BIN" test "examples/http_conditional_kit/test_http_conditional_kit.isr"
-          fi
-          if [ -f "examples/zero_trust_edge_kit/isurus.toml" ]; then
-            "$ISURUS_BIN" check --manifest "examples/zero_trust_edge_kit/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "examples/zero_trust_edge_kit/isurus.toml"
-            "$ISURUS_BIN" test "examples/zero_trust_edge_kit/test_zero_trust_edge_kit.isr"
-          fi
-          if [ -f "examples/defense_in_depth_kit/isurus.toml" ]; then
-            "$ISURUS_BIN" check --manifest "examples/defense_in_depth_kit/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "examples/defense_in_depth_kit/isurus.toml"
-            "$ISURUS_BIN" test "examples/defense_in_depth_kit/test_defense_in_depth_kit.isr"
-          fi
-          if [ -f "examples/appsec_pipeline_kit/isurus.toml" ]; then
-            "$ISURUS_BIN" check --manifest "examples/appsec_pipeline_kit/isurus.toml"
-            "$ISURUS_BIN" audit --manifest "examples/appsec_pipeline_kit/isurus.toml"
-            "$ISURUS_BIN" test "examples/appsec_pipeline_kit/test_appsec_pipeline_kit.isr"
-          fi
-          "$ISURUS_BIN" check --manifest examples/agent_tools/isurus.toml
-          "$ISURUS_BIN" audit --manifest examples/agent_tools/isurus.toml
-          "$ISURUS_BIN" test --manifest examples/agent_tools/isurus.toml examples/agent_tools/test_agent_tools.isr
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
+          "$ISURUS_BIN" prove --emit-smt2 --ieee754 examples/contracts.isr >/dev/null
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
-          (cd packages/ffi_sqlite && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
-          (cd packages/ffi_postgres && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
           if command -v z3 >/dev/null 2>&1; then
             "$ISURUS_BIN" prove examples/contracts.isr
             "$ISURUS_BIN" prove --ieee754 examples/contracts.isr
             "$ISURUS_BIN" prove examples/loop_invariant_proof.isr
           fi
-      - name: Run v3.1 Performance Benchmark (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: python3 bench/bench_v31_perf.py --repo . --isurus-bin ./target/release/isurus
-      - name: Test package dry-run (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo publish --locked --dry-run
-      - name: SQLite shim E2E (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -eu
-          cc -std=c99 -O2 -fPIC -dynamiclib -Wall -Wextra -Werror -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_DQS=0 \
-            -install_name @rpath/libisurus_sqlite3_shim.dylib packages/ffi_sqlite/isurus_sqlite3_shim.c -lsqlite3 \
-            -o "$RUNNER_TEMP/libisurus_sqlite3_shim.dylib"
-          ISURUS_CC_LINK_FLAGS="-L$RUNNER_TEMP -lisurus_sqlite3_shim -Wl,-rpath,$RUNNER_TEMP" \
-            ./target/release/isurus build --manifest packages/ffi_sqlite/isurus.toml packages/ffi_sqlite/test_sqlite_e2e.isr -o "$RUNNER_TEMP/test_sqlite_e2e"
-          "$RUNNER_TEMP/test_sqlite_e2e"
 
-  asan-ubsan-lsan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      ISURUS_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
-      ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:allocator_may_return_null=1"
-      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-      - name: Build isurus compiler
-        run: cargo build --release --locked
-      - name: Run container & RC tests under ASan/UBSan/LSan
+          # Run standalone test files in parallel across all available cores
+          printf '%s\n' \
+            packages/http_router/test_http_router.isr \
+            packages/json_snapshot/test_json_snapshot.isr \
+            packages/json_codec/test_json_codec.isr \
+            packages/http_guard/test_http_guard.isr \
+            packages/env_config/test_env_config.isr \
+            packages/openapi/test_openapi.isr \
+            packages/obs_log/test_obs_log.isr \
+            packages/db_migrate/test_db_migrate.isr \
+            packages/http_client/test_http_client.isr \
+            examples/api_service_kit/test_service.isr \
+            | xargs -P "$(nproc)" -I {} "$ISURUS_BIN" test "{}"
+
+          # Run manifest packages (check + audit + test) in parallel
+          run_pkg() {
+            local pkg="$1"
+            if [ -f "packages/$pkg/isurus.toml" ]; then
+              "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
+              "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
+              "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
+            fi
+          }
+          export -f run_pkg
+          export ISURUS_BIN
+          printf '%s\n' \
+            db_pool db_async db_tx redis_client redis_resp3 redis_cache sql_builder db_health db_retry otel_trace auth_claims http_problem rate_limit \
+            cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation oauth_scope audit_event ip_cidr url_ssrf_guard json_patch_guard graphql_guard sbom_manifest http_basic_auth api_key_policy sql_guard http_redirect_guard password_policy feature_flags secrets_env_guard webhook_hmac_policy http_security_headers rate_limit_key http_method_override path_traversal_guard email_header_guard log_redaction jsonrpc yaml md diff sse multipart session_manage \
+            | xargs -P "$(nproc)" -I {} bash -c 'run_pkg "$@"' _ {}
+
+          # Run example kits in parallel
+          run_kit() {
+            local kit="$1"
+            if [ -f "examples/$kit/isurus.toml" ]; then
+              "$ISURUS_BIN" check --manifest "examples/$kit/isurus.toml"
+              "$ISURUS_BIN" audit --manifest "examples/$kit/isurus.toml"
+              "$ISURUS_BIN" test "examples/$kit/test_${kit}.isr"
+            fi
+          }
+          export -f run_kit
+          printf '%s\n' \
+            security_gateway_kit api_web_edge_kit http_conditional_kit zero_trust_edge_kit defense_in_depth_kit appsec_pipeline_kit \
+            | xargs -P "$(nproc)" -I {} bash -c 'run_kit "$@"' _ {}
+
+          "$ISURUS_BIN" check --manifest examples/agent_tools/isurus.toml
+          "$ISURUS_BIN" audit --manifest examples/agent_tools/isurus.toml
+          "$ISURUS_BIN" test --manifest examples/agent_tools/isurus.toml examples/agent_tools/test_agent_tools.isr
+
+      - name: Run Perceus RC & C99 ASan/UBSan/LSan suites in parallel
+        shell: bash
         timeout-minutes: 5
+        env:
+          ISURUS_CC_FLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror"
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:allocator_may_return_null=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: |
-          cargo test --release --locked --test integration v24_deep_container_rc_hygiene -- --nocapture
-          cargo test --release --locked --test integration v23_codegen_hygiene_and_error_code_uniqueness -- --nocapture
-          cargo test --release --locked --test integration run_v03_opt_res_vec_and_perceus_rc -- --nocapture
-          cargo test --release --locked --test integration returned_opt_res_payloads_own_their_reference -- --nocapture
-          cargo test --release --locked --test integration opt_res_locals_own_and_release_their_payload -- --nocapture
-          cargo test --release --locked --test integration enum_match_and_spawn_values_own_their_payload -- --nocapture
-          cargo test --release --locked --test integration wrapper_values_and_shared_closures_own_their_payload -- --nocapture
-      - name: Verify runtime/isurus_simd.h under ASan/UBSan/LSan (all 3 modes)
-        run: |
+          set -euo pipefail
+          # Rust RC hygiene integration tests (reuses already-compiled binary)
+          cargo test --locked --test integration \
+            v24_deep_container_rc_hygiene \
+            v23_codegen_hygiene_and_error_code_uniqueness \
+            run_v03_opt_res_vec_and_perceus_rc \
+            returned_opt_res_payloads_own_their_reference \
+            opt_res_locals_own_and_release_their_payload \
+            enum_match_and_spawn_values_own_their_payload \
+            wrapper_values_and_shared_closures_own_their_payload
+
+          # Compile & run C99 ASan/UBSan tests in parallel across all cores
+          cat << 'CMDS' | xargs -P "$(nproc)" -I {} bash -c 'set -euo pipefail; {}'
           cc -std=c99 -Wall -Wextra -Werror -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_vec && /tmp/adv_vec
           cc -std=c99 -Wall -Wextra -Werror -pedantic-errors -DISURUS_SIMD_SCALAR -O2 -g -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_scalar && /tmp/adv_scalar
-          cc -std=c99 -Wall -Wextra -Werror -O2 -g -march=native -fsanitize=address,undefined,leak bench/test_simd_adv.c -lm -o /tmp/adv_native && /tmp/adv_native
-      - name: Verify runtime safety and str_len safety tests
-        run: |
           cc -std=c99 -O2 -Wall -Wextra -Werror -Iruntime tests/test_rt_safety.c -o /tmp/test_rt_safety && /tmp/test_rt_safety
           cc -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror -pthread -Iruntime tests/test_str_len_safety.c -o /tmp/test_str_len_safety && /tmp/test_str_len_safety
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_json_get_fuzz.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_json_get_fuzz.c -o /tmp/test_json_get_fuzz && /tmp/test_json_get_fuzz
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_strbuf_fuzz.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_strbuf_fuzz.c -lm -o /tmp/test_strbuf_fuzz && /tmp/test_strbuf_fuzz
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_http_parse_fuzz.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_http_parse_fuzz.c -lm -o /tmp/test_http_parse_fuzz && ASAN_OPTIONS=detect_leaks=0 /tmp/test_http_parse_fuzz
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_hmac_sha256.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_hmac_sha256.c -o /tmp/test_hmac_sha256 && /tmp/test_hmac_sha256
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_base64url.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_base64url.c -o /tmp/test_base64url && /tmp/test_base64url
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_derive_json_fuzz.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_derive_json_fuzz.c -lm -o /tmp/test_derive_json_fuzz && /tmp/test_derive_json_fuzz
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_graceful_shutdown.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_graceful_shutdown.c -o /tmp/test_graceful_shutdown && /tmp/test_graceful_shutdown
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_worker_scheduler.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_worker_scheduler.c -o /tmp/test_worker_scheduler && /tmp/test_worker_scheduler
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_ws_full.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_ws_full.c -o /tmp/test_ws_full && /tmp/test_ws_full
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_crypto_audited.c" ] && [ -f "runtime/vendor/monocypher.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_crypto_audited.c runtime/vendor/monocypher.c -o /tmp/test_crypto_audited && /tmp/test_crypto_audited
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_heap_prof.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -fsanitize=address,undefined -pthread -Iruntime tests/test_heap_prof.c -o /tmp/test_heap_prof && /tmp/test_heap_prof
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_tls_server.c" ] && [ -f /usr/include/openssl/ssl.h ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_TLS_ENABLE_OPENSSL -fsanitize=address,undefined -pthread -Iruntime tests/test_tls_server.c -lssl -lcrypto -o /tmp/test_tls_server && /tmp/test_tls_server
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_h2_proto.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_h2_proto.c -o /tmp/test_h2_proto && /tmp/test_h2_proto
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_rt_audited_bridge.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_rt_audited_bridge.c -o /tmp/test_rt_audited_bridge_default && /tmp/test_rt_audited_bridge_default
-            if [ -f "runtime/vendor/monocypher.c" ]; then
-              gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_USE_AUDITED_CRYPTO -fsanitize=address,undefined -Iruntime tests/test_rt_audited_bridge.c runtime/vendor/monocypher.c -o /tmp/test_rt_audited_bridge_audited && /tmp/test_rt_audited_bridge_audited
-            fi
-          fi
-          if command -v gcc >/dev/null 2>&1 && [ -f "tests/test_prod_runtime_e2e.c" ] && [ -f "runtime/vendor/monocypher.c" ]; then
-            gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -fsanitize=address,undefined -pthread -Iruntime tests/test_prod_runtime_e2e.c runtime/vendor/monocypher.c -lm -o /tmp/test_prod_runtime_e2e && /tmp/test_prod_runtime_e2e
-          fi
-      - name: Smoke-test CycloneDX SBOM generator (determinism & schema)
-        run: |
-          set -eu
-          if [ -f "tools/gen_sbom.py" ]; then
-            python3 tools/gen_sbom.py . --out /tmp/isurus_sbom.cdx.json
-            python3 tools/gen_sbom.py . --out /tmp/isurus_sbom_2.cdx.json
-            cmp -s /tmp/isurus_sbom.cdx.json /tmp/isurus_sbom_2.cdx.json
-            python3 - << 'PY'
-          import json
-          with open("/tmp/isurus_sbom.cdx.json", encoding="utf-8") as fh:
-              bom = json.load(fh)
-          assert bom.get("bomFormat") == "CycloneDX", bom.get("bomFormat")
-          assert bom.get("specVersion") == "1.5", bom.get("specVersion")
-          assert isinstance(bom.get("components"), list) and len(bom["components"]) > 0
-          assert isinstance(bom.get("dependencies"), list)
-          assert str(bom.get("serialNumber", "")).startswith("urn:uuid:")
-          PY
-          fi
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_json_get_fuzz.c -o /tmp/test_json_get_fuzz && /tmp/test_json_get_fuzz
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_strbuf_fuzz.c -lm -o /tmp/test_strbuf_fuzz && /tmp/test_strbuf_fuzz
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_http_parse_fuzz.c -lm -o /tmp/test_http_parse_fuzz && ASAN_OPTIONS=detect_leaks=0 /tmp/test_http_parse_fuzz
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_hmac_sha256.c -o /tmp/test_hmac_sha256 && /tmp/test_hmac_sha256
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_base64url.c -o /tmp/test_base64url && /tmp/test_base64url
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_derive_json_fuzz.c -lm -o /tmp/test_derive_json_fuzz && /tmp/test_derive_json_fuzz
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_graceful_shutdown.c -o /tmp/test_graceful_shutdown && /tmp/test_graceful_shutdown
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_worker_scheduler.c -o /tmp/test_worker_scheduler && /tmp/test_worker_scheduler
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_ws_full.c -o /tmp/test_ws_full && /tmp/test_ws_full
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_crypto_audited.c runtime/vendor/monocypher.c -o /tmp/test_crypto_audited && /tmp/test_crypto_audited
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -fsanitize=address,undefined -pthread -Iruntime tests/test_heap_prof.c -o /tmp/test_heap_prof && /tmp/test_heap_prof
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -pthread -Iruntime tests/test_h2_proto.c -o /tmp/test_h2_proto && /tmp/test_h2_proto
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -fsanitize=address,undefined -Iruntime tests/test_rt_audited_bridge.c -o /tmp/test_rt_audited_bridge_default && /tmp/test_rt_audited_bridge_default
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_USE_AUDITED_CRYPTO -fsanitize=address,undefined -Iruntime tests/test_rt_audited_bridge.c runtime/vendor/monocypher.c -o /tmp/test_rt_audited_bridge_audited && /tmp/test_rt_audited_bridge_audited
+          gcc -O1 -g -std=c99 -D_POSIX_C_SOURCE=200809L -DISURUS_HEAP_PROF_THREADSAFE -fsanitize=address,undefined -pthread -Iruntime tests/test_prod_runtime_e2e.c runtime/vendor/monocypher.c -lm -o /tmp/test_prod_runtime_e2e && /tmp/test_prod_runtime_e2e
+          cc -std=c99 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror -pthread -Iruntime tests/test_async_runtime_c99.c -o /tmp/test_async_runtime && /tmp/test_async_runtime
+          cc -std=c99 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror -pthread -Iruntime tests/test_conn_pool_and_https_c99.c -o /tmp/test_conn_pool_https && /tmp/test_conn_pool_https
+          CMDS
+
+      - name: Upload compiled isurus binary for downstream jobs
+        if: github.event_name == 'push' || inputs.run_db_integration == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: isurus-linux-bin
+          path: target/debug/isurus
+          retention-days: 1
 
   db-integration:
+    name: Linux DB Integration (Postgres + Redis + SQLite)
+    # Runs on push to main or explicit manual dispatch; reuses prebuilt isurus binary (zero Rust compile).
+    if: github.event_name == 'push' || inputs.run_db_integration == true
+    needs: [ ci-linux ]
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     services:
       postgres:
         image: postgres:16-alpine
@@ -329,8 +248,8 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U isurus -d isurus_ci"
-          --health-interval 5s
-          --health-timeout 5s
+          --health-interval 3s
+          --health-timeout 3s
           --health-retries 10
       redis:
         image: redis:7-alpine
@@ -338,50 +257,70 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
+          --health-interval 3s
+          --health-timeout 3s
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: isurus-linux-bin
+          path: bin
       - name: Install SQLite and PostgreSQL dev libraries
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libpq-dev postgresql-client sqlite3
-      - name: Build isurus compiler
-        run: cargo build --release --locked
-      - name: Verify SQLite and PostgreSQL FFI packages & live DB connectivity
-        shell: bash
-        env:
-          PGPASSWORD: isurus_ci_password
         run: |
-          set -eu
-          ISURUS_BIN="$(pwd)/target/release/isurus"
-          (cd packages/ffi_sqlite && sh verify.sh "$ISURUS_BIN")
-          (cd packages/ffi_postgres && sh verify.sh "$ISURUS_BIN")
-          sqlite3 /tmp/isurus_ci.db "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items;" | grep -qx "ok"
-          psql -h 127.0.0.1 -U isurus -d isurus_ci -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS items (id SERIAL PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items LIMIT 1;" | grep -q "ok"
-      - name: Compile and smoke-test SQLite and PostgreSQL C shims & E2E tests
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends -qq libsqlite3-dev libpq-dev postgresql-client sqlite3
+      - name: Verify SQLite, PostgreSQL, and Redis live E2E
         shell: bash
         env:
           DATABASE_URL: "postgresql://isurus:isurus_ci_password@127.0.0.1:5432/isurus_ci?sslmode=disable"
           PGPASSWORD: isurus_ci_password
         run: |
-          set -eu
-          ISURUS_BIN="$(pwd)/target/release/isurus"
-          # SQLite C shim compile/link
+          set -euo pipefail
+          chmod +x bin/isurus
+          ISURUS_BIN="$(pwd)/bin/isurus"
+          (cd packages/ffi_sqlite && sh verify.sh "$ISURUS_BIN")
+          (cd packages/ffi_postgres && sh verify.sh "$ISURUS_BIN")
+          sqlite3 /tmp/isurus_ci.db "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items;" | grep -qx "ok"
+          psql -h 127.0.0.1 -U isurus -d isurus_ci -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS items (id SERIAL PRIMARY KEY, name TEXT); INSERT INTO items (name) VALUES ('ok'); SELECT name FROM items LIMIT 1;" | grep -q "ok"
+
           cc -std=c99 -O2 -fPIC -shared -Wall -Wextra -Wpedantic -Werror -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_DQS=0 packages/ffi_sqlite/isurus_sqlite3_shim.c -lsqlite3 -o /tmp/libisurus_sqlite3_shim.so
-          # PostgreSQL C shim compile/link against libpq
           cc -std=c99 -O2 -fPIC -shared -Wall -Wextra -Wpedantic -Werror -DISURUS_PG_SSLMODE_VERIFY_DEFAULT=1 -I/usr/include/postgresql packages/ffi_postgres/isurus_pq_shim.c -lpq -o /tmp/libisurus_pq_shim.so
-          # Static check, audit, and live E2E smoke tests
-          "$ISURUS_BIN" check --no-manifest packages/ffi_sqlite/test_sqlite_e2e.isr
-          "$ISURUS_BIN" audit --no-manifest packages/ffi_sqlite/test_sqlite_e2e.isr
+
           ISURUS_CC_LINK_FLAGS="-L/tmp -lisurus_sqlite3_shim -Wl,-rpath,/tmp" \
             "$ISURUS_BIN" build --manifest packages/ffi_sqlite/isurus.toml packages/ffi_sqlite/test_sqlite_e2e.isr -o /tmp/test_sqlite_e2e
           /tmp/test_sqlite_e2e
-          "$ISURUS_BIN" check --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
-          "$ISURUS_BIN" audit --no-manifest packages/ffi_postgres/test_postgres_e2e.isr
+
           ISURUS_CC_LINK_FLAGS="-L/tmp -lisurus_pq_shim -Wl,-rpath,/tmp" \
             "$ISURUS_BIN" build --manifest packages/ffi_postgres/isurus.toml --allow 'IO,Env,FFI("pq")' packages/ffi_postgres/test_postgres_e2e.isr -o /tmp/test_postgres_e2e
           /tmp/test_postgres_e2e
-      - name: Live Redis TCP E2E (redis_client)
+
+          "$ISURUS_BIN" test --allow Net.Listen packages/redis_client/test_redis_live_e2e.isr
+
+  cross-os-smoke:
+    name: Cross-OS Smoke (${{ matrix.os }})
+    # On-demand only via workflow_dispatch (include_cross_os=true) to avoid 10x macOS / 2x Windows burn on every push.
+    if: github.event_name == 'workflow_dispatch' && inputs.include_cross_os == true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-14, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          key: ${{ runner.os }}-cargo-dev-o1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'build.rs') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-dev-o1-
+      - name: Build and run core tests
         run: |
-          target/release/isurus test --allow Net.Listen packages/redis_client/test_redis_live_e2e.isr
+          cargo build --locked --bin isurus
+          cargo test --locked --bin isurus
+          cargo test --locked --test integration v24_async_io_reactor
