@@ -19,7 +19,11 @@ This document defines Isurus's stability tiers, Semantic Versioning (SemVer 2.0.
 | **Evolving / Platform-Dependent (Tier 2)** | **FFI Shims & Native Wrappers** | `extern fn ... uses [FFI]` / `FFI("<id>")`, `src/native_spec.rs`, `src/bindgen.rs`, `src/cc.rs`, `packages/ffi_sqlite`, `packages/ffi_postgres`, `packages/ffi_tls`, `packages/ffi_zstd` | Core `extern fn` syntax and `uses [FFI]` gating (`E204_MISSING_CAPABILITY`) are Stable. Individual `ffi_*` wrapper packages, `[native]` registry schema details (`E254_INVALID_NATIVE_SPEC`), `native_min_cc` checks (`E255_NATIVE_CC_UNSUPPORTED`), and `isurus bindgen` output formatting may evolve between minor releases. Full cross-platform CI parity (macOS/Windows) for `ffi_sqlite` and `ffi_postgres` is tracked under Phase D #19. | Minor version allowed for wrapper internals or `bindgen` output while `0.x`/evolving; major version once promoted to Tier 1. |
 | **Experimental (Tier 3)** | **`--target wgsl` Backend** | `src/codegen_wgsl.rs`, `ROADMAP.md` (Track 3) | Opt-in GPU shader emission. Generated WGSL, diagnostic codes, binding layouts, and `GPU.Compute` host dispatch stubs carry no backward-compatibility guarantee yet. | Any release (documented in release notes). |
 | **Experimental (Tier 3)** | **Cranelift / YDIR v1 Backend** | `src/codegen_ydir.rs`, `tools/isurus-cranelift/`, `--backend <auto\|cranelift\|c99>` | Standalone YDIR v1 evaluator/validator with exit-`75` fallback to the C99 backend (`ROADMAP.md`, `CHANGELOG.md`). Live JIT lowering is incomplete; C99 remains the authoritative reference backend. | Any release (documented in release notes). |
+| **Experimental (Tier 3)** | **`raft`, `kafka`, `quic` packages** | [`docs/package-tiers.md`](docs/package-tiers.md) §5 | Pre-registered as Experimental; no in-tree implementation and no external consumer yet. Promotion requires real downstream adoption plus full Linux/macOS/Windows CI, reviewed capability budget, and documentation in the same PR. | Any release (documented in release notes). |
 | **Draft-Pinned (Special)** | **X-Wing Hybrid KEM Profile** | `runtime/isurus_xwing.h`, `SPEC.md` | Pinned to IETF draft `draft-connolly-cfrg-xwing-kem-11`. If the finalized RFC changes wire encodings or combiners, Isurus will introduce a versioned or renamed profile rather than silently breaking existing callers. | Opt-in new API or major version. |
+
+For Stable/Evolving/Experimental package tiers, see [`docs/package-tiers.md`](docs/package-tiers.md);
+for the six Cranelift backend promotion gates, see [`docs/backend-promotion.md`](docs/backend-promotion.md).
 
 ### Tier Promotion Criteria (Grounded in `ROADMAP.md`)
 A feature promotes to **Stable (Tier 1)** only when it meets the repository's cross-cutting gates:
@@ -48,7 +52,7 @@ Isurus uses **SemVer 2.0.0** for both the compiler crate (`Cargo.toml`) and regi
 2. **Capabilities & Effects**: Requiring a *new* capability in `uses [...]` for an existing builtin or stdlib function, or widening the implicit capability footprint of a package (caught by `isurus cap-diff` / `E214_DEPENDENCY_CAP_EXCEEDED`).
 3. **Stdlib & Types**: Removing or renaming a public builtin/type, changing parameter/return types, or altering `secret[T]` / `untrusted[T]` / `canary[T]` / `linear` / `uncertain[T]` semantics in a way that breaks valid Tier 1 programs.
 4. **Error Codes & Schemas**: Removing, renaming, or repurposing a documented `E2xx_*` diagnostic code; removing or changing the type of existing fields in `--ai` JSON, SARIF 2.1.0, `isurus.toml`, `isurus.lock` (legacy lockfiles without `checksum` remain readable per `SPEC.md`), or the 16 `isurus mcp` tool contracts.
-5. **Runtime Exit Codes**: Changing the meaning of documented exit codes (`101`–`107`).
+5. **Runtime Exit Codes**: Changing the meaning of documented exit codes (`101`ΓÇô`107`).
 6. **Security Weakening**: Relaxing default capability, taint, `Send`, or checked-arithmetic guarantees without an explicit opt-in escape hatch (e.g., `wrapping_*`, `declassify`, `trust`).
 
 ### Generally Non-Breaking (`MINOR` or `PATCH`)
@@ -66,7 +70,7 @@ Isurus uses **SemVer 2.0.0** for both the compiler crate (`Cargo.toml`) and regi
 ### Compiler Diagnostics (`E2xx` / `W2xx`)
 - **Stable identifier format**: `E<digits>_<UPPER_SNAKE_CASE>` for errors and `W<digits>_<UPPER_SNAKE_CASE>` for warnings (e.g., `E204_MISSING_CAPABILITY`, `E221_CAPABILITY_SCOPE_EXCEEDED`, `E249_PKG_CHECKSUM_MISMATCH`, `W252_PKG_YANKED`).
 - **Immutability**: Once documented in `SPEC.md`, a diagnostic code is never silently repurposed for an unrelated condition. If a check is retired, its code is reserved (tombstoned) rather than reused.
-- **Current allocation & note**: `SPEC.md` documents implemented codes through `E263_SYMBOL_CONFLICT` (with `E262_NO_HEAP_VIOLATION` in `src/no_heap.rs` and `E263_SYMBOL_CONFLICT` in `src/loader.rs`). Note that `ROADMAP.md` still references `E260` as the last existing code and proposes `E261`–`E270` for v3.1/WGSL work; new codes should verify uniqueness against `src/` and be recorded in `SPEC.md` before release.
+- **Current allocation & note**: `SPEC.md` documents implemented codes through `E263_SYMBOL_CONFLICT` (with `E262_NO_HEAP_VIOLATION` in `src/no_heap.rs` and `E263_SYMBOL_CONFLICT` in `src/loader.rs`). Note that `ROADMAP.md` still references `E260` as the last existing code and proposes `E261`ΓÇô`E270` for v3.1/WGSL work; new codes should verify uniqueness against `src/` and be recorded in `SPEC.md` before release.
 - **Short vs. full form**: Tooling and callers should match on the full code string where available; any documented prefix aliases (e.g., `E204`, `E210`) must remain stable.
 
 ### Runtime Exit Codes (Frozen)
