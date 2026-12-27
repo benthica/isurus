@@ -55,3 +55,7 @@ All segment validators reject empty strings, ASCII whitespace (`' '`, `'\t'`, `'
 /tmp/isurus_320/target/release/isurus audit lib.isr
 /tmp/isurus_320/target/release/isurus test test_redis_cache.isr
 ```
+
+## Capabilities
+
+Pure package (`allow = []`, zero runtime capabilities required). All public functions are deterministic and perform no filesystem, network, process, or FFI I/O.
