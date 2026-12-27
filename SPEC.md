@@ -49,6 +49,7 @@ isurus run [--allow <caps>] [--deny <caps>] <file.isr>
 - **v0.8**: Pure `str_*` (`str_len`, `str_concat`, `str_contains`, `str_trim`, `str_eq`, `i64_to_str`) & `json_get` stdlib; built-in `isurus test [--ai]` + `assert`/`assert_eq`/`assert_str_eq` + 8th MCP tool `isurus_test`; `Net.Listen` (`http_serve_once`).
 - **v0.9**: Scoped runtime capability guards (`allow_hosts`, `allow_paths` in `isurus.toml`); deterministic `isurus.lock` lockfiles (`isurus lock`) enforcing `[dep_caps]` budgets (`E214_DEPENDENCY_CAP_EXCEEDED`); zero-dependency `isurus lsp` Language Server (`publishDiagnostics`, `hover`).
 - **v1.0.0 Stability Guarantee**: Grammar, capability identifiers, `--ai` JSON diagnostic schema (`E204`–`E214`), `isurus.toml` / `isurus.lock` schemas, and the 8-tool `isurus mcp` JSON-RPC 2.0 interface are frozen for the `1.x` series.
+- **Backend selection & diagnostic parity**: `--backend <auto|cranelift|c99>` selects the execution backend for `isurus run`/`repl`; C99 is the authoritative reference backend. Front-end checks emit the same `E2xx_*` code and `--ai` JSON schema regardless of backend. When YDIR v1 / the optional Cranelift companion cannot lower a construct, `--backend auto` reports `falling back to C99` and produces C99-identical stdout/exit code, while explicit `--backend cranelift` exits `1` with `cranelift backend unavailable` rather than producing divergent output. Unsupported constructs must never silently diverge; `--hardened`, `--target`, and `--record` remain C99-only.
 
 
 ## v1.1.0 Additions (Backward-Compatible `1.x`)

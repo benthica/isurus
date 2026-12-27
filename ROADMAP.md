@@ -537,8 +537,13 @@ isolation, powering `benthica/shoal`.
   [`docs/superpowers/specs/2026-12-23-cranelift-backend-design.md`](docs/superpowers/specs/2026-12-23-cranelift-backend-design.md)):
   - Shipped (`77aad63`): standalone `tools/isurus-cranelift/` YDIR v1 validator
     (zero root crate deps, 15/15 CLI cases, exit `75` fallback to C99 backend).
-  - Remaining: enabling `cranelift-*` crates for live JIT lowering and
-    automatic `--backend <auto|cranelift|c99>` routing.
+  - Shipped: live Cranelift JIT lowering in `tools/isurus-cranelift/src/jit.rs`
+    (`--run`), with `--backend <auto|cranelift|c99>` routing and C99 fallback.
+    Fixed JIT `map` snapshot value semantics (`isurus_rt_map_clone`) found by
+    `tests/backend_parity.rs`.
+  - Remaining: six promotion gates in [`docs/backend-promotion.md`](docs/backend-promotion.md)
+    — full 3-OS CI, ASan/UBSan/TSan + fuzz parity, wider taint/contract corpus.
+    C99 remains the authoritative reference backend.
 - [x] Tooling latency baseline (verified on `feat/mega-swarm-all`):
   - `isurus check` (debug): `1.54 ms` small / `2.63 ms` medium / `23.55 ms` large.
   - `isurus mcp` `isurus_check` (p50): `0.35 ms` small / `1.52 ms` medium / `7.99 ms` large.

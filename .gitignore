@@ -1,4 +1,5 @@
 /target/
+/bench/out/
 *.out
 *.c.gen
 .DS_Store

@@ -27,14 +27,23 @@ cargo run --manifest-path tools/isurus-cranelift/Cargo.toml -- path/to/module.yd
 ```
 
 Exit codes:
-- `0`: YDIR v1 validated (JIT lowering is a follow-up step once `cranelift-*` deps are enabled).
+- `0`: YDIR v1 validated (`--run` executes via live Cranelift JIT, falling back to the YDIR evaluator when JIT lowering is unsupported).
 - `75`: Unsupported construct, `ydir_version != 1`, invalid JSON, `uses [FFI]`, or non-scalar type (signals core `isurus` to fall back to the C99 backend).
 - `1`: I/O error reading input.
+
+## Live JIT Lowering (Experimental Tier 3)
+
+`--run` lowers YDIR v1 to native code via `cranelift-jit` / `cranelift-frontend`
+(`src/jit.rs`), importing runtime helpers from `src/rt.rs` for `vec`/`map`/`str`
+and I/O. Unsupported constructs fall back to the YDIR evaluator or signal exit
+`75` so core `isurus` uses the authoritative C99 backend.
+
+The root `Cargo.toml` keeps `[dependencies]` empty (zero external Rust crates);
+all `cranelift-*` dependencies stay confined to this standalone companion crate.
 
 ## Build & Test
 
 ```sh
 cargo test --manifest-path tools/isurus-cranelift/Cargo.toml
+cargo build --release --manifest-path tools/isurus-cranelift/Cargo.toml
 ```
-
-Cranelift JIT crates (`cranelift-codegen`, `cranelift-frontend`, `cranelift-jit`, `cranelift-module`) are intentionally commented out in `Cargo.toml` until live JIT lowering is wired so offline schema/contract checks stay fast.

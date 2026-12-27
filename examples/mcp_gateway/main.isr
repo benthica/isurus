@@ -1,0 +1,107 @@
+mod main
+
+import gateway
+import jsonrpc
+import diff
+import md
+
+fn handle_call(budget: GatewayBudget, policy: GatewayPolicy, args_raw: str) -> res[str, str]
+    uses [FS.Read, IO]
+{
+    match budget_consume(budget) {
+        None => return Err("autonomy budget exhausted"),
+        Some(next_budget) => {
+            let _ = next_budget
+        }
+    }
+
+    let untrusted_args = untrusted(args_raw)
+    let decision = validate_call(policy, untrusted_args)
+    print(str_concat("AUDIT ", decision.audit_json))
+    if !decision.allowed {
+        return Err(decision.reason)
+    }
+
+    let mut arguments = "{}"
+    match json_get(args_raw, "arguments") {
+        Some(a) => arguments = a,
+        None => return Err("missing arguments"),
+    }
+    let mut doc = ""
+    match json_get_str(arguments, "doc") {
+        Some(name) => doc = name,
+        None => return Err("missing doc argument"),
+    }
+    if str_contains(doc, "..") || str_contains(doc, "/") || str_contains(doc, "\\") {
+        return Err("invalid document name")
+    }
+
+    if str_eq(decision.tool, "read_doc") {
+        let path = str_concat("docs/", str_concat(doc, ".md"))
+        return fs_read(path)
+    }
+    if str_eq(decision.tool, "diff_doc") {
+        let path = str_concat("docs/", str_concat(doc, ".md"))
+        let original = fs_read(path)?
+        return Ok(diff_unified(original, "proposed replacement", "current", "proposed", 2))
+    }
+    if str_eq(decision.tool, "render_md") {
+        let path = str_concat("docs/", str_concat(doc, ".md"))
+        let content = fs_read(path)?
+        return Ok(md_to_html(content))
+    }
+    return Err("tool not implemented")
+}
+
+fn handle_request(budget: GatewayBudget, policy: GatewayPolicy, line: str) -> str
+    uses [FS.Read, IO]
+{
+    match rpc_parse_request(line) {
+        Err(failure) => return rpc_failure_json(failure),
+        Ok(request) => {
+            if rpc_is_notification(request) {
+                return ""
+            }
+            if str_eq(request.method, "initialize") {
+                return rpc_result(
+                    request.id,
+                    "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"isurus-mcp-gateway\",\"version\":\"0.1.0\"}}",
+                )
+            }
+            if str_eq(request.method, "ping") {
+                return rpc_result(request.id, "{}")
+            }
+            if str_eq(request.method, "tools/list") {
+                return rpc_result(request.id, tools_list_json(policy))
+            }
+            if str_eq(request.method, "tools/call") {
+                match handle_call(budget, policy, request.params) {
+                    Ok(text) => return rpc_result(request.id, tool_result_json(text)),
+                    Err(message) => return rpc_result(request.id, tool_error_json(message)),
+                }
+            }
+            return rpc_error(request.id, rpc_method_not_found(), "method not found")
+        }
+    }
+}
+
+pub fn main()
+    uses [FS.Read, IO]
+{
+    let policy = policy_new(16)
+    let budget = budget_new(16)
+    while true {
+        match stdin_read_line() {
+            Some(line) => {
+                let trimmed = str_trim(line)
+                if str_len(trimmed) > 0 {
+                    let reply = handle_request(budget, policy, trimmed)
+                    if str_len(reply) > 0 {
+                        print(reply)
+                    }
+                }
+            }
+            None => return,
+        }
+    }
+}

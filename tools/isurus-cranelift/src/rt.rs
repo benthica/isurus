@@ -264,6 +264,17 @@ pub extern "C" fn isurus_rt_map_new() -> i64 {
     Box::into_raw(Box::new(m)) as i64
 }
 
+/// Value-semantics snapshot: Perceus RC copies a `map` handle by cloning the
+/// underlying map so later `set()` on the original does not mutate the snapshot.
+#[no_mangle]
+pub extern "C" fn isurus_rt_map_clone(map_handle: i64) -> i64 {
+    if map_handle == 0 {
+        return isurus_rt_map_new();
+    }
+    let cloned = unsafe { (*(map_handle as *const BTreeMap<String, i64>)).clone() };
+    Box::into_raw(Box::new(cloned)) as i64
+}
+
 #[no_mangle]
 pub extern "C" fn isurus_rt_map_set_str(map_handle: i64, key_handle: i64, val: i64) {
     unsafe {

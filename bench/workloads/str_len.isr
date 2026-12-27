@@ -1,0 +1,28 @@
+mod str_len
+
+pub fn main() -> i64
+    uses [IO]
+{
+    let mut a = "XXXXXXXX"
+    let mut i = 0
+    while i < 9 {
+        a = str_concat(a, a)
+        i = i + 1
+    }
+
+    let mut b = "YYYYYYYY"
+    let mut j = 0
+    while j < 8 {
+        b = str_concat(b, b)
+        j = j + 1
+    }
+
+    let mut total = 0
+    let mut k = 0
+    while k < 250000 {
+        total = total + str_len(a) + str_len(b)
+        k = k + 1
+    }
+    print(i64_to_str(total))
+    return 0
+}

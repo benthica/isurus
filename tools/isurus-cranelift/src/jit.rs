@@ -136,6 +136,7 @@ struct RtSyms {
     vec_len: FuncId,
     vec_clear: FuncId,
     map_new: FuncId,
+    map_clone: FuncId,
     map_set_str: FuncId,
     map_get_str: FuncId,
     map_has_str: FuncId,
@@ -204,6 +205,7 @@ impl JitCompiler {
         builder.symbol("isurus_rt_vec_len", rt::isurus_rt_vec_len as *const u8);
         builder.symbol("isurus_rt_vec_clear", rt::isurus_rt_vec_clear as *const u8);
         builder.symbol("isurus_rt_map_new", rt::isurus_rt_map_new as *const u8);
+        builder.symbol("isurus_rt_map_clone", rt::isurus_rt_map_clone as *const u8);
         builder.symbol("isurus_rt_map_set_str", rt::isurus_rt_map_set_str as *const u8);
         builder.symbol("isurus_rt_map_get_str", rt::isurus_rt_map_get_str as *const u8);
         builder.symbol("isurus_rt_map_has_str", rt::isurus_rt_map_has_str as *const u8);
@@ -246,6 +248,7 @@ impl JitCompiler {
             vec_len: decl_rt(&mut module, "isurus_rt_vec_len", &[types::I64], Some(types::I64))?,
             vec_clear: decl_rt(&mut module, "isurus_rt_vec_clear", &[types::I64], None)?,
             map_new: decl_rt(&mut module, "isurus_rt_map_new", &[], Some(types::I64))?,
+            map_clone: decl_rt(&mut module, "isurus_rt_map_clone", &[types::I64], Some(types::I64))?,
             map_set_str: decl_rt(&mut module, "isurus_rt_map_set_str", &[types::I64, types::I64, types::I64], None)?,
             map_get_str: decl_rt(&mut module, "isurus_rt_map_get_str", &[types::I64, types::I64], Some(types::I64))?,
             map_has_str: decl_rt(&mut module, "isurus_rt_map_has_str", &[types::I64, types::I64], Some(types::I64))?,
@@ -535,7 +538,15 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 } else {
                     val_ty.clone()
                 };
-                let final_val = self.coerce_to(val, &val_ty, &target_ty);
+                let mut final_val = self.coerce_to(val, &val_ty, &target_ty);
+                if matches!(target_ty, JTy::Map(_, _)) {
+                    let fref = self
+                        .jit
+                        .module
+                        .declare_func_in_func(self.jit.rt.map_clone, self.builder.func);
+                    let cloned = self.builder.ins().call(fref, &[final_val]);
+                    final_val = self.builder.inst_results(cloned)[0];
+                }
                 let var = self.declare_var(name, target_ty);
                 self.builder.def_var(var, final_val);
                 Ok(())

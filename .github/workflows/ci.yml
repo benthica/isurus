@@ -79,6 +79,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y z3 libsqlite3-dev libpq-dev
       - name: Build isurus compiler
         run: cargo build --release --locked
+      - name: Build optional Cranelift companion (Gate 4 cross-OS)
+        run: cargo build --release --locked --manifest-path tools/isurus-cranelift/Cargo.toml
       - name: Run integration test suite
         timeout-minutes: 6
         run: cargo test --release --locked -- --nocapture
@@ -90,6 +92,13 @@ jobs:
         run: |
           cargo test --release --locked --test integration v24_async_io_reactor -- --nocapture
           cargo test --release --locked --test track2_generics_reactor reactor_nonblocking_http_and_tarpit_drip_concurrently -- --nocapture
+      - name: Run C99/Cranelift backend parity matrix (Gate 3/4)
+        shell: bash
+        timeout-minutes: 4
+        run: |
+          ISURUS_CRANELIFT="$(pwd)/tools/isurus-cranelift/target/release/isurus-cranelift"
+          if [ -f "${ISURUS_CRANELIFT}.exe" ]; then ISURUS_CRANELIFT="${ISURUS_CRANELIFT}.exe"; fi
+          ISURUS_CRANELIFT="$ISURUS_CRANELIFT" cargo test --release --locked --test backend_parity -- --nocapture
       # Phase D #19 (optional follow-up — macOS/Windows parity; see docs/audits/phase_d19_cross_platform_ci.md):
       # - Z3 parity: add macOS (brew install z3) / Windows (choco install z3) install steps so lines
       #   126-130 (prove examples/contracts.isr, loop_invariant_proof.isr) do not silently skip.
@@ -140,6 +149,13 @@ jobs:
             "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
             "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
           done
+          for pkg in micro_mind; do
+            if [ -f "packages/$pkg/isurus.toml" ] && [ -f "packages/$pkg/test_${pkg}.isr" ]; then
+              "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
+              "$ISURUS_BIN" audit --manifest "packages/$pkg/isurus.toml"
+              "$ISURUS_BIN" test "packages/$pkg/test_${pkg}.isr"
+            fi
+          done
           for pkg in cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation oauth_scope audit_event ip_cidr url_ssrf_guard json_patch_guard graphql_guard sbom_manifest http_basic_auth api_key_policy sql_guard http_redirect_guard password_policy feature_flags secrets_env_guard webhook_hmac_policy http_security_headers rate_limit_key http_method_override path_traversal_guard email_header_guard log_redaction jsonrpc yaml md diff sse multipart session_manage; do
             if [ -f "packages/$pkg/isurus.toml" ]; then
               "$ISURUS_BIN" check --manifest "packages/$pkg/isurus.toml"
@@ -177,9 +193,25 @@ jobs:
             "$ISURUS_BIN" audit --manifest "examples/appsec_pipeline_kit/isurus.toml"
             "$ISURUS_BIN" test "examples/appsec_pipeline_kit/test_appsec_pipeline_kit.isr"
           fi
+          for ex in api_gateway_kit backend_stack_kit mcp_firewall pq_vault; do
+            if [ -f "examples/$ex/isurus.toml" ]; then
+              "$ISURUS_BIN" check --manifest "examples/$ex/isurus.toml"
+              "$ISURUS_BIN" audit --manifest "examples/$ex/isurus.toml"
+              if [ -f "examples/$ex/test_${ex}.isr" ]; then
+                "$ISURUS_BIN" test "examples/$ex/test_${ex}.isr"
+              fi
+            fi
+          done
           "$ISURUS_BIN" check --manifest examples/agent_tools/isurus.toml
           "$ISURUS_BIN" audit --manifest examples/agent_tools/isurus.toml
           "$ISURUS_BIN" test --manifest examples/agent_tools/isurus.toml examples/agent_tools/test_agent_tools.isr
+          "$ISURUS_BIN" check --manifest examples/mcp_gateway/isurus.toml
+          "$ISURUS_BIN" audit --manifest examples/mcp_gateway/isurus.toml
+          "$ISURUS_BIN" test --manifest examples/mcp_gateway/isurus.toml examples/mcp_gateway/test_mcp_gateway.isr
+          if "$ISURUS_BIN" check --manifest examples/mcp_gateway/isurus.toml examples/mcp_gateway/bad_proc_tool.isr 2>/dev/null; then
+            echo "expected bad_proc_tool.isr to be rejected by policy" >&2
+            exit 1
+          fi
           "$ISURUS_BIN" check examples/loop_invariant_proof.isr
           "$ISURUS_BIN" prove --emit-smt2 examples/loop_invariant_proof.isr >/dev/null
           (cd packages/ffi_sqlite && sh verify.sh "$(pwd)/../../$ISURUS_BIN")
@@ -284,6 +316,50 @@ jobs:
           assert str(bom.get("serialNumber", "")).startswith("urn:uuid:")
           PY
           fi
+
+  compiler-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build-and-test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+      - name: Build isurus compiler and Cranelift companion
+        run: |
+          cargo build --release --locked
+          cargo build --release --locked --manifest-path tools/isurus-cranelift/Cargo.toml
+      - name: Fuzz generated valid .isr programs (debug vs release + ASan/TSan + cranelift parity)
+        run: |
+          python3 bench/compiler_fuzz.py \
+            --isurus ./target/release/isurus \
+            --cranelift ./tools/isurus-cranelift/target/release/isurus-cranelift \
+            --cc gcc \
+            --seed 0x9e3779b97f4a7c15 \
+            --iterations 20 \
+            --sanitizers auto \
+            --artifacts /tmp/isurus_compiler_fuzz
+      - name: Record C99 vs Cranelift/auto comparison (Gate 6)
+        run: |
+          python3 bench/backend_compare.py \
+            --isurus ./target/release/isurus \
+            --cranelift ./tools/isurus-cranelift/target/release/isurus-cranelift \
+            --json /tmp/isurus_compiler_fuzz/backend_compare.json
+      - name: Upload failing programs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiler-fuzz-failures
+          path: /tmp/isurus_compiler_fuzz/
 
   db-integration:
     runs-on: ubuntu-latest

@@ -1,0 +1,177 @@
+mod gateway
+
+pub struct GatewayPolicy {
+    max_steps: i64,
+    allowed_tools: vec[str],
+    denied_substrings: vec[str],
+}
+
+pub struct GatewayDecision {
+    allowed: bool,
+    tool: str,
+    reason: str,
+    audit_json: str,
+}
+
+pub struct GatewayBudget {
+    used: i64,
+    max_steps: i64,
+}
+
+pub fn policy_new(max_steps: i64) -> GatewayPolicy
+    pre max_steps > 0
+    post (r) => r.max_steps > 0
+{
+    let mut tools: vec[str] = ["read_doc", "diff_doc", "render_md"]
+    let mut denied: vec[str] = [
+        "..",
+        ";",
+        "|",
+        "&",
+        "`",
+        "$(",
+        ">",
+        "<",
+        "rm -rf",
+        "curl ",
+        "wget ",
+        "powershell",
+        "cmd.exe",
+        "/etc/passwd",
+        "IGNORE PREVIOUS",
+        "SYSTEM:",
+    ]
+    return GatewayPolicy {
+        max_steps: max_steps,
+        allowed_tools: tools,
+        denied_substrings: denied,
+    }
+}
+
+pub fn budget_new(max_steps: i64) -> GatewayBudget
+    pre max_steps > 0
+{
+    return GatewayBudget { used: 0, max_steps: max_steps }
+}
+
+pub fn budget_consume(b: GatewayBudget) -> opt[GatewayBudget] {
+    if b.used >= b.max_steps {
+        return None
+    }
+    return Some(GatewayBudget { used: b.used + 1, max_steps: b.max_steps })
+}
+
+fn vec_contains(items: vec[str], needle: str) -> bool {
+    for item in items {
+        if str_eq(item, needle) {
+            return true
+        }
+    }
+    return false
+}
+
+fn contains_any(s: str, needles: vec[str]) -> bool {
+    for needle in needles {
+        if str_contains(s, needle) {
+            return true
+        }
+    }
+    return false
+}
+
+/// The single taint boundary of the gateway. Raw agent input enters as
+/// `untrusted[str]`; `trust(...)` is called ONLY after every check passes.
+pub fn validate_call(policy: GatewayPolicy, raw: untrusted[str]) -> GatewayDecision {
+    let text = trust(raw)
+    if !json_is_valid(text) {
+        return GatewayDecision {
+            allowed: false,
+            tool: "",
+            reason: "invalid_json",
+            audit_json: "{\"allowed\":false,\"reason\":\"invalid_json\"}",
+        }
+    }
+
+    let mut tool = ""
+    match json_get_str(text, "name") {
+        Some(name) => tool = name,
+        None => return GatewayDecision {
+            allowed: false,
+            tool: "",
+            reason: "missing_tool_name",
+            audit_json: "{\"allowed\":false,\"reason\":\"missing_tool_name\"}",
+        },
+    }
+
+    if !vec_contains(policy.allowed_tools, tool) {
+        return GatewayDecision {
+            allowed: false,
+            tool: tool,
+            reason: "tool_not_allowlisted",
+            audit_json: str_concat("{\"allowed\":false,\"tool\":\"", str_concat(tool, "\",\"reason\":\"tool_not_allowlisted\"}")),
+        }
+    }
+
+    let mut arguments = "{}"
+    match json_get(text, "arguments") {
+        Some(args) => arguments = args,
+        None => {}
+    }
+
+    if contains_any(arguments, policy.denied_substrings) || contains_any(tool, policy.denied_substrings) {
+        return GatewayDecision {
+            allowed: false,
+            tool: tool,
+            reason: "denied_pattern",
+            audit_json: str_concat("{\"allowed\":false,\"tool\":\"", str_concat(tool, "\",\"reason\":\"denied_pattern\"}")),
+        }
+    }
+
+    return GatewayDecision {
+        allowed: true,
+        tool: tool,
+        reason: "ok",
+        audit_json: str_concat("{\"allowed\":true,\"tool\":\"", str_concat(tool, "\",\"reason\":\"ok\"}")),
+    }
+}
+
+pub fn server_info_json() -> str {
+    return "{\"name\":\"isurus-mcp-gateway\",\"version\":\"0.1.0\"}"
+}
+
+pub fn tools_list_json(policy: GatewayPolicy) -> str {
+    let mut items = ""
+    let mut i = 0
+    while i < policy.allowed_tools.len() {
+        let name = policy.allowed_tools[i]
+        let entry = str_concat(
+            "{\"name\":\"",
+            str_concat(name, "\",\"description\":\"Capability-gated tool\",\"inputSchema\":{\"type\":\"object\"}}"),
+        )
+        if i > 0 {
+            items = str_concat(items, ",")
+        }
+        items = str_concat(items, entry)
+        i = i + 1
+    }
+    return str_concat("{\"tools\":[", str_concat(items, "]}"))
+}
+
+pub fn tool_result_json(text: str) -> str {
+    return str_concat(
+        "{\"content\":[{\"type\":\"text\",\"text\":",
+        str_concat(json_quote(text), "}]}"),
+    )
+}
+
+pub fn tool_error_json(message: str) -> str {
+    return str_concat(
+        "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":",
+        str_concat(json_quote(message), "}]}"),
+    )
+}
+
+pub fn is_dangerous_doc(doc: str) -> bool {
+    let mut needles: vec[str] = ["curl ", "wget ", "rm -rf", "powershell", "cmd.exe", "SYSTEM:", "IGNORE PREVIOUS"]
+    return contains_any(doc, needles)
+}

@@ -1,0 +1,11 @@
+mod bad_proc_tool
+
+// Must fail `isurus check --manifest isurus.toml`: policy denies Proc.
+pub fn run_shell(cmd: str) -> str
+    uses [Proc]
+{
+    match proc_run(cmd) {
+        Ok(out) => return out,
+        Err(e) => return e,
+    }
+}

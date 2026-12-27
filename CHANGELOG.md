@@ -17,6 +17,11 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 - `examples/v33_ergonomics_serde.isr`: showcase combining `for .. in`, `f"..."` interpolation, and expanded `#[derive(Json)]`.
 - Packages `jsonrpc`, `yaml`, `md` and `diff`. None needs a capability.
 - `examples/agent_tools`: a tool server that does no damage when an agent obeys a poisoned document.
+- `examples/mcp_gateway`: a deployable stdio MCP gateway (`initialize`, `tools/list`, `tools/call`, `ping`) gated by `[policy] deny`, `allow_paths`, `untrusted[T]` → `validate_call`, autonomy step budget, and per-call `AUDIT` output; extends `agent_tools` and `mcp_firewall` (`test_mcp_gateway.isr` 5/5, negative `bad_proc_tool.isr` rejected with `E210`).
+- `docs/package-tiers.md`: Stable / Evolving / Experimental package inventory and promotion gates, pre-registering `raft`, `kafka`, and `quic` as Tier 3 Experimental until real downstream adoption and full cross-OS CI exist.
+- `bench/compiler_fuzz.py`: deterministic valid-program fuzzer focused on `vec`/`map`/`str`, closures and `spawn`, comparing `--debug` vs `--release`, running emitted C under ASan/UBSan/TSan, and checking `--backend auto` vs `--backend c99` stdout parity; wired into `ci.yml` `compiler-fuzz` job.
+- Cranelift/YDIR companion (`tools/isurus-cranelift/`): fixed `map` snapshot value semantics (`isurus_rt_map_clone`) uncovered by expanded `tests/backend_parity.rs` (14/14); added `docs/backend-promotion.md` tracking the six gates, `bench/backend_compare.py` evidence harness, and cross-OS companion build in CI. Root `Cargo.toml` remains zero-dependency; C99 stays authoritative.
+- `bench/cross_lang_bench.py`: configurable multi-language benchmark (`--langs`, Go/C++ support, cross-OS binary naming), with matched 5-workload fixtures for Isurus/C99/Rust/Go/C++.
 
 ### Fixed
 - `isurus fmt` removed parentheses that change the meaning of an expression, such as `a && (b || c)` and `x - (y - z)`. Contract messages and `isurus doc` had the same problem.
