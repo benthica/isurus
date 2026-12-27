@@ -75,3 +75,7 @@ Zero-capability (`allow = []`) HTTP security response header builder and CRLF-sa
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

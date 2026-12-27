@@ -32,3 +32,7 @@ Zero-capability (`allow = []`) safe upload MIME allowlist, `X-Content-Type-Optio
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

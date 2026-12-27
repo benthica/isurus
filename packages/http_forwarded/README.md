@@ -37,3 +37,7 @@ Zero-capability (`allow = []`) RFC 7239 `Forwarded` and `X-Forwarded-For` header
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

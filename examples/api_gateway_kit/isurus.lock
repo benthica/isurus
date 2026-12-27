@@ -9,11 +9,43 @@ hash = "fnv1a64:52c82d2722eef704"
 capabilities = []
 
 [[dependency]]
+name = "db_async"
+path = "../../packages/db_async/db_async.isr"
+version = "0.1.0"
+checksum = "sha256:2b21618049d2a6d93a9bca7d18667d66920be2a73a94c1d41f5d734eade250b1"
+hash = "fnv1a64:4b01979783bc6f78"
+capabilities = []
+
+[[dependency]]
+name = "db_health"
+path = "../../packages/db_health/db_health.isr"
+version = "0.1.0"
+checksum = "sha256:97da16f140f8956bfc2384fea3d1cbe18596909b594ed548d3cb23f97b2bf5e1"
+hash = "fnv1a64:bc098deaf8110b73"
+capabilities = []
+
+[[dependency]]
+name = "db_retry"
+path = "../../packages/db_retry/db_retry.isr"
+version = "0.1.0"
+checksum = "sha256:0fd784f7eeca1db1ed3246ef6ed0307a3d89a76042d156f2b71fe4c05b64ce10"
+hash = "fnv1a64:22bfaccdcca8848b"
+capabilities = []
+
+[[dependency]]
 name = "db_tx"
 path = "../../packages/db_tx/lib.isr"
 version = "0.1.0"
 checksum = "sha256:05caa7de4346af27baf54707565e3e0ce8372d476a48686ec090085419b9f0ed"
 hash = "fnv1a64:35d9b3fc21893f64"
+capabilities = []
+
+[[dependency]]
+name = "http_date"
+path = "../../packages/http_date/lib.isr"
+version = "0.1.0"
+checksum = "sha256:890aed4a9aaad4e6463f6819adac80025df07311952dde2ec158f72f10c6481c"
+hash = "fnv1a64:6c0fddc17517acf3"
 capabilities = []
 
 [[dependency]]
@@ -33,6 +65,14 @@ hash = "fnv1a64:f8ea33da2f85bbd0"
 capabilities = []
 
 [[dependency]]
+name = "nats_client"
+path = "../../packages/nats_client/nats_client.isr"
+version = "0.1.0"
+checksum = "sha256:41a53588984dba565c29e18fcb44e9dc312de1ec8ed94123ad225514ceb6503d"
+hash = "fnv1a64:ac8c0f8dfab0b945"
+capabilities = []
+
+[[dependency]]
 name = "otel_exporter"
 path = "../../packages/otel_exporter/lib.isr"
 version = "0.1.0"
@@ -49,11 +89,27 @@ hash = "fnv1a64:f415f50171283dd6"
 capabilities = []
 
 [[dependency]]
+name = "pagination"
+path = "../../packages/pagination/lib.isr"
+version = "0.1.0"
+checksum = "sha256:94e3830255a69593a3182862d404b8c36eda7bb8f1efc61600116bee6a1c6e3a"
+hash = "fnv1a64:a5d6e0717d543475"
+capabilities = []
+
+[[dependency]]
 name = "rate_limit"
 path = "../../packages/rate_limit/lib.isr"
 version = "0.1.0"
 checksum = "sha256:41357a945f57722102b0acde61e4789a32cc201560539ec7a947c8d4a138da2b"
 hash = "fnv1a64:eb9a90e8b35711e8"
+capabilities = []
+
+[[dependency]]
+name = "rate_limit_key"
+path = "../../packages/rate_limit_key/lib.isr"
+version = "0.1.0"
+checksum = "sha256:02fd7d82ed60b07fdb07f7e30b24459970db8f377b8dfdf8a3c80922f2ad9dad"
+hash = "fnv1a64:bcc9b223cf5e752c"
 capabilities = []
 
 [[dependency]]

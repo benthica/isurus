@@ -25,11 +25,35 @@ hash = "fnv1a64:7a6a2295316ec6cf"
 capabilities = []
 
 [[dependency]]
+name = "http_method_override"
+path = "../../packages/http_method_override/lib.isr"
+version = "0.1.0"
+checksum = "sha256:e26a35029624a47ea0c7e02f84925ac6dd47fe7dae8f2b8d832c39699a891011"
+hash = "fnv1a64:2f265b0e30ca92f7"
+capabilities = []
+
+[[dependency]]
 name = "http_problem"
 path = "../../packages/http_problem/lib.isr"
 version = "0.1.0"
 checksum = "sha256:b28b4a805adbf696b77bfc98f73863d0722f935d62b267f4ab0417304d2f0466"
 hash = "fnv1a64:d770beee52cc10e5"
+capabilities = []
+
+[[dependency]]
+name = "http_security_headers"
+path = "../../packages/http_security_headers/lib.isr"
+version = "0.1.0"
+checksum = "sha256:d72f794a15721b0851f93db9631157b8ce5e968762f6f82324651944f2040a1c"
+hash = "fnv1a64:3f198fe085352050"
+capabilities = []
+
+[[dependency]]
+name = "log_redaction"
+path = "../../packages/log_redaction/lib.isr"
+version = "0.1.0"
+checksum = "sha256:37f3f2364b2433d61ecd601dbe278b1c941bbb6b9043e56d6cb47d9c763a6145"
+hash = "fnv1a64:60860bb00289652f"
 capabilities = []
 
 [[dependency]]
@@ -39,6 +63,22 @@ version = "0.1.0"
 checksum = "sha256:2ff1bf0bd94815adf729c8b2bd6cac3ce64d4d3e5d88d815443fc914b4fe80f2"
 hash = "fnv1a64:6c0553e5e5d50cd5"
 capabilities = []
+
+[[dependency]]
+name = "multipart"
+path = "../../packages/multipart/lib.isr"
+version = "0.1.0"
+checksum = "sha256:febf24d10523253b4d24f7dd31ee1c275b1084446f0b330c4692c94d8ac88f12"
+hash = "fnv1a64:5da12d65931c5163"
+capabilities = []
+
+[[dependency]]
+name = "session_manage"
+path = "../../packages/session_manage/lib.isr"
+version = "0.1.0"
+checksum = "sha256:72ada36b2a1e00a74933130bd264e561368a148364dc86e6ca76c72d7decefcf"
+hash = "fnv1a64:4868acf4e6a36915"
+capabilities = ["Crypto.Rng"]
 
 [[dependency]]
 name = "structured_log"

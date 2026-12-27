@@ -2,7 +2,7 @@
 
 Zero-capability (`allow = []`, no capabilities/FFI) startup config/env validation and redacted diagnostic summary reporter for Isurus.
 
-## Features
+## API
 
 - **Required non-empty key/value check** (`check_required`): Rejects blank keys, blank/whitespace-only values, CRLF injection, and placeholder markers.
 - **Placeholder rejection** (`is_placeholder_value`): Case-insensitive, trimmed check rejecting values containing `changeme`, `todo`, `example`, `your_key_here`, or `xxx`.
@@ -19,3 +19,7 @@ Zero-capability (`allow = []`, no capabilities/FFI) startup config/env validatio
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

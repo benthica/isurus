@@ -2,7 +2,7 @@
 
 Zero-capability (`allow = []`, no capabilities/FFI) structured security audit event builder and canonical JSON serializer for Isurus.
 
-## Features
+## API
 
 - **Required fields**: `event_id`, `actor`, `action`, `resource`, `outcome`, `ts_ms`.
 - **Outcome enum**: `AuditOutcome` (`Allow = 0`, `Deny = 1`, `Error = 2`) with `outcome_code`, `is_valid_outcome_code`, `outcome_from_code`, `outcome_name`, `outcome_code_name`, and case-insensitive `parse_outcome`.
@@ -28,3 +28,7 @@ Additional metadata fields are appended in insertion order after the required fi
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

@@ -26,3 +26,7 @@ Zero-capability (`allow = []`) `multipart/form-data` (RFC 7578 / RFC 2046) uploa
 ## Limitation
 
 Isurus `str` is NUL-terminated, so part bodies are text (UTF-8, or base64-encoded binary) and cannot contain literal NUL bytes.
+
+## Capabilities
+
+None (`allow = []`). Pure RFC 7578/2046 multipart parser.

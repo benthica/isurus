@@ -52,3 +52,7 @@ Zero-capability (`allow = []`) pure RFC 6902 JSON Patch operation and RFC 6901 J
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.
