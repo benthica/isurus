@@ -3787,7 +3787,7 @@ fn main() {
                 };
                 let changed = src.replace("\r\n", "\n") != formatted;
                 if show_diff && changed {
-                    print!("{}", fmt::unified_diff("<stdin>", &src, &formatted));
+                    term::print_unified_diff(&fmt::unified_diff("<stdin>", &src, &formatted));
                 }
                 if check_only {
                     if changed {
@@ -3835,7 +3835,7 @@ fn main() {
                             };
                         let changed = src.replace("\r\n", "\n") != formatted;
                         if show_diff && changed {
-                            print!("{}", fmt::unified_diff(&path_str, &src, &formatted));
+                            term::print_unified_diff(&fmt::unified_diff(&path_str, &src, &formatted));
                         }
                         if check_only {
                             if changed {
@@ -4362,7 +4362,10 @@ fn main() {
                         if bench::discover_benchmarks(&module).is_empty() {
                             continue;
                         }
-                        match bench::run_benchmarks(&module, &ti, &cfg) {
+                        let _spinner = term::Spinner::start(&format!("Benchmarking {}...", path_str));
+                        let bench_res = bench::run_benchmarks(&module, &ti, &cfg);
+                        _spinner.finish();
+                        match bench_res {
                             Ok(report) => agg.benchmarks.extend(report.benchmarks),
                             Err(err) => {
                                 eprintln!("bench failed for {}: {}", path_str, err);
@@ -4382,7 +4385,7 @@ fn main() {
             if cfg.json_output {
                 println!("{}", agg.to_json());
             } else {
-                print!("{}", agg.format_table());
+                term::print_bench_report(&agg);
             }
 
             if let Some(ref save_path) = cfg.save_baseline {
@@ -4410,7 +4413,7 @@ fn main() {
                         let deltas =
                             bench::compare_with_baseline_threshold(&agg, &baseline, threshold);
                         if !cfg.json_output {
-                            print!("\n{}", bench::format_deltas(&deltas));
+                            term::print_bench_deltas(&deltas);
                         }
                         if cfg.fail_on_regression_pct.is_some()
                             && deltas.iter().any(|d| d.regressed)
@@ -6028,22 +6031,7 @@ fn main() {
                         stats.disk_checks
                     );
                 } else {
-                    println!(
-                        "isurus cache stats: total_entries={} total_bytes={} rt_cache={}/{}B build_cache={}/{}B mod_cache={}/{}B ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
-                        stats.total_entries,
-                        stats.total_bytes,
-                        stats.rt_cache.entries,
-                        stats.rt_cache.bytes,
-                        stats.build_cache.entries,
-                        stats.build_cache.bytes,
-                        stats.mod_cache.entries,
-                        stats.mod_cache.bytes,
-                        stats.ast_hits,
-                        stats.ast_misses,
-                        stats.check_hits,
-                        stats.disk_ifaces,
-                        stats.disk_checks
-                    );
+                    term::print_cache_stats(&stats);
                 }
                 return;
             }

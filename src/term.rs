@@ -12,6 +12,7 @@
 //! - `NO_COLOR` (non-empty) or `TERM=dumb` disables ANSI colour escapes.
 //! - `CLICOLOR_FORCE` / `FORCE_COLOR` / `ISURUS_FORCE_COLOR` forces colour in rich mode.
 //! - `COLORTERM=truecolor|24bit` enables 24-bit TrueColor ocean gradients.
+//! - `ISURUS_THEME=ocean|black-ocean|mono` selects the terminal colour palette.
 //! - `COLUMNS` overrides detected terminal width (default 80).
 
 use crate::diag::Diagnostic;
@@ -44,6 +45,18 @@ const TC_AMBER: &str = "1;38;2;251;191;36";     // #FBBF24
 const TC_CORAL: &str = "1;38;2;248;113;113";    // #F87171
 const TC_SLATE: &str = "38;2;148;163;184";      // #94A3B8
 const TC_BRIGHT: &str = "1;38;2;241;245;249";   // #F1F5F9
+
+// 24-bit TrueColor Black Ocean (abyssal midnight + bioluminescent cyan) palette.
+const BO_GLOW: &str = "1;38;2;103;232;249";     // #67E8F9
+const BO_ABYSS: &str = "1;38;2;2;132;199";      // #0284C7
+const BO_MIDNIGHT: &str = "1;38;2;30;64;175";   // #1E40AF
+const BO_HADAL: &str = "1;38;2;49;46;129";      // #312E81
+const BO_NAVY: &str = "1;38;2;30;58;138";       // #1E3A8A
+const BO_SEAFOAM: &str = "1;38;2;16;185;129";   // #10B981
+const BO_AMBER: &str = "1;38;2;245;158;11";     // #F59E0B
+const BO_CRIMSON: &str = "1;38;2;239;68;68";    // #EF4444
+const BO_SLATE: &str = "38;2;100;116;139";      // #64748B
+const BO_SILVER: &str = "1;38;2;226;232;240";   // #E2E8F0
 
 /// Modern filled block wordmark (generated with `oh-my-logo --filled --block-font block` / ANSI Shadow).
 const BANNER_BLOCK: &[&str] = &[
@@ -96,10 +109,41 @@ enum Tone {
     Bold,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Theme {
+    Ocean,
+    BlackOcean,
+    Mono,
+}
+
+impl Theme {
+    fn from_env() -> Self {
+        match std::env::var("ISURUS_THEME")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "black-ocean" | "blackocean" | "abyss" | "dark" => Theme::BlackOcean,
+            "mono" | "monochrome" => Theme::Mono,
+            _ => Theme::Ocean,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Theme::Ocean => "ocean",
+            Theme::BlackOcean => "black-ocean",
+            Theme::Mono => "mono",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Style {
     rich: bool,
     color: ColorMode,
+    theme: Theme,
     unicode: bool,
     width: usize,
 }
@@ -124,37 +168,68 @@ impl Style {
         } else {
             ColorMode::Ansi16
         };
+        let theme = Theme::from_env();
         let unicode = rich && !dumb && !set("ISURUS_ASCII") && is_unicode_env();
         let width = detect_terminal_width(is_terminal, fd);
         Style {
             rich,
             color,
+            theme,
             unicode,
             width,
         }
     }
 
+    fn rule(self, width: usize) -> String {
+        let ch = if self.unicode { "─" } else { "-" };
+        self.paint(Tone::Muted, &ch.repeat(width))
+    }
+
     fn paint(self, tone: Tone, text: &str) -> String {
-        let code = match (self.color, tone) {
-            (ColorMode::None, _) => return text.to_string(),
-            (ColorMode::TrueColor, Tone::BrandTop) => TC_SKY,
-            (ColorMode::TrueColor, Tone::BrandMid) => TC_CYAN,
-            (ColorMode::TrueColor, Tone::BrandBot) => TC_AZURE,
-            (ColorMode::TrueColor, Tone::BrandDeep) => TC_INDIGO,
-            (ColorMode::TrueColor, Tone::Accent) => TC_CYAN,
-            (ColorMode::TrueColor, Tone::Primary) => TC_DEEP,
-            (ColorMode::TrueColor, Tone::Success) => TC_EMERALD,
-            (ColorMode::TrueColor, Tone::Warning) => TC_AMBER,
-            (ColorMode::TrueColor, Tone::Error) => TC_CORAL,
-            (ColorMode::TrueColor, Tone::Muted) => TC_SLATE,
-            (ColorMode::TrueColor, Tone::Bold) => TC_BRIGHT,
-            (ColorMode::Ansi16, Tone::BrandTop | Tone::BrandMid | Tone::Accent) => ANSI_BOLD_CYAN,
-            (ColorMode::Ansi16, Tone::BrandBot | Tone::BrandDeep | Tone::Primary) => ANSI_BLUE,
-            (ColorMode::Ansi16, Tone::Success) => ANSI_GREEN,
-            (ColorMode::Ansi16, Tone::Warning) => ANSI_YELLOW,
-            (ColorMode::Ansi16, Tone::Error) => ANSI_RED,
-            (ColorMode::Ansi16, Tone::Muted) => ANSI_DIM,
-            (ColorMode::Ansi16, Tone::Bold) => ANSI_WHITE_BOLD,
+        if self.color == ColorMode::None {
+            return text.to_string();
+        }
+        if self.theme == Theme::Mono {
+            let code = match tone {
+                Tone::Muted => ANSI_DIM,
+                Tone::BrandTop | Tone::BrandMid | Tone::Accent | Tone::Bold | Tone::Error => {
+                    ANSI_WHITE_BOLD
+                }
+                _ => return text.to_string(),
+            };
+            return format!("\x1b[{code}m{text}\x1b[0m");
+        }
+        let code = match (self.color, self.theme, tone) {
+            (ColorMode::None, _, _) => return text.to_string(),
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::BrandTop) => BO_GLOW,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::BrandMid) => BO_ABYSS,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::BrandBot) => BO_MIDNIGHT,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::BrandDeep) => BO_HADAL,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Accent) => BO_GLOW,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Primary) => BO_NAVY,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Success) => BO_SEAFOAM,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Warning) => BO_AMBER,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Error) => BO_CRIMSON,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Muted) => BO_SLATE,
+            (ColorMode::TrueColor, Theme::BlackOcean, Tone::Bold) => BO_SILVER,
+            (ColorMode::TrueColor, _, Tone::BrandTop) => TC_SKY,
+            (ColorMode::TrueColor, _, Tone::BrandMid) => TC_CYAN,
+            (ColorMode::TrueColor, _, Tone::BrandBot) => TC_AZURE,
+            (ColorMode::TrueColor, _, Tone::BrandDeep) => TC_INDIGO,
+            (ColorMode::TrueColor, _, Tone::Accent) => TC_CYAN,
+            (ColorMode::TrueColor, _, Tone::Primary) => TC_DEEP,
+            (ColorMode::TrueColor, _, Tone::Success) => TC_EMERALD,
+            (ColorMode::TrueColor, _, Tone::Warning) => TC_AMBER,
+            (ColorMode::TrueColor, _, Tone::Error) => TC_CORAL,
+            (ColorMode::TrueColor, _, Tone::Muted) => TC_SLATE,
+            (ColorMode::TrueColor, _, Tone::Bold) => TC_BRIGHT,
+            (ColorMode::Ansi16, _, Tone::BrandTop | Tone::BrandMid | Tone::Accent) => ANSI_BOLD_CYAN,
+            (ColorMode::Ansi16, _, Tone::BrandBot | Tone::BrandDeep | Tone::Primary) => ANSI_BLUE,
+            (ColorMode::Ansi16, _, Tone::Success) => ANSI_GREEN,
+            (ColorMode::Ansi16, _, Tone::Warning) => ANSI_YELLOW,
+            (ColorMode::Ansi16, _, Tone::Error) => ANSI_RED,
+            (ColorMode::Ansi16, _, Tone::Muted) => ANSI_DIM,
+            (ColorMode::Ansi16, _, Tone::Bold) => ANSI_WHITE_BOLD,
         };
         format!("\x1b[{code}m{text}\x1b[0m")
     }
@@ -285,18 +360,23 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Interpolates a 3-stop ocean RGB gradient: `#38BDF8` -> `#0EA5E9` -> `#6366F1`.
-fn ocean_rgb(t: f64) -> (u8, u8, u8) {
+/// Interpolates a 3-stop RGB gradient for the active theme.
+fn banner_rgb(theme: Theme, t: f64) -> (u8, u8, u8) {
     let t = t.clamp(0.0, 1.0);
     let lerp = |a: u8, b: u8, u: f64| -> u8 {
         ((a as f64) + ((b as f64) - (a as f64)) * u).round() as u8
     };
+    let (c0, c1, c2) = match theme {
+        Theme::Ocean => ((56, 189, 248), (14, 165, 233), (99, 102, 241)),
+        Theme::BlackOcean => ((30, 58, 138), (2, 132, 199), (103, 232, 249)),
+        Theme::Mono => ((226, 232, 240), (148, 163, 184), (100, 116, 139)),
+    };
     if t <= 0.5 {
         let u = t * 2.0;
-        (lerp(56, 14, u), lerp(189, 165, u), lerp(248, 233, u))
+        (lerp(c0.0, c1.0, u), lerp(c0.1, c1.1, u), lerp(c0.2, c1.2, u))
     } else {
         let u = (t - 0.5) * 2.0;
-        (lerp(14, 99, u), lerp(165, 102, u), lerp(233, 241, u))
+        (lerp(c1.0, c2.0, u), lerp(c1.1, c2.1, u), lerp(c1.2, c2.2, u))
     }
 }
 
@@ -329,7 +409,7 @@ fn paint_banner_lines(lines: &[&str], version: &str, style: Style) -> String {
                     } else {
                         let t = (col as f64 / max_cols as f64) * 0.75
                             + (row as f64 / max_rows as f64) * 0.25;
-                        let (r, g, b) = ocean_rgb(t);
+                        let (r, g, b) = banner_rgb(style.theme, t);
                         out.push_str(&format!("\x1b[38;2;{r};{g};{b}m{ch}"));
                     }
                 }
@@ -454,6 +534,11 @@ pub fn eprint_help_footer() {
         style.paint(Tone::Muted, "Force rich terminal UI or plain script output")
     );
     eprintln!(
+        "  {}  {}",
+        style.paint(Tone::Bold, "ISURUS_THEME=ocean|black-ocean|mono"),
+        style.paint(Tone::Muted, "Select terminal colour theme (default: ocean)")
+    );
+    eprintln!(
         "  {}                 {}",
         style.paint(Tone::Bold, "NO_COLOR=1"),
         style.paint(Tone::Muted, "Disable ANSI colour output")
@@ -489,7 +574,7 @@ fn render_version_rich(version: &str, git_sha: &str, build_date: &str, style: St
         ("Commit", git_sha.to_string()),
         ("Built", build_date.to_string()),
         ("Host", target),
-        ("Display", format!("rich ({}, {} cols)", color_label, style.width)),
+        ("Display", format!("rich ({}, {}, {} cols)", color_label, style.theme.label(), style.width)),
     ];
     for (k, v) in rows {
         out.push_str(&format!(
@@ -1040,7 +1125,8 @@ fn render_bar_with_time(
     let filled = clamped * bar_width / total;
     let pct = clamped * 100 / total;
     let tone = if passed == total { Tone::Success } else { Tone::Error };
-    let bar = format!("{}{}", "#".repeat(filled), "-".repeat(bar_width - filled));
+    let (fill_ch, empty_ch) = if style.unicode { ("█", "░") } else { ("#", "-") };
+    let bar = format!("{}{}", fill_ch.repeat(filled), empty_ch.repeat(bar_width - filled));
     let base = format!(
         "[{}] {}/{} passed ({}%)",
         style.paint(tone, &bar),
@@ -1089,6 +1175,370 @@ fn char_width(c: char) -> usize {
     }
 }
 
+
+/// Formats a nanosecond measurement into a compact human-readable string.
+fn format_ns(ns: f64) -> String {
+    if ns >= 1_000_000_000.0 {
+        format!("{:.2}s", ns / 1_000_000_000.0)
+    } else if ns >= 1_000_000.0 {
+        format!("{:.2}ms", ns / 1_000_000.0)
+    } else if ns >= 1_000.0 {
+        format!("{:.2}us", ns / 1_000.0)
+    } else {
+        format!("{:.2}ns", ns)
+    }
+}
+
+/// Prints a unified diff with semantic line colouring on TTY, or verbatim when piped.
+pub fn print_unified_diff(diff: &str) {
+    let style = Style::detect(std::io::stdout().is_terminal(), 1);
+    if !style.rich {
+        print!("{diff}");
+        return;
+    }
+    print!("{}", render_unified_diff(diff, style));
+}
+
+fn render_unified_diff(diff: &str, style: Style) -> String {
+    let mut out = String::new();
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for line in diff.lines() {
+        if line.starts_with("--- ") || line.starts_with("+++ ") {
+            out.push_str(&style.paint(Tone::Bold, line));
+        } else if line.starts_with("@@ ") {
+            out.push_str(&style.paint(Tone::Accent, line));
+        } else if line.starts_with('+') {
+            added += 1;
+            out.push_str(&style.paint(Tone::Success, line));
+        } else if line.starts_with('-') {
+            removed += 1;
+            out.push_str(&style.paint(Tone::Error, line));
+        } else {
+            out.push_str(&style.paint(Tone::Muted, line));
+        }
+        out.push('\n');
+    }
+    if added > 0 || removed > 0 {
+        out.push_str(&format!(
+            "  {} {} {}\n",
+            style.paint(Tone::Success, &format!("+{added}")),
+            style.paint(Tone::Error, &format!("-{removed}")),
+            style.paint(Tone::Muted, "lines")
+        ));
+    }
+    out
+}
+
+/// Prints a benchmark report with relative visual bars on TTY, or exact plain table when piped.
+pub fn print_bench_report(report: &crate::bench::BaselineReport) {
+    let style = Style::detect(std::io::stdout().is_terminal(), 1);
+    if !style.rich {
+        print!("{}", report.format_table());
+        return;
+    }
+    print!("{}", render_bench_report(report, style));
+}
+
+fn render_bench_report(report: &crate::bench::BaselineReport, style: Style) -> String {
+    if report.benchmarks.is_empty() {
+        return format!("{}\n", style.paint(Tone::Muted, "No benchmarks found."));
+    }
+    let name_w = report
+        .benchmarks
+        .iter()
+        .map(|b| b.name.len())
+        .max()
+        .unwrap_or(9)
+        .clamp(9, 28);
+    let max_mean = report
+        .benchmarks
+        .iter()
+        .map(|b| b.stats.mean_ns)
+        .fold(0.0_f64, f64::max)
+        .max(1e-9);
+    let min_mean = report
+        .benchmarks
+        .iter()
+        .map(|b| b.stats.mean_ns)
+        .fold(f64::INFINITY, f64::min);
+    let bar_w = 12usize;
+    let (fill_ch, empty_ch) = if style.unicode { ("█", "░") } else { ("#", "-") };
+    let rule_w = style.width.clamp(56, 108);
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{} {}\n",
+        style.paint(Tone::BrandTop, "Isurus Benchmarks"),
+        style.paint(Tone::Muted, &format!("({} cases)", report.benchmarks.len()))
+    ));
+    out.push_str(&style.rule(rule_w));
+    out.push('\n');
+    out.push_str(&format!(
+        "  {}  {}  {}  {}  {}  {}\n",
+        style.paint(Tone::Muted, &format!("{:<name_w$}", "BENCHMARK")),
+        style.paint(Tone::Muted, &format!("{:>10}", "MEDIAN")),
+        style.paint(Tone::Muted, &format!("{:>10}", "MEAN")),
+        style.paint(Tone::Muted, &format!("{:>10}", "P95")),
+        style.paint(Tone::Muted, &format!("{:>11}", "OPS/S")),
+        style.paint(Tone::Muted, "REL")
+    ));
+
+    for b in &report.benchmarks {
+        let s = &b.stats;
+        let ratio = (s.mean_ns / max_mean).clamp(0.0, 1.0);
+        let filled = ((ratio * bar_w as f64).round() as usize).clamp(1, bar_w);
+        let bar_str = format!("{}{}", fill_ch.repeat(filled), empty_ch.repeat(bar_w - filled));
+        let bar_tone = if (s.mean_ns - min_mean).abs() < 1e-6 {
+            Tone::Success
+        } else if ratio >= 0.85 {
+            Tone::Warning
+        } else {
+            Tone::Accent
+        };
+        let label = truncate_str(&b.name, name_w);
+        out.push_str(&format!(
+            "  {}  {}  {}  {}  {}  {}\n",
+            style.paint(Tone::Bold, &format!("{label:<name_w$}")),
+            style.paint(Tone::Accent, &format!("{:>10}", format_ns(s.median_ns))),
+            format!("{:>10}", format_ns(s.mean_ns)),
+            style.paint(Tone::Muted, &format!("{:>10}", format_ns(s.p95_ns))),
+            style.paint(Tone::Success, &format!("{:>11.0}", s.ops_per_sec)),
+            style.paint(bar_tone, &bar_str)
+        ));
+    }
+    out.push_str(&style.rule(rule_w));
+    out.push('\n');
+    out
+}
+
+/// Prints baseline benchmark comparison deltas with regression highlighting on TTY.
+pub fn print_bench_deltas(deltas: &[crate::bench::BenchDelta]) {
+    let style = Style::detect(std::io::stdout().is_terminal(), 1);
+    if !style.rich {
+        print!("\n{}", crate::bench::format_deltas(deltas));
+        return;
+    }
+    print!("\n{}", render_bench_deltas(deltas, style));
+}
+
+fn render_bench_deltas(deltas: &[crate::bench::BenchDelta], style: Style) -> String {
+    if deltas.is_empty() {
+        return format!("{}\n", style.paint(Tone::Muted, "No overlapping benchmarks to compare."));
+    }
+    let name_w = deltas
+        .iter()
+        .map(|d| d.name.len())
+        .max()
+        .unwrap_or(9)
+        .clamp(9, 28);
+    let rule_w = style.width.clamp(56, 108);
+    let mut out = String::new();
+    out.push_str(&format!("{}\n", style.paint(Tone::BrandTop, "Baseline Comparison")));
+    out.push_str(&style.rule(rule_w));
+    out.push('\n');
+    out.push_str(&format!(
+        "  {}  {}  {}  {}  {}  {}\n",
+        style.paint(Tone::Muted, &format!("{:<name_w$}", "BENCHMARK")),
+        style.paint(Tone::Muted, &format!("{:>10}", "BASELINE")),
+        style.paint(Tone::Muted, &format!("{:>10}", "CURRENT")),
+        style.paint(Tone::Muted, &format!("{:>9}", "DELTA")),
+        style.paint(Tone::Muted, &format!("{:>7}", "SPEEDUP")),
+        style.paint(Tone::Muted, "STATUS")
+    ));
+    for d in deltas {
+        let (status, tone) = if d.regressed {
+            ("[REGRESSED]", Tone::Error)
+        } else if d.pct_change < -1.0 {
+            ("[FASTER]", Tone::Success)
+        } else {
+            ("[OK]", Tone::Muted)
+        };
+        let label = truncate_str(&d.name, name_w);
+        out.push_str(&format!(
+            "  {}  {}  {}  {}  {}  {}\n",
+            style.paint(Tone::Bold, &format!("{label:<name_w$}")),
+            style.paint(Tone::Muted, &format!("{:>10}", format_ns(d.baseline_mean_ns))),
+            format!("{:>10}", format_ns(d.current_mean_ns)),
+            style.paint(tone, &format!("{:>+8.2}%", d.pct_change)),
+            style.paint(Tone::Accent, &format!("{:>6.2}x", d.speedup)),
+            style.paint(tone, status)
+        ));
+    }
+    out.push_str(&style.rule(rule_w));
+    out.push('\n');
+    out
+}
+
+/// Prints `isurus cache stats` as a structured dashboard on TTY, or exact legacy line when piped.
+pub fn print_cache_stats(stats: &crate::cache::CacheStats) {
+    let style = Style::detect(std::io::stdout().is_terminal(), 1);
+    if !style.rich {
+        println!(
+            "isurus cache stats: total_entries={} total_bytes={} rt_cache={}/{}B build_cache={}/{}B mod_cache={}/{}B ast_hits={} ast_misses={} check_hits={} disk_ifaces={} disk_checks={}",
+            stats.total_entries,
+            stats.total_bytes,
+            stats.rt_cache.entries,
+            stats.rt_cache.bytes,
+            stats.build_cache.entries,
+            stats.build_cache.bytes,
+            stats.mod_cache.entries,
+            stats.mod_cache.bytes,
+            stats.ast_hits,
+            stats.ast_misses,
+            stats.check_hits,
+            stats.disk_ifaces,
+            stats.disk_checks
+        );
+        return;
+    }
+    print!("{}", render_cache_stats(stats, style));
+}
+
+fn render_cache_stats(stats: &crate::cache::CacheStats, style: Style) -> String {
+    let rule_w = style.width.clamp(48, 84);
+    let (fill_ch, empty_ch) = if style.unicode { ("█", "░") } else { ("#", "-") };
+    let bar_w = 16usize;
+    let total_b = stats.total_bytes.max(1) as f64;
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{} {}\n",
+        style.paint(Tone::BrandTop, "Isurus Cache"),
+        style.paint(
+            Tone::Muted,
+            &format!(
+                "({} entries, {})",
+                stats.total_entries,
+                format_bytes(stats.total_bytes)
+            )
+        )
+    ));
+    out.push_str(&style.rule(rule_w));
+    out.push('\n');
+    out.push_str(&format!(
+        "  {}  {}  {}  {}\n",
+        style.paint(Tone::Muted, &format!("{:<14}", "BUCKET")),
+        style.paint(Tone::Muted, &format!("{:>8}", "ENTRIES")),
+        style.paint(Tone::Muted, &format!("{:>10}", "SIZE")),
+        style.paint(Tone::Muted, "SHARE")
+    ));
+    let buckets = [
+        ("rt_cache", stats.rt_cache.entries, stats.rt_cache.bytes),
+        ("build_cache", stats.build_cache.entries, stats.build_cache.bytes),
+        ("mod_cache", stats.mod_cache.entries, stats.mod_cache.bytes),
+    ];
+    for (name, entries, bytes) in buckets {
+        let filled = if stats.total_bytes == 0 {
+            0
+        } else {
+            ((bytes as f64 / total_b) * bar_w as f64).round() as usize
+        }
+        .min(bar_w);
+        let pct = if stats.total_bytes == 0 {
+            0
+        } else {
+            ((bytes as f64 / total_b) * 100.0).round() as usize
+        };
+        let bar = format!("{}{}", fill_ch.repeat(filled), empty_ch.repeat(bar_w - filled));
+        out.push_str(&format!(
+            "  {}  {}  {}  {} {}\n",
+            style.paint(Tone::Bold, &format!("{name:<14}")),
+            format!("{entries:>8}"),
+            style.paint(Tone::Accent, &format!("{:>10}", format_bytes(bytes))),
+            style.paint(Tone::Primary, &bar),
+            style.paint(Tone::Muted, &format!("{pct:>3}%"))
+        ));
+    }
+    out.push_str(&style.rule(rule_w));
+    out.push('\n');
+    let ast_total = stats.ast_hits + stats.ast_misses;
+    let hit_pct = if ast_total == 0 {
+        0
+    } else {
+        stats.ast_hits * 100 / ast_total
+    };
+    out.push_str(&format!(
+        "  {} {} hits / {} misses ({}%)   {} {}   {} {}/{}\n",
+        style.paint(Tone::Muted, "AST:"),
+        style.paint(Tone::Success, &stats.ast_hits.to_string()),
+        stats.ast_misses,
+        hit_pct,
+        style.paint(Tone::Muted, "Check hits:"),
+        style.paint(Tone::Accent, &stats.check_hits.to_string()),
+        style.paint(Tone::Muted, "Disk ifaces/checks:"),
+        stats.disk_ifaces,
+        stats.disk_checks
+    ));
+    out
+}
+
+/// Lightweight zero-dependency TTY spinner for long-running CLI tasks.
+/// Completely silent when stderr is piped or `ISURUS_DISPLAY=plain`.
+pub struct Spinner {
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Spinner {
+    /// Starts a spinner on interactive rich stderr; returns a no-op handle otherwise.
+    pub fn start(label: &str) -> Self {
+        let is_tty = std::io::stderr().is_terminal();
+        let style = Style::detect(is_tty, 2);
+        if !is_tty || !style.rich {
+            return Spinner {
+                stop: None,
+                handle: None,
+            };
+        }
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&stop);
+        let msg = label.to_string();
+        let handle = std::thread::spawn(move || {
+            use std::io::Write;
+            let frames: &[&str] = if style.unicode {
+                &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            } else {
+                &["|", "/", "-", "\\"]
+            };
+            let mut idx = 0usize;
+            while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                let frame = style.paint(Tone::Accent, frames[idx % frames.len()]);
+                let _ = write!(std::io::stderr(), "\r  {frame} {}", style.paint(Tone::Muted, &msg));
+                let _ = std::io::stderr().flush();
+                idx = idx.wrapping_add(1);
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            let _ = write!(std::io::stderr(), "\r\x1b[2K");
+            let _ = std::io::stderr().flush();
+        });
+        Spinner {
+            stop: Some(stop),
+            handle: Some(handle),
+        }
+    }
+
+    /// Stops the spinner and clears its line.
+    pub fn finish(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
+        if let Some(flag) = self.stop.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1096,6 +1546,7 @@ mod tests {
     const ASCII_WIDE: Style = Style {
         rich: true,
         color: ColorMode::None,
+        theme: Theme::Ocean,
         unicode: false,
         width: 80,
     };
@@ -1103,6 +1554,7 @@ mod tests {
     const UNICODE_WIDE: Style = Style {
         rich: true,
         color: ColorMode::None,
+        theme: Theme::Ocean,
         unicode: true,
         width: 80,
     };
@@ -1110,6 +1562,7 @@ mod tests {
     const UNICODE_COMPACT: Style = Style {
         rich: true,
         color: ColorMode::None,
+        theme: Theme::Ocean,
         unicode: true,
         width: 48,
     };
@@ -1117,6 +1570,7 @@ mod tests {
     const ASCII_MINI: Style = Style {
         rich: true,
         color: ColorMode::None,
+        theme: Theme::Ocean,
         unicode: false,
         width: 36,
     };
@@ -1124,6 +1578,7 @@ mod tests {
     const TRUECOLOR_WIDE: Style = Style {
         rich: true,
         color: ColorMode::TrueColor,
+        theme: Theme::Ocean,
         unicode: true,
         width: 80,
     };
@@ -1283,5 +1738,105 @@ mod tests {
         assert!(out.contains("abc1234"), "{out}");
         assert!(out.contains("2026-12-27"), "{out}");
         assert!(out.contains("80 cols"), "{out}");
+    }
+
+    #[test]
+    fn black_ocean_and_mono_themes_render_distinct_palettes() {
+        let bo = Style {
+            rich: true,
+            color: ColorMode::TrueColor,
+            theme: Theme::BlackOcean,
+            unicode: true,
+            width: 80,
+        };
+        let mono = Style {
+            rich: true,
+            color: ColorMode::TrueColor,
+            theme: Theme::Mono,
+            unicode: true,
+            width: 80,
+        };
+        let ocean_banner = render_banner("3.5.0", TRUECOLOR_WIDE);
+        let bo_banner = render_banner("3.5.0", bo);
+        let mono_banner = render_banner("3.5.0", mono);
+        assert_ne!(ocean_banner, bo_banner);
+        assert_ne!(bo_banner, mono_banner);
+        assert!(bo_banner.contains("\x1b[38;2;"), "{bo_banner}");
+        assert!(render_version_rich("3.5.0", "abc", "2026-12-27", bo).contains("black-ocean"));
+    }
+
+    #[test]
+    fn unified_diff_renders_counts_and_colors() {
+        let diff = "--- a.isr\n+++ a.isr\n@@ -1,2 +1,2 @@\n mod a\n-let x = 1\n+let x = 2\n";
+        let plain = render_unified_diff(diff, ASCII_WIDE);
+        assert!(plain.contains("+1 -1 lines"), "{plain}");
+        let colored = render_unified_diff(diff, TRUECOLOR_WIDE);
+        assert!(colored.contains("\x1b["), "{colored}");
+    }
+
+    #[test]
+    fn unicode_progress_bar_uses_block_glyphs() {
+        let bar = render_bar_with_time(2, 4, None, UNICODE_WIDE);
+        assert!(bar.contains("█") && bar.contains("░"), "{bar}");
+        assert!(bar.contains("(50%)"), "{bar}");
+    }
+
+    #[test]
+    fn bench_report_and_cache_stats_render_cleanly() {
+        let report = crate::bench::BaselineReport {
+            version: 1,
+            benchmarks: vec![
+                crate::bench::BenchResult {
+                    name: "fast_op".to_string(),
+                    samples_ns: vec![100.0],
+                    stats: crate::bench::BenchStats {
+                        iters_per_sample: 1000,
+                        min_ns: 95.0,
+                        max_ns: 105.0,
+                        mean_ns: 100.0,
+                        median_ns: 100.0,
+                        stddev_ns: 1.0,
+                        p95_ns: 104.0,
+                        p99_ns: 105.0,
+                        ops_per_sec: 10_000_000.0,
+                    },
+                },
+                crate::bench::BenchResult {
+                    name: "slow_op".to_string(),
+                    samples_ns: vec![2000.0],
+                    stats: crate::bench::BenchStats {
+                        iters_per_sample: 100,
+                        min_ns: 1900.0,
+                        max_ns: 2100.0,
+                        mean_ns: 2000.0,
+                        median_ns: 2000.0,
+                        stddev_ns: 10.0,
+                        p95_ns: 2080.0,
+                        p99_ns: 2100.0,
+                        ops_per_sec: 500_000.0,
+                    },
+                },
+            ],
+        };
+        let out = render_bench_report(&report, UNICODE_WIDE);
+        assert!(out.contains("Isurus Benchmarks (2 cases)"), "{out}");
+        assert!(out.contains("fast_op") && out.contains("slow_op"), "{out}");
+        assert!(out.contains("█"), "{out}");
+
+        let stats = crate::cache::CacheStats {
+            total_entries: 10,
+            total_bytes: 20480,
+            rt_cache: crate::cache::CacheDirStats { entries: 2, bytes: 4096 },
+            build_cache: crate::cache::CacheDirStats { entries: 5, bytes: 12288 },
+            mod_cache: crate::cache::CacheDirStats { entries: 3, bytes: 4096 },
+            ast_hits: 8,
+            ast_misses: 2,
+            check_hits: 6,
+            disk_ifaces: 3,
+            disk_checks: 4,
+        };
+        let c_out = render_cache_stats(&stats, UNICODE_WIDE);
+        assert!(c_out.contains("Isurus Cache (10 entries, 20.0 KiB)"), "{c_out}");
+        assert!(c_out.contains("80%"), "{c_out}");
     }
 }
