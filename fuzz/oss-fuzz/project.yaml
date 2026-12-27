@@ -1,0 +1,11 @@
+homepage: "https://github.com/benthica/isurus"
+language: c
+primary_contact: "security@benthica.dev"
+main_repo: "https://github.com/benthica/isurus.git"
+fuzzing_engines:
+  - libfuzzer
+  - afl
+  - honggfuzz
+sanitizers:
+  - address
+  - undefined
