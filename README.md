@@ -271,6 +271,22 @@ Strings are the weak spot: appending is about 4 times slower than C, and Rust's 
 
 First-class `extern "C"` FFI runs at **0.92x–0.97x native C99** ([report](bench/WAVE16_FFI_BENCHMARK.md)), and the C10K `epoll` server sustains **219,555.8 req/s** while holding 10,000 idle sockets and **81,603.3 req/s** over live TLS 1.3 ([C10K report](bench/WAVE16_C10K_BENCHMARK.md), [soak report](bench/PRODUCTION_SOAK_REPORT.md)).
 
+### Incremental C99 builds and simulation benchmark
+
+Multi-module builds emit per-module `<module>.h` / `<module>.c` units, hash signatures (`sig_hash`) and bodies (`body_hash`) with SHA-256, cache `.o` files under `.isurus-cache/obj/<profile>/`, compile dirty modules in parallel, and auto-detect fast linkers (`mold`, `lld`). Release builds emit `static inline` for small pure leaf helpers, `restrict` on provably non-aliasing parameters, cold trap/clone slow paths, and `-O3 -fno-semantic-interposition` (plus optional Clang `-flto=thin` via `ISURUS_LTO=thin`).
+
+On the deterministic 2D physics + offscreen framebuffer suite ([`bench/run_bench.sh`](bench/run_bench.sh), 5 campaigns, verified checksum `1338917343`, median of 5 runs on Linux x86_64; full tables in [RESULTS.md](bench/RESULTS.md) and [BASELINE.md](bench/BASELINE.md)):
+
+| Metric | Isurus Before | Isurus After | Rust | C99 |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh dev build (ms) | 367.6 | 346.5 | 205.7 | 119.2 |
+| Incremental dev, 1-line body edit (ms) | 370.0 | **121.4** (3.05x) | 112.9 | 40.9 |
+| Fresh release build (ms) | 555.6 | 407.1 (1.36x) | 282.6 | 194.1 |
+| Incremental release, 1-line body edit (ms) | 558.4 | **133.9** (4.17x) | 246.1 | 52.0 |
+| Five campaigns, release (ms) | 211.71 | 212.13 | 113.67 | 119.56 |
+| Uncapped offscreen FPS, release | 5,668.0 | 5,656.9 | 10,556.7 | 10,036.7 |
+| Peak RAM (MiB) | 6.62 | 6.62 | 6.62 | 6.62 |
+
 ## Learn more
 
 - [Getting started](https://benthica.github.io/isurus/getting-started) and [tutorial](https://benthica.github.io/isurus/tutorial)
