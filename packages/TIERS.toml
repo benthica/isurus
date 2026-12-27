@@ -508,6 +508,10 @@ used_by = "examples/api_web_edge_kit/isurus.toml"
 defects = "none-known"
 
 [[package]]
+name = "s3_client"
+tier = "experimental"
+
+[[package]]
 name = "sbom_manifest"
 tier = "experimental"
 
