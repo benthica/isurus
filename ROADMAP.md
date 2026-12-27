@@ -561,7 +561,7 @@ All Wave 16–17 production parity tracks have shipped in **`v3.3.0`**:
 - `[x]` **Async I/O C10K+ Reactor, Live HTTP/2 & Live TLS 1.3 (PR #194–#196, #198)**: `epoll`/`kqueue`/`WSAPoll` (`219.5k req/s` @ 10K idle), Live H2/TLS 1.3 (`81.6k req/s`), WS/SSE hub, zero-drop graceful shutdown, zero-leak soak + fault injection.
 - `[x]` **DX, Native DAP Debugger & Pure-Rust WASM/WASI (PR #193)**: `fmt`, `doc`, `bench`, `dap`, GDB/LLDB Pretty Printers v2, `wasm32-wasi`/`wasm32-browser` + offline Playground.
 - `[x]` **Ecosystem, Multi-Package Workspaces & Cross-Compilation (PR #192, #198)**: `isurus build --workspace`, 9 cross-compile target aliases + Managed Zig 0.13.0, 6 ML-DSA-65 signed core packages.
-- `[x]` **Crypto Audit Hardening & Cross-Language Parity (PR #198)**: RFC 9106 `ISURUS_ARGON2_ID` default + `docs/CRYPTO_AUDIT_PACKAGE.md`, 5-workload `bench/CROSS_LANG.md` (`str_len` 0.69x Rust, `collatz` 1.02x C99).
+- `[x]` **Crypto Audit Hardening & Cross-Language Parity (PR #198)**: RFC 9106 `ISURUS_ARGON2_ID` default + `docs/CRYPTO_AUDIT_PACKAGE.md`, 5-workload `bench/CROSS_LANG.md` (`collatz` 1.02x C99; the original `str_len` figure was withdrawn as not comparing equal work).
 
 ## Main-Product Readiness Roadmap (Post-`v3.2.0` Archive)
 

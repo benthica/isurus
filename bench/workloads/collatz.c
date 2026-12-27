@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -13,9 +14,9 @@ static int64_t collatz_steps(int64_t start) {
 
 int main(void) {
     int64_t total = 0;
-    for (int64_t i = 1; i <= 200000; i++) {
+    for (int64_t i = 1; i <= 5000000; i++) {
         total += collatz_steps(i);
     }
-    printf("%lld\n", (long long)total);
+    printf("%" PRId64 "\n", total);
     return 0;
 }

@@ -1,4 +1,4 @@
-﻿#include <cstdint>
+#include <cstdint>
 #include <iostream>
 
 static int64_t collatz_steps(int64_t start) {
@@ -13,7 +13,7 @@ static int64_t collatz_steps(int64_t start) {
 
 int main() {
     int64_t total = 0;
-    for (int64_t i = 1; i <= 200000; i++) {
+    for (int64_t i = 1; i <= 5000000; i++) {
         total += collatz_steps(i);
     }
     std::cout << total << '\n';

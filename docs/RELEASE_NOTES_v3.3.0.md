@@ -30,3 +30,4 @@
 ### 5. Crypto Audit Hardening & Cross-Language Performance (PR #198)
 - Upgraded `ISURUS_ARGON2_DEFAULT_ALG` to RFC 9106 / OWASP-recommended **`ISURUS_ARGON2_ID`** (64 MiB, 3 passes, 1 lane; 54/54 KAT assertions under strict C99 & ASan+UBSan) and published [`docs/CRYPTO_AUDIT_PACKAGE.md`](CRYPTO_AUDIT_PACKAGE.md).
 - Updated 5-workload cross-language benchmark (`bench/CROSS_LANG.md`, `-O2`): `str_len` **`0.69x` Rust / `0.12x` C99**, `str_concat` **`0.95x` Rust / `1.00x` C99**, `collatz` **`1.02x` C99 / `1.25x` Rust**, with `17–22 KiB` binaries.
+  *(Correction: the `str_len` ratios did not compare equal work and that workload was removed; see the current `bench/CROSS_LANG.md`.)*
