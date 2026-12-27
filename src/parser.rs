@@ -3,7 +3,8 @@ use crate::diag::Diagnostic;
 use crate::lexer::{Token, TokenKind};
 
 pub fn parse_module(file: &str, tokens: &[Token]) -> Result<Module, Vec<Diagnostic>> {
-    let mut module = parse_surface(file, tokens)?;
+    let expanded = crate::macro_expand::expand_macros(file, tokens)?;
+    let mut module = parse_surface(file, &expanded)?;
     // Constants imported from other modules are resolved later, by the loader.
     let imports = Default::default();
     let complete = module.imports.is_empty();

@@ -88,6 +88,7 @@ pub enum TokenKind {
     Semi,
     Hash,
     At,
+    Dollar,
     Eof,
 }
 
@@ -656,6 +657,7 @@ pub fn tokenize_with_comments(
             ';' => Some(TokenKind::Semi),
             '#' => Some(TokenKind::Hash),
             '@' => Some(TokenKind::At),
+            '$' => Some(TokenKind::Dollar),
             _ => None,
         };
         if let Some(kind) = single {
