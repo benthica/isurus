@@ -248,6 +248,9 @@ jobs:
           "$ISURUS_BIN" test --no-manifest "packages/isurus_protobuf/test_protobuf.isr"
           "$ISURUS_BIN" test "packages/worker_scheduler/test_worker_scheduler.isr"
           "$ISURUS_BIN" test --no-manifest "packages/isurus_async_std/tests/async_std_test.isr"
+          "$ISURUS_BIN" test --manifest "packages/daemon_lifecycle/isurus.toml" # packages/daemon_lifecycle/src/main.isr
+          "$ISURUS_BIN" test --manifest "packages/ops_telemetry/isurus.toml" # packages/ops_telemetry/src/main.isr
+          "$ISURUS_BIN" test --manifest "packages/stream_guard/isurus.toml" # packages/stream_guard/src/main.isr
           "$ISURUS_BIN" test "packages/http_server/test_http_server.isr"
           "$ISURUS_BIN" test "packages/isurus_async_structured/src/test_isurus_async_structured.isr"
           "$ISURUS_BIN" test "packages/isurus_concurrency/src/test_isurus_concurrency.isr"

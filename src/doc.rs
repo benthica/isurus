@@ -29,6 +29,7 @@ impl DocFormat {
     }
 
     /// Canonical lowercase format name.
+    #[allow(dead_code)]
     pub fn as_str(&self) -> &'static str {
         match self {
             DocFormat::Markdown => "md",
@@ -433,6 +434,7 @@ fn build_fn_doc_item(
 /// Generate Markdown API documentation for a parsed Isurus module.
 ///
 /// Preserves full backward compatibility (includes private items by default).
+#[allow(dead_code)]
 pub fn generate_markdown(module: &Module, src: &str) -> String {
     generate_markdown_with_options(module, src, true)
 }
@@ -648,6 +650,7 @@ fn append_parsed_doc_md(out: &mut String, doc: &ParsedDoc) {
 }
 
 /// Generate structured JSON API documentation for a parsed Isurus module.
+#[allow(dead_code)]
 pub fn generate_json(module: &Module, src: &str) -> String {
     generate_json_with_options(module, src, true)
 }
@@ -838,6 +841,7 @@ fn write_item_json(out: &mut String, item: &DocItem) {
 }
 
 /// Generate a self-contained single-file HTML documentation page for one module.
+#[allow(dead_code)]
 pub fn generate_html_single(module: &Module, src: &str) -> String {
     generate_html_single_with_options(module, src, true)
 }
@@ -859,6 +863,7 @@ pub fn generate_html_single_with_options(
 }
 
 /// Generate a searchable multi-page static HTML documentation site.
+#[allow(dead_code)]
 pub fn generate_html_site(
     modules: &[(&Module, &str)],
     out_dir: &Path,

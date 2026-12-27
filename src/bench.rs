@@ -101,6 +101,7 @@ pub fn discover_benchmarks(module: &Module) -> Vec<String> {
 }
 
 /// Computes descriptive statistics for a slice of per-iteration timings (ns).
+#[allow(dead_code)]
 pub fn compute_stats(samples_ns: &[f64]) -> BenchStats {
     compute_stats_with_iters(samples_ns, 1)
 }
@@ -180,6 +181,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// Compares `current` against `baseline`, computing % change, speedup, and Welch's t-statistic.
+#[allow(dead_code)]
 pub fn compare_with_baseline(current: &BaselineReport, baseline: &BaselineReport) -> Vec<BenchDelta> {
     compare_with_baseline_threshold(current, baseline, 0.0)
 }
@@ -655,6 +657,7 @@ enum JsonVal {
     Array(Vec<JsonVal>),
     Str(String),
     Num(f64),
+    #[allow(dead_code)]
     Bool(bool),
     Null,
 }

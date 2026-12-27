@@ -769,6 +769,7 @@ fn split_top_level(s: &str, delim: char) -> Vec<&str> {
 // ============================================================================
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 struct SourceLineEntry {
     line: usize,
     fn_name: String,

@@ -21,10 +21,20 @@ Pure Isurus package providing:
 ## Verification
 
 ```bash
-ISURUS=/working_dir/c_aed82751ec56be34/repos/isurus/target/release/isurus
+ISURUS=isurus
 $ISURUS check --manifest isurus.toml
 $ISURUS audit --manifest isurus.toml
 $ISURUS test --manifest isurus.toml
 $ISURUS run --manifest isurus.toml
 bash scripts/soak_test.sh
 ```
+
+## API
+
+- `src/safe_telemetry.isr` — `emit_safe_event_json`, `emit_safe_event_with_secret`, `MetricsSnapshot`, `block_rate_bps`, `bucket_percentile_ms`, `make_replay_record`, `replay_record_to_json`
+- `src/sqlite_migrate.isr` — versioned `v0 -> v1 -> v2 -> v3` SQLite migrations with BLAKE2b checksum drift verification
+- `src/soak_workload.isr` — high-churn pure workload verifying `rc_live()` returns to baseline
+
+## Capabilities
+
+Library modules (`safe_telemetry.isr`, `sqlite_migrate.isr`, `soak_workload.isr`) are pure (`uses []`); `src/main.isr` requires `[IO]` (`[policy] allow = ["IO"]`, denying `FS.*`, `Net.*`, `Proc`, `Env`, `FFI`).
