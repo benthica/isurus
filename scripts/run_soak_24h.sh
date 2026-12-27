@@ -49,14 +49,16 @@ EOF
 echo "=== Isurus Production Soak Harness ==="
 echo "Duration: ${DURATION_SECS}s | Sample interval: ${SAMPLE_INTERVAL}s | Max RSS drift: ${MAX_RSS_DRIFT_PCT}%"
 
-python3 - "$TMPDIR_SOAK/soak_worker" "$DURATION_SECS" "$MAX_RSS_DRIFT_PCT" << 'PYEOF'
+python3 - "$TMPDIR_SOAK/soak_worker" "$DURATION_SECS" "$MAX_RSS_DRIFT_PCT" "$SAMPLE_INTERVAL" << 'PYEOF'
 import resource, subprocess, sys, time
 
 bin_path = sys.argv[1]
 duration = float(sys.argv[2])
 max_drift_pct = float(sys.argv[3])
+sample_interval = float(sys.argv[4])
 
 start = time.monotonic()
+last_sample = 0.0
 latencies_ms = []
 rss_samples = []
 errors = 0
@@ -68,8 +70,12 @@ while (time.monotonic() - start) < duration:
     latencies_ms.append(dt_ms)
     if res.returncode != 0:
         errors += 1
-    rss_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    rss_samples.append(rss_kb)
+    now = time.monotonic()
+    if not rss_samples or (now - last_sample) >= sample_interval:
+        raw_rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        rss_kb = (raw_rss / 1024.0) if sys.platform == "darwin" else float(raw_rss)
+        rss_samples.append(rss_kb)
+        last_sample = now
 
 latencies_ms.sort()
 n = len(latencies_ms)
@@ -85,6 +91,9 @@ print(f"Completed iterations: {n} | Errors: {errors}")
 print(f"Latency (ms): p50={p50:.2f}  p95={p95:.2f}  p99={p99:.2f}")
 print(f"Child Peak RSS (KB): start={first_rss}  end={last_rss}  drift={drift_pct:.2f}%")
 
+if n == 0:
+    print("FAIL: zero iterations completed during soak", file=sys.stderr)
+    sys.exit(1)
 if errors > 0:
     print("FAIL: non-zero error count during soak", file=sys.stderr)
     sys.exit(1)
