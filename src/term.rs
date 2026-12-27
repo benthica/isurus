@@ -1,4 +1,5 @@
-//! Terminal rendering for people: a source excerpt under each diagnostic and a test bar.
+//! Terminal rendering for people: ASCII banner, grouped CLI headings,
+//! a source excerpt under each diagnostic, and a test bar.
 //!
 //! Drawn with plain ASCII. Output that is piped or redirected stays exactly as
 //! `Diagnostic::format_human` writes it, so scripts and CI logs don't change.
@@ -11,10 +12,22 @@ const RED: &str = "1;31";
 const GREEN: &str = "1;32";
 const BLUE: &str = "1;34";
 const CYAN: &str = "36";
+const BOLD_CYAN: &str = "1;36";
+const DIM: &str = "2";
 
 /// Longest source excerpt shown, in characters.
 const MAX_EXCERPT: usize = 100;
 const BAR_WIDTH: usize = 30;
+
+const BANNER_LINES: &[&str] = &[
+    r"   ___  ___  _   _  ____   _   _  ___",
+    r"  |_ _|/ __|| | | ||  _ \ | | | |/ __|",
+    r"   | | \__ \| |_| || |_) || |_| |\__ \",
+    r"  |___||___/ \___/ |____/  \___/ |___/",
+];
+
+const BANNER_RULE: &str = "  -------------------------------------";
+const BANNER_TAGLINE: &str = "  Systems language * static capabilities * ISO C99";
 
 #[derive(Clone, Copy)]
 struct Style {
@@ -46,6 +59,46 @@ impl Style {
             text.to_string()
         }
     }
+}
+
+/// Renders the plain-ASCII Isurus logo banner with version and tagline.
+fn render_banner(version: &str, style: Style) -> String {
+    let mut out = String::new();
+    for (i, line) in BANNER_LINES.iter().enumerate() {
+        let colored = if i < 2 {
+            style.paint(BOLD_CYAN, line)
+        } else {
+            style.paint(BLUE, line)
+        };
+        out.push_str(&colored);
+        if i + 1 == BANNER_LINES.len() {
+            out.push_str("   ");
+            out.push_str(&style.paint(GREEN, &format!("v{version}")));
+        }
+        out.push('\n');
+    }
+    out.push_str(&style.paint(DIM, BANNER_RULE));
+    out.push('\n');
+    out.push_str(&style.paint(CYAN, BANNER_TAGLINE));
+    out
+}
+
+/// Prints the ASCII banner to stderr on interactive terminals (or when `ISURUS_DISPLAY=rich`).
+/// Falls back to a single-line header when piped so CI logs and scripts stay compact.
+pub fn eprint_banner(version: &str) {
+    let style = Style::detect(std::io::stderr().is_terminal());
+    if style.rich {
+        eprintln!("{}", render_banner(version, style));
+        eprintln!();
+    } else {
+        eprintln!("Isurus v{} -- Systems language (static capabilities, ISO C99)", version);
+    }
+}
+
+/// Prints a styled section heading for grouped CLI help output.
+pub fn eprint_section(title: &str) {
+    let style = Style::detect(std::io::stderr().is_terminal());
+    eprintln!("{}", style.paint(BOLD_CYAN, title));
 }
 
 /// Prints one diagnostic to stderr.
@@ -127,10 +180,12 @@ fn render_excerpt(line: &str, line_no: usize, col: usize, style: Style) -> Strin
 
 fn render_bar(passed: usize, total: usize, style: Style) -> String {
     // Rounds down, so the bar is full only when every test passed.
-    let filled = passed.min(total) * BAR_WIDTH / total;
+    let clamped = passed.min(total);
+    let filled = clamped * BAR_WIDTH / total;
+    let pct = clamped * 100 / total;
     let color = if passed == total { GREEN } else { RED };
     let bar = format!("{}{}", "#".repeat(filled), "-".repeat(BAR_WIDTH - filled));
-    format!("[{}] {}/{} passed", style.paint(color, &bar), passed, total)
+    format!("[{}] {}/{} passed ({}%)", style.paint(color, &bar), passed, total, pct)
 }
 
 /// Control and bidirectional characters could rewrite or reorder what the terminal shows.
@@ -169,6 +224,15 @@ mod tests {
 
     fn diag(line: usize, col: usize) -> Diagnostic {
         Diagnostic::new("E201_UNKNOWN_SYMBOL", "a.isr", line, col, "unknown").with_patch("fix it")
+    }
+
+    #[test]
+    fn banner_is_plain_ascii_and_contains_version() {
+        let out = render_banner("3.5.0", ASCII);
+        assert!(out.is_ascii(), "banner must remain 7-bit ASCII");
+        assert!(out.contains("v3.5.0"), "{out}");
+        assert!(out.contains("Systems language"), "{out}");
+        assert!(out.lines().all(|l| l.len() <= 60), "{out}");
     }
 
     #[test]
@@ -215,8 +279,15 @@ mod tests {
 
     #[test]
     fn bar_is_full_only_when_everything_passed() {
-        assert_eq!(render_bar(3, 3, ASCII), format!("[{}] 3/3 passed", "#".repeat(30)));
+        assert_eq!(
+            render_bar(3, 3, ASCII),
+            format!("[{}] 3/3 passed (100%)", "#".repeat(30))
+        );
         assert!(render_bar(999, 1000, ASCII).contains("#-]"));
-        assert_eq!(render_bar(0, 2, ASCII), format!("[{}] 0/2 passed", "-".repeat(30)));
+        assert!(render_bar(999, 1000, ASCII).contains("(99%)"));
+        assert_eq!(
+            render_bar(0, 2, ASCII),
+            format!("[{}] 0/2 passed (0%)", "-".repeat(30))
+        );
     }
 }
