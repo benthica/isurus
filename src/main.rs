@@ -60,52 +60,53 @@ use std::process::{exit, Command};
 fn print_usage() {
     term::eprint_banner(env!("CARGO_PKG_VERSION"));
     term::eprint_section("Project & Build:");
-    eprintln!("  isurus init [--template <default|backend>] [dir]");
-    eprintln!("  isurus new [--template <default|backend>] [dir]");
-    eprintln!("  isurus build [--release [--stack-trace] | --hardened | --debug | -g] [--os-sandbox | --os-sandbox-strict] [--sandbox-ro <path>] [--sandbox-rw <path>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wasm32-wasi|wasm32-browser|wgsl> | --targets <a,b,c>] [--emit wat] [--no-cache] [<file.isr>] [-o <out>]");
-    eprintln!("  isurus run [--release [--stack-trace] | --hardened | --debug | -g] [--os-sandbox | --os-sandbox-strict] [--sandbox-ro <path>] [--sandbox-rw <path>] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
-    eprintln!("  isurus dev [--watch | --no-watch | --once] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--debounce-ms <N>] [--max-reloads <N>] [<file.isr>] [-- <args...>]");
-    eprintln!("  isurus emit-c [--debug | -g] [--hardened] [--os-sandbox | --os-sandbox-strict] [--sandbox-ro <path>] [--sandbox-rw <path>] <file.isr>");
-    eprintln!("  isurus fmt [--check] [--diff] [--stdout] [--stdin] [--config <file>] <file.isr|dir>...");
-    eprintln!("  isurus doc <file.isr|dir> [--format html|md|json] [--out <path>|--out-dir <dir>] [--title <name>] [--include-private]");
-    eprintln!("  isurus bindgen <header.h> --cap <cap_name> [--out <file.isr>] [--mod <name>]");
+    term::eprint_usage_cmd("init", "[--template <default|backend>] [dir]");
+    term::eprint_usage_cmd("new", "[--template <default|backend>] [dir]");
+    term::eprint_usage_cmd("build", "[--release [--stack-trace] | --hardened | --debug | -g] [--os-sandbox | --os-sandbox-strict] [--sandbox-ro <path>] [--sandbox-rw <path>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wasm32-wasi|wasm32-browser|wgsl> | --targets <a,b,c>] [--emit wat] [--no-cache] [<file.isr>] [-o <out>]");
+    term::eprint_usage_cmd("run", "[--release [--stack-trace] | --hardened | --debug | -g] [--os-sandbox | --os-sandbox-strict] [--sandbox-ro <path>] [--sandbox-rw <path>] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    term::eprint_usage_cmd("dev", "[--watch | --no-watch | --once] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--debounce-ms <N>] [--max-reloads <N>] [<file.isr>] [-- <args...>]");
+    term::eprint_usage_cmd("emit-c", "[--debug | -g] [--hardened] [--os-sandbox | --os-sandbox-strict] [--sandbox-ro <path>] [--sandbox-rw <path>] <file.isr>");
+    term::eprint_usage_cmd("fmt", "[--check] [--diff] [--stdout] [--stdin] [--config <file>] <file.isr|dir>...");
+    term::eprint_usage_cmd("doc", "<file.isr|dir> [--format html|md|json] [--out <path>|--out-dir <dir>] [--title <name>] [--include-private]");
+    term::eprint_usage_cmd("bindgen", "<header.h> --cap <cap_name> [--out <file.isr>] [--mod <name>]");
     eprintln!();
     term::eprint_section("Verification & Security:");
-    eprintln!("  isurus check [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
-    eprintln!("  isurus test [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--link-lib <lib>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
-    eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
-    eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
-    eprintln!("  isurus audit [--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
-    eprintln!("  isurus audit --diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
-    eprintln!("  isurus attest <file.isr> [--key <file>] [--out <file>] [--ai]");
-    eprintln!("  isurus attest --verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
-    eprintln!("  isurus cap-diff --old <caps> --new <caps> [--json] [--fail-on-escalation]");
-    eprintln!("  isurus sbom [--format <cyclonedx|spdx>] [--manifest <isurus.toml>] [--out <file>]");
-    eprintln!("  isurus bench [--filter <pat>] [--warmup <N>] [--samples <N>] [--json] [--save-baseline <f>] [--compare <f>] <file.isr|dir>...");
+    term::eprint_usage_cmd("check", "[--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    term::eprint_usage_cmd("test", "[--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--link-lib <lib>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
+    term::eprint_usage_cmd("fuzz", "[--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
+    term::eprint_usage_cmd("prove", "[--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
+    term::eprint_usage_cmd("audit", "[--manifest <isurus.toml>] [--no-manifest] [--sarif] [<file.isr>]");
+    term::eprint_usage_cmd("audit", "--diff [--ai | --autonomy-gate] <old.isr> <new.isr>");
+    term::eprint_usage_cmd("attest", "<file.isr> [--key <file>] [--out <file>] [--ai]");
+    term::eprint_usage_cmd("attest", "--verify <file.attest> [<file.isr>] [--allow-unsigned] [--ai]");
+    term::eprint_usage_cmd("cap-diff", "--old <caps> --new <caps> [--json] [--fail-on-escalation]");
+    term::eprint_usage_cmd("sbom", "[--format <cyclonedx|spdx>] [--manifest <isurus.toml>] [--out <file>]");
+    term::eprint_usage_cmd("bench", "[--filter <pat>] [--warmup <N>] [--samples <N>] [--json] [--save-baseline <f>] [--compare <f>] <file.isr|dir>...");
     eprintln!();
     term::eprint_section("Packages & Registry:");
-    eprintln!("  isurus add <name> (--path <path> | --git <url> [--tag <t> | --branch <b> | --rev <r>] | --version <ver> [--registry <url-or-dir>]) [--manifest <isurus.toml>] [--dry-run]");
-    eprintln!("  isurus remove <name> [--manifest <isurus.toml>] [--dry-run]");
-    eprintln!("  isurus update [--manifest <isurus.toml>] [--dry-run] [--fail-on-escalation] [--ai] [<name>...]");
-    eprintln!("  isurus lock [--ai] [--manifest <isurus.toml>] [--no-manifest] [--check]");
-    eprintln!("  isurus fetch [--ai] [--manifest <isurus.toml>] [--no-manifest]");
-    eprintln!("  isurus keygen [--out <file>] [--force]");
-    eprintln!("  isurus publish [--manifest <isurus.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
-    eprintln!("  isurus yank <name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
-    eprintln!("  isurus registry verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
+    term::eprint_usage_cmd("add", "<name> (--path <path> | --git <url> [--tag <t> | --branch <b> | --rev <r>] | --version <ver> [--registry <url-or-dir>]) [--manifest <isurus.toml>] [--dry-run]");
+    term::eprint_usage_cmd("remove", "<name> [--manifest <isurus.toml>] [--dry-run]");
+    term::eprint_usage_cmd("update", "[--manifest <isurus.toml>] [--dry-run] [--fail-on-escalation] [--ai] [<name>...]");
+    term::eprint_usage_cmd("lock", "[--ai] [--manifest <isurus.toml>] [--no-manifest] [--check]");
+    term::eprint_usage_cmd("fetch", "[--ai] [--manifest <isurus.toml>] [--no-manifest]");
+    term::eprint_usage_cmd("keygen", "[--out <file>] [--force]");
+    term::eprint_usage_cmd("publish", "[--manifest <isurus.toml>] [--registry <url-or-dir>] [--key <file>] [--dry-run] [--allow-dirty]");
+    term::eprint_usage_cmd("yank", "<name> <version> [--registry <url-or-dir>] [--key <file>] [--reason <text>] [--dry-run]");
+    term::eprint_usage_cmd("registry", "verify [--registry <url-or-dir>] [--require-signature] [--check-sources]");
     eprintln!();
     term::eprint_section("Tooling & Runtime:");
-    eprintln!("  isurus repl [--script <file>] [--jit | --backend <auto|cranelift|c99>]");
-    eprintln!("  isurus replay <trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
-    eprintln!("  isurus context <file.isr> [<fn_name>]");
-    eprintln!("  isurus doctor [--ai | --json] [--manifest <isurus.toml>] [--no-manifest]");
-    eprintln!("  isurus targets [--json]");
-    eprintln!("  isurus toolchain <status|list|install|clean> [--dry-run] [--json]");
-    eprintln!("  isurus cache stats [--manifest <isurus.toml>] [--json]");
-    eprintln!("  isurus cache gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
-    eprintln!("  isurus lsp");
-    eprintln!("  isurus dap");
-    eprintln!("  isurus mcp");
+    term::eprint_usage_cmd("repl", "[--script <file>] [--jit | --backend <auto|cranelift|c99>]");
+    term::eprint_usage_cmd("replay", "<trace.ytrace> [--manifest <isurus.toml>] [--no-manifest] [<file.isr>]");
+    term::eprint_usage_cmd("context", "<file.isr> [<fn_name>]");
+    term::eprint_usage_cmd("doctor", "[--ai | --json] [--manifest <isurus.toml>] [--no-manifest]");
+    term::eprint_usage_cmd("targets", "[--json]");
+    term::eprint_usage_cmd("toolchain", "<status|list|install|clean> [--dry-run] [--json]");
+    term::eprint_usage_cmd("cache", "stats [--manifest <isurus.toml>] [--json]");
+    term::eprint_usage_cmd("cache", "gc [--manifest <isurus.toml>] [--max-mb <N>] [--max-age-days <N>] [--dry-run]");
+    term::eprint_usage_cmd("lsp", "");
+    term::eprint_usage_cmd("dap", "");
+    term::eprint_usage_cmd("mcp", "");
+    term::eprint_help_footer();
 }
 
 fn load_and_parse(path: &str) -> Result<(String, ast::Module), Vec<diag::Diagnostic>> {
@@ -222,6 +223,7 @@ fn compile_to_bin_with_links(
     os_sandbox: &codegen_c::OsSandboxConfig,
     keep_c: bool,
 ) -> i32 {
+    let build_start = std::time::Instant::now();
     let pol_hdr = build_policy_header(pol);
 
     // Incremental build cache: fingerprint all inputs before loading, checking,
@@ -297,7 +299,15 @@ fn compile_to_bin_with_links(
     if let Some(fp) = &fingerprint {
         if cache::try_hit(&project_root, fp, &final_out) {
             let _ = fs::write(&cache_path, &fp[..16]);
-            eprintln!("isurus: cached build -> {}", out_path.display());
+            if term::is_rich_stderr() {
+                term::eprint_status(
+                    "Cached",
+                    &format!("{} ({})", out_path.display(), term::format_duration(build_start.elapsed())),
+                    true,
+                );
+            } else {
+                eprintln!("isurus: cached build -> {}", out_path.display());
+            }
             return 0;
         }
     }
@@ -434,6 +444,16 @@ fn compile_to_bin_with_links(
             let _ = fs::write(&cache_path, &sidecar_hex);
             if let Some(fp) = &fingerprint {
                 cache::store_artifact(&project_root, fp, &actual_out);
+            }
+            if term::is_rich_stderr() {
+                let size_str = fs::metadata(&actual_out)
+                    .map(|m| format!("{}, ", term::format_bytes(m.len())))
+                    .unwrap_or_default();
+                term::eprint_status(
+                    "Built",
+                    &format!("{} ({}{})", actual_out.display(), size_str, term::format_duration(build_start.elapsed())),
+                    true,
+                );
             }
             0
         }
@@ -2081,6 +2101,7 @@ fn cmd_toolchain(args: &[String]) -> i32 {
 }
 
 fn cmd_doctor(args: &[String]) -> i32 {
+    let doctor_start = std::time::Instant::now();
     let mut ai_mode = false;
     let mut manifest_opt: Option<String> = None;
     let mut no_manifest = false;
@@ -2340,11 +2361,11 @@ fn cmd_doctor(args: &[String]) -> i32 {
             items.join(",")
         );
     } else {
-        println!("isurus doctor");
-        for c in &checks {
-            let tag = format!("[{}]", c.status);
-            println!("  {:<6} {}: {}", tag, c.name, c.detail);
-        }
+        let rows: Vec<(&str, &str, String)> = checks
+            .iter()
+            .map(|c| (c.status, c.name, c.detail.clone()))
+            .collect();
+        term::print_doctor_report(version, &rows, doctor_start.elapsed());
     }
 
     if ok { 0 } else { 1 }
@@ -3367,11 +3388,10 @@ fn main() {
 
     match args[1].as_str() {
         "--version" | "-V" => {
-            println!(
-                "isurus {} ({} {})",
+            term::print_version(
                 env!("CARGO_PKG_VERSION"),
                 env!("ISURUS_GIT_SHA"),
-                env!("ISURUS_BUILD_DATE")
+                env!("ISURUS_BUILD_DATE"),
             );
         }
         "sbom" => {
@@ -3565,6 +3585,7 @@ fn main() {
                     exit(1);
                 }
             };
+            let lock_start = std::time::Instant::now();
             let result = if check_only {
                 lockfile::verify_lockfile(&mp, &m)
             } else {
@@ -3575,9 +3596,13 @@ fn main() {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else if check_only {
-                        println!("verified {} locked dependencies in isurus.lock", deps.len());
+                        let plain = format!("verified {} locked dependencies in isurus.lock", deps.len());
+                        let detail = format!("{} dependencies in isurus.lock ({})", deps.len(), term::format_duration(lock_start.elapsed()));
+                        term::print_status_or_plain("Verified", &detail, true, &plain);
                     } else {
-                        println!("locked {} dependencies in isurus.lock", deps.len());
+                        let plain = format!("locked {} dependencies in isurus.lock", deps.len());
+                        let detail = format!("{} dependencies in isurus.lock ({})", deps.len(), term::format_duration(lock_start.elapsed()));
+                        term::print_status_or_plain("Locked", &detail, true, &plain);
                     }
                 }
                 Err(diags) => {
@@ -3620,12 +3645,15 @@ fn main() {
                     exit(1);
                 }
             };
+            let fetch_start = std::time::Instant::now();
             match lockfile::fetch_locked(&mp, &m) {
                 Ok(deps) => {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else {
-                        println!("fetched and verified {} locked dependencies", deps.len());
+                        let plain = format!("fetched and verified {} locked dependencies", deps.len());
+                        let detail = format!("{} locked dependencies ({})", deps.len(), term::format_duration(fetch_start.elapsed()));
+                        term::print_status_or_plain("Fetched", &detail, true, &plain);
                     }
                 }
                 Err(diags) => {
@@ -4624,12 +4652,15 @@ fn main() {
             } else {
                 None
             };
+            let check_start = std::time::Instant::now();
             if let Some(ref ck) = check_cache_key {
                 if cache::try_hit_module_check(&project_root, ck) {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else {
-                        println!("ok: {} (cached)", path);
+                        let plain = format!("ok: {} (cached)", path);
+                        let detail = format!("{} ({})", path, term::format_duration(check_start.elapsed()));
+                        term::print_status_or_plain("Cached", &detail, true, &plain);
                     }
                     return;
                 }
@@ -4642,7 +4673,9 @@ fn main() {
                     if parsed.ai_mode {
                         println!("{}", diag::format_json_report(&[]));
                     } else {
-                        println!("ok: {}", path);
+                        let plain = format!("ok: {}", path);
+                        let detail = format!("{} ({})", path, term::format_duration(check_start.elapsed()));
+                        term::print_status_or_plain("Checked", &detail, true, &plain);
                     }
                 }
                 Err(diags) => {
@@ -5080,6 +5113,7 @@ fn main() {
                     targets.extend(extra.into_iter().map(|p| p.to_string_lossy().to_string()));
                 }
             }
+            let test_start = std::time::Instant::now();
             let mut agg = tester::TestReport {
                 ok: true,
                 passed: 0,
@@ -5121,8 +5155,7 @@ fn main() {
             if parsed.ai_mode {
                 println!("{}", agg.to_json());
             } else {
-                print!("{}", agg.format_human());
-                term::print_test_bar(agg.passed, agg.cases.len());
+                term::print_test_report(&agg, test_start.elapsed());
             }
             if !agg.ok {
                 exit(1);
@@ -5596,6 +5629,7 @@ fn main() {
                     .out_opt
                     .map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from("dist"));
+                let matrix_start = std::time::Instant::now();
                 let mut checksums: Vec<(String, String)> = Vec::with_capacity(targets.len());
                 let mut summary_rows: Vec<(String, String, usize, String, String)> = Vec::with_capacity(targets.len());
                 for triple in &targets {
@@ -5665,10 +5699,7 @@ fn main() {
                     eprintln!("{}", e);
                     exit(1);
                 }
-                println!("{:<28} {:<14} {:>10}  {:<16}  {}", "TARGET", "BACKEND", "BYTES", "SHA256", "OUTPUT");
-                for (t, backend, size, digest, outp) in &summary_rows {
-                    println!("{:<28} {:<14} {:>10}  {:<16}  {}", t, backend, size, &digest[..16], outp);
-                }
+                term::print_target_matrix(&summary_rows, matrix_start.elapsed());
                 exit(0);
             }
             if matches!(parsed.target_opt.as_deref(), Some(t) if t.eq_ignore_ascii_case("wgsl")) {
@@ -6358,10 +6389,12 @@ fn cmd_repl(args: &[String]) -> i32 {
 
     let is_interactive = script_path.is_none() && std::io::stdin().is_terminal();
     if is_interactive {
-        println!(
-            "Isurus REPL v{} — type :help for commands, :quit to exit",
-            env!("CARGO_PKG_VERSION")
-        );
+        let backend_label = match backend {
+            Backend::Auto => "auto",
+            Backend::Cranelift => "cranelift",
+            Backend::C99 => "c99",
+        };
+        term::print_repl_banner(env!("CARGO_PKG_VERSION"), backend_label);
     }
 
     let mut session = ReplSession::new();
@@ -6379,7 +6412,7 @@ fn cmd_repl(args: &[String]) -> i32 {
             l
         } else {
             if is_interactive {
-                print!(">>> ");
+                print!("{}", term::repl_prompt());
                 let _ = std::io::stdout().flush();
             }
             match stdin_lines.next() {
@@ -6400,17 +6433,13 @@ fn cmd_repl(args: &[String]) -> i32 {
             break;
         }
         if trimmed == ":help" {
-            println!("Isurus REPL commands:");
-            println!("  :help         Show this help");
-            println!("  :type <expr>  Show inferred type of an expression");
-            println!("  :clear        Reset session bindings and definitions");
-            println!("  :quit, :exit  Exit the REPL");
+            term::print_repl_help();
             continue;
         }
         if trimmed == ":clear" {
             session.top_items.clear();
             session.body_stmts.clear();
-            println!("Session cleared.");
+            term::print_status_or_plain("Cleared", "REPL session reset", true, "Session cleared.");
             continue;
         }
         if trimmed == ":type" || trimmed.starts_with(":type ") || trimmed.starts_with(":t ") {
@@ -6440,7 +6469,7 @@ fn cmd_repl(args: &[String]) -> i32 {
                             _ => None,
                         });
                     match ty_opt {
-                        Some(ty) => println!("{}", ty.display()),
+                        Some(ty) => term::print_repl_type(&ty.display()),
                         None => eprintln!("could not infer type for '{}'", expr_str),
                     }
                 }
