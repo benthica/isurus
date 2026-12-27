@@ -179,7 +179,7 @@ AUDIT DIFF report -> report (risks: 2, total changes: 2)
 
 In CI, add `--autonomy-gate`. It exits with 0 if the change adds no capabilities and weakens no contracts, and 2 if a person should look.
 
-More programs are in [`examples/`](examples/), including [agent tools that stay harmless when the agent is fooled](examples/agent_tools/README.md), an [MCP firewall](examples/mcp_firewall/README.md), an [API service](examples/api_service_kit/README.md) and a [backend with login, PostgreSQL and concurrent requests](examples/backend_api/), [measured against Go and Rust](bench/backend_api/README.md).
+More programs are in [`examples/`](examples/), including [agent tools that stay harmless when the agent is fooled](examples/agent_tools/README.md), an [MCP firewall](examples/mcp_firewall/README.md), an [API service](examples/api_service_kit/README.md), a [production service template with PostgreSQL, `--os-sandbox-strict`, `#[derive(Json, Row, Default, Ord)]`, declarative macros and a 24h soak harness](examples/production_service/README.md), and a [backend with login, PostgreSQL and concurrent requests](examples/backend_api/), [measured against Go and Rust](bench/backend_api/README.md).
 
 ## Use it with an AI agent
 
