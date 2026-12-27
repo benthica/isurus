@@ -47,20 +47,22 @@ const TC_CORAL: &str = "1;38;2;248;113;113";    // #F87171
 const TC_SLATE: &str = "38;2;148;163;184";      // #94A3B8
 const TC_BRIGHT: &str = "1;38;2;241;245;249";   // #F1F5F9
 
-/// Wide banner: mako shark dorsal fin emblem + ISURUS block wordmark (pure 7-bit ASCII).
+/// Wide banner: mako shark dorsal fin emblem + ISURUS 5-line block wordmark (pure 7-bit ASCII).
 const BANNER_EMBLEM: &[&str] = &[
     r"        /|      ",
     r"       / |      ",
-    r"      /  \      ",
-    r"    _/    \_    ",
+    r"      /  |      ",
+    r"     /   \      ",
+    r"   _/     \_    ",
 ];
-const BANNER_WAVE: &str = r"  ~~        ~~  ";
+const BANNER_WAVE: &str = r" ~~         ~~  ";
 
 const BANNER_WORDMARK: &[&str] = &[
-    r" ___  ___  _   _  ____   _   _  ___",
-    r"|_ _|/ __|| | | ||  _ \ | | | |/ __|",
-    r" | | \__ \| |_| || |_) || |_| |\__ \",
-    r"|___||___/ \___/ |____/  \___/ |___/",
+    r" ___   ____   _   _  ____   _   _   ____",
+    r"|_ _| / ___| | | | ||  _ \ | | | | / ___|",
+    r" | |  \___ \ | | | || |_) || | | | \___ \",
+    r" | |   ___) || |_| ||  _ < | |_| |  ___) |",
+    r"|___| |____/  \___/ |_| \_\ \___/  |____/",
 ];
 
 const BANNER_TAGLINE: &str = "Systems language * static capabilities * ISO C99";
@@ -258,14 +260,20 @@ pub fn format_bytes(bytes: u64) -> String {
 }
 
 /// Renders the responsive 7-bit ASCII Isurus logo banner with version and tagline.
-/// - `width >= 68`: full mako dorsal-fin emblem + block wordmark + rule + tagline
-/// - `46 <= width < 68`: compact block wordmark + rule + tagline
-/// - `width < 46`: single-line mini badge
+/// - `width >= 70`: full mako dorsal-fin emblem + 5-line ISURUS wordmark + rule + tagline
+/// - `52 <= width < 70`: compact 5-line ISURUS wordmark + rule + tagline
+/// - `width < 52`: single-line mini badge
 fn render_banner(version: &str, style: Style) -> String {
-    let tones = [Tone::BrandTop, Tone::BrandMid, Tone::BrandBot, Tone::BrandDeep];
+    let tones = [
+        Tone::BrandTop,
+        Tone::BrandMid,
+        Tone::BrandBot,
+        Tone::Primary,
+        Tone::BrandDeep,
+    ];
     let mut out = String::new();
 
-    if style.width >= 68 {
+    if style.width >= 70 {
         for i in 0..BANNER_WORDMARK.len() {
             let tone = tones[i];
             out.push_str(&style.paint(tone, BANNER_EMBLEM[i]));
@@ -284,7 +292,7 @@ fn render_banner(version: &str, style: Style) -> String {
         out.push('\n');
         out.push_str("                  ");
         out.push_str(&style.paint(Tone::Accent, BANNER_TAGLINE));
-    } else if style.width >= 46 {
+    } else if style.width >= 52 {
         for (i, line) in BANNER_WORDMARK.iter().enumerate() {
             let tone = tones[i];
             out.push_str("  ");
@@ -295,7 +303,7 @@ fn render_banner(version: &str, style: Style) -> String {
             }
             out.push('\n');
         }
-        let rule_len = 37usize.min(style.width.saturating_sub(4));
+        let rule_len = 41usize.min(style.width.saturating_sub(4));
         out.push_str("  ");
         out.push_str(&style.paint(Tone::Muted, &"-".repeat(rule_len)));
         out.push('\n');
@@ -1013,7 +1021,7 @@ mod tests {
     const ASCII_COMPACT: Style = Style {
         rich: true,
         color: ColorMode::None,
-        width: 52,
+        width: 56,
     };
 
     const ASCII_MINI: Style = Style {
@@ -1045,7 +1053,8 @@ mod tests {
         assert!(compact.is_ascii());
         assert!(compact.contains("v3.5.0"));
         assert!(!compact.contains("/|"), "compact banner omits emblem");
-        assert!(compact.lines().all(|l| l.len() <= 52), "{compact}");
+        assert!(wide.contains("|_| \\_\\"), "wordmark must spell ISURUS with a clear R leg");
+        assert!(compact.lines().all(|l| l.len() <= 56), "{compact}");
 
         let mini = render_banner("3.5.0", ASCII_MINI);
         assert!(mini.is_ascii());
