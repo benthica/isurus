@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 3.4.0
+
+- Sync lockfile metadata (`isurus` `3.4.0`) and Tree-sitter grammar version (`3.4.0`).
+- Highlight `async`, `await`, `const`, `macro`, `test`, `mock`, and block comments (`/* ... */`).
+- Gate fallback CLI document formatter so it only runs when the Isurus LSP server is disabled, avoiding duplicate formatting edits.
+
 ## 3.3.1
 
 - Sync extension version with Isurus `v3.3.1`.

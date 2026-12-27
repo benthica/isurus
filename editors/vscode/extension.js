@@ -45,7 +45,8 @@ class IsurusDebugConfigurationProvider {
 }
 
 function provideFormattingEdits(document) {
-  if (!vscode.workspace.isTrusted || !vscode.workspace.getConfiguration('isurus').get('fmt.enable', true)) {
+  const cfg = vscode.workspace.getConfiguration('isurus');
+  if (!vscode.workspace.isTrusted || !cfg.get('fmt.enable', true) || cfg.get('languageServer.enabled', true)) {
     return Promise.resolve([]);
   }
   return new Promise((resolve) => {

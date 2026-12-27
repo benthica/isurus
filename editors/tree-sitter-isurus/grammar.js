@@ -64,9 +64,23 @@ module.exports = grammar({
       field('name', $.identifier),
     ),
 
-    // Attributes (src/parser.rs: parse_no_heap_attrs)
+    // Attributes (src/parser.rs: parse_no_heap_attrs, #[derive(...)], #[repr(C)], #[link(...)], #[link_name = "..."])
+    attribute_arg: ($) => choice(
+      seq(field('key', $.identifier), '=', field('value', choice($.string_literal, $.identifier))),
+      $.string_literal,
+      $.identifier,
+    ),
+
     attribute: ($) => choice(
-      seq('#', '[', field('name', $.identifier), ']'),
+      seq(
+        '#', '[',
+        field('name', $.identifier),
+        optional(choice(
+          seq('(', optional(seq($.attribute_arg, repeat(seq(',', $.attribute_arg)), optional(','))), ')'),
+          seq('=', field('value', choice($.string_literal, $.identifier))),
+        )),
+        ']',
+      ),
       seq('@', field('name', $.identifier)),
     ),
 
