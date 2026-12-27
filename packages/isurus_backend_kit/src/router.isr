@@ -1,0 +1,219 @@
+mod router
+import lifecycle
+import db
+import observability
+
+// Production HTTP/1.1 router with security headers, RFC 9457 Problem+JSON errors,
+// drain gate, SQL guard, and observability endpoints.
+
+pub struct BackendState {
+    service_name: str,
+    lc: Lifecycle,
+    pool: DbPool,
+    req_seq: i64,
+    total_5xx: i64,
+}
+
+pub struct HttpRequest {
+    method: str,
+    path: str,
+    body: str,
+}
+
+pub struct HttpResponse {
+    status: i64,
+    content_type: str,
+    trace_id: str,
+    body: str,
+    access_log: str,
+    state: BackendState,
+}
+
+pub fn new_backend_state(service_name: str, max_in_flight: i64, max_db_conns: i64) -> BackendState {
+    let lc0: Lifecycle = mark_ready(new_lifecycle(max_in_flight))
+    let p0: DbPool = new_db_pool("postgres", max_db_conns)
+    let m1: MigrationResult = apply_migration(p0, "0001_init_items", "CREATE TABLE items (id BIGINT PRIMARY KEY, name TEXT NOT NULL)")
+    return BackendState {
+        service_name: service_name,
+        lc: lc0,
+        pool: m1.pool,
+        req_seq: 0,
+        total_5xx: 0,
+    }
+}
+
+fn problem_json(status: i64, title: str, detail: str, trace_id: str) -> str {
+    return str_concat(
+        "{\"type\":\"about:blank\",\"title\":\"",
+        str_concat(
+            title,
+            str_concat(
+                "\",\"status\":",
+                str_concat(
+                    i64_to_str(status),
+                    str_concat(
+                        ",\"detail\":\"",
+                        str_concat(detail, str_concat("\",\"trace_id\":\"", str_concat(trace_id, "\"}"))),
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+fn status_reason(status: i64) -> str {
+    if status == 200 {
+        return "OK"
+    }
+    if status == 400 {
+        return "Bad Request"
+    }
+    if status == 404 {
+        return "Not Found"
+    }
+    if status == 429 {
+        return "Too Many Requests"
+    }
+    if status == 503 {
+        return "Service Unavailable"
+    }
+    return "Internal Server Error"
+}
+
+pub fn format_http_response(resp: HttpResponse) -> str {
+    let head: str = str_concat(
+        "HTTP/1.1 ",
+        str_concat(i64_to_str(resp.status), str_concat(" ", str_concat(status_reason(resp.status), "\r\n"))),
+    )
+    let hdrs: str = str_concat(
+        str_concat("Content-Type: ", str_concat(resp.content_type, "\r\n")),
+        str_concat(
+            str_concat("Content-Length: ", str_concat(i64_to_str(str_len(resp.body)), "\r\n")),
+            str_concat(
+                str_concat("X-Trace-Id: ", str_concat(resp.trace_id, "\r\n")),
+                "Strict-Transport-Security: max-age=63072000; includeSubDomains\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n",
+            ),
+        ),
+    )
+    return str_concat(str_concat(head, hdrs), resp.body)
+}
+
+pub fn handle_request(st: BackendState, req: HttpRequest, now_s: i64) -> HttpResponse {
+    let seq: i64 = st.req_seq + 1
+    let trace_id: str = make_trace_id(st.service_name, seq, now_s)
+
+    // Operational liveness/readiness/metrics endpoints bypass drain rejection
+    if str_eq(req.method, "GET") && str_eq(req.path, "/healthz") {
+        let body: str = render_healthz_json(st.service_name, st.lc)
+        let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, 200, 1, "healthz")
+        let next_st: BackendState = BackendState {
+            service_name: st.service_name,
+            lc: st.lc,
+            pool: st.pool,
+            req_seq: seq,
+            total_5xx: st.total_5xx,
+        }
+        return HttpResponse { status: 200, content_type: "application/json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+    }
+
+    if str_eq(req.method, "GET") && str_eq(req.path, "/readyz") {
+        let ready: bool = is_ready(st.lc) && st.pool.healthy
+        let code: i64 = if ready { 200 } else { 503 }
+        let body: str = render_readyz_json(st.service_name, st.lc, st.pool)
+        let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, code, 1, "readyz")
+        let next_5xx: i64 = if code >= 500 { st.total_5xx + 1 } else { st.total_5xx }
+        let next_st: BackendState = BackendState {
+            service_name: st.service_name,
+            lc: st.lc,
+            pool: st.pool,
+            req_seq: seq,
+            total_5xx: next_5xx,
+        }
+        return HttpResponse { status: code, content_type: "application/json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+    }
+
+    if str_eq(req.method, "GET") && str_eq(req.path, "/metrics") {
+        let body: str = render_prometheus_metrics(st.lc, st.pool, st.total_5xx)
+        let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, 200, 1, "metrics")
+        let next_st: BackendState = BackendState {
+            service_name: st.service_name,
+            lc: st.lc,
+            pool: st.pool,
+            req_seq: seq,
+            total_5xx: st.total_5xx,
+        }
+        return HttpResponse { status: 200, content_type: "text/plain; version=0.0.4", trace_id: trace_id, body: body, access_log: log, state: next_st }
+    }
+
+    // Lifecycle admission gate (503 during drain, 429 on overload)
+    let admit: AdmitResult = begin_request(st.lc)
+    if !admit.accepted {
+        let body: str = problem_json(admit.status_code, status_reason(admit.status_code), admit.reason, trace_id)
+        let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, admit.status_code, 1, admit.reason)
+        let next_5xx: i64 = if admit.status_code >= 500 { st.total_5xx + 1 } else { st.total_5xx }
+        let next_st: BackendState = BackendState {
+            service_name: st.service_name,
+            lc: admit.lifecycle,
+            pool: st.pool,
+            req_seq: seq,
+            total_5xx: next_5xx,
+        }
+        return HttpResponse { status: admit.status_code, content_type: "application/problem+json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+    }
+
+    // Parameterized DB-backed API route
+    if str_eq(req.method, "POST") && str_eq(req.path, "/api/v1/query") {
+        if !sql_is_safe_parameterized(req.body) {
+            let done_lc: Lifecycle = finish_request(admit.lifecycle)
+            let body: str = problem_json(400, "Bad Request", "rejected_unsafe_sql_query", trace_id)
+            let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, 400, 2, req.body)
+            let next_st: BackendState = BackendState {
+                service_name: st.service_name,
+                lc: done_lc,
+                pool: st.pool,
+                req_seq: seq,
+                total_5xx: st.total_5xx,
+            }
+            return HttpResponse { status: 400, content_type: "application/problem+json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+        }
+        let chk: CheckoutResult = checkout_conn(st.pool)
+        if !chk.ok {
+            let done_lc: Lifecycle = finish_request(admit.lifecycle)
+            let body: str = problem_json(503, "Service Unavailable", chk.error, trace_id)
+            let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, 503, 2, chk.error)
+            let next_st: BackendState = BackendState {
+                service_name: st.service_name,
+                lc: done_lc,
+                pool: chk.pool,
+                req_seq: seq,
+                total_5xx: st.total_5xx + 1,
+            }
+            return HttpResponse { status: 503, content_type: "application/problem+json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+        }
+        let rel_pool: DbPool = release_conn(chk.pool)
+        let done_lc: Lifecycle = finish_request(admit.lifecycle)
+        let body: str = str_concat("{\"ok\":true,\"conn_id\":", str_concat(i64_to_str(chk.conn_id), str_concat(",\"schema_checksum\":\"", str_concat(rel_pool.schema_checksum, "\"}"))))
+        let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, 200, 3, "query_ok")
+        let next_st: BackendState = BackendState {
+            service_name: st.service_name,
+            lc: done_lc,
+            pool: rel_pool,
+            req_seq: seq,
+            total_5xx: st.total_5xx,
+        }
+        return HttpResponse { status: 200, content_type: "application/json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+    }
+
+    // Default 404 RFC 9457 Problem+JSON
+    let done_lc: Lifecycle = finish_request(admit.lifecycle)
+    let body: str = problem_json(404, "Not Found", "route_not_found", trace_id)
+    let log: str = format_access_log_jsonl(st.service_name, trace_id, req.method, req.path, 404, 1, "not_found")
+    let next_st: BackendState = BackendState {
+        service_name: st.service_name,
+        lc: done_lc,
+        pool: st.pool,
+        req_seq: seq,
+        total_5xx: st.total_5xx,
+    }
+    return HttpResponse { status: 404, content_type: "application/problem+json", trace_id: trace_id, body: body, access_log: log, state: next_st }
+}

@@ -1,0 +1,8 @@
+[package]
+name = "isurus_backend_kit"
+version = "0.1.0"
+entry = "src/main.isr"
+
+[policy]
+allow = ["IO", "Clock", "CLI", "Net.Listen", "Crypto.Rng"]
+deny = ["Proc", "FS.Write", "Env"]
