@@ -37,3 +37,7 @@ Key format: `rl:<tenant>:<method>:<route>:<actor_or_ip>`
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

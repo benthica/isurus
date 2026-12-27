@@ -10,7 +10,11 @@ used_by = "examples/appsec_pipeline_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "audit_event"
-tier = "experimental"
+tier = "stable"
+test = "packages/audit_event/test_audit_event.isr"
+docs = "packages/audit_event/README.md"
+used_by = "examples/defense_in_depth_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "auth_claims"
@@ -38,7 +42,11 @@ defects = "none-known"
 
 [[package]]
 name = "content_negotiation"
-tier = "experimental"
+tier = "stable"
+test = "packages/content_negotiation/test_content_negotiation.isr"
+docs = "packages/content_negotiation/README.md"
+used_by = "examples/http_conditional_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "cookie_policy"
@@ -74,11 +82,19 @@ tier = "experimental"
 
 [[package]]
 name = "db_async"
-tier = "experimental"
+tier = "stable"
+test = "packages/db_async/test_db_async.isr"
+docs = "packages/db_async/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "db_health"
-tier = "experimental"
+tier = "stable"
+test = "packages/db_health/test_db_health.isr"
+docs = "packages/db_health/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "db_migrate"
@@ -98,7 +114,11 @@ defects = "none-known"
 
 [[package]]
 name = "db_retry"
-tier = "experimental"
+tier = "stable"
+test = "packages/db_retry/test_db_retry.isr"
+docs = "packages/db_retry/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "db_tx"
@@ -118,7 +138,11 @@ defects = "none-known"
 
 [[package]]
 name = "email_header_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/email_header_guard/test_email_header_guard.isr"
+docs = "packages/email_header_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "env_config"
@@ -154,7 +178,11 @@ tier = "experimental"
 
 [[package]]
 name = "graphql_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/graphql_guard/test_graphql_guard.isr"
+docs = "packages/graphql_guard/README.md"
+used_by = "examples/defense_in_depth_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "health_probe"
@@ -170,11 +198,19 @@ tier = "experimental"
 
 [[package]]
 name = "http_basic_auth"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_basic_auth/test_http_basic_auth.isr"
+docs = "packages/http_basic_auth/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_cache_control"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_cache_control/test_http_cache_control.isr"
+docs = "packages/http_cache_control/README.md"
+used_by = "examples/http_conditional_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_client"
@@ -186,15 +222,27 @@ defects = "none-known"
 
 [[package]]
 name = "http_date"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_date/test_http_date.isr"
+docs = "packages/http_date/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_etag"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_etag/test_http_etag.isr"
+docs = "packages/http_etag/README.md"
+used_by = "examples/http_conditional_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_forwarded"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_forwarded/test_http_forwarded.isr"
+docs = "packages/http_forwarded/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_guard"
@@ -206,7 +254,11 @@ defects = "none-known"
 
 [[package]]
 name = "http_method_override"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_method_override/test_http_method_override.isr"
+docs = "packages/http_method_override/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_problem"
@@ -218,11 +270,19 @@ defects = "none-known"
 
 [[package]]
 name = "http_range"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_range/test_http_range.isr"
+docs = "packages/http_range/README.md"
+used_by = "examples/http_conditional_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_redirect_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_redirect_guard/test_http_redirect_guard.isr"
+docs = "packages/http_redirect_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_router"
@@ -234,7 +294,11 @@ defects = "none-known"
 
 [[package]]
 name = "http_security_headers"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_security_headers/test_http_security_headers.isr"
+docs = "packages/http_security_headers/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_server"
@@ -368,7 +432,11 @@ tier = "experimental"
 
 [[package]]
 name = "json_patch_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/json_patch_guard/test_json_patch_guard.isr"
+docs = "packages/json_patch_guard/README.md"
+used_by = "examples/defense_in_depth_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "json_snapshot"
@@ -396,7 +464,11 @@ tier = "experimental"
 
 [[package]]
 name = "log_redaction"
-tier = "experimental"
+tier = "stable"
+test = "packages/log_redaction/test_log_redaction.isr"
+docs = "packages/log_redaction/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "md"
@@ -412,15 +484,27 @@ tier = "experimental"
 
 [[package]]
 name = "mime_sniff"
-tier = "experimental"
+tier = "stable"
+test = "packages/mime_sniff/test_mime_sniff.isr"
+docs = "packages/mime_sniff/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "multipart"
-tier = "experimental"
+tier = "stable"
+test = "packages/multipart/test_multipart.isr"
+docs = "packages/multipart/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "nats_client"
-tier = "experimental"
+tier = "stable"
+test = "packages/nats_client/test_nats_client.isr"
+docs = "packages/nats_client/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "oauth_scope"
@@ -467,7 +551,11 @@ defects = "none-known"
 
 [[package]]
 name = "pagination"
-tier = "experimental"
+tier = "stable"
+test = "packages/pagination/test_pagination.isr"
+docs = "packages/pagination/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "password_policy"
@@ -478,7 +566,11 @@ used_by = "examples/appsec_pipeline_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "path_traversal_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/path_traversal_guard/test_path_traversal_guard.isr"
+docs = "packages/path_traversal_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "rate_limit"
@@ -490,7 +582,11 @@ defects = "none-known"
 
 [[package]]
 name = "rate_limit_key"
-tier = "experimental"
+tier = "stable"
+test = "packages/rate_limit_key/test_rate_limit_key.isr"
+docs = "packages/rate_limit_key/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "redis_cache"
@@ -525,19 +621,35 @@ defects = "none-known"
 
 [[package]]
 name = "s3_client"
-tier = "experimental"
+tier = "stable"
+test = "packages/s3_client/test_s3_client.isr"
+docs = "packages/s3_client/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "sbom_manifest"
-tier = "experimental"
+tier = "stable"
+test = "packages/sbom_manifest/test_sbom_manifest.isr"
+docs = "packages/sbom_manifest/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "secrets_env_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/secrets_env_guard/test_secrets_env_guard.isr"
+docs = "packages/secrets_env_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "session_manage"
-tier = "experimental"
+tier = "stable"
+test = "packages/session_manage/test_session_manage.isr"
+docs = "packages/session_manage/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "sql_builder"

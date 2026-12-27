@@ -4,6 +4,13 @@ version = "0.1.0"
 entry = "lib.isr"
 
 [dependencies]
+db_async = "../../packages/db_async/db_async.isr"
+db_health = "../../packages/db_health/db_health.isr"
+db_retry = "../../packages/db_retry/db_retry.isr"
+http_date = "../../packages/http_date/lib.isr"
+pagination = "../../packages/pagination/lib.isr"
+rate_limit_key = "../../packages/rate_limit_key/lib.isr"
+nats_client = "../../packages/nats_client/nats_client.isr"
 otel_trace = "../../packages/otel_trace/lib.isr"
 auth_claims = "../../packages/auth_claims/lib.isr"
 http_problem = "../../packages/http_problem/lib.isr"

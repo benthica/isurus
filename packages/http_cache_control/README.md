@@ -60,3 +60,7 @@ Zero-capability (`allow = []`) pure RFC 9111 `Cache-Control` builder, parser, an
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

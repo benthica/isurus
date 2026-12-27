@@ -35,3 +35,7 @@ isurus check
 isurus audit
 isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

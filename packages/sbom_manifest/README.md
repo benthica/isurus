@@ -2,7 +2,7 @@
 
 Zero-capability (`allow = []`, no capabilities/FFI) CycloneDX 1.5 and SPDX-lite 2.3 deterministic JSON SBOM metadata validator and builder for Isurus packages.
 
-## Features
+## API
 
 - **Package name validation** (`validate_package_name`, `is_valid_package_name`): lowercase ASCII `[a-z][a-z0-9_-]*`, max 64 chars, no trailing `-`/`_`, rejects CR/LF.
 - **SemVer 2.0.0 validation** (`validate_semver`, `is_valid_semver`): `MAJOR.MINOR.PATCH` with optional `-prerelease` and `+build` metadata, rejects leading zeros on numeric components and CR/LF.
@@ -19,3 +19,7 @@ Zero-capability (`allow = []`, no capabilities/FFI) CycloneDX 1.5 and SPDX-lite 
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

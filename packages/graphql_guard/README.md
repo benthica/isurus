@@ -32,3 +32,7 @@ Zero-capability (`allow = []`) GraphQL query safety guard for Isurus. Protects a
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

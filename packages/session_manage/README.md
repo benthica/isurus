@@ -32,3 +32,7 @@ Cookie session management for Isurus with signed stateless session tokens, stric
 - Signing authenticates integrity only; serve tokens over HTTPS.
 - The runtime HMAC is part of Isurus's runtime and has not undergone an independent cryptographic audit.
 - Error codes are returned in the result structs (for example `invalid_signature`, `session_expired`, `session_not_yet_valid`, `malformed_token`, `token_too_long`).
+
+## Capabilities
+
+Requires `Crypto.Rng` (`allow = ["Crypto.Rng"]`) only for `session_generate_id`; all signing/verification/cookie APIs declare `uses []`.

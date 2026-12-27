@@ -38,3 +38,7 @@ Zero-capability (`allow = []`) pure cursor and offset pagination helpers with an
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

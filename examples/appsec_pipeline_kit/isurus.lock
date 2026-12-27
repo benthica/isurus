@@ -9,6 +9,14 @@ hash = "fnv1a64:45f3d4aadf365349"
 capabilities = []
 
 [[dependency]]
+name = "email_header_guard"
+path = "../../packages/email_header_guard/lib.isr"
+version = "0.1.0"
+checksum = "sha256:4b55e7ec6c0ec9842e06b87ab1dfe6ccc1aedcf08376ec7e8a0bafb6d9919193"
+hash = "fnv1a64:52461a8081581485"
+capabilities = []
+
+[[dependency]]
 name = "feature_flags"
 path = "../../packages/feature_flags/lib.isr"
 version = "0.1.0"
@@ -46,6 +54,30 @@ path = "../../packages/password_policy/lib.isr"
 version = "0.1.0"
 checksum = "sha256:fce5b139031da6e4e276dd8395a6b2f1d1b888b3d7c72517b48de06afcfa53ba"
 hash = "fnv1a64:15a60e4f890f66f1"
+capabilities = []
+
+[[dependency]]
+name = "path_traversal_guard"
+path = "../../packages/path_traversal_guard/lib.isr"
+version = "0.1.0"
+checksum = "sha256:0d962d50b7d3a72f7f39ad09f36069ba2e053a1bf0170e7f9db7727aed58b284"
+hash = "fnv1a64:25af8f0c16eedc7a"
+capabilities = []
+
+[[dependency]]
+name = "s3_client"
+path = "../../packages/s3_client/s3_client.isr"
+version = "0.1.0"
+checksum = "sha256:ce18d918f561b878384989d09360ba4cedb8db169b976f29f9b480a4aeb50522"
+hash = "fnv1a64:f4b02ea1d80e6aeb"
+capabilities = []
+
+[[dependency]]
+name = "sbom_manifest"
+path = "../../packages/sbom_manifest/lib.isr"
+version = "0.1.0"
+checksum = "sha256:050356d6d24689c51641c99962e70693107a8638a1ad531a905353ede70fb37a"
+hash = "fnv1a64:90aa28719ca26c90"
 capabilities = []
 
 [[dependency]]

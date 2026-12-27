@@ -2,7 +2,7 @@
 
 Zero-capability (`allow = []`, no capabilities/FFI) CRLF-safe email header validator, single-address checker, and display-name sanitizer for Isurus.
 
-## Features
+## API
 
 - **CRLF & control byte rejection** (`has_crlf`, `has_control_chars`): Rejects `\r`, `\n`, and any byte outside printable ASCII (`0x20..0x7E`) across all header names, header values, subjects, and email addresses.
 - **Header name token & allowlist validation** (`is_valid_header_token`, `is_allowed_header_name`, `validate_header_name`, `validate_header_value`, `validate_subject`, `format_header_line`): Enforces `[A-Za-z0-9-]` token syntax (1–64 chars, no leading/trailing `-`), case-insensitive allowlist matching against standard safe email headers, non-empty trimmed values, and length caps (`998` for header values, `255` for subjects). `format_header_line` fails closed (`""`) on invalid input.
@@ -16,3 +16,7 @@ Zero-capability (`allow = []`, no capabilities/FFI) CRLF-safe email header valid
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.

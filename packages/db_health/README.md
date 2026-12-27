@@ -40,3 +40,7 @@ isurus check
 isurus audit
 isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). Pure circuit-breaker, health-probe, and Prometheus formatter.

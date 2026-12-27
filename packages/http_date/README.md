@@ -48,3 +48,7 @@ Zero-capability (`allow = []`) pure RFC 9110 IMF-fixdate parser, formatter, epoc
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+None (`allow = []`). All functions declare `uses []`.
