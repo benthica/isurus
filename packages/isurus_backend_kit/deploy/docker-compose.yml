@@ -1,0 +1,55 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      isurus-api:
+        condition: service_healthy
+    networks:
+      - backend_net
+
+  isurus-api:
+    build:
+      context: ../../..
+      dockerfile: packages/isurus_backend_kit/deploy/Dockerfile
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend_net
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: isurus_app
+      POSTGRES_USER: isurus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isurus -d isurus_app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - backend_net
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
+
+networks:
+  backend_net:
+    driver: bridge
