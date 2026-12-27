@@ -35,3 +35,7 @@ All functions are **pure** and require **zero** capabilities (no filesystem, net
 isurus check --manifest isurus.toml src/lib.isr
 isurus test --manifest isurus.toml src/lib.isr
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.

@@ -32,3 +32,7 @@ Zero-capability (`allow = []`) webhook HMAC signature header parser, strict lowe
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

@@ -60,3 +60,7 @@ fn insert_user(db_path: str, id: i64, name: str) -> i64
 ```
 
 Runs `isurus check`, `isurus audit`, and `isurus audit --ai` against `isurus.toml`, verifies `ffi_scopes: [sqlite3]` and manifest hardening defines, and checks whether `sqlite3.h` / `libsqlite3.so` are available for runtime C linking.
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.

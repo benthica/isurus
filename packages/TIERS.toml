@@ -166,7 +166,11 @@ tier = "experimental"
 
 [[package]]
 name = "ffi_sqlite"
-tier = "experimental"
+tier = "stable"
+test = "packages/ffi_sqlite/test_sqlite_e2e.isr"
+docs = "packages/ffi_sqlite/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "ffi_tls"
@@ -194,7 +198,11 @@ defects = "none-known"
 
 [[package]]
 name = "html_safe"
-tier = "experimental"
+tier = "stable"
+test = "packages/html_safe/test_html_safe.isr"
+docs = "packages/html_safe/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_basic_auth"
@@ -302,7 +310,11 @@ defects = "none-known"
 
 [[package]]
 name = "http_server"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_server/test_http_server.isr"
+docs = "packages/http_server/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "idempotency_store"
@@ -324,19 +336,35 @@ tier = "experimental"
 
 [[package]]
 name = "isurus_async_structured"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_async_structured/src/test_isurus_async_structured.isr"
+docs = "packages/isurus_async_structured/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_concurrency"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_concurrency/src/test_isurus_concurrency.isr"
+docs = "packages/isurus_concurrency/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_config_12factor"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_config_12factor/src/test_isurus_config_12factor.isr"
+docs = "packages/isurus_config_12factor/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_errors"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_errors/src/test_isurus_errors.isr"
+docs = "packages/isurus_errors/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_ffi"
@@ -344,19 +372,35 @@ tier = "experimental"
 
 [[package]]
 name = "isurus_grpc"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_grpc/test_grpc.isr"
+docs = "packages/isurus_grpc/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_h2_tls"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_h2_tls/src/test_isurus_h2_tls.isr"
+docs = "packages/isurus_h2_tls/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_http_resilient"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_http_resilient/src/test_isurus_http_resilient.isr"
+docs = "packages/isurus_http_resilient/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_iter"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_iter/src/test_isurus_iter.isr"
+docs = "packages/isurus_iter/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_libsodium"
@@ -364,19 +408,35 @@ tier = "experimental"
 
 [[package]]
 name = "isurus_net_server"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_net_server/src/test_isurus_net_server.isr"
+docs = "packages/isurus_net_server/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_oauth2_oidc"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_oauth2_oidc/test_oauth2_oidc.isr"
+docs = "packages/isurus_oauth2_oidc/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_observability"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_observability/src/test_isurus_observability.isr"
+docs = "packages/isurus_observability/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_orm"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_orm/src/test_isurus_orm.isr"
+docs = "packages/isurus_orm/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_otel_otlp"
@@ -388,7 +448,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_pqc_fips"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_pqc_fips/src/test_isurus_pqc_fips.isr"
+docs = "packages/isurus_pqc_fips/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_protobuf"
@@ -396,11 +460,19 @@ tier = "experimental"
 
 [[package]]
 name = "isurus_sql_migrate"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_sql_migrate/test_migrate.isr"
+docs = "packages/isurus_sql_migrate/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_sql_query"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_sql_query/test_query.isr"
+docs = "packages/isurus_sql_query/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_sqlite3"
@@ -408,19 +480,35 @@ tier = "experimental"
 
 [[package]]
 name = "isurus_stack_auth"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_stack_auth/src/test_isurus_stack_auth.isr"
+docs = "packages/isurus_stack_auth/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_stack_kv"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_stack_kv/src/test_isurus_stack_kv.isr"
+docs = "packages/isurus_stack_kv/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_stack_web"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_stack_web/src/test_isurus_stack_web.isr"
+docs = "packages/isurus_stack_web/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_std_stack"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_std_stack/src/test_isurus_std_stack.isr"
+docs = "packages/isurus_std_stack/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_zlib"
@@ -428,7 +516,11 @@ tier = "experimental"
 
 [[package]]
 name = "json_codec"
-tier = "experimental"
+tier = "stable"
+test = "packages/json_codec/test_json_codec.isr"
+docs = "packages/json_codec/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "json_patch_guard"
@@ -440,7 +532,11 @@ defects = "none-known"
 
 [[package]]
 name = "json_snapshot"
-tier = "experimental"
+tier = "stable"
+test = "packages/json_snapshot/test_json_snapshot.isr"
+docs = "packages/json_snapshot/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "jsonrpc"
@@ -460,7 +556,11 @@ defects = "none-known"
 
 [[package]]
 name = "kv_wal"
-tier = "experimental"
+tier = "stable"
+test = "packages/kv_wal/test_kv_wal.isr"
+docs = "packages/kv_wal/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "log_redaction"
@@ -480,7 +580,11 @@ defects = "none-known"
 
 [[package]]
 name = "micro_mind"
-tier = "experimental"
+tier = "stable"
+test = "packages/micro_mind/test_micro_mind.isr"
+docs = "packages/micro_mind/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "mime_sniff"
@@ -523,11 +627,19 @@ defects = "none-known"
 
 [[package]]
 name = "openapi"
-tier = "experimental"
+tier = "stable"
+test = "packages/openapi/test_openapi.isr"
+docs = "packages/openapi/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "openapi_spec"
-tier = "experimental"
+tier = "stable"
+test = "packages/openapi_spec/test_openapi_spec.isr"
+docs = "packages/openapi_spec/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "ops_telemetry"
@@ -669,7 +781,11 @@ defects = "none-known"
 
 [[package]]
 name = "sse"
-tier = "experimental"
+tier = "stable"
+test = "packages/sse/test_sse.isr"
+docs = "packages/sse/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "stream_guard"
@@ -685,7 +801,11 @@ defects = "none-known"
 
 [[package]]
 name = "tenant_isolation"
-tier = "experimental"
+tier = "stable"
+test = "packages/tenant_isolation/test_tenant_isolation.isr"
+docs = "packages/tenant_isolation/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "url_query"
@@ -704,11 +824,19 @@ used_by = "examples/defense_in_depth_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "web_health"
-tier = "experimental"
+tier = "stable"
+test = "packages/web_health/test_web_health.isr"
+docs = "packages/web_health/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "webhook_hmac_policy"
-tier = "experimental"
+tier = "stable"
+test = "packages/webhook_hmac_policy/test_webhook_hmac_policy.isr"
+docs = "packages/webhook_hmac_policy/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "webhook_sig"

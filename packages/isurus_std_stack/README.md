@@ -22,3 +22,7 @@ sandboxed or verified contexts.
 isurus check packages/isurus_std_stack/src/lib.isr
 isurus test packages/isurus_std_stack/src/lib.isr
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.

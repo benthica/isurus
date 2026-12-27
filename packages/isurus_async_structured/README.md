@@ -17,3 +17,11 @@ Zero-capability structured concurrency & resilience primitives for Isurus (stric
 isurus check --manifest packages/isurus_async_structured/isurus.toml
 isurus test --manifest packages/isurus_async_structured/isurus.toml
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

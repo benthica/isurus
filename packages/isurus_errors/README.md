@@ -20,3 +20,11 @@ Zero-capability structured error handling for Isurus (strict ISO C99 backend, no
 isurus check --manifest packages/isurus_errors/isurus.toml
 isurus test --manifest packages/isurus_errors/isurus.toml
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

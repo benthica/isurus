@@ -37,3 +37,7 @@ All core types derive JSON serialization (`#[derive(Json)]`):
 isurus check packages/isurus_stack_auth/src/lib.isr
 isurus test packages/isurus_stack_auth/src/lib.isr
 ```
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

@@ -47,3 +47,7 @@ isurus check packages/openapi/lib.isr
 isurus audit packages/openapi/lib.isr
 isurus test packages/openapi/test_openapi.isr
 ```
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

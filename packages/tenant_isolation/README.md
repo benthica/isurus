@@ -34,3 +34,7 @@ Zero-capability (`allow = []`) multi-tenant authorization and cross-tenant isola
 /tmp/isurus_320/target/release/isurus audit
 /tmp/isurus_320/target/release/isurus test
 ```
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.
