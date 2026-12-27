@@ -384,7 +384,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_ffi"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_ffi/src/test_isurus_ffi.isr"
+docs = "packages/isurus_ffi/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_grpc"
