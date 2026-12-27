@@ -16,13 +16,31 @@ pub fn emit_c_hardened(module: &Module, type_info: &TypeInfo, hardened: bool) ->
     emit_with_hook_hardened(module, type_info, "", hardened)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OsSandboxMode {
+    #[default]
+    Off,
+    Enabled,
+    Strict,
+}
+
 pub fn emit_c_with_options(
     module: &Module,
     type_info: &TypeInfo,
     hardened: bool,
     debug: bool,
 ) -> String {
-    emit_with_hook_options(module, type_info, "", hardened, debug)
+    emit_with_hook_all_options(module, type_info, "", hardened, debug, OsSandboxMode::Off)
+}
+
+pub fn emit_c_with_sandbox_options(
+    module: &Module,
+    type_info: &TypeInfo,
+    hardened: bool,
+    debug: bool,
+    os_sandbox: OsSandboxMode,
+) -> String {
+    emit_with_hook_all_options(module, type_info, "", hardened, debug, os_sandbox)
 }
 
 // Keep the runtime and generated code on the same version, even after cargo install.
@@ -45,6 +63,17 @@ pub fn emit_with_hook_options(
     hook: &str,
     hardened: bool,
     debug: bool,
+) -> String {
+    emit_with_hook_all_options(module, type_info, hook, hardened, debug, OsSandboxMode::Off)
+}
+
+pub fn emit_with_hook_all_options(
+    module: &Module,
+    type_info: &TypeInfo,
+    hook: &str,
+    hardened: bool,
+    debug: bool,
+    os_sandbox: OsSandboxMode,
 ) -> String {
     let with_pg = type_info.uses_pg.then(|| pg::with_types(module));
     let module: &Module = with_pg.as_ref().unwrap_or(module);
@@ -104,6 +133,7 @@ pub fn emit_with_hook_options(
         hardened,
         mtd_seed,
         debug,
+        os_sandbox,
         source_map: {
             let mut sm = SourceMap::new();
             sm.register_filename_only(0, format!("{}.isr", module.name));
@@ -137,11 +167,21 @@ pub fn emit_with_hook_options(
     } else {
         ""
     };
+    let gnu_prefix = if os_sandbox != OsSandboxMode::Off {
+        "#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n"
+    } else {
+        ""
+    };
+    let sandbox_hdr = if os_sandbox != OsSandboxMode::Off {
+        include_str!("../runtime/isurus_os_sandbox.h")
+    } else {
+        ""
+    };
     let rt = filter_runtime_header(include_str!("../runtime/isurus_rt.h"), &gen.out, hook);
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        rt, link_includes, ffi_rt, CLANG_WARNINGS_PUSH, hook, gen.out, CLANG_WARNINGS_POP
-    )
+        "{}{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        gnu_prefix, rt, sandbox_hdr, link_includes, ffi_rt, CLANG_WARNINGS_PUSH, hook, gen.out
+    ) + "\n" + CLANG_WARNINGS_POP
 }
 
 /// Codegen emits a full set of `static inline` helpers per instantiated type
@@ -640,6 +680,7 @@ struct CGen<'a> {
     hardened: bool,
     mtd_seed: u64,
     debug: bool,
+    os_sandbox: OsSandboxMode,
     source_map: SourceMap,
     line_emitter: LineEmitter,
     mocked_ops: HashSet<String>,
@@ -2284,15 +2325,29 @@ impl<'a> CGen<'a> {
                 }
             }
             Type::Opt(inner) | Type::Vec(inner) => {
-                self.is_trait_derive_supported_ty(inner, trait_name, visited)
+                if trait_name == "Default" {
+                    true
+                } else {
+                    self.is_trait_derive_supported_ty(inner, trait_name, visited)
+                }
             }
             Type::Res(ok, err) => {
-                self.is_trait_derive_supported_ty(ok, trait_name, visited)
-                    && self.is_trait_derive_supported_ty(err, trait_name, visited)
+                if trait_name == "Default" {
+                    false
+                } else {
+                    self.is_trait_derive_supported_ty(ok, trait_name, visited)
+                        && self.is_trait_derive_supported_ty(err, trait_name, visited)
+                }
             }
             Type::Map(k, v) => {
-                self.is_trait_derive_supported_ty(k, trait_name, visited)
-                    && self.is_trait_derive_supported_ty(v, trait_name, visited)
+                if trait_name == "Ord" {
+                    false
+                } else if trait_name == "Default" {
+                    true
+                } else {
+                    self.is_trait_derive_supported_ty(k, trait_name, visited)
+                        && self.is_trait_derive_supported_ty(v, trait_name, visited)
+                }
             }
             _ => false,
         }
@@ -2315,7 +2370,13 @@ impl<'a> CGen<'a> {
         if !s.type_params.is_empty() || !s.derives.iter().any(|d| d == trait_name) {
             return false;
         }
-        if (trait_name == "Eq" || trait_name == "Clone") && s.is_linear {
+        if (trait_name == "Eq"
+            || trait_name == "Clone"
+            || trait_name == "Default"
+            || trait_name == "Hash"
+            || trait_name == "Ord")
+            && s.is_linear
+        {
             return false;
         }
         if trait_name == "Clone" {
@@ -2345,6 +2406,13 @@ impl<'a> CGen<'a> {
         }
         if trait_name == "Clone" {
             return true;
+        }
+        if trait_name == "Default" {
+            return e.variants.first().is_some_and(|v| {
+                v.payload
+                    .as_ref()
+                    .is_none_or(|ty| self.is_trait_derive_supported_ty(ty, trait_name, visited))
+            });
         }
         e.variants.iter().all(|v| {
             v.payload
@@ -2945,6 +3013,545 @@ impl<'a> CGen<'a> {
             self.out.push('\n');
         }
     }
+    fn emit_default_value_into(&mut self, ty: &Type, target: &str, indent: &str) {
+        match ty {
+            Type::I64 => self.out.push_str(&format!("{indent}{target} = 0LL;\n")),
+            Type::U8 => self.out.push_str(&format!("{indent}{target} = 0U;\n")),
+            Type::U32 => self.out.push_str(&format!("{indent}{target} = 0U;\n")),
+            Type::U64 => self.out.push_str(&format!("{indent}{target} = 0ULL;\n")),
+            Type::F32 => self.out.push_str(&format!("{indent}{target} = 0.0f;\n")),
+            Type::F64 => self.out.push_str(&format!("{indent}{target} = 0.0;\n")),
+            Type::Bool => self.out.push_str(&format!("{indent}{target} = false;\n")),
+            Type::Str => self.out.push_str(&format!("{indent}{target} = \"\";\n")),
+            Type::Unit => self.out.push_str(&format!("{indent}{target} = 0;\n")),
+            Type::Ptr => self.out.push_str(&format!("{indent}{target} = NULL;\n")),
+            Type::Named(sub) => {
+                self.out.push_str(&format!("{indent}{target} = isurus_fn_{sub}_default();\n"));
+            }
+            Type::Opt(_) => {
+                self.out.push_str(&format!("{indent}memset(&({target}), 0, sizeof({target}));\n"));
+            }
+            Type::Vec(_) | Type::Map(_, _) => {
+                let ct = self.c_type(ty);
+                self.out.push_str(&format!("{indent}{target} = {ct}_new();\n"));
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_hash_into(&mut self, ty: &Type, expr: &str, h_var: &str, indent: &str) {
+        match ty {
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::Bool | Type::Unit => {
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, (uint64_t)({expr}));\n"
+                ));
+            }
+            Type::Ptr => {
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, (uint64_t)(uintptr_t)({expr}));\n"
+                ));
+            }
+            Type::F32 => {
+                let tmp_f = self.fresh_tmp("hf32");
+                let tmp_u = self.fresh_tmp("hu32");
+                self.out.push_str(&format!(
+                    "{indent}{{ float {tmp_f} = ({expr}); if ({tmp_f} == 0.0f) {tmp_f} = 0.0f; uint32_t {tmp_u} = 0; memcpy(&{tmp_u}, &{tmp_f}, sizeof({tmp_u})); {h_var} = isurus_hash_mix_u64({h_var}, (uint64_t){tmp_u}); }}\n"
+                ));
+            }
+            Type::F64 => {
+                let tmp_f = self.fresh_tmp("hf64");
+                let tmp_u = self.fresh_tmp("hu64");
+                self.out.push_str(&format!(
+                    "{indent}{{ double {tmp_f} = ({expr}); if ({tmp_f} == 0.0) {tmp_f} = 0.0; uint64_t {tmp_u} = 0; memcpy(&{tmp_u}, &{tmp_f}, sizeof({tmp_u})); {h_var} = isurus_hash_mix_u64({h_var}, {tmp_u}); }}\n"
+                ));
+            }
+            Type::Str => {
+                let tmp_s = self.fresh_tmp("hstr");
+                self.out.push_str(&format!(
+                    "{indent}{{ const char* {tmp_s} = ({expr}) ? ({expr}) : \"\"; size_t {tmp_s}_n = strlen({tmp_s}); {h_var} = isurus_hash_mix_u64({h_var}, (uint64_t){tmp_s}_n); {h_var} = isurus_hash_bytes({h_var}, {tmp_s}, {tmp_s}_n); }}\n"
+                ));
+            }
+            Type::Named(sub) => {
+                let call = match self.depth_arg(sub, 1) {
+                    Some(depth) => format!("isurus_hashd_{sub}({expr}{depth})"),
+                    None => format!("isurus_fn_{sub}_hash({expr})"),
+                };
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, {call});\n"
+                ));
+            }
+            Type::Opt(inner) => {
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, ({expr}).is_some ? 1ULL : 0ULL);\n"
+                ));
+                self.out.push_str(&format!("{indent}if (({expr}).is_some) {{\n"));
+                let inner_indent = format!("{indent}    ");
+                self.emit_hash_into(inner, &format!("({expr}).value"), h_var, &inner_indent);
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Res(ok_t, err_t) => {
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, ({expr}).is_ok ? 1ULL : 0ULL);\n"
+                ));
+                self.out.push_str(&format!("{indent}if (({expr}).is_ok) {{\n"));
+                let inner_indent = format!("{indent}    ");
+                self.emit_hash_into(ok_t, &format!("({expr}).data.ok"), h_var, &inner_indent);
+                self.out.push_str(&format!("{indent}}} else {{\n"));
+                self.emit_hash_into(err_t, &format!("({expr}).data.err"), h_var, &inner_indent);
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("h_i");
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, (uint64_t)({expr})->len);\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_hash_into(inner, &format!("({expr})->data[{idx}]"), h_var, &inner_indent);
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Map(k, v) => {
+                let idx = self.fresh_tmp("h_mi");
+                let acc = self.fresh_tmp("h_acc");
+                let kh = self.fresh_tmp("h_k");
+                let vh = self.fresh_tmp("h_v");
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, (uint64_t)({expr})->len);\n"
+                ));
+                self.out.push_str(&format!("{indent}uint64_t {acc} = 0ULL;\n"));
+                self.out.push_str(&format!(
+                    "{indent}for (int64_t {idx} = 0; {idx} < ({expr})->len; {idx}++) {{\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}    uint64_t {kh} = UINT64_C(14695981039346656037);\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}    uint64_t {vh} = UINT64_C(14695981039346656037);\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_hash_into(k, &format!("({expr})->entries[{idx}].key"), &kh, &inner_indent);
+                self.emit_hash_into(v, &format!("({expr})->entries[{idx}].val"), &vh, &inner_indent);
+                self.out.push_str(&format!(
+                    "{indent}    {acc} ^= ({kh} ^ ({vh} * UINT64_C(11400714819323198485)));\n"
+                ));
+                self.out.push_str(&format!("{indent}}}\n"));
+                self.out.push_str(&format!(
+                    "{indent}{h_var} = isurus_hash_mix_u64({h_var}, {acc});\n"
+                ));
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_hash_header(&mut self, name: &str, ct: &str) {
+        if self.type_graph.is_recursive(name) {
+            self.out.push_str(&format!(
+                "static inline uint64_t isurus_fn_{name}_hash({ct} v) {{ return isurus_hashd_{name}(v, 0); }}\n\
+                 static inline uint64_t isurus_hashd_{name}({ct} v, int depth) {{\n\
+                 \x20   if (depth > ISURUS_MAX_DEPTH) {{ isurus_depth_fail(); }}\n"
+            ));
+        } else {
+            self.out.push_str(&format!(
+                "static inline uint64_t isurus_fn_{name}_hash({ct} v) {{\n"
+            ));
+        }
+    }
+
+    fn emit_ord_cmp_into(&mut self, ty: &Type, a: &str, b: &str, cmp_var: &str, indent: &str) {
+        match ty {
+            Type::I64 | Type::U8 | Type::U32 | Type::U64 | Type::F32 | Type::F64 => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}) < ({b})) {{ {cmp_var} = -1LL; }} else if (({a}) > ({b})) {{ {cmp_var} = 1LL; }}\n"
+                ));
+            }
+            Type::Bool => {
+                self.out.push_str(&format!(
+                    "{indent}if (!({a}) && ({b})) {{ {cmp_var} = -1LL; }} else if (({a}) && !({b})) {{ {cmp_var} = 1LL; }}\n"
+                ));
+            }
+            Type::Ptr => {
+                self.out.push_str(&format!(
+                    "{indent}if ((uintptr_t)({a}) < (uintptr_t)({b})) {{ {cmp_var} = -1LL; }} else if ((uintptr_t)({a}) > (uintptr_t)({b})) {{ {cmp_var} = 1LL; }}\n"
+                ));
+            }
+            Type::Unit => {}
+            Type::Str => {
+                let sc = self.fresh_tmp("ord_sc");
+                self.out.push_str(&format!(
+                    "{indent}{{ int {sc} = strcmp(({a}) ? ({a}) : \"\", ({b}) ? ({b}) : \"\"); {cmp_var} = ({sc} < 0) ? -1LL : ({sc} > 0 ? 1LL : 0LL); }}\n"
+                ));
+            }
+            Type::Named(sub) => {
+                let call = match self.depth_arg(sub, 1) {
+                    Some(depth) => format!("isurus_cmpd_{sub}({a}, {b}{depth})"),
+                    None => format!("isurus_fn_{sub}_cmp({a}, {b})"),
+                };
+                self.out.push_str(&format!("{indent}{cmp_var} = {call};\n"));
+            }
+            Type::Opt(inner) => {
+                self.out.push_str(&format!(
+                    "{indent}if (!({a}).is_some && ({b}).is_some) {{ {cmp_var} = -1LL; }} else if (({a}).is_some && !({b}).is_some) {{ {cmp_var} = 1LL; }} else if (({a}).is_some) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_ord_cmp_into(
+                    inner,
+                    &format!("({a}).value"),
+                    &format!("({b}).value"),
+                    cmp_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Res(ok_t, err_t) => {
+                self.out.push_str(&format!(
+                    "{indent}if (({a}).is_ok && !({b}).is_ok) {{ {cmp_var} = -1LL; }} else if (!({a}).is_ok && ({b}).is_ok) {{ {cmp_var} = 1LL; }} else if (({a}).is_ok) {{\n"
+                ));
+                let inner_indent = format!("{indent}    ");
+                self.emit_ord_cmp_into(
+                    ok_t,
+                    &format!("({a}).data.ok"),
+                    &format!("({b}).data.ok"),
+                    cmp_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}} else {{\n"));
+                self.emit_ord_cmp_into(
+                    err_t,
+                    &format!("({a}).data.err"),
+                    &format!("({b}).data.err"),
+                    cmp_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}}}\n"));
+            }
+            Type::Vec(inner) => {
+                let idx = self.fresh_tmp("ord_i");
+                let min_len = self.fresh_tmp("ord_n");
+                self.out.push_str(&format!(
+                    "{indent}{{ int64_t {min_len} = (({a})->len < ({b})->len) ? ({a})->len : ({b})->len;\n"
+                ));
+                self.out.push_str(&format!(
+                    "{indent}  for (int64_t {idx} = 0; {idx} < {min_len} && {cmp_var} == 0LL; {idx}++) {{\n"
+                ));
+                let inner_indent = format!("{indent}      ");
+                self.emit_ord_cmp_into(
+                    inner,
+                    &format!("({a})->data[{idx}]"),
+                    &format!("({b})->data[{idx}]"),
+                    cmp_var,
+                    &inner_indent,
+                );
+                self.out.push_str(&format!("{indent}  }}\n"));
+                self.out.push_str(&format!(
+                    "{indent}  if ({cmp_var} == 0LL) {{ if (({a})->len < ({b})->len) {cmp_var} = -1LL; else if (({a})->len > ({b})->len) {cmp_var} = 1LL; }}\n{indent}}}\n"
+                ));
+            }
+            _ => unreachable!("filtered by is_trait_derive_supported_ty"),
+        }
+    }
+
+    fn emit_ord_header(&mut self, name: &str, ct: &str) {
+        if self.type_graph.is_recursive(name) {
+            self.out.push_str(&format!(
+                "static inline int64_t isurus_fn_{name}_cmp({ct} a, {ct} b) {{ return isurus_cmpd_{name}(a, b, 0); }}\n\
+                 static inline int64_t isurus_cmpd_{name}({ct} a, {ct} b, int depth) {{\n\
+                 \x20   if (depth > ISURUS_MAX_DEPTH) {{ isurus_depth_fail(); }}\n"
+            ));
+        } else {
+            self.out.push_str(&format!(
+                "static inline int64_t isurus_fn_{name}_cmp({ct} a, {ct} b) {{\n"
+            ));
+        }
+    }
+
+    fn emit_default_hash_ord_derives(&mut self) {
+        let default_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Default"))
+            .cloned()
+            .collect();
+        let default_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Default"))
+            .cloned()
+            .collect();
+        let hash_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Hash"))
+            .cloned()
+            .collect();
+        let hash_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Hash"))
+            .cloned()
+            .collect();
+        let ord_structs: Vec<StructDecl> = self
+            .module
+            .structs
+            .iter()
+            .filter(|s| self.is_trait_derive_struct(s, "Ord"))
+            .cloned()
+            .collect();
+        let ord_enums: Vec<EnumDecl> = self
+            .module
+            .enums
+            .iter()
+            .filter(|e| self.is_trait_derive_enum(e, "Ord"))
+            .cloned()
+            .collect();
+
+        if default_structs.is_empty()
+            && default_enums.is_empty()
+            && hash_structs.is_empty()
+            && hash_enums.is_empty()
+            && ord_structs.is_empty()
+            && ord_enums.is_empty()
+        {
+            return;
+        }
+
+        if !hash_structs.is_empty() || !hash_enums.is_empty() {
+            self.out.push_str(
+                "static inline uint64_t isurus_hash_mix_u64(uint64_t h, uint64_t x) {\n\
+                 \x20   h ^= x;\n\
+                 \x20   h *= UINT64_C(1099511628211);\n\
+                 \x20   return h;\n\
+                 }\n\
+                 static inline uint64_t isurus_hash_bytes(uint64_t h, const void* ptr, size_t n) {\n\
+                 \x20   const uint8_t* b = (const uint8_t*)ptr;\n\
+                 \x20   for (size_t i = 0; i < n; i++) {\n\
+                 \x20       h ^= (uint64_t)b[i];\n\
+                 \x20       h *= UINT64_C(1099511628211);\n\
+                 \x20   }\n\
+                 \x20   return h;\n\
+                 }\n",
+            );
+        }
+
+        // Forward declarations
+        for s in &default_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_default(void);\n",
+                name = s.name
+            ));
+        }
+        for e in &default_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_default(void);\n",
+                name = e.name
+            ));
+        }
+        for s in &hash_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline uint64_t isurus_fn_{name}_hash({ct} v);\n",
+                name = s.name
+            ));
+            if self.type_graph.is_recursive(&s.name) {
+                self.out.push_str(&format!(
+                    "static inline uint64_t isurus_hashd_{name}({ct} v, int depth);\n",
+                    name = s.name
+                ));
+            }
+        }
+        for e in &hash_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline uint64_t isurus_fn_{name}_hash({ct} v);\n",
+                name = e.name
+            ));
+            if self.type_graph.is_recursive(&e.name) {
+                self.out.push_str(&format!(
+                    "static inline uint64_t isurus_hashd_{name}({ct} v, int depth);\n",
+                    name = e.name
+                ));
+            }
+        }
+        for s in &ord_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline int64_t isurus_fn_{name}_cmp({ct} a, {ct} b);\n",
+                name = s.name
+            ));
+            if self.type_graph.is_recursive(&s.name) {
+                self.out.push_str(&format!(
+                    "static inline int64_t isurus_cmpd_{name}({ct} a, {ct} b, int depth);\n",
+                    name = s.name
+                ));
+            }
+        }
+        for e in &ord_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.out.push_str(&format!(
+                "static inline int64_t isurus_fn_{name}_cmp({ct} a, {ct} b);\n",
+                name = e.name
+            ));
+            if self.type_graph.is_recursive(&e.name) {
+                self.out.push_str(&format!(
+                    "static inline int64_t isurus_cmpd_{name}({ct} a, {ct} b, int depth);\n",
+                    name = e.name
+                ));
+            }
+        }
+
+        // Default implementations
+        for s in &default_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_default(void) {{\n    {ct} out;\n    memset(&out, 0, sizeof(out));\n",
+                name = s.name
+            ));
+            for field in &s.fields {
+                if let Some(bx) = self.slot_box(&s.name, true, &field.ty) {
+                    let fct = self.c_type(&field.ty);
+                    let tmp = self.fresh_tmp("def_slot");
+                    self.out.push_str(&format!("    {fct} {tmp};\n    memset(&{tmp}, 0, sizeof({tmp}));\n"));
+                    self.emit_default_value_into(&field.ty, &tmp, "    ");
+                    self.out.push_str(&format!("    out.{} = {bx}_new({tmp});\n", field.name));
+                } else {
+                    self.emit_default_value_into(&field.ty, &format!("out.{}", field.name), "    ");
+                }
+            }
+            self.out.push_str("    return out;\n}\n");
+        }
+        for e in &default_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            let first = &e.variants[0];
+            self.out.push_str(&format!(
+                "static inline {ct} isurus_fn_{name}_default(void) {{\n    {ct} out;\n    memset(&out, 0, sizeof(out));\n    out.tag = ISURUS_TAG_{name}_{vname};\n",
+                name = e.name,
+                vname = first.name
+            ));
+            if let Some(pty) = &first.payload {
+                if let Some(bx) = self.slot_box(&e.name, false, pty) {
+                    let pct = self.c_type(pty);
+                    let tmp = self.fresh_tmp("def_eslot");
+                    self.out.push_str(&format!("    {pct} {tmp};\n    memset(&{tmp}, 0, sizeof({tmp}));\n"));
+                    self.emit_default_value_into(pty, &tmp, "    ");
+                    self.out.push_str(&format!("    out.data.{} = {bx}_new({tmp});\n", first.name));
+                } else {
+                    self.emit_default_value_into(pty, &format!("out.data.{}", first.name), "    ");
+                }
+            }
+            self.out.push_str("    return out;\n}\n");
+        }
+
+        // Hash implementations
+        self.depth_aware = true;
+        for s in &hash_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.emit_hash_header(&s.name, &ct);
+            self.out.push_str("    uint64_t h = UINT64_C(14695981039346656037);\n");
+            if s.fields.is_empty() {
+                self.out.push_str("    (void)v;\n");
+            } else {
+                for field in &s.fields {
+                    let val = format!("v.{}", field.name);
+                    self.emit_hash_into(
+                        &field.ty,
+                        &self.slot_get(&s.name, true, &field.ty, &val),
+                        "h",
+                        "    ",
+                    );
+                }
+            }
+            self.out.push_str("    return h;\n}\n");
+        }
+        for e in &hash_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.emit_hash_header(&e.name, &ct);
+            self.out.push_str("    uint64_t h = isurus_hash_mix_u64(UINT64_C(14695981039346656037), (uint64_t)v.tag);\n");
+            let has_payload = e.variants.iter().any(|v| v.payload.is_some());
+            if has_payload {
+                self.out.push_str("    switch (v.tag) {\n");
+                for v in &e.variants {
+                    if let Some(pty) = &v.payload {
+                        self.out.push_str(&format!("    case ISURUS_TAG_{}_{}: {{\n", e.name, v.name));
+                        let val = format!("v.data.{}", v.name);
+                        self.emit_hash_into(
+                            pty,
+                            &self.slot_get(&e.name, false, pty, &val),
+                            "h",
+                            "        ",
+                        );
+                        self.out.push_str("        break;\n    }\n");
+                    }
+                }
+                self.out.push_str("    default: break;\n    }\n");
+            }
+            self.out.push_str("    return h;\n}\n");
+        }
+
+        // Ord implementations
+        for s in &ord_structs {
+            let ct = format!("isurus_struct_{}", s.name);
+            self.emit_ord_header(&s.name, &ct);
+            if s.fields.is_empty() {
+                self.out.push_str("    (void)a;\n    (void)b;\n    return 0LL;\n}\n");
+            } else {
+                self.out.push_str("    int64_t cmp = 0LL;\n");
+                for field in &s.fields {
+                    self.out.push_str("    if (cmp == 0LL) {\n");
+                    let a = format!("a.{}", field.name);
+                    let b = format!("b.{}", field.name);
+                    self.emit_ord_cmp_into(
+                        &field.ty,
+                        &self.slot_get(&s.name, true, &field.ty, &a),
+                        &self.slot_get(&s.name, true, &field.ty, &b),
+                        "cmp",
+                        "        ",
+                    );
+                    self.out.push_str("    }\n");
+                }
+                self.out.push_str("    return cmp;\n}\n");
+            }
+        }
+        for e in &ord_enums {
+            let ct = format!("isurus_enum_{}", e.name);
+            self.emit_ord_header(&e.name, &ct);
+            self.out.push_str("    if (a.tag < b.tag) return -1LL;\n    if (a.tag > b.tag) return 1LL;\n");
+            let has_payload = e.variants.iter().any(|v| v.payload.is_some());
+            if !has_payload {
+                self.out.push_str("    return 0LL;\n}\n");
+            } else {
+                self.out.push_str("    switch (a.tag) {\n");
+                for v in &e.variants {
+                    if let Some(pty) = &v.payload {
+                        self.out.push_str(&format!(
+                            "    case ISURUS_TAG_{}_{}: {{\n        int64_t cmp = 0LL;\n",
+                            e.name, v.name
+                        ));
+                        let a = format!("a.data.{}", v.name);
+                        let b = format!("b.data.{}", v.name);
+                        self.emit_ord_cmp_into(
+                            pty,
+                            &self.slot_get(&e.name, false, pty, &a),
+                            &self.slot_get(&e.name, false, pty, &b),
+                            "cmp",
+                            "        ",
+                        );
+                        self.out.push_str("        return cmp;\n    }\n");
+                    }
+                }
+                self.out.push_str("    default: return 0LL;\n    }\n}\n");
+            }
+        }
+        self.depth_aware = false;
+        self.out.push('\n');
+    }
+
 
     fn emit_json_derives(&mut self) {
         let json_structs: Vec<StructDecl> = self
@@ -4546,6 +5153,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         // 4c. #[derive(Json)] / @derive(Json) serializers and depth-bounded decoders
         self.emit_json_derives();
         self.emit_eq_clone_debug_derives();
+        self.emit_default_hash_ord_derives();
 
         let pqc_insert_pos = self.out.len();
 
@@ -4742,6 +5350,37 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     c_escape(&self.module.name),
                     f.span.line
                 ));
+                if self.os_sandbox != OsSandboxMode::Off {
+                    let mut mask_parts: Vec<&'static str> = Vec::new();
+                    for cap in &f.uses {
+                        match cap.as_str() {
+                            "FS" => {
+                                mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_READ");
+                                mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_WRITE");
+                            }
+                            "FS.Read" => mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_READ"),
+                            "FS.Write" => mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_WRITE"),
+                            c if c == "Net" || c.starts_with("Net.") => {
+                                mask_parts.push("ISURUS_SANDBOX_ALLOW_NET");
+                            }
+                            c if c == "Proc" || c.starts_with("Proc.") => {
+                                mask_parts.push("ISURUS_SANDBOX_ALLOW_PROC");
+                            }
+                            _ => {}
+                        }
+                    }
+                    mask_parts.sort_unstable();
+                    mask_parts.dedup();
+                    let mask_expr = if mask_parts.is_empty() {
+                        "ISURUS_SANDBOX_ALLOW_NONE".to_string()
+                    } else {
+                        mask_parts.join(" | ")
+                    };
+                    let strict_int = if self.os_sandbox == OsSandboxMode::Strict { 1 } else { 0 };
+                    self.out.push_str(&format!(
+                        "  {{\n    int isurus_sb_rc = isurus_sandbox_apply_seccomp({mask_expr}, {strict_int});\n    if (isurus_sb_rc != ISURUS_SANDBOX_OK && {strict_int}) {{\n      fprintf(stderr, \"isurus: os sandbox failed (rc=%d)\\n\", isurus_sb_rc);\n      return 126;\n    }}\n  }}\n"
+                    ));
+                }
             } else {
                 self.fn_has_frame = self.fn_needs_frame(f);
                 let sig = self.fn_sig_c(f);
