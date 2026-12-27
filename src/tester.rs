@@ -164,7 +164,7 @@ static void isurus_test_assert_fail(const char* msg) {
     snprintf(__ur_test_err, sizeof(__ur_test_err), "%s", msg ? msg : "assertion failed");
     longjmp(__ur_test_jmp, 1);
 }
-static void isurus_test_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
+static inline void isurus_test_contract_fail(const char* kind, const char* fn_name, const char* expr, int line) {
     snprintf(__ur_test_err, sizeof(__ur_test_err), "contract [%s] in %s (line %d): %s", kind, fn_name, line, expr);
     longjmp(__ur_test_jmp, 1);
 }

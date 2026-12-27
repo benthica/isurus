@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) pure transaction state machine, invalid-transition guard helpers, and SQL statement builders for Isurus database backends.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## States
 
 `TxStatus`:

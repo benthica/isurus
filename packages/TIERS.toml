@@ -11,7 +11,11 @@ tier = "experimental"
 
 [[package]]
 name = "auth_claims"
-tier = "experimental"
+tier = "stable"
+test = "packages/auth_claims/test_auth_claims.isr"
+docs = "packages/auth_claims/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "circuit_breaker"
@@ -19,6 +23,14 @@ tier = "stable"
 test = "packages/circuit_breaker/test_circuit_breaker.isr"
 docs = "packages/circuit_breaker/README.md"
 used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
+
+[[package]]
+name = "cli_args"
+tier = "stable"
+test = "packages/cli_args/test_cli_args.isr"
+docs = "packages/cli_args/README.md"
+used_by = "examples/agent_tools/isurus.toml"
 defects = "none-known"
 
 [[package]]
@@ -55,7 +67,11 @@ tier = "experimental"
 
 [[package]]
 name = "db_migrate"
-tier = "experimental"
+tier = "stable"
+test = "packages/db_migrate/test_db_migrate.isr"
+docs = "packages/db_migrate/README.md"
+used_by = "examples/backend_stack_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "db_pool"
@@ -71,7 +87,11 @@ tier = "experimental"
 
 [[package]]
 name = "db_tx"
-tier = "experimental"
+tier = "stable"
+test = "packages/db_tx/test_db_tx.isr"
+docs = "packages/db_tx/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "diff"
@@ -123,7 +143,11 @@ tier = "experimental"
 
 [[package]]
 name = "health_probe"
-tier = "experimental"
+tier = "stable"
+test = "packages/health_probe/test_health_probe.isr"
+docs = "packages/health_probe/README.md"
+used_by = "examples/prod_mcp_gateway/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "html_safe"
@@ -139,7 +163,11 @@ tier = "experimental"
 
 [[package]]
 name = "http_client"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_client/test_http_client.isr"
+docs = "packages/http_client/README.md"
+used_by = "examples/api_service_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_date"
@@ -167,7 +195,11 @@ tier = "experimental"
 
 [[package]]
 name = "http_problem"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_problem/test_http_problem.isr"
+docs = "packages/http_problem/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_range"
@@ -179,7 +211,11 @@ tier = "experimental"
 
 [[package]]
 name = "http_router"
-tier = "experimental"
+tier = "stable"
+test = "packages/http_router/test_http_router.isr"
+docs = "packages/http_router/README.md"
+used_by = "examples/api_service_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "http_security_headers"
@@ -323,7 +359,11 @@ defects = "none-known"
 
 [[package]]
 name = "jwt_policy"
-tier = "experimental"
+tier = "stable"
+test = "packages/jwt_policy/test_jwt_policy.isr"
+docs = "packages/jwt_policy/README.md"
+used_by = "examples/prod_mcp_gateway/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "kv_wal"
@@ -359,7 +399,11 @@ tier = "experimental"
 
 [[package]]
 name = "obs_log"
-tier = "experimental"
+tier = "stable"
+test = "packages/obs_log/test_obs_log.isr"
+docs = "packages/obs_log/README.md"
+used_by = "examples/api_service_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "openapi"
@@ -379,7 +423,11 @@ tier = "experimental"
 
 [[package]]
 name = "otel_trace"
-tier = "experimental"
+tier = "stable"
+test = "packages/otel_trace/test_otel_trace.isr"
+docs = "packages/otel_trace/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "pagination"
@@ -395,7 +443,11 @@ tier = "experimental"
 
 [[package]]
 name = "rate_limit"
-tier = "experimental"
+tier = "stable"
+test = "packages/rate_limit/test_rate_limit.isr"
+docs = "packages/rate_limit/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "rate_limit_key"
@@ -435,11 +487,19 @@ tier = "experimental"
 
 [[package]]
 name = "sql_builder"
-tier = "experimental"
+tier = "stable"
+test = "packages/sql_builder/test_sql_builder.isr"
+docs = "packages/sql_builder/README.md"
+used_by = "examples/backend_stack_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "sql_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/sql_guard/test_sql_guard.isr"
+docs = "packages/sql_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "sse"
@@ -451,7 +511,11 @@ tier = "experimental"
 
 [[package]]
 name = "structured_log"
-tier = "experimental"
+tier = "stable"
+test = "packages/structured_log/test_structured_log.isr"
+docs = "packages/structured_log/README.md"
+used_by = "examples/prod_mcp_gateway/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "tenant_isolation"
@@ -459,7 +523,11 @@ tier = "experimental"
 
 [[package]]
 name = "url_query"
-tier = "experimental"
+tier = "stable"
+test = "packages/url_query/test_url_query.isr"
+docs = "packages/url_query/README.md"
+used_by = "examples/api_web_edge_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "url_ssrf_guard"

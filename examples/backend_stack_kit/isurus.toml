@@ -4,6 +4,8 @@ version = "0.1.0"
 entry = "main.isr"
 
 [dependencies]
+db_migrate = "../../packages/db_migrate/lib.isr"
+sql_builder = "../../packages/sql_builder/sql_builder.isr"
 http_router = "../../packages/http_router/lib.isr"
 http_guard = "../../packages/http_guard/lib.isr"
 db_pool = "../../packages/db_pool/lib.isr"

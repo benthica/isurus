@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`, `uses []`) pure parameterized SQL builder for Isurus backends using `ffi_postgres` (`$1..$N`) or `ffi_sqlite` (`?`).
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Security Properties
 
 - Strict identifier allowlist: `[a-zA-Z_][a-zA-Z0-9_]*` (length `1..=63`).

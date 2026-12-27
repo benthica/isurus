@@ -13,7 +13,9 @@ All parsing, routing, response formatting, middleware, header, and WebSocket hel
 
 `IO` and `Net.Listen` are intentionally **not** granted to this package.
 
-## Types
+## API
+
+### Types
 
 - `HttpRequest { method: str, path: str, raw: str }`
 - `HttpResponse { status: i64, content_type: str, body: str }`

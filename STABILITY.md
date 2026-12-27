@@ -36,24 +36,39 @@ The index also records selected non-package surfaces. Raft, Kafka, and QUIC/HTTP
 
 This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 
-### Stable (10)
+### Stable (26)
 
+- `auth_claims` — test `packages/auth_claims/test_auth_claims.isr`; documented in `packages/auth_claims/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `circuit_breaker` — test `packages/circuit_breaker/test_circuit_breaker.isr`; documented in `packages/circuit_breaker/README.md`; used by `examples/zero_trust_edge_kit/isurus.toml`; defects: none-known.
+- `cli_args` — test `packages/cli_args/test_cli_args.isr`; documented in `packages/cli_args/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
+- `db_migrate` — test `packages/db_migrate/test_db_migrate.isr`; documented in `packages/db_migrate/README.md`; used by `examples/backend_stack_kit/isurus.toml`; defects: none-known.
 - `db_pool` — test `packages/db_pool/test_db_pool.isr`; documented in `packages/db_pool/README.md`; used by `examples/backend_stack_kit/isurus.toml`; defects: none-known.
+- `db_tx` — test `packages/db_tx/test_db_tx.isr`; documented in `packages/db_tx/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `diff` — test `packages/diff/test_diff.isr`; documented in `packages/diff/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 - `env_config` — test `packages/env_config/test_env_config.isr`; documented in `packages/env_config/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `feature_flags` — test `packages/feature_flags/test_feature_flags.isr`; documented in `packages/feature_flags/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `health_probe` — test `packages/health_probe/test_health_probe.isr`; documented in `packages/health_probe/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
+- `http_client` — test `packages/http_client/test_http_client.isr`; documented in `packages/http_client/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `http_guard` — test `packages/http_guard/test_http_guard.isr`; documented in `packages/http_guard/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
+- `http_problem` — test `packages/http_problem/test_http_problem.isr`; documented in `packages/http_problem/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
+- `http_router` — test `packages/http_router/test_http_router.isr`; documented in `packages/http_router/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `jsonrpc` — test `packages/jsonrpc/test_jsonrpc.isr`; documented in `packages/jsonrpc/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
+- `jwt_policy` — test `packages/jwt_policy/test_jwt_policy.isr`; documented in `packages/jwt_policy/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
 - `md` — test `packages/md/test_md.isr`; documented in `packages/md/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
+- `obs_log` — test `packages/obs_log/test_obs_log.isr`; documented in `packages/obs_log/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
+- `otel_trace` — test `packages/otel_trace/test_otel_trace.isr`; documented in `packages/otel_trace/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
+- `rate_limit` — test `packages/rate_limit/test_rate_limit.isr`; documented in `packages/rate_limit/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `retry_budget` — test `packages/retry_budget/test_retry_budget.isr`; documented in `packages/retry_budget/README.md`; used by `examples/api_web_edge_kit/isurus.toml`; defects: none-known.
+- `sql_builder` — test `packages/sql_builder/test_sql_builder.isr`; documented in `packages/sql_builder/README.md`; used by `examples/backend_stack_kit/isurus.toml`; defects: none-known.
+- `sql_guard` — test `packages/sql_guard/test_sql_guard.isr`; documented in `packages/sql_guard/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `structured_log` — test `packages/structured_log/test_structured_log.isr`; documented in `packages/structured_log/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
+- `url_query` — test `packages/url_query/test_url_query.isr`; documented in `packages/url_query/README.md`; used by `examples/api_web_edge_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (102)
+### Experimental (87)
 
 - `api_key_policy` — experimental; promotion evidence is incomplete.
 - `audit_event` — experimental; promotion evidence is incomplete.
-- `auth_claims` — experimental; promotion evidence is incomplete.
 - `content_negotiation` — experimental; promotion evidence is incomplete.
 - `cookie_policy` — experimental; promotion evidence is incomplete.
 - `cors_policy` — experimental; promotion evidence is incomplete.
@@ -62,28 +77,22 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `daemon_lifecycle` — experimental; promotion evidence is incomplete.
 - `db_async` — experimental; promotion evidence is incomplete.
 - `db_health` — experimental; promotion evidence is incomplete.
-- `db_migrate` — experimental; promotion evidence is incomplete.
 - `db_retry` — experimental; promotion evidence is incomplete.
-- `db_tx` — experimental; promotion evidence is incomplete.
 - `email_header_guard` — experimental; promotion evidence is incomplete.
 - `ffi_postgres` — experimental; promotion evidence is incomplete.
 - `ffi_sqlite` — experimental; promotion evidence is incomplete.
 - `ffi_tls` — experimental; promotion evidence is incomplete.
 - `ffi_zstd` — experimental; promotion evidence is incomplete.
 - `graphql_guard` — experimental; promotion evidence is incomplete.
-- `health_probe` — experimental; promotion evidence is incomplete.
 - `html_safe` — experimental; promotion evidence is incomplete.
 - `http_basic_auth` — experimental; promotion evidence is incomplete.
 - `http_cache_control` — experimental; promotion evidence is incomplete.
-- `http_client` — experimental; promotion evidence is incomplete.
 - `http_date` — experimental; promotion evidence is incomplete.
 - `http_etag` — experimental; promotion evidence is incomplete.
 - `http_forwarded` — experimental; promotion evidence is incomplete.
 - `http_method_override` — experimental; promotion evidence is incomplete.
-- `http_problem` — experimental; promotion evidence is incomplete.
 - `http_range` — experimental; promotion evidence is incomplete.
 - `http_redirect_guard` — experimental; promotion evidence is incomplete.
-- `http_router` — experimental; promotion evidence is incomplete.
 - `http_security_headers` — experimental; promotion evidence is incomplete.
 - `http_server` — experimental; promotion evidence is incomplete.
 - `idempotency_store` — experimental; promotion evidence is incomplete.
@@ -117,23 +126,19 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `json_codec` — experimental; promotion evidence is incomplete.
 - `json_patch_guard` — experimental; promotion evidence is incomplete.
 - `json_snapshot` — experimental; promotion evidence is incomplete.
-- `jwt_policy` — experimental; promotion evidence is incomplete.
 - `kv_wal` — experimental; promotion evidence is incomplete.
 - `log_redaction` — experimental; promotion evidence is incomplete.
 - `micro_mind` — experimental; promotion evidence is incomplete.
 - `mime_sniff` — experimental; promotion evidence is incomplete.
 - `multipart` — experimental; promotion evidence is incomplete.
 - `oauth_scope` — experimental; promotion evidence is incomplete.
-- `obs_log` — experimental; promotion evidence is incomplete.
 - `openapi` — experimental; promotion evidence is incomplete.
 - `openapi_spec` — experimental; promotion evidence is incomplete.
 - `ops_telemetry` — experimental; promotion evidence is incomplete.
 - `otel_exporter` — experimental; promotion evidence is incomplete.
-- `otel_trace` — experimental; promotion evidence is incomplete.
 - `pagination` — experimental; promotion evidence is incomplete.
 - `password_policy` — experimental; promotion evidence is incomplete.
 - `path_traversal_guard` — experimental; promotion evidence is incomplete.
-- `rate_limit` — experimental; promotion evidence is incomplete.
 - `rate_limit_key` — experimental; promotion evidence is incomplete.
 - `redis_cache` — experimental; promotion evidence is incomplete.
 - `redis_client` — experimental; promotion evidence is incomplete.
@@ -141,13 +146,9 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `sbom_manifest` — experimental; promotion evidence is incomplete.
 - `secrets_env_guard` — experimental; promotion evidence is incomplete.
 - `session_manage` — experimental; promotion evidence is incomplete.
-- `sql_builder` — experimental; promotion evidence is incomplete.
-- `sql_guard` — experimental; promotion evidence is incomplete.
 - `sse` — experimental; promotion evidence is incomplete.
 - `stream_guard` — experimental; promotion evidence is incomplete.
-- `structured_log` — experimental; promotion evidence is incomplete.
 - `tenant_isolation` — experimental; promotion evidence is incomplete.
-- `url_query` — experimental; promotion evidence is incomplete.
 - `url_ssrf_guard` — experimental; promotion evidence is incomplete.
 - `web_health` — experimental; promotion evidence is incomplete.
 - `webhook_hmac_policy` — experimental; promotion evidence is incomplete.

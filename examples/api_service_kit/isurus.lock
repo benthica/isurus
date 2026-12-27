@@ -9,6 +9,14 @@ hash = "fnv1a64:ee32e42f4a774a95"
 capabilities = []
 
 [[dependency]]
+name = "http_client"
+path = "../../packages/http_client/lib.isr"
+version = "0.1.0"
+checksum = "sha256:270233b05a87be5d524b5689e4283485def4e79c6c647954d429a5dc286f215b"
+hash = "fnv1a64:2278f5991a2210fb"
+capabilities = []
+
+[[dependency]]
 name = "http_guard"
 path = "../../packages/http_guard/lib.isr"
 version = "0.1.0"

@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) structured JSON logging and Prometheus text exposition helpers for Isurus backend services.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## API
 
 ### Structured JSON Logging
