@@ -53,6 +53,25 @@ const CAP_PREFIXES: &[(&str, &str)] = &[
     ("ffi.", "ffi"),
 ];
 
+const V34_CALL_CAPS: &[(&str, &str)] = &[
+    ("fs_read(", "FS.Read"),
+    ("fs_write(", "FS.Write"),
+    ("http_get(", "Net.Http"),
+    ("http_post(", "Net.Http"),
+    ("httpd_listen(", "Net.Listen"),
+    ("http_server_bind(", "Net.Listen"),
+    ("print(", "IO"),
+    ("println(", "IO"),
+    ("env_get(", "Env"),
+    ("clock_now_ms(", "Clock"),
+    ("csprng_u64(", "Crypto.Rng"),
+    ("pqc_mldsa_keygen(", "Crypto.Rng"),
+    ("pqc_mlkem_keygen(", "Crypto.Rng"),
+    ("pqc_xwing_keygen(", "Crypto.Rng"),
+    ("pg_pool(", "Net"),
+    ("pg_exec(", "Net"),
+];
+
 fn is_rc_like_type(ty: &str) -> bool {
     let t = ty.trim();
     if matches!(t, "i64" | "u8" | "u32" | "u64" | "f32" | "f64" | "bool" | "unit") {
@@ -66,10 +85,58 @@ fn is_rc_like_type(ty: &str) -> bool {
         || t.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
+fn strip_comments_and_strings(body: &str) -> String {
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0usize;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' {
+            in_str = true;
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+        if let Some(ch) = body[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 fn infer_uses(body: &str) -> Vec<String> {
+    let cleaned = strip_comments_and_strings(body);
     let mut caps = BTreeSet::new();
     for (prefix, cap) in CAP_PREFIXES {
-        if body.contains(prefix) {
+        if cleaned.contains(prefix) {
+            caps.insert((*cap).to_string());
+        }
+    }
+    for (call, cap) in V34_CALL_CAPS {
+        if cleaned.contains(call) {
             caps.insert((*cap).to_string());
         }
     }
@@ -155,6 +222,12 @@ fn extract_block(src: &str, open_brace_idx: usize) -> (String, usize) {
             i += 1;
             continue;
         }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
         if b == b'"' {
             in_str = true;
         } else if b == b'{' {
@@ -219,7 +292,9 @@ pub fn analyze_module_hints(text: &str) -> Vec<FnHintInfo> {
         }
 
         if let Some(after_fn) = line
-            .strip_prefix("pub fn ")
+            .strip_prefix("pub async fn ")
+            .or_else(|| line.strip_prefix("async fn "))
+            .or_else(|| line.strip_prefix("pub fn "))
             .or_else(|| line.strip_prefix("fn "))
         {
             let line_zero = line_and_col_zero(text, pos).0;
@@ -823,5 +898,24 @@ pub fn undeclared_net(url: str) -> unit {
         assert!(json.contains("\": bool\""), "{}", json);
         assert!(json.contains("\": vec[i64]\""), "{}", json);
         assert!(!json.contains("Inferred type for `typed`"), "{}", json);
+    }
+
+    #[test]
+    fn infers_v34_snake_case_caps_async_fn_and_ignores_comments_and_strings() {
+        let src = r#"
+pub async fn fetch_cfg(path: str) -> unit {
+    // fs_write("ignored_in_comment")
+    let note = "http_post(\"ignored_in_string\")"
+    fs_read(path)
+    println(note)
+}
+"#;
+        let info = analyze_module_hints(src);
+        assert_eq!(info.len(), 1);
+        assert_eq!(info[0].name, "fetch_cfg");
+        assert!(info[0].inferred_uses.contains(&"FS.Read".to_string()), "{:?}", info[0].inferred_uses);
+        assert!(info[0].inferred_uses.contains(&"IO".to_string()), "{:?}", info[0].inferred_uses);
+        assert!(!info[0].inferred_uses.contains(&"FS.Write".to_string()), "{:?}", info[0].inferred_uses);
+        assert!(!info[0].inferred_uses.contains(&"Net.Http".to_string()), "{:?}", info[0].inferred_uses);
     }
 }
