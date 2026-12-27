@@ -128,6 +128,7 @@ struct RtSyms {
     f64_to_str: FuncId,
     bool_to_str: FuncId,
     vec_new: FuncId,
+    vec_clone: FuncId,
     vec_push: FuncId,
     vec_pop: FuncId,
     vec_get: FuncId,
@@ -136,6 +137,7 @@ struct RtSyms {
     vec_len: FuncId,
     vec_clear: FuncId,
     map_new: FuncId,
+    map_clone: FuncId,
     map_set_str: FuncId,
     map_get_str: FuncId,
     map_has_str: FuncId,
@@ -173,9 +175,14 @@ impl JitCompiler {
         flag_builder
             .set("opt_level", "speed")
             .map_err(|e| JitError::Compile(format!("set opt_level: {e}")))?;
-        flag_builder
-            .set("is_pic", "false")
-            .map_err(|e| JitError::Compile(format!("set is_pic: {e}")))?;
+        // Use the same relocation mode as JITBuilder's default. Runtime symbols
+        // can be outside the range of a direct PC-relative call on x86-64.
+        for flag in ["is_pic", "use_colocated_libcalls"] {
+            let value = if flag == "is_pic" { "true" } else { "false" };
+            flag_builder
+                .set(flag, value)
+                .map_err(|e| JitError::Compile(format!("set {flag}: {e}")))?;
+        }
         let isa_builder = cranelift_native::builder()
             .map_err(|e| JitError::Compile(format!("native ISA unavailable: {e}")))?;
         let isa = isa_builder
@@ -196,6 +203,7 @@ impl JitCompiler {
         builder.symbol("isurus_rt_f64_to_str", rt::isurus_rt_f64_to_str as *const u8);
         builder.symbol("isurus_rt_bool_to_str", rt::isurus_rt_bool_to_str as *const u8);
         builder.symbol("isurus_rt_vec_new", rt::isurus_rt_vec_new as *const u8);
+        builder.symbol("isurus_rt_vec_clone", rt::isurus_rt_vec_clone as *const u8);
         builder.symbol("isurus_rt_vec_push", rt::isurus_rt_vec_push as *const u8);
         builder.symbol("isurus_rt_vec_pop", rt::isurus_rt_vec_pop as *const u8);
         builder.symbol("isurus_rt_vec_get", rt::isurus_rt_vec_get as *const u8);
@@ -204,6 +212,7 @@ impl JitCompiler {
         builder.symbol("isurus_rt_vec_len", rt::isurus_rt_vec_len as *const u8);
         builder.symbol("isurus_rt_vec_clear", rt::isurus_rt_vec_clear as *const u8);
         builder.symbol("isurus_rt_map_new", rt::isurus_rt_map_new as *const u8);
+        builder.symbol("isurus_rt_map_clone", rt::isurus_rt_map_clone as *const u8);
         builder.symbol("isurus_rt_map_set_str", rt::isurus_rt_map_set_str as *const u8);
         builder.symbol("isurus_rt_map_get_str", rt::isurus_rt_map_get_str as *const u8);
         builder.symbol("isurus_rt_map_has_str", rt::isurus_rt_map_has_str as *const u8);
@@ -238,6 +247,7 @@ impl JitCompiler {
             f64_to_str: decl_rt(&mut module, "isurus_rt_f64_to_str", &[types::F64], Some(types::I64))?,
             bool_to_str: decl_rt(&mut module, "isurus_rt_bool_to_str", &[types::I64], Some(types::I64))?,
             vec_new: decl_rt(&mut module, "isurus_rt_vec_new", &[], Some(types::I64))?,
+            vec_clone: decl_rt(&mut module, "isurus_rt_vec_clone", &[types::I64], Some(types::I64))?,
             vec_push: decl_rt(&mut module, "isurus_rt_vec_push", &[types::I64, types::I64], None)?,
             vec_pop: decl_rt(&mut module, "isurus_rt_vec_pop", &[types::I64], Some(types::I64))?,
             vec_get: decl_rt(&mut module, "isurus_rt_vec_get", &[types::I64, types::I64], Some(types::I64))?,
@@ -246,6 +256,7 @@ impl JitCompiler {
             vec_len: decl_rt(&mut module, "isurus_rt_vec_len", &[types::I64], Some(types::I64))?,
             vec_clear: decl_rt(&mut module, "isurus_rt_vec_clear", &[types::I64], None)?,
             map_new: decl_rt(&mut module, "isurus_rt_map_new", &[], Some(types::I64))?,
+            map_clone: decl_rt(&mut module, "isurus_rt_map_clone", &[types::I64], Some(types::I64))?,
             map_set_str: decl_rt(&mut module, "isurus_rt_map_set_str", &[types::I64, types::I64, types::I64], None)?,
             map_get_str: decl_rt(&mut module, "isurus_rt_map_get_str", &[types::I64, types::I64], Some(types::I64))?,
             map_has_str: decl_rt(&mut module, "isurus_rt_map_has_str", &[types::I64, types::I64], Some(types::I64))?,
@@ -1524,6 +1535,12 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 };
                 Ok((self.builder.inst_results(inst)[0], JTy::I64))
             }
+            "str_concat" => {
+                let (a, _) = self.compile_expr(&args[0])?;
+                let (b, _) = self.compile_expr(&args[1])?;
+                let inst = self.call_rt(self.jit.rt.str_concat, &[a, b]);
+                Ok((self.builder.inst_results(inst)[0], JTy::Str))
+            }
             "str_contains" => {
                 let (h, _) = self.compile_expr(&args[0])?;
                 let (n, _) = self.compile_expr(&args[1])?;
@@ -1636,6 +1653,27 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
         }
     }
 
+    // Containers are values. Copy before writing and rebind only the receiver.
+    // Nested container handles can be shared because their writes do the same.
+    fn copy_mutation_receiver(
+        &mut self,
+        receiver: &YdirExpr,
+        value: ClVal,
+        copy: FuncId,
+    ) -> Result<ClVal, JitError> {
+        let YdirExpr::Ident { name } = receiver else {
+            return Err(JitError::Unsupported("container mutation needs a local receiver".into()));
+        };
+        let (var, _) = self.vars.get(name).ok_or_else(|| {
+            JitError::Unsupported(format!("unknown container receiver '{name}'"))
+        })?;
+        let var = *var;
+        let inst = self.call_rt(copy, &[value]);
+        let copied = self.builder.inst_results(inst)[0];
+        self.builder.def_var(var, copied);
+        Ok(copied)
+    }
+
     fn compile_method_call(
         &mut self,
         receiver: &YdirExpr,
@@ -1651,10 +1689,12 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 } else {
                     v
                 };
+                let recv = self.copy_mutation_receiver(receiver, recv, self.jit.rt.vec_clone)?;
                 let _ = self.call_rt(self.jit.rt.vec_push, &[recv, sv]);
                 Ok((self.builder.ins().iconst(types::I64, 0), JTy::Unit))
             }
             (JTy::Vec(inner), "pop") => {
+                let recv = self.copy_mutation_receiver(receiver, recv, self.jit.rt.vec_clone)?;
                 let inst = self.call_rt(self.jit.rt.vec_pop, &[recv]);
                 Ok((self.builder.inst_results(inst)[0], JTy::Opt(inner.clone())))
             }
@@ -1677,6 +1717,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 } else {
                     v
                 };
+                let recv = self.copy_mutation_receiver(receiver, recv, self.jit.rt.vec_clone)?;
                 let _ = self.call_rt(self.jit.rt.vec_set, &[recv, i, sv]);
                 Ok((self.builder.ins().iconst(types::I64, 0), JTy::Unit))
             }
@@ -1691,6 +1732,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 Ok((self.builder.ins().uextend(types::I64, z), JTy::Bool))
             }
             (JTy::Vec(_), "clear") => {
+                let recv = self.copy_mutation_receiver(receiver, recv, self.jit.rt.vec_clone)?;
                 let _ = self.call_rt(self.jit.rt.vec_clear, &[recv]);
                 Ok((self.builder.ins().iconst(types::I64, 0), JTy::Unit))
             }
@@ -1702,6 +1744,7 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 } else {
                     v
                 };
+                let recv = self.copy_mutation_receiver(receiver, recv, self.jit.rt.map_clone)?;
                 if matches!(kty, JTy::Str) {
                     let _ = self.call_rt(self.jit.rt.map_set_str, &[recv, k, sv]);
                 } else {
@@ -1728,7 +1771,11 @@ impl<'a, 'b> FnCompiler<'a, 'b> {
                 Ok((self.builder.inst_results(inst)[0], JTy::Bool))
             }
             (JTy::Map(_, val_ty), "remove") => {
-                let (k, _) = self.compile_expr(&args[0])?;
+                let (k, kty) = self.compile_expr(&args[0])?;
+                if kty != JTy::Str {
+                    return Err(JitError::Unsupported("map.remove needs a string key in JIT".into()));
+                }
+                let recv = self.copy_mutation_receiver(receiver, recv, self.jit.rt.map_clone)?;
                 let inst = self.call_rt(self.jit.rt.map_remove_str, &[recv, k]);
                 Ok((self.builder.inst_results(inst)[0], JTy::Opt(val_ty.clone())))
             }
@@ -1809,6 +1856,9 @@ pub fn jit_run_module(ydir: &YdirModule, entry: &str) -> Result<i64, JitError> {
         )));
     }
     let code_ptr = compiler.module.get_finalized_function(entry_id);
+    if std::env::var_os("ISURUS_JIT_VERIFY").is_some() {
+        eprintln!("isurus-cranelift: executing native JIT");
+    }
     if matches!(ret_ty, JTy::F64) {
         let f: extern "C" fn() -> f64 = unsafe { std::mem::transmute(code_ptr) };
         Ok(f() as i64)

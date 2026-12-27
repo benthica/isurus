@@ -213,7 +213,7 @@ def gen_spawn_stmt(rng: random.Random, indent: str, counter: list[int]) -> str:
     )
 
 
-def generate_program(rng: random.Random, idx: int) -> str:
+def generate_program(rng: random.Random, idx: int, native_only: bool = False) -> str:
     counter = [0]
     generators = [
         (gen_vec_stmt, 4),
@@ -222,9 +222,12 @@ def generate_program(rng: random.Random, idx: int) -> str:
         (gen_closure_stmt, 4),
         (gen_spawn_stmt, 2),
     ]
+    if native_only:
+        generators = generators[:3]
     pool = [fn for fn, weight in generators for _ in range(weight)]
     stmts = [rng.choice(pool)(rng, "    ", counter) for _ in range(rng.randint(3, 8))]
     body = "".join(stmts)
+    rc_output = "" if native_only else "    print_i64(rc_live())\n"
     return (
         f"mod fuzz_gen_{idx}\n\n"
         "fn fuzz_worker(id: i64, delta: i64)\n"
@@ -238,7 +241,7 @@ def generate_program(rng: random.Random, idx: int) -> str:
         "    let mut acc: i64 = 0\n"
         f"{body}"
         "    print_i64(acc)\n"
-        "    print_i64(rc_live())\n"
+        f"{rc_output}"
         "    return 0\n"
         "}\n"
     )
@@ -248,23 +251,17 @@ def generate_program(rng: random.Random, idx: int) -> str:
 # Sanitizer support
 # ---------------------------------------------------------------------------
 
-def detect_sanitizers(cc: str) -> dict[str, bool]:
-    """Probe which sanitizers the C compiler actually supports on this host."""
+def detect_sanitizers(isurus: Path, cc: str) -> dict[str, bool]:
+    """Probe compilation and execution, since a linked sanitizer can fail to start."""
     result = {"asan": False, "tsan": False}
     if shutil.which(cc) is None:
         return result
     with tempfile.TemporaryDirectory() as td:
-        probe = Path(td) / "probe.c"
-        probe.write_text("int main(void) { return 0; }\n", encoding="utf-8")
-        for name, flag in (("asan", "-fsanitize=address,undefined"), ("tsan", "-fsanitize=thread")):
-            out = Path(td) / f"probe_{name}"
-            cmd = [cc, "-std=c99", flag, str(probe), "-o", str(out)]
-            if sys.platform == "win32":
-                cmd.append("-pthread")
-            elif name == "tsan":
-                cmd.append("-pthread")
-            p = run_cmd(cmd, timeout=30)
-            result[name] = p.returncode == 0
+        work = Path(td)
+        probe = work / "probe.isr"
+        probe.write_text("mod probe\npub fn main() -> i64 { return 0 }\n", encoding="utf-8")
+        for name in result:
+            result[name], _, _ = sanitize_c(isurus, cc, probe, name, work)
     return result
 
 
@@ -272,36 +269,30 @@ def sanitizer_env(san: str) -> dict[str, str]:
     env = os.environ.copy()
     if san == "asan":
         env.setdefault("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+        env.setdefault("UBSAN_OPTIONS", "halt_on_error=1")
     else:
         env.setdefault("TSAN_OPTIONS", "halt_on_error=1")
     return env
 
 
 def sanitize_c(
+    isurus: Path,
     cc: str,
-    emit_c_path: Path,
+    source: Path,
     san: str,
     work_dir: Path,
-    repo_root: Path,
 ) -> tuple[bool, str, int]:
     out_bin = work_dir / f"fuzz_{san}{'.exe' if os.name == 'nt' else ''}"
     flag = "-fsanitize=address,undefined" if san == "asan" else "-fsanitize=thread"
-    cmd = [cc, "-std=c99", "-O1", "-g", flag, f"-I{repo_root / 'runtime'}"]
-    if sys.platform != "win32" or "clang" in cc.lower():
-        cmd.append("-pthread")
-    cmd += [str(emit_c_path), "-o", str(out_bin)]
-    if sys.platform == "win32" and "clang" not in cc.lower():
-        cmd += ["-lws2_32", "-lbcrypt"]
-    p = run_cmd(cmd, cwd=work_dir, timeout=90)
-    if p.returncode != 0:
-        return False, p.stderr.strip(), -1
+    env = sanitizer_env(san)
+    env["CC"] = cc
+    env["ISURUS_CC_FLAGS"] = f"{env.get('ISURUS_CC_FLAGS', '')} {flag} -fno-omit-frame-pointer"
+    cmd = [str(isurus), "build", "--debug", "--no-cache", "--no-manifest", str(source), "-o", str(out_bin)]
     try:
-        r = run_cmd(
-            [str(out_bin)],
-            cwd=work_dir,
-            timeout=90,
-            env=sanitizer_env(san),
-        )
+        p = run_cmd(cmd, cwd=work_dir, timeout=90, env=env)
+        if p.returncode != 0:
+            return False, (p.stdout + p.stderr).strip(), p.returncode
+        r = run_cmd([str(out_bin)], cwd=work_dir, timeout=90, env=env)
     except subprocess.TimeoutExpired:
         return False, f"{san} binary timed out", 124
     detail = (r.stdout + "\n" + r.stderr).strip()
@@ -316,18 +307,24 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Fuzz valid Isurus programs (vec/map/str/closure/spawn).")
     p.add_argument("--isurus", default=DEFAULT_ISURUS, help="Path to isurus compiler binary")
     p.add_argument("--cranelift", default="", help="Optional path to isurus-cranelift companion for auto-backend parity")
+    p.add_argument("--native-only", action="store_true", help="Generate JIT-supported programs and fail if any falls back")
     p.add_argument("--cc", default="cc", help="C compiler for ASan/UBSan/TSan checks")
-    p.add_argument("--seed", type=int, default=0x9E3779B97F4A7C15, help="Deterministic PRNG seed")
+    p.add_argument("--seed", type=lambda value: int(value, 0), default=0x9E3779B97F4A7C15, help="Deterministic PRNG seed")
     p.add_argument("--iterations", type=int, default=25, help="Number of generated programs")
-    p.add_argument("--sanitizers", choices=["auto", "asan", "tsan", "none"], default="auto")
+    p.add_argument("--sanitizers", choices=["auto", "asan", "tsan", "all", "none"], default="auto")
     p.add_argument("--artifacts", default=str(DEFAULT_OUT), help="Directory for failures and logs")
     p.add_argument("--keep-temp", action="store_true", help="Keep per-iteration temp files")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.iterations < 1:
+        p.error("--iterations must be positive")
+    if args.native_only and not args.cranelift:
+        p.error("--native-only requires --cranelift")
+    return args
 
 
 def main() -> int:
     args = parse_args()
-    isurus = Path(args.isurus)
+    isurus = Path(args.isurus).resolve()
     if not isurus.is_file():
         print(f"error: isurus binary not found: {isurus}", file=sys.stderr)
         return 2
@@ -339,15 +336,17 @@ def main() -> int:
     log_path = artifacts / "failures.jsonl"
 
     if args.sanitizers == "auto":
-        supported = detect_sanitizers(args.cc)
+        supported = detect_sanitizers(isurus, args.cc)
         active = [s for s in ("asan", "tsan") if supported[s]]
     elif args.sanitizers == "none":
         active = []
+    elif args.sanitizers == "all":
+        active = ["asan", "tsan"]
     else:
         active = [args.sanitizers]
     print(f"Sanitizers: {active or 'none'} (cc={args.cc})", flush=True)
 
-    cranelift = Path(args.cranelift) if args.cranelift else None
+    cranelift = Path(args.cranelift).resolve() if args.cranelift else None
     if cranelift is not None and not cranelift.is_file():
         print(f"error: cranelift binary not found: {cranelift}", file=sys.stderr)
         return 2
@@ -359,9 +358,12 @@ def main() -> int:
     release_ok = 0
     sanitizer_runs = 0
     cranelift_runs = 0
+    native_runs = 0
+    evaluator_runs = 0
+    fallback_runs = 0
 
     for idx in range(args.iterations):
-        src_text = generate_program(rng, idx)
+        src_text = generate_program(rng, idx, args.native_only)
         work = Path(tempfile.mkdtemp(prefix=f"isurus_fuzz_{idx}_"))
         src = work / f"fuzz_{idx}.isr"
         src.write_text(src_text, encoding="utf-8")
@@ -428,9 +430,11 @@ def main() -> int:
             cranelift_runs += 1
             env = os.environ.copy()
             env["ISURUS_CRANELIFT"] = str(cranelift)
+            env["ISURUS_JIT_VERIFY"] = "strict" if args.native_only else "trace"
+            backend = "cranelift" if args.native_only else "auto"
             try:
                 auto_run = run_cmd(
-                    [str(isurus), "run", "--backend", "auto", "--no-manifest", str(src)],
+                    [str(isurus), "run", "--backend", backend, "--no-manifest", str(src)],
                     cwd=work,
                     timeout=60,
                     env=env,
@@ -444,6 +448,14 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 record_fail("cranelift_auto_timeout", "auto or c99 backend timed out")
             else:
+                if "isurus-cranelift: executing native JIT" in auto_run.stderr:
+                    native_runs += 1
+                elif not args.native_only and "isurus-cranelift: executing YDIR evaluator" in auto_run.stderr:
+                    evaluator_runs += 1
+                elif not args.native_only and "isurus: falling back to C99" in auto_run.stderr:
+                    fallback_runs += 1
+                else:
+                    record_fail("backend_unverified", auto_run.stderr)
                 if auto_run.returncode != c99_run.returncode or auto_run.stdout.strip() != c99_run.stdout.strip():
                     record_fail(
                         "cranelift_auto_divergence",
@@ -451,23 +463,12 @@ def main() -> int:
                         f"c99=(rc={c99_run.returncode},out={c99_run.stdout.strip()!r})",
                     )
 
-        if active and results["release"][2] == 0:
-            emit = run_cmd(
-                [str(isurus), "emit-c", str(src)],
-                cwd=work,
-                timeout=60,
-            )
-            if emit.returncode != 0:
-                record_fail("emit_c", emit.stdout + "\n" + emit.stderr)
-            else:
-                # `emit-c` prints generated C99 to stdout.
-                emit_c = work / f"fuzz_{idx}.c"
-                emit_c.write_text(emit.stdout, encoding="utf-8")
-                for san in active:
-                    sanitizer_runs += 1
-                    ok, detail, rc = sanitize_c(args.cc, emit_c, san, work, REPO_ROOT)
-                    if not ok:
-                        record_fail(f"sanitizer_{san}", f"rc={rc}\n{detail}")
+        if results["release"][2] == 0:
+            for san in active:
+                sanitizer_runs += 1
+                ok, detail, rc = sanitize_c(isurus, args.cc, src, san, work)
+                if not ok:
+                    record_fail(f"sanitizer_{san}", f"rc={rc}\n{detail}")
 
         if not args.keep_temp:
             shutil.rmtree(work, ignore_errors=True)
@@ -481,6 +482,9 @@ def main() -> int:
         "release_runs_ok": release_ok,
         "sanitizer_runs": sanitizer_runs,
         "cranelift_auto_parity_runs": cranelift_runs,
+        "native_jit_runs": native_runs,
+        "ydir_evaluator_runs": evaluator_runs,
+        "c99_fallback_runs": fallback_runs,
         "sanitizers": active,
         "failures": len(failures),
     }

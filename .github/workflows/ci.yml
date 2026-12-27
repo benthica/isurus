@@ -56,6 +56,82 @@ env:
   CARGO_PROFILE_DEV_OPT_LEVEL: "1"
 
 jobs:
+  backend-parity:
+    name: Native backend parity (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_cross_os && '["ubuntu-latest","macos-15","windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build companion and require native execution for supported cases
+        shell: bash
+        run: |
+          cargo build --locked
+          cargo build --release --locked --manifest-path tools/isurus-cranelift/Cargo.toml
+          companion="$(pwd)/tools/isurus-cranelift/target/release/isurus-cranelift"
+          if [ "$RUNNER_OS" = Windows ]; then companion="$companion.exe"; fi
+          test -f "$companion"
+          if [ "$RUNNER_OS" = Windows ]; then companion="$(cygpath -w "$companion")"; fi
+          ISURUS_CRANELIFT="$companion" ISURUS_REQUIRE_CRANELIFT=1 \
+            cargo test --locked --test backend_parity -- --nocapture
+          ISURUS_CRANELIFT="$companion" python3 bench/backend_compare.py \
+            --isurus ./target/debug/isurus --cranelift "$companion" --runs 2
+      - name: Run C99 ASan/UBSan and TSan fuzz cases
+        if: runner.os == 'Linux'
+        run: |
+          python3 bench/compiler_fuzz.py --isurus ./target/debug/isurus \
+            --cranelift ./tools/isurus-cranelift/target/release/isurus-cranelift \
+            --cc gcc --iterations 12 --sanitizers all \
+            --artifacts "$RUNNER_TEMP/backend-fuzz"
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Linux'
+        with:
+          name: c99-sanitizer-fuzz
+          path: ${{ runner.temp }}/backend-fuzz
+          if-no-files-found: ignore
+
+  jit-runtime-sanitizers:
+    name: JIT host runtime (${{ matrix.sanitizer }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Build core compiler
+        run: cargo build --locked
+      - name: Build instrumented companion
+        env:
+          RUSTFLAGS: -Zsanitizer=${{ matrix.sanitizer }}
+        run: |
+          cargo build -Zbuild-std --target x86_64-unknown-linux-gnu \
+            --manifest-path tools/isurus-cranelift/Cargo.toml
+      - name: Fuzz native JIT against C99
+        env:
+          # The experimental JIT runtime retains allocations until process exit.
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          python3 bench/compiler_fuzz.py --isurus ./target/debug/isurus \
+            --cranelift ./tools/isurus-cranelift/target/x86_64-unknown-linux-gnu/debug/isurus-cranelift \
+            --iterations 12 --native-only --sanitizers none \
+            --artifacts "$RUNNER_TEMP/native-jit-fuzz"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jit-host-${{ matrix.sanitizer }}
+          path: ${{ runner.temp }}/native-jit-fuzz
+          if-no-files-found: ignore
+
   ci-linux:
     name: Linux CI (Build, Tests, Packages, ASan/UBSan)
     runs-on: ubuntu-latest

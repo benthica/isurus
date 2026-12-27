@@ -5732,6 +5732,14 @@ fn main() {
                 }
             }
 
+            // The C99 build helper uses human diagnostics. Preserve the run
+            // command's JSON mode for frontend errors on the C99 path too.
+            if parsed.ai_mode {
+                if let Err(diags) = load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
+                    print_diags(&diags, true);
+                    exit(1);
+                }
+            }
             let out = cc::exe_path(&env::temp_dir().join(format!("isurus_run_{}", std::process::id())));
             let cli_links = cli_link_options(&parsed);
             let code = compile_to_bin_with_links(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.stack_trace, None, false, None, Some(&load_ctx), &cli_links);

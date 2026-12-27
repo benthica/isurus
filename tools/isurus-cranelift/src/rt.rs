@@ -181,6 +181,12 @@ pub extern "C" fn isurus_rt_vec_new() -> i64 {
 }
 
 #[no_mangle]
+pub extern "C" fn isurus_rt_vec_clone(handle: i64) -> i64 {
+    let copied = unsafe { (&*(handle as *const Vec<i64>)).clone() };
+    Box::into_raw(Box::new(copied)) as i64
+}
+
+#[no_mangle]
 pub extern "C" fn isurus_rt_vec_push(vec_handle: i64, val: i64) {
     if vec_handle == 0 {
         return;
@@ -262,6 +268,12 @@ pub extern "C" fn isurus_rt_vec_clear(vec_handle: i64) {
 pub extern "C" fn isurus_rt_map_new() -> i64 {
     let m: BTreeMap<String, i64> = BTreeMap::new();
     Box::into_raw(Box::new(m)) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn isurus_rt_map_clone(handle: i64) -> i64 {
+    let copied = unsafe { (&*(handle as *const BTreeMap<String, i64>)).clone() };
+    Box::into_raw(Box::new(copied)) as i64
 }
 
 #[no_mangle]

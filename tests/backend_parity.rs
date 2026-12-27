@@ -18,6 +18,109 @@ use std::time::{Duration, Instant};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn native_container_snapshots_survive_assignment_and_calls() {
+    assert_parity("container_snapshots", r#"mod container_snapshots
+
+fn changed(input: map[str, i64]) -> map[str, i64] {
+    let mut result = input
+    result.set("key", 30)
+    return result
+}
+
+pub fn main() -> i64 uses [IO] {
+    let mut original = map[str, i64]()
+    original.set("key", 10)
+    let snapshot = original
+    let mut assigned = map[str, i64]()
+    assigned = snapshot
+    original.set("key", 20)
+    let returned = changed(assigned)
+    assigned.set("key", 40)
+    print_i64(match snapshot.get("key") { Some(v) => v, None => 0 })
+    print_i64(match original.get("key") { Some(v) => v, None => 0 })
+    print_i64(match returned.get("key") { Some(v) => v, None => 0 })
+    print_i64(match assigned.get("key") { Some(v) => v, None => 0 })
+    let mut xs: vec[i64] = [1]
+    let saved = xs
+    xs.push(2)
+    print_i64(saved.len())
+    print_i64(xs.len())
+    let text = str_concat("left", " right")
+    print_i64(str_len(text))
+    return 0
+}
+"#, 0, "10\n20\n30\n40\n1\n2\n10\n");
+}
+
+#[test]
+fn full_runtime_constructs_fall_back_to_c99() {
+    let Some(companion) = find_isurus_cranelift() else { return };
+    let cases = [
+        ("closure", r#"mod fallback_closure
+pub fn main() uses [IO] {
+    let base = 41
+    let f = fn(x: i64) -> i64 { return base + x }
+    print_i64(f(1))
+}
+"#, Some(0), "42\n"),
+        ("spawn", r#"mod fallback_spawn
+fn worker(n: i64) uses [IO] { print_i64(n) }
+pub fn main() uses [IO] { scope { spawn worker(42) } }
+"#, Some(0), "42\n"),
+        ("contract", r#"mod fallback_contract
+fn positive(n: i64) -> i64
+    pre n > 0
+{ return n }
+pub fn main() uses [IO] { print_i64(positive(str_len(""))) }
+"#, Some(101), ""),
+    ];
+    for (name, source, code, stdout) in cases {
+        let path = write_temp_isurus(name, source);
+        let (reference, _) = run_with_backend(&path, "c99", &companion);
+        let (automatic, _) = run_with_backend(&path, "auto", &companion);
+        let (explicit, _) = run_with_backend(&path, "cranelift", &companion);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+        assert_eq!(reference.status.code(), code, "{name}: {:?}", reference);
+        assert_eq!(automatic.status.code(), code, "{name}: {:?}", automatic);
+        assert_eq!(automatic.stdout, reference.stdout, "{name}");
+        assert_eq!(String::from_utf8_lossy(&automatic.stdout).replace("\r\n", "\n"), stdout, "{name}");
+        assert!(String::from_utf8_lossy(&automatic.stderr).contains("falling back to C99"), "{name}");
+        assert_eq!(explicit.status.code(), Some(1), "{name}: {:?}", explicit);
+        assert!(explicit.stdout.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn untrusted_sink_is_rejected_before_backend_selection() {
+    let Some(companion) = find_isurus_cranelift() else { return };
+    let path = write_temp_isurus("taint_rejection", r#"mod taint_rejection
+pub fn main() uses [FS.Read] {
+    let path: untrusted[str] = untrusted("document.txt")
+    let _ = fs_read(path)
+}
+"#);
+    let outputs: Vec<_> = ["c99", "cranelift", "auto"]
+        .into_iter()
+        .map(|backend| {
+            Command::new(isurus_bin())
+                .args(["run", "--ai", "--backend", backend, "--no-manifest"])
+                .arg(&path)
+                .env("ISURUS_CRANELIFT", &companion)
+                .env("ISURUS_JIT_VERIFY", "strict")
+                .output()
+                .expect("run backend diagnostic")
+        })
+        .collect();
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+    for output in &outputs {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let diagnostic = String::from_utf8_lossy(&output.stdout);
+        assert!(diagnostic.contains("E223_UNTRUSTED_SINK") && diagnostic.contains("\"code\""), "{output:?}");
+        assert_eq!(output.stdout, outputs[0].stdout);
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("executing native JIT"));
+    }
+}
 fn isurus_bin() -> &'static str {
     env!("CARGO_BIN_EXE_isurus")
 }
@@ -32,6 +135,10 @@ fn find_isurus_cranelift() -> Option<PathBuf> {
             }
         }
     }
+    assert!(
+        env::var_os("ISURUS_REQUIRE_CRANELIFT").is_none(),
+        "ISURUS_CRANELIFT must point to the built companion in CI"
+    );
 
     let bin_name = if cfg!(windows) {
         "isurus-cranelift.exe"
@@ -95,6 +202,7 @@ fn run_with_backend(path: &Path, backend: &str, cranelift_bin: &Path) -> (Output
         .args(["run", "--backend", backend])
         .arg(path)
         .env("ISURUS_CRANELIFT", cranelift_bin)
+        .env("ISURUS_JIT_VERIFY", "strict")
         .output()
         .expect("spawn isurus run");
     (output, start.elapsed())
@@ -116,10 +224,11 @@ fn assert_parity(name: &str, src: &str, expected_exit: i32, expected_stdout: &st
 
     let c99_code = c99_out.status.code().unwrap_or(-1);
     let cl_code = cl_out.status.code().unwrap_or(-1);
-    let c99_stdout = String::from_utf8_lossy(&c99_out.stdout);
-    let cl_stdout = String::from_utf8_lossy(&cl_out.stdout);
+    let c99_stdout = String::from_utf8_lossy(&c99_out.stdout).replace("\r\n", "\n");
+    let cl_stdout = String::from_utf8_lossy(&cl_out.stdout).replace("\r\n", "\n");
     let c99_stderr = String::from_utf8_lossy(&c99_out.stderr);
     let cl_stderr = String::from_utf8_lossy(&cl_out.stderr);
+    assert!(cl_stderr.contains("isurus-cranelift: executing native JIT"), "[{name}] {cl_stderr}");
 
     assert_eq!(
         c99_code, expected_exit,
@@ -306,13 +415,13 @@ pub fn main() -> i64
     }
 
     assert_eq!(c99_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&c99_out.stdout), "7\n");
+    assert_eq!(String::from_utf8_lossy(&c99_out.stdout).replace("\r\n", "\n"), "7\n");
 
     // Since v2.9, structs execute natively on Cranelift JIT with full C99 parity.
     assert_eq!(auto_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&auto_out.stdout), "7\n");
+    assert_eq!(String::from_utf8_lossy(&auto_out.stdout).replace("\r\n", "\n"), "7\n");
     assert_eq!(cl_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&cl_out.stdout), "7\n");
+    assert_eq!(String::from_utf8_lossy(&cl_out.stdout).replace("\r\n", "\n"), "7\n");
 }
 
 #[test]
@@ -342,11 +451,11 @@ pub fn main() -> i64
     }
 
     assert_eq!(c99_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&c99_out.stdout), "7\n");
+    assert_eq!(String::from_utf8_lossy(&c99_out.stdout).replace("\r\n", "\n"), "7\n");
 
     // Auto backend must transparently fall back to C99 for secret[T].
     assert_eq!(auto_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&auto_out.stdout), "7\n");
+    assert_eq!(String::from_utf8_lossy(&auto_out.stdout).replace("\r\n", "\n"), "7\n");
     let auto_stderr = String::from_utf8_lossy(&auto_out.stderr);
     assert!(
         auto_stderr.contains("falling back to C99"),

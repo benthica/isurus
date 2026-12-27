@@ -25,8 +25,15 @@ the root crate.
 **Status: in progress.**
 `tests/backend_parity.rs` compares C99 vs Cranelift stdout and exit codes,
 including arithmetic traps (`106`), `vec`, `map` (value-semantics snapshot),
-dynamic `str`, and clean `--backend auto` fallback for closures / `spawn` /
-`secret[T]`. The parity matrix must cover:
+and dynamic `str`. The native checks require a marker emitted immediately
+before entering generated machine code. Snapshot tests cover assignment,
+function arguments and returns. A container write currently clones the receiver;
+efficient ownership and allocation lifetime management remain promotion gates.
+
+The full-runtime cases check C99 fallback for closures, `spawn`, pre/post
+contracts, and `secret[T]`, and verify that an untrusted sink is rejected before
+execution. These fallback cases are not evidence of native lowering. The parity
+matrix must cover:
 
 - scalar arithmetic, loops, recursion, `match`/`enum`,
 - `vec[T]`, `map[K, V]`, dynamic `str` (`str_concat`/`str_len`/`str_eq`),
@@ -34,16 +41,16 @@ dynamic `str`, and clean `--backend auto` fallback for closures / `spawn` /
 - `secret[T]` / `untrusted[T]` / contracts and `--ai` JSON diagnostics
   documented in `SPEC.md`.
 
-Any unsupported construct MUST exit `75` (clean fallback to C99), never produce
-wrong output.
+The companion returns `75` for unsupported constructs in strict verification
+mode. The CLI falls back only in `--backend auto`; explicit Cranelift reports
+unavailability. The C99 toolchain remains required for hardened native builds,
+native cross-compilation, and record/replay.
 
 ## Gate 4 — Cross-OS CI (Linux, macOS, Windows)
 
-**Status: in progress.**
-The companion crate must be built on the same matrix as core `isurus`
-(`ubuntu-latest`, `macos-15-intel`, `windows-latest`), and `backend_parity`
-must pass on every OS with `ISURUS_CRANELIFT` set. C99 remains authoritative
-until all three OSes are green with the companion binary present.
+**Status: CI configured; all three runner results required.**
+The `backend-parity` job requires the companion binary on Linux for PRs and
+adds macOS and Windows on manual runs with `include_cross_os: true`.
 
 ## Gate 5 — Diagnostics & Spec alignment
 
@@ -56,13 +63,19 @@ unavailable` rather than producing divergent output.
 
 ## Gate 6 — Sanitizer + fuzz parity and performance evidence
 
-**Status: harness provided; CI wiring pending.**
-`bench/compiler_fuzz.py` compares `--debug` vs `--release`, runs emitted C under
-ASan/UBSan/TSan (`--sanitizers auto`), and checks `isurus run --backend auto`
-against `--backend c99` on every generated program when `ISURUS_CRANELIFT` is
-set. `bench/backend_compare.py` records C99-vs-auto wall-clock and stdout
-parity. Both require a GCC/Clang host (e.g. `ubuntu-latest` with `gcc`) for
-sanitizers to be active.
+**Status: separate C99 and JIT host-runtime jobs configured; results required.**
+`bench/compiler_fuzz.py` compares `--debug` vs `--release`; Linux CI requires
+ASan/UBSan and TSan on the C99 output with `--sanitizers all`. With `--cranelift`
+it also compares the automatic route against C99, counting native JIT, evaluator
+and C99 fallback separately. `--native-only` rejects any fallback.
+`bench/backend_compare.py` records end-to-end timings and the engine used for
+each sample.
+
+The separate Rust nightly job instruments the companion and its host runtime
+with ASan or TSan, then runs the native-only corpus. This does not instrument
+the instructions emitted by Cranelift. JIT leak detection is disabled in that
+job while the experimental runtime retains allocations until process exit;
+it is not evidence of production-grade memory management.
 
 ## Promotion decision
 

@@ -41,7 +41,7 @@ def norm_lf(s: str) -> str:
     return s.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def run_one(isurus: Path, backend: str, src: Path, cranelift: Path, env: dict[str, str], timeout: int) -> dict[str, Any]:
+def run_one(isurus: Path, backend: str, src: Path, env: dict[str, str], timeout: int) -> dict[str, Any]:
     t0 = time.perf_counter_ns()
     proc = subprocess.run(
         [str(isurus), "run", "--backend", backend, "--no-manifest", str(src)],
@@ -52,12 +52,20 @@ def run_one(isurus: Path, backend: str, src: Path, cranelift: Path, env: dict[st
         env=env,
     )
     elapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0
+    execution = "unverified"
+    if backend == "c99" or "isurus: falling back to C99" in proc.stderr:
+        execution = "c99"
+    elif "isurus-cranelift: executing native JIT" in proc.stderr:
+        execution = "native_jit"
+    elif "isurus-cranelift: executing YDIR evaluator" in proc.stderr:
+        execution = "evaluator"
     return {
         "exit_code": proc.returncode,
         "stdout": norm_lf(proc.stdout).strip(),
         "stderr": norm_lf(proc.stderr).strip(),
         "elapsed_ms": round(elapsed_ms, 3),
         "fell_back_to_c99": "falling back to C99" in proc.stderr,
+        "execution": execution,
     }
 
 
@@ -70,13 +78,16 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--timeout", type=int, default=120)
     p.add_argument("--json", default=str(REPO_ROOT / "bench" / "out" / "backend_compare.json"))
-    return p.parse_args()
+    args = p.parse_args()
+    if args.runs < 1:
+        p.error("--runs must be positive")
+    return args
 
 
 def main() -> int:
     args = parse_args()
     isurus = Path(args.isurus)
-    cranelift = Path(args.cranelift)
+    cranelift = Path(args.cranelift).resolve()
     src_dir = Path(args.src_dir)
     for label, path in (("isurus", isurus), ("cranelift", cranelift), ("src-dir", src_dir)):
         if not path.exists():
@@ -85,28 +96,39 @@ def main() -> int:
 
     env = os.environ.copy()
     env["ISURUS_CRANELIFT"] = str(cranelift)
+    env["ISURUS_JIT_VERIFY"] = "trace"
     rows: list[dict[str, Any]] = []
     all_ok = True
 
     for name in args.workloads:
         src = src_dir / f"{name}.isr"
         if not src.is_file():
-            print(f"SKIP {name}: {src} not found", flush=True)
+            print(f"FAIL {name}: {src} not found", flush=True)
+            all_ok = False
             continue
         c99_samples: list[float] = []
         auto_samples: list[float] = []
         c99_ref: dict[str, Any] | None = None
         auto_ref: dict[str, Any] | None = None
+        execution_counts: dict[str, int] = {}
+        match = True
         for _ in range(args.runs):
-            a = run_one(isurus, "auto", src, cranelift, env, args.timeout)
-            c = run_one(isurus, "c99", src, cranelift, env, args.timeout)
+            a = run_one(isurus, "auto", src, env, args.timeout)
+            c = run_one(isurus, "c99", src, env, args.timeout)
+            engine = a["execution"]
+            execution_counts[engine] = execution_counts.get(engine, 0) + 1
+            match &= (
+                a["exit_code"] == c["exit_code"] == 0
+                and a["stdout"] == c["stdout"]
+                and (c99_ref is None or c["stdout"] == c99_ref["stdout"])
+                and engine != "unverified"
+            )
             auto_samples.append(a["elapsed_ms"])
             c99_samples.append(c["elapsed_ms"])
             c99_ref = c
             auto_ref = a
         assert c99_ref is not None and auto_ref is not None
-        match = c99_ref["exit_code"] == auto_ref["exit_code"] and c99_ref["stdout"] == auto_ref["stdout"]
-        all_ok = all_ok and match and c99_ref["exit_code"] == 0
+        all_ok &= match
         c99_med = statistics.median(c99_samples)
         auto_med = statistics.median(auto_samples)
         row = {
@@ -114,12 +136,13 @@ def main() -> int:
             "outputs_match": match,
             "c99": {**c99_ref, "median_ms": round(c99_med, 3)},
             "auto": {**auto_ref, "median_ms": round(auto_med, 3)},
+            "auto_execution_counts": execution_counts,
             "auto_over_c99": round(auto_med / c99_med, 2) if c99_med > 0 else None,
         }
         rows.append(row)
         print(
             f"{name:12s} | match={match} | c99={c99_med:7.3f} ms | auto={auto_med:7.3f} ms "
-            f"| fallback={auto_ref['fell_back_to_c99']}",
+            f"| execution={execution_counts}",
             flush=True,
         )
 
