@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
+import http.client
 import json
 import math
 from pathlib import Path
@@ -102,7 +103,7 @@ class ClusterSampler:
                         raise RuntimeError(f"{name} RSS grew by {growth:.1f} KiB > {self.args.max_rss_growth_kib} KiB")
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f"kubectl pod query failed: {exc.stderr.strip()}") from exc
-        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, IndexError) as exc:
+        except (OSError, http.client.HTTPException, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, IndexError) as exc:
             raise RuntimeError(f"cluster telemetry unavailable: {exc}") from exc
 
 
