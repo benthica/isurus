@@ -11,6 +11,8 @@ pub fn parse_http_request(raw_net: untrusted[str]) -> HttpRequest {
     let mut method: str = "GET"
     let mut path: str = "/"
     let mut body: str = ""
+    let mut auth_header: str = ""
+    let mut client_ip: str = "127.0.0.1"
     let mut head_part: str = raw
 
     let sections: vec[str] = str_split(raw, "\r\n\r\n")
@@ -30,6 +32,18 @@ pub fn parse_http_request(raw_net: untrusted[str]) -> HttpRequest {
     for ln in lines {
         if li == 0 {
             req_line = ln
+        } else if str_starts_with(ln, "Authorization:") || str_starts_with(ln, "authorization:") {
+            auth_header = str_trim(str_slice(ln, 14, str_len(ln)))
+        } else if str_starts_with(ln, "X-Forwarded-For:") || str_starts_with(ln, "x-forwarded-for:") {
+            let raw_xff: str = str_trim(str_slice(ln, 16, str_len(ln)))
+            let ips: vec[str] = str_split(raw_xff, ",")
+            let mut ii: i64 = 0
+            for ip_tok in ips {
+                if ii == 0 {
+                    client_ip = str_trim(ip_tok)
+                }
+                ii = ii + 1
+            }
         }
         li = li + 1
     }
@@ -49,10 +63,12 @@ pub fn parse_http_request(raw_net: untrusted[str]) -> HttpRequest {
         method: method,
         path: path,
         body: body,
+        auth_header: auth_header,
+        client_ip: client_ip,
     }
 }
 
-pub fn serve_http_loop(bind_addr: str, port: i64, max_requests: i64) -> i64
+pub fn serve_http_loop(bind_addr: str, port: i64, max_requests: i64, rate_limit_per_ip: i64) -> i64
     uses [IO, Clock, Net.Listen]
 {
     let listener: i64 = tcp_listen_addr(bind_addr, port)
@@ -62,7 +78,8 @@ pub fn serve_http_loop(bind_addr: str, port: i64, max_requests: i64) -> i64
     }
     print(str_concat("{\"level\":\"info\",\"msg\":\"listening\",\"addr\":\"", str_concat(bind_addr, str_concat("\",\"port\":", str_concat(i64_to_str(port), "}")))))
 
-    let mut st: BackendState = new_backend_state("isurus-api", 128, 16)
+    let start_s: i64 = clock_now_s()
+    let mut st: BackendState = new_backend_state_with_limits("isurus-api", 128, 16, rate_limit_per_ip, start_s)
     let mut served: i64 = 0
     let mut running: bool = true
 
@@ -72,8 +89,12 @@ pub fn serve_http_loop(bind_addr: str, port: i64, max_requests: i64) -> i64
                 service_name: st.service_name,
                 lc: initiate_drain(st.lc),
                 pool: st.pool,
+                auth: st.auth,
+                limiter: st.limiter,
+                veil: st.veil,
                 req_seq: st.req_seq,
                 total_5xx: st.total_5xx,
+                auth_denied: st.auth_denied,
             }
             running = false
         } else {
