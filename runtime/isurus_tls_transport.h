@@ -817,7 +817,11 @@ static inline int isurus_tls_connect(
             (void)SSL_set_tlsext_host_name(ssl, sni_hostname);
         }
 
-        if (ctx->verify_peer && sni_hostname && sni_hostname[0] != '\0') {
+        if (ctx->verify_peer) {
+            if (!sni_hostname || sni_hostname[0] == '\0') {
+                SSL_free(ssl);
+                return ISURUS_TLS_TR_ERR_VERIFY;
+            }
             X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
             if (is_ip) {
                 if (X509_VERIFY_PARAM_set1_ip_asc(param, sni_hostname) != 1) {
