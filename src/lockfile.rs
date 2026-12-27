@@ -161,7 +161,8 @@ fn scan_dep_source(
 
     let mut caps = BTreeSet::new();
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-    scan_module_recursive(entry_file, &mut caps, &mut seen, diags)?;
+    let mut exported_macros = std::collections::HashMap::new();
+    scan_module_recursive(entry_file, &mut caps, &mut seen, &mut exported_macros, diags)?;
 
     Some(DepScan {
         hash: format!("fnv1a64:{:016x}", fnv1a_64(src.as_bytes())),
@@ -173,10 +174,11 @@ fn scan_module_recursive(
     file: &Path,
     caps: &mut BTreeSet<String>,
     seen: &mut BTreeSet<PathBuf>,
+    exported_macros: &mut std::collections::HashMap<PathBuf, Vec<crate::macro_expand::MacroDef>>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<()> {
     let key = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    if !seen.insert(key) {
+    if !seen.insert(key.clone()) {
         return Some(());
     }
     let full_str = file.to_string_lossy().to_string();
@@ -196,23 +198,30 @@ fn scan_module_recursive(
             return None;
         }
     };
-    let module = match parser::parse_module(&full_str, &tokens) {
-        Ok(m) => m,
+    let raw_imports = crate::loader::scan_imports(&tokens);
+    let parent = file.parent().unwrap_or_else(|| Path::new("."));
+    let mut imported_macros = Vec::new();
+    for imp in &raw_imports {
+        let sibling = parent.join(format!("{}.isr", imp.name));
+        if sibling.is_file() {
+            let sib_key = fs::canonicalize(&sibling).unwrap_or_else(|_| sibling.clone());
+            scan_module_recursive(&sibling, caps, seen, exported_macros, diags)?;
+            if let Some(ms) = exported_macros.get(&sib_key) {
+                imported_macros.extend(ms.iter().cloned());
+            }
+        }
+    }
+    let (module, pub_macros) = match parser::parse_module_with_macros(&full_str, &tokens, &imported_macros) {
+        Ok(res) => res,
         Err(mut d) => {
             diags.append(&mut d);
             return None;
         }
     };
+    exported_macros.insert(key, pub_macros);
     for f in &module.functions {
         for c in &f.uses {
             caps.insert(c.clone());
-        }
-    }
-    let parent = file.parent().unwrap_or_else(|| Path::new("."));
-    for imp in &module.imports {
-        let sibling = parent.join(format!("{}.isr", imp.name));
-        if sibling.is_file() {
-            scan_module_recursive(&sibling, caps, seen, diags)?;
         }
     }
     Some(())

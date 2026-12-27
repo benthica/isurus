@@ -6,7 +6,6 @@
 use crate::diag::Diagnostic;
 use crate::lexer;
 use crate::manifest::GitReference;
-use crate::parser;
 use crate::sha256::Sha256;
 use std::collections::BTreeMap;
 use std::fs;
@@ -76,16 +75,15 @@ fn collect_module_file(
     let text = String::from_utf8_lossy(&bytes);
     let file_str = file.to_string_lossy().to_string();
     if let Ok(tokens) = lexer::tokenize(&file_str, &text) {
-        if let Ok(module) = parser::parse_module(&file_str, &tokens) {
-            let parent = file
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            for imp in &module.imports {
-                let dep_path = parent.join(format!("{}.isr", imp.name));
-                if dep_path.exists() {
-                    collect_module_file(&dep_path, base_dir, out, seen)?;
-                }
+        let imports = crate::loader::scan_imports(&tokens);
+        let parent = file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        for imp in &imports {
+            let dep_path = parent.join(format!("{}.isr", imp.name));
+            if dep_path.exists() {
+                collect_module_file(&dep_path, base_dir, out, seen)?;
             }
         }
     }
