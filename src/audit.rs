@@ -1106,7 +1106,7 @@ pub fn open_db() -> i64 uses [FFI("sqlite3")] {
     fn test_ct_secret_flow_lint_detects_w260_w261_w262_and_honors_declassify() {
         let src = r#"
 mod ct_test
-pub fn leaky(k: Secret<i64>, tbl: Vec<i64>) -> i64 uses [IO] {
+pub fn leaky(k: secret[i64], tbl: vec[i64]) -> i64 uses [IO] {
     if k == 0 {
         println(k)
     }
@@ -1119,7 +1119,7 @@ pub fn leaky(k: Secret<i64>, tbl: Vec<i64>) -> i64 uses [IO] {
     return v
 }
 "#;
-        let tokens = crate::lexer::tokenize(src, "ct.isr").expect("lex");
+        let tokens = crate::lexer::tokenize("ct.isr", src).expect("lex");
         let m = crate::parser::parse_module("ct.isr", &tokens).expect("parse");
         let warns = ct_secret_flow_warnings("ct.isr", &m);
         let codes: Vec<&str> = warns.iter().map(|d| d.code).collect();
