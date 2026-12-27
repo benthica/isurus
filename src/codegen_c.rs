@@ -55,7 +55,18 @@ pub fn emit_c_with_sandbox_options(
     debug: bool,
     os_sandbox: &OsSandboxConfig,
 ) -> String {
-    emit_with_hook_all_options(module, type_info, "", hardened, debug, os_sandbox)
+    emit_with_hook_all_options_ex(module, type_info, "", hardened, debug, false, os_sandbox)
+}
+
+pub fn emit_c_with_release_options(
+    module: &Module,
+    type_info: &TypeInfo,
+    hardened: bool,
+    debug: bool,
+    release: bool,
+    os_sandbox: &OsSandboxConfig,
+) -> String {
+    emit_with_hook_all_options_ex(module, type_info, "", hardened, debug, release, os_sandbox)
 }
 
 // Keep the runtime and generated code on the same version, even after cargo install.
@@ -82,12 +93,140 @@ pub fn emit_with_hook_options(
     emit_with_hook_all_options(module, type_info, hook, hardened, debug, &OsSandboxConfig::default())
 }
 
+#[derive(Debug, Clone)]
+pub struct ModularUnit {
+    pub name: String,
+    pub header_name: String,
+    pub source_name: String,
+    pub header_code: String,
+    pub source_code: String,
+    pub sig_hash: String,
+    pub body_hash: String,
+    pub deps: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModularCOutput {
+    pub shared_header: String,
+    pub shared_hash: String,
+    pub units: Vec<ModularUnit>,
+}
+
+/// Emit per-module C99 headers (`<mod>.h`), sources (`<mod>.c`), and a shared
+/// runtime/types header (`isurus_shared.h`) for multi-module builds.
+/// Returns `None` for single-module programs or programs requiring unity-only
+/// vendor/mock/async/server runtime state so callers fall back cleanly to unity emission.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_c_modular(
+    module: &Module,
+    type_info: &TypeInfo,
+    hardened: bool,
+    debug: bool,
+    release: bool,
+    os_sandbox: &OsSandboxConfig,
+    pol_hdr: &str,
+    use_rt_obj: bool,
+) -> Option<ModularCOutput> {
+    if module.module_order.len() <= 1 || type_info.uses_pg || os_sandbox.is_active() {
+        return None;
+    }
+    let pqc_structs = pqc::structs();
+    let perceus = perceus_opt::analyze_module(module);
+    let range_plan = range_opt::analyze_module(module);
+    let mtd_seed = if hardened {
+        compute_mtd_seed(&module.name)
+    } else {
+        0
+    };
+    let mut gen = CGen {
+        module,
+        type_info,
+        perceus,
+        range_plan,
+        structs: HashMap::new(),
+        enums: HashMap::new(),
+        type_graph: TypeGraph::new(module),
+        depth_aware: false,
+        json_containers: 0,
+        out: String::new(),
+        tmp_id: 0,
+        rc_scopes: Vec::new(),
+        zeroize_scopes: Vec::new(),
+        loop_rc_depths: Vec::new(),
+        hoisted_str_lens: Vec::new(),
+        temp_drops: Vec::new(),
+        returned_payloads: HashSet::new(),
+        moved_locals: HashSet::new(),
+        borrowed_bindings: Vec::new(),
+        scope_stack: Vec::new(),
+        mock_stack: Vec::new(),
+        trampolines: String::new(),
+        fn_locals: HashSet::new(),
+        fn_wrappers: HashSet::new(),
+        fn_has_frame: true,
+        pqc_structs: &pqc_structs,
+        emits_mlkem: false,
+        emits_xwing: false,
+        emits_mldsa: false,
+        emits_hybrid_sig: false,
+        emits_ed25519: false,
+        emits_argon2: false,
+        emits_live_net: false,
+        emits_async_runtime: false,
+        emits_pqc_bridge_mldsa: false,
+        emits_pqc_bridge_mlkem: false,
+        emits_pqc_bridge_xwing: false,
+        emits_http_server_live: false,
+        emits_httpd: false,
+        emits_structured_async: false,
+        emits_c10k_net: false,
+        emits_ffi_runtime: false,
+        pending_stdlib_wrappers: Vec::new(),
+        pending_opt_res_rc_defs: Vec::new(),
+        hardened,
+        mtd_seed,
+        debug,
+        release_hints: release,
+        os_sandbox: os_sandbox.clone(),
+        source_map: {
+            let mut sm = SourceMap::new();
+            sm.register_filename_only(0, format!("{}.isr", module.name));
+            sm
+        },
+        line_emitter: LineEmitter::new(debug),
+        mocked_ops: collect_module_mocked_ops(module),
+        mock_restore_stack: Vec::new(),
+    };
+    if !gen.mocked_ops.is_empty() {
+        return None;
+    }
+    for s in module.structs.iter().chain(&pqc_structs) {
+        gen.structs.insert(s.name.clone(), s);
+    }
+    for e in &module.enums {
+        gen.enums.insert(e.name.clone(), e);
+    }
+    gen.generate_modular(pol_hdr, use_rt_obj)
+}
+
 pub fn emit_with_hook_all_options(
     module: &Module,
     type_info: &TypeInfo,
     hook: &str,
     hardened: bool,
     debug: bool,
+    os_sandbox: &OsSandboxConfig,
+) -> String {
+    emit_with_hook_all_options_ex(module, type_info, hook, hardened, debug, false, os_sandbox)
+}
+
+pub fn emit_with_hook_all_options_ex(
+    module: &Module,
+    type_info: &TypeInfo,
+    hook: &str,
+    hardened: bool,
+    debug: bool,
+    release: bool,
     os_sandbox: &OsSandboxConfig,
 ) -> String {
     let with_pg = type_info.uses_pg.then(|| pg::with_types(module));
@@ -148,6 +287,7 @@ pub fn emit_with_hook_all_options(
         hardened,
         mtd_seed,
         debug,
+        release_hints: release,
         os_sandbox: os_sandbox.clone(),
         source_map: {
             let mut sm = SourceMap::new();
@@ -695,6 +835,7 @@ struct CGen<'a> {
     hardened: bool,
     mtd_seed: u64,
     debug: bool,
+    release_hints: bool,
     os_sandbox: OsSandboxConfig,
     source_map: SourceMap,
     line_emitter: LineEmitter,
@@ -4587,7 +4728,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         ));
     }
 
-    fn generate(&mut self) {
+    fn emit_shared_prefix(&mut self) -> std::collections::BTreeSet<String> {
         let (prim_generics, compound_generics) = self.collect_types();
 
         // 1. Primitive opt/res/vec templates
@@ -5170,6 +5311,400 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         self.emit_eq_clone_debug_derives();
         self.emit_default_hash_ord_derives();
 
+        used_dyn_traits
+    }
+
+    fn emit_one_fn_def(&mut self, f: &FnDecl, linkage_prefix: &str) {
+        self.rc_scopes.clear();
+        self.rc_scopes.push(Vec::new());
+        self.zeroize_scopes.clear();
+        self.loop_rc_depths.clear();
+        self.hoisted_str_lens.clear();
+        self.fn_locals.clear();
+        self.zeroize_scopes.push(Vec::new());
+        self.track_secret_parameters(&f.params);
+
+        self.line_emitter.reset_function();
+        if f.span.line > 0 {
+            self.emit_line_directive(f.span);
+        }
+        if f.name == "main" {
+            self.fn_has_frame = true;
+            self.out.push_str(&format!(
+                "int main(int argc, char** argv) {{\n  isurus_init_args(argc, argv);\n  isurus_frame_push(\"main\", \"{}.isr\", {});\n",
+                c_escape(&self.module.name),
+                f.span.line
+            ));
+            if self.os_sandbox.is_active() {
+                let strict_int = if self.os_sandbox.mode == OsSandboxMode::Strict { 1 } else { 0 };
+                let mut mask_parts: Vec<&'static str> = Vec::new();
+                for cap in &f.uses {
+                    match cap.as_str() {
+                        "FS" => {
+                            mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_READ");
+                            mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_WRITE");
+                        }
+                        "FS.Read" => mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_READ"),
+                        "FS.Write" => mask_parts.push("ISURUS_SANDBOX_ALLOW_FS_WRITE"),
+                        c if c == "Net" || c.starts_with("Net.") => {
+                            mask_parts.push("ISURUS_SANDBOX_ALLOW_NET");
+                        }
+                        c if c == "Proc" || c.starts_with("Proc.") => {
+                            mask_parts.push("ISURUS_SANDBOX_ALLOW_PROC");
+                        }
+                        _ => {}
+                    }
+                }
+                mask_parts.sort_unstable();
+                mask_parts.dedup();
+                let mask_expr = if mask_parts.is_empty() {
+                    "ISURUS_SANDBOX_ALLOW_NONE".to_string()
+                } else {
+                    mask_parts.join(" | ")
+                };
+                self.out.push_str("  {\n");
+                let (ro_arg, ro_len) = if self.os_sandbox.ro_paths.is_empty() {
+                    ("(const char* const*)NULL".to_string(), 0usize)
+                } else {
+                    let elems: Vec<String> = self
+                        .os_sandbox
+                        .ro_paths
+                        .iter()
+                        .map(|p| format!("\"{}\"", c_escape(p)))
+                        .collect();
+                    self.out.push_str(&format!(
+                        "    const char* isurus_sb_ro[] = {{ {} }};\n",
+                        elems.join(", ")
+                    ));
+                    ("isurus_sb_ro".to_string(), elems.len())
+                };
+                let (rw_arg, rw_len) = if self.os_sandbox.rw_paths.is_empty() {
+                    ("(const char* const*)NULL".to_string(), 0usize)
+                } else {
+                    let elems: Vec<String> = self
+                        .os_sandbox
+                        .rw_paths
+                        .iter()
+                        .map(|p| format!("\"{}\"", c_escape(p)))
+                        .collect();
+                    self.out.push_str(&format!(
+                        "    const char* isurus_sb_rw[] = {{ {} }};\n",
+                        elems.join(", ")
+                    ));
+                    ("isurus_sb_rw".to_string(), elems.len())
+                };
+                self.out.push_str(&format!(
+                    "    int isurus_sb_rc = isurus_sandbox_apply({mask_expr}, {ro_arg}, (size_t){ro_len}u, {rw_arg}, (size_t){rw_len}u, {strict_int});\n    if (isurus_sb_rc != ISURUS_SANDBOX_OK && {strict_int}) {{\n      fprintf(stderr, \"isurus: os sandbox failed (rc=%d)\\n\", isurus_sb_rc);\n      return 126;\n    }}\n  }}\n"
+                ));
+            }
+        } else {
+            self.fn_has_frame = self.fn_needs_frame(f);
+            let sig = self.fn_sig_c(f);
+            if !linkage_prefix.is_empty() {
+                self.out.push_str(linkage_prefix);
+            }
+            self.out.push_str(&sig);
+            if self.fn_has_frame {
+                self.out.push_str(&format!(
+                    " {{\n    isurus_frame_push(\"{}\", \"{}.isr\", {});\n",
+                    c_escape(&f.name),
+                    c_escape(&self.module.name),
+                    f.span.line
+                ));
+            } else {
+                self.out.push_str(" {\n");
+            }
+        }
+
+        self.emit_preconditions(f, &f.name);
+
+        for stmt in &f.body {
+            self.emit_stmt(stmt, f, 1);
+        }
+
+        let top_rc = self.rc_scopes.pop().unwrap_or_default();
+        for (vname, cty) in top_rc.into_iter().rev() {
+            if Self::is_non_owning_rc_tag(&cty) {
+                continue;
+            }
+            self.out.push_str(&format!("    {}_dec({});\n", cty, vname));
+        }
+        let top_z = self.zeroize_scopes.pop().unwrap_or_default();
+        for vname in top_z.into_iter().rev() {
+            self.out.push_str(&format!(
+                "    isurus_secret_barrier(&{}, sizeof({}));\n    isurus_zeroize(&{}, sizeof({}));\n",
+                vname, vname, vname, vname
+            ));
+        }
+
+        if self.fn_has_frame {
+            self.out.push_str("    isurus_frame_pop();\n");
+        }
+        if f.name == "main" && f.ret_ty == Type::Unit {
+            self.out.push_str("    return 0;\n");
+        }
+        self.out.push_str("}\n\n");
+    }
+
+    fn generate_modular(&mut self, pol_hdr: &str, use_rt_obj: bool) -> Option<ModularCOutput> {
+        let used_dyn_traits = self.emit_shared_prefix();
+        if !used_dyn_traits.is_empty() || !self.module.impls.is_empty() {
+            // Dynamic trait vtables / impls stay on unity path for simplicity & soundness.
+            return None;
+        }
+        let shared_types_c = std::mem::take(&mut self.out);
+        let root_mod_key = self
+            .module
+            .module_order
+            .last()
+            .cloned()
+            .unwrap_or_else(|| self.module.name.clone());
+
+        // Group functions by originating module key (in deterministic module order).
+        let mut mod_fns: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+        for m in &self.module.module_order {
+            mod_fns.insert(m.clone(), Vec::new());
+        }
+        let mut fn_owner_c_sym: HashMap<String, String> = HashMap::new();
+        for f in &self.module.functions {
+            let owner = self
+                .module
+                .fn_origins
+                .get(&f.name)
+                .cloned()
+                .unwrap_or_else(|| root_mod_key.clone());
+            if f.name != "main" && (f.is_pub || f.is_extern) {
+                let c_sym = if f.is_extern {
+                    f.link_name
+                        .clone()
+                        .unwrap_or_else(|| crate::loader::extern_link_name(&f.name).to_string())
+                } else {
+                    format!("isurus_fn_{}", f.name)
+                };
+                fn_owner_c_sym.insert(c_sym, owner.clone());
+            }
+            mod_fns.entry(owner).or_default().push(f);
+        }
+
+        // Emit per-module bodies first so all runtime/stdlib usage flags are known.
+        let mut raw_bodies: HashMap<String, String> = HashMap::new();
+        let mut all_bodies_concat = String::new();
+        for mod_name in &self.module.module_order {
+            self.out.clear();
+            self.trampolines.clear();
+            if let Some(fns) = mod_fns.get(mod_name) {
+                for f in fns {
+                    if f.is_extern {
+                        continue;
+                    }
+                    if f.is_pub && self.is_small_pure_leaf_fn(f) {
+                        // Emitted as `static inline` in <mod>.h so callers across TUs inline it.
+                        continue;
+                    }
+                    let linkage = if !f.is_pub && f.name != "main" {
+                        if self.is_small_pure_leaf_fn(f) { "static inline " } else { "static " }
+                    } else {
+                        ""
+                    };
+                    self.emit_one_fn_def(f, linkage);
+                }
+            }
+            let mut body_c = String::new();
+            if !self.trampolines.is_empty() {
+                body_c.push_str(&std::mem::take(&mut self.trampolines));
+            }
+            body_c.push_str(&std::mem::take(&mut self.out));
+            all_bodies_concat.push_str(&body_c);
+            raw_bodies.insert(mod_name.clone(), body_c);
+        }
+
+        // Fall back to unity build if any embedded non-header-safe vendor runtime was triggered.
+        if self.emits_mlkem
+            || self.emits_xwing
+            || self.emits_mldsa
+            || self.emits_hybrid_sig
+            || self.emits_ed25519
+            || self.emits_argon2
+            || self.emits_live_net
+            || self.emits_async_runtime
+            || self.emits_pqc_bridge_mldsa
+            || self.emits_pqc_bridge_mlkem
+            || self.emits_pqc_bridge_xwing
+            || self.emits_http_server_live
+            || self.emits_httpd
+            || self.emits_structured_async
+            || self.emits_c10k_net
+            || self.emits_ffi_runtime
+        {
+            return None;
+        }
+
+        let mut link_includes = String::new();
+        let mut seen_headers: HashSet<String> = HashSet::new();
+        for lk in self
+            .module
+            .links
+            .iter()
+            .chain(self.module.functions.iter().filter_map(|f| f.link.as_ref()))
+        {
+            if let Some(ref hdr) = lk.header {
+                if !hdr.is_empty()
+                    && !hdr.contains("..")
+                    && !hdr.starts_with('/')
+                    && !hdr.starts_with('\\')
+                    && hdr.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b'+'))
+                    && seen_headers.insert(hdr.clone())
+                {
+                    link_includes.push_str(&format!("#include <{}>\n", hdr));
+                }
+            }
+        }
+
+        let mut wrappers_c = String::new();
+        for (_, w) in self.pending_stdlib_wrappers.drain(..) {
+            wrappers_c.push_str(&w);
+        }
+        let combined_for_rt = format!("{}\n{}\n{}", shared_types_c, wrappers_c, all_bodies_concat);
+        let rt = filter_runtime_header(include_str!("../runtime/isurus_rt.h"), &combined_for_rt, "");
+
+        let mut shared_header = String::from("#ifndef ISURUS_SHARED_H\n#define ISURUS_SHARED_H\n");
+        if !pol_hdr.is_empty() {
+            shared_header.push_str(pol_hdr);
+        }
+        if use_rt_obj {
+            shared_header.push_str("#define ISURUS_RT_USE_OBJ 1\n");
+            shared_header.push_str("#define ISURUS_NEEDS_OS_HEADERS 1\n");
+        }
+        shared_header.push_str(&rt);
+        shared_header.push('\n');
+        shared_header.push_str(&link_includes);
+        shared_header.push_str(CLANG_WARNINGS_PUSH);
+        shared_header.push('\n');
+        shared_header.push_str(&shared_types_c);
+        if !wrappers_c.is_empty() {
+            shared_header.push_str(&wrappers_c);
+            shared_header.push('\n');
+        }
+        shared_header.push_str(CLANG_WARNINGS_POP);
+        shared_header.push_str("\n#endif /* ISURUS_SHARED_H */\n");
+        let shared_hash = crate::sha256::sha256_hex(shared_header.as_bytes());
+
+        // Build per-module <mod>.h and <mod>.c
+        let mut units: Vec<ModularUnit> = Vec::new();
+        for mod_name in &self.module.module_order {
+            let guard = format!(
+                "ISURUS_MOD_{}_H",
+                mod_name
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+                    .collect::<String>()
+            );
+            let mut header_code = format!(
+                "#ifndef {guard}\n#define {guard}\n#include \"isurus_shared.h\"\n\n"
+            );
+            let mut private_decls = String::new();
+            let mut emitted_extern_syms: HashSet<String> = HashSet::new();
+            if let Some(fns) = mod_fns.get(mod_name) {
+                for f in fns {
+                    if f.name == "main" {
+                        continue;
+                    }
+                    if f.is_extern {
+                        if f.link.as_ref().and_then(|l| l.header.as_ref()).is_some() {
+                            continue;
+                        }
+                        let sym = f
+                            .link_name
+                            .clone()
+                            .unwrap_or_else(|| crate::loader::extern_link_name(&f.name).to_string());
+                        if !emitted_extern_syms.insert(sym) {
+                            continue;
+                        }
+                        header_code.push_str("extern ");
+                        header_code.push_str(&self.fn_sig_c(f));
+                        header_code.push_str(";\n");
+                    } else if f.is_pub {
+                        if self.is_small_pure_leaf_fn(f) {
+                            self.out.clear();
+                            self.emit_one_fn_def(f, "static inline ");
+                            header_code.push_str(&std::mem::take(&mut self.out));
+                        } else {
+                            header_code.push_str(&self.fn_sig_c(f));
+                            header_code.push_str(";\n");
+                        }
+                    } else {
+                        if self.is_small_pure_leaf_fn(f) {
+                            private_decls.push_str("static inline ");
+                        } else {
+                            private_decls.push_str("static ");
+                        }
+                        private_decls.push_str(&self.fn_sig_c(f));
+                        private_decls.push_str(";\n");
+                    }
+                }
+            }
+            header_code.push_str(&format!("\n#endif /* {guard} */\n"));
+
+            let body_c = raw_bodies.remove(mod_name).unwrap_or_default();
+            let mut dep_set: HashSet<String> = HashSet::new();
+            if let Some(imps) = self.module.module_imports.get(mod_name) {
+                for imp in imps {
+                    if imp != mod_name && self.module.module_order.contains(imp) {
+                        dep_set.insert(imp.clone());
+                    }
+                }
+            }
+            for (c_sym, owner) in &fn_owner_c_sym {
+                if owner != mod_name && contains_c_ident(&body_c, c_sym) {
+                    dep_set.insert(owner.clone());
+                }
+            }
+            let deps: Vec<String> = self
+                .module
+                .module_order
+                .iter()
+                .filter(|m| dep_set.contains(*m))
+                .cloned()
+                .collect();
+
+            let mut source_code = String::from("#include \"isurus_shared.h\"\n");
+            for dep in &deps {
+                source_code.push_str(&format!("#include \"{}.h\"\n", dep));
+            }
+            source_code.push_str(&format!("#include \"{}.h\"\n\n", mod_name));
+            source_code.push_str(CLANG_WARNINGS_PUSH);
+            source_code.push('\n');
+            if !private_decls.is_empty() {
+                source_code.push_str(&private_decls);
+                source_code.push('\n');
+            }
+            source_code.push_str(&body_c);
+            source_code.push_str(CLANG_WARNINGS_POP);
+            source_code.push('\n');
+
+            let sig_hash = crate::sha256::sha256_hex(header_code.as_bytes());
+            let body_hash = crate::sha256::sha256_hex(source_code.as_bytes());
+            units.push(ModularUnit {
+                name: mod_name.clone(),
+                header_name: format!("{}.h", mod_name),
+                source_name: format!("{}.c", mod_name),
+                header_code,
+                source_code,
+                sig_hash,
+                body_hash,
+                deps,
+            });
+        }
+
+        Some(ModularCOutput {
+            shared_header,
+            shared_hash,
+            units,
+        })
+    }
+
+    fn generate(&mut self) {
+        let used_dyn_traits = self.emit_shared_prefix();
         let pqc_insert_pos = self.out.len();
 
         // 5. Forward declarations
@@ -5200,6 +5735,8 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
             let sig = self.fn_sig_c(f);
             if f.is_extern {
                 self.out.push_str("extern ");
+            } else if self.is_small_pure_leaf_fn(f) {
+                self.out.push_str("static inline ");
             }
             self.out.push_str(&sig);
             self.out.push_str(";\n");
@@ -5423,8 +5960,12 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     ));
                 }
             } else {
+                let is_leaf_inline = self.is_small_pure_leaf_fn(f);
                 self.fn_has_frame = self.fn_needs_frame(f);
                 let sig = self.fn_sig_c(f);
+                if is_leaf_inline {
+                    self.out.push_str("static inline ");
+                }
                 self.out.push_str(&sig);
                 if self.fn_has_frame {
                     self.out.push_str(&format!(
@@ -5683,11 +6224,424 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         }
     }
 
+    fn ty_contains_secret(ty: &Type) -> bool {
+        match ty {
+            Type::Secret(_) => true,
+            Type::Opt(i) | Type::Vec(i) | Type::Iter(i) | Type::Chan(i) | Type::Task(i)
+            | Type::Untrusted(i) | Type::Canary(i) | Type::Uncertain(i) | Type::Tensor(i, _)
+            | Type::PtrT(i) | Type::MutPtrT(i) => Self::ty_contains_secret(i),
+            Type::Res(a, b) | Type::Map(a, b) => Self::ty_contains_secret(a) || Self::ty_contains_secret(b),
+            _ => false,
+        }
+    }
+
+    fn expr_is_inline_leaf(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(_)
+            | ExprKind::UInt(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Ident(_) => true,
+            ExprKind::Unary { expr: inner, .. }
+            | ExprKind::Cast { expr: inner, .. }
+            | ExprKind::FieldAccess { object: inner, .. } => Self::expr_is_inline_leaf(inner),
+            ExprKind::Binary { left, right, .. } => {
+                Self::expr_is_inline_leaf(left) && Self::expr_is_inline_leaf(right)
+            }
+            ExprKind::Index { object, index } => {
+                Self::expr_is_inline_leaf(object) && Self::expr_is_inline_leaf(index)
+            }
+            _ => false,
+        }
+    }
+
+    fn stmts_inline_leaf_count(stmts: &[Stmt]) -> Option<usize> {
+        let mut count = 0usize;
+        for s in stmts {
+            count += 1;
+            if count > 8 {
+                return None;
+            }
+            match s {
+                Stmt::Let { value, .. } => {
+                    if !Self::expr_is_inline_leaf(value) {
+                        return None;
+                    }
+                }
+                Stmt::Assign { value, .. } => {
+                    if !Self::expr_is_inline_leaf(value) {
+                        return None;
+                    }
+                }
+                Stmt::Return { value: opt_e, .. } => {
+                    if let Some(e) = opt_e {
+                        if !Self::expr_is_inline_leaf(e) {
+                            return None;
+                        }
+                    }
+                }
+                Stmt::If { cond, then_body, else_body, .. } => {
+                    if !Self::expr_is_inline_leaf(cond) {
+                        return None;
+                    }
+                    count += Self::stmts_inline_leaf_count(then_body)?;
+                    if !else_body.is_empty() {
+                        count += Self::stmts_inline_leaf_count(else_body)?;
+                    }
+                    if count > 8 {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(count)
+    }
+
+    fn fn_name_taken_as_value(&self, fn_name: &str) -> bool {
+        fn expr_takes(e: &Expr, name: &str) -> bool {
+            match &e.kind {
+                ExprKind::Int(_)
+                | ExprKind::UInt(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::MapLit { .. }
+                | ExprKind::OptNone => false,
+                ExprKind::FStr(parts) => parts.iter().any(|p| match p {
+                    FStrPart::Literal(_) => false,
+                    FStrPart::Expr(inner) => expr_takes(inner, name),
+                }),
+                ExprKind::Ident(id) => id == name,
+                ExprKind::Call { args, .. } => args.iter().any(|a| expr_takes(a, name)),
+                ExprKind::MethodCall { receiver, args, .. } => {
+                    expr_takes(receiver, name) || args.iter().any(|a| expr_takes(a, name))
+                }
+                ExprKind::Binary { left, right, .. }
+                | ExprKind::Range { start: left, end: right, .. } => {
+                    expr_takes(left, name) || expr_takes(right, name)
+                }
+                ExprKind::Unary { expr: i, .. }
+                | ExprKind::Cast { expr: i, .. }
+                | ExprKind::FieldAccess { object: i, .. }
+                | ExprKind::OptSome(i)
+                | ExprKind::ResOk(i)
+                | ExprKind::ResErr(i)
+                | ExprKind::Try(i)
+                | ExprKind::Spawn(i)
+                | ExprKind::Await(i) => expr_takes(i, name),
+                ExprKind::Index { object: a, index: b } => expr_takes(a, name) || expr_takes(b, name),
+                ExprKind::StructLit { fields, .. } => fields.iter().any(|(_, v)| expr_takes(v, name)),
+                ExprKind::EnumLit { payload, .. } => {
+                    payload.as_deref().map_or(false, |p| expr_takes(p, name))
+                }
+                ExprKind::VecLit { elems, .. } => elems.iter().any(|v| expr_takes(v, name)),
+                ExprKind::If { cond, then_expr, else_expr } => {
+                    expr_takes(cond, name)
+                        || expr_takes(then_expr, name)
+                        || expr_takes(else_expr, name)
+                }
+                ExprKind::MatchExpr { scrutinee, arms } => {
+                    expr_takes(scrutinee, name)
+                        || arms.iter().any(|arm| {
+                            arm.guard.as_ref().map_or(false, |g| expr_takes(g, name))
+                                || expr_takes(&arm.expr, name)
+                        })
+                }
+                ExprKind::Closure { body, .. } => stmts_take(body, name),
+            }
+        }
+        fn stmts_take(stmts: &[Stmt], name: &str) -> bool {
+            for s in stmts {
+                let hit = match s {
+                    Stmt::Let { value, .. }
+                    | Stmt::Assign { value, .. }
+                    | Stmt::FieldAssign { value, .. } => expr_takes(value, name),
+                    Stmt::IndexAssign { target, value, .. } => {
+                        expr_takes(target, name) || expr_takes(value, name)
+                    }
+                    Stmt::Return { value, .. } => {
+                        value.as_ref().map_or(false, |e| expr_takes(e, name))
+                    }
+                    Stmt::Expr { expr: e, .. } => expr_takes(e, name),
+                    Stmt::If { cond, then_body, else_body, .. } => {
+                        expr_takes(cond, name) || stmts_take(then_body, name) || stmts_take(else_body, name)
+                    }
+                    Stmt::While { cond, invariants, body, .. } => {
+                        expr_takes(cond, name)
+                            || invariants.iter().any(|inv| expr_takes(inv, name))
+                            || stmts_take(body, name)
+                    }
+                    Stmt::For { iter, invariants, body, .. } => {
+                        expr_takes(iter, name)
+                            || invariants.iter().any(|inv| expr_takes(inv, name))
+                            || stmts_take(body, name)
+                    }
+                    Stmt::Match { scrutinee, arms, .. } => {
+                        expr_takes(scrutinee, name)
+                            || arms.iter().any(|arm| {
+                                arm.guard.as_ref().map_or(false, |g| expr_takes(g, name))
+                                    || stmts_take(&arm.body, name)
+                            })
+                    }
+                    Stmt::Scope { body, .. } => stmts_take(body, name),
+                    Stmt::Mock { handlers, body, .. } => {
+                        handlers.iter().any(|h| expr_takes(&h.handler, name))
+                            || stmts_take(body, name)
+                    }
+                    Stmt::Spawn { callee, args, .. } => {
+                        callee == name || args.iter().any(|a| expr_takes(a, name))
+                    }
+                    Stmt::Continue { .. } | Stmt::Break { .. } => false,
+                };
+                if hit {
+                    return true;
+                }
+            }
+            false
+        }
+        self.module.functions.iter().any(|g| stmts_take(&g.body, fn_name))
+    }
+
+    fn is_small_pure_leaf_fn(&self, f: &FnDecl) -> bool {
+        if !self.release_hints
+            || f.is_extern
+            || f.is_c_abi
+            || f.name == "main"
+            || !f.uses.is_empty()
+            || !f.pre.is_empty()
+            || !f.post.is_empty()
+            || !f.type_params.is_empty()
+            || Self::ty_contains_secret(&f.ret_ty)
+            || f.params.iter().any(|p| Self::ty_contains_secret(&p.ty))
+        {
+            return false;
+        }
+        if Self::stmts_inline_leaf_count(&f.body).is_none() {
+            return false;
+        }
+        !self.fn_name_taken_as_value(&f.name)
+    }
+
+    fn ty_is_pure_scalar(ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::I64
+                | Type::U8
+                | Type::U32
+                | Type::U64
+                | Type::F32
+                | Type::F64
+                | Type::Bool
+                | Type::Unit
+                | Type::CInt
+                | Type::CUInt
+                | Type::CLong
+                | Type::CULong
+                | Type::CShort
+                | Type::CUShort
+                | Type::CChar
+                | Type::CUChar
+                | Type::CSize
+                | Type::CSSize
+                | Type::CFloat
+                | Type::CDouble
+        )
+    }
+
+    /// Returns true iff every reference to `name` in `stmts` is strictly a
+    /// read-only `name[idx]` element load or `name.len()` / `name.is_empty()`
+    /// query — never mutating `data` or `hdr.rc` (no `inc`/`clone`/rebind),
+    /// never passing `name` to another call, and never returning or capturing it.
+    fn ident_strictly_readonly_vec_in_stmts(stmts: &[Stmt], name: &str) -> bool {
+        fn expr_ok(e: &Expr, name: &str) -> bool {
+            match &e.kind {
+                ExprKind::Int(_)
+                | ExprKind::UInt(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::MapLit { .. }
+                | ExprKind::OptNone => true,
+                ExprKind::Ident(id) => id != name,
+                ExprKind::Index { object, index } => {
+                    let obj_ok = matches!(&object.kind, ExprKind::Ident(id) if id == name)
+                        || expr_ok(object, name);
+                    obj_ok && expr_ok(index, name)
+                }
+                ExprKind::MethodCall { receiver, method, args } => {
+                    if matches!(method.as_str(), "len" | "is_empty")
+                        && args.is_empty()
+                        && matches!(&receiver.kind, ExprKind::Ident(id) if id == name)
+                    {
+                        return true;
+                    }
+                    expr_ok(receiver, name) && args.iter().all(|a| expr_ok(a, name))
+                }
+                ExprKind::FStr(parts) => parts.iter().all(|p| match p {
+                    FStrPart::Literal(_) => true,
+                    FStrPart::Expr(inner) => expr_ok(inner, name),
+                }),
+                ExprKind::Call { args, .. } => args.iter().all(|a| expr_ok(a, name)),
+                ExprKind::Binary { left, right, .. }
+                | ExprKind::Range { start: left, end: right, .. } => {
+                    expr_ok(left, name) && expr_ok(right, name)
+                }
+                ExprKind::Unary { expr: i, .. }
+                | ExprKind::Cast { expr: i, .. }
+                | ExprKind::FieldAccess { object: i, .. }
+                | ExprKind::OptSome(i)
+                | ExprKind::ResOk(i)
+                | ExprKind::ResErr(i)
+                | ExprKind::Try(i)
+                | ExprKind::Spawn(i)
+                | ExprKind::Await(i) => expr_ok(i, name),
+                ExprKind::StructLit { fields, .. } => fields.iter().all(|(_, v)| expr_ok(v, name)),
+                ExprKind::EnumLit { payload, .. } => {
+                    payload.as_deref().map_or(true, |p| expr_ok(p, name))
+                }
+                ExprKind::VecLit { elems, .. } => elems.iter().all(|v| expr_ok(v, name)),
+                ExprKind::If { cond, then_expr, else_expr } => {
+                    expr_ok(cond, name)
+                        && expr_ok(then_expr, name)
+                        && expr_ok(else_expr, name)
+                }
+                ExprKind::MatchExpr { scrutinee, arms } => {
+                    expr_ok(scrutinee, name)
+                        && arms.iter().all(|arm| {
+                            arm.guard.as_ref().map_or(true, |g| expr_ok(g, name))
+                                && expr_ok(&arm.expr, name)
+                        })
+                }
+                ExprKind::Closure { body, .. } => {
+                    CGen::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+            }
+        }
+        fn root_ident(e: &Expr) -> Option<&str> {
+            match &e.kind {
+                ExprKind::Ident(id) => Some(id.as_str()),
+                ExprKind::Index { object: base, .. }
+                | ExprKind::FieldAccess { object: base, .. } => root_ident(base),
+                _ => None,
+            }
+        }
+        for s in stmts {
+            let ok = match s {
+                Stmt::Let { name: lhs, value, .. } => {
+                    if lhs == name {
+                        return false;
+                    }
+                    expr_ok(value, name)
+                }
+                Stmt::Assign { name: lhs, value, .. } => lhs != name && expr_ok(value, name),
+                Stmt::FieldAssign { object, value, .. } => object != name && expr_ok(value, name),
+                Stmt::IndexAssign { target, value, .. } => {
+                    root_ident(target) != Some(name)
+                        && expr_ok(target, name)
+                        && expr_ok(value, name)
+                }
+                Stmt::Return { value, .. } => {
+                    value.as_ref().map_or(true, |e| expr_ok(e, name))
+                }
+                Stmt::Expr { expr: e, .. } => expr_ok(e, name),
+                Stmt::If { cond, then_body, else_body, .. } => {
+                    expr_ok(cond, name)
+                        && Self::ident_strictly_readonly_vec_in_stmts(then_body, name)
+                        && Self::ident_strictly_readonly_vec_in_stmts(else_body, name)
+                }
+                Stmt::While { cond, invariants, body, .. } => {
+                    expr_ok(cond, name)
+                        && invariants.iter().all(|inv| expr_ok(inv, name))
+                        && Self::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+                Stmt::For { iter, invariants, body, .. } => {
+                    expr_ok(iter, name)
+                        && invariants.iter().all(|inv| expr_ok(inv, name))
+                        && Self::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+                Stmt::Match { scrutinee, arms, .. } => {
+                    expr_ok(scrutinee, name)
+                        && arms.iter().all(|arm| {
+                            arm.guard.as_ref().map_or(true, |g| expr_ok(g, name))
+                                && Self::ident_strictly_readonly_vec_in_stmts(&arm.body, name)
+                        })
+                }
+                Stmt::Scope { body, .. } => {
+                    Self::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+                Stmt::Mock { handlers, body, .. } => {
+                    handlers.iter().all(|h| expr_ok(&h.handler, name))
+                        && Self::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+                Stmt::Spawn { args, .. } => args.iter().all(|a| expr_ok(a, name)),
+                Stmt::Continue { .. } | Stmt::Break { .. } => true,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn param_can_restrict(&self, f: &FnDecl, idx: usize) -> bool {
+        if !self.release_hints || f.is_extern || f.is_c_abi {
+            return false;
+        }
+        let p = &f.params[idx];
+        match &p.ty {
+            Type::MutPtrT(_) => {
+                let raw_ptrs = f
+                    .params
+                    .iter()
+                    .filter(|q| matches!(q.ty, Type::Ptr | Type::PtrT(_) | Type::MutPtrT(_)))
+                    .count();
+                raw_ptrs == 1
+            }
+            Type::PtrT(_) => {
+                !f.params
+                    .iter()
+                    .any(|q| matches!(q.ty, Type::Ptr | Type::MutPtrT(_)))
+            }
+            Type::Vec(_) => {
+                // ISO C99 6.7.3.1 soundness:
+                // 1. `p` must be strictly read-only in `f.body` (never mutated,
+                //    never copied/inc'd on hdr.rc, never escaped/returned).
+                // 2. Every other parameter must either be a pure scalar or also a
+                //    strictly read-only `Vec` (with no side-effecting `uses`),
+                //    guaranteeing no object accessed through `p` can be modified
+                //    during execution of `f` even if the caller passes aliases.
+                if !Self::ident_strictly_readonly_vec_in_stmts(&f.body, &p.name) {
+                    return false;
+                }
+                if !f.uses.is_empty() {
+                    return false;
+                }
+                f.params.iter().enumerate().all(|(j, q)| {
+                    j == idx
+                        || Self::ty_is_pure_scalar(&q.ty)
+                        || (matches!(q.ty, Type::Vec(_))
+                            && Self::ident_strictly_readonly_vec_in_stmts(&f.body, &q.name))
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn fn_sig_c(&self, f: &FnDecl) -> String {
         let params: Vec<String> = f
             .params
             .iter()
-            .map(|p| format!("{} {}", self.c_type(&p.ty), p.name))
+            .enumerate()
+            .map(|(i, p)| {
+                let ct = self.c_type(&p.ty);
+                if self.param_can_restrict(f, i) {
+                    format!("{} restrict {}", ct, p.name)
+                } else {
+                    format!("{} {}", ct, p.name)
+                }
+            })
             .collect();
         let pstr = if params.is_empty() {
             if f.is_variadic { "...".to_string() } else { "void".to_string() }

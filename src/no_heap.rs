@@ -678,6 +678,9 @@ mod tests {
             traits: Vec::new(),
             impls: Vec::new(),
             functions,
+            module_order: Vec::new(),
+            fn_origins: Default::default(),
+            module_imports: Default::default(),
         }
     }
 
