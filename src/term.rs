@@ -29,7 +29,6 @@ const ANSI_RED: &str = "1;31";
 const ANSI_GREEN: &str = "1;32";
 const ANSI_YELLOW: &str = "1;33";
 const ANSI_BLUE: &str = "1;34";
-const ANSI_CYAN: &str = "36";
 const ANSI_BOLD_CYAN: &str = "1;36";
 const ANSI_WHITE_BOLD: &str = "1;37";
 const ANSI_DIM: &str = "2";
@@ -40,32 +39,40 @@ const TC_CYAN: &str = "1;38;2;34;211;238";      // #22D3EE
 const TC_AZURE: &str = "1;38;2;14;165;233";     // #0EA5E9
 const TC_DEEP: &str = "1;38;2;2;132;199";       // #0284C7
 const TC_INDIGO: &str = "1;38;2;99;102;241";    // #6366F1
-const TC_TEAL: &str = "38;2;20;184;166";        // #14B8A6
 const TC_EMERALD: &str = "1;38;2;52;211;153";   // #34D399
 const TC_AMBER: &str = "1;38;2;251;191;36";     // #FBBF24
 const TC_CORAL: &str = "1;38;2;248;113;113";    // #F87171
 const TC_SLATE: &str = "38;2;148;163;184";      // #94A3B8
 const TC_BRIGHT: &str = "1;38;2;241;245;249";   // #F1F5F9
 
-/// Wide banner: mako shark dorsal fin emblem + ISURUS 5-line block wordmark (pure 7-bit ASCII).
-const BANNER_EMBLEM: &[&str] = &[
-    r"        /|      ",
-    r"       / |      ",
-    r"      /  |      ",
-    r"     /   \      ",
-    r"   _/     \_    ",
-];
-const BANNER_WAVE: &str = r" ~~         ~~  ";
-
-const BANNER_WORDMARK: &[&str] = &[
-    r" ___   ____   _   _  ____   _   _   ____",
-    r"|_ _| / ___| | | | ||  _ \ | | | | / ___|",
-    r" | |  \___ \ | | | || |_) || | | | \___ \",
-    r" | |   ___) || |_| ||  _ < | |_| |  ___) |",
-    r"|___| |____/  \___/ |_| \_\ \___/  |____/",
+/// Modern filled block wordmark (generated with `oh-my-logo --filled --block-font block` / ANSI Shadow).
+const BANNER_BLOCK: &[&str] = &[
+    " ██╗ ███████╗ ██╗   ██╗ ██████╗  ██╗   ██╗ ███████╗",
+    " ██║ ██╔════╝ ██║   ██║ ██╔══██╗ ██║   ██║ ██╔════╝",
+    " ██║ ███████╗ ██║   ██║ ██████╔╝ ██║   ██║ ███████╗",
+    " ██║ ╚════██║ ██║   ██║ ██╔══██╗ ██║   ██║ ╚════██║",
+    " ██║ ███████║ ╚██████╔╝ ██║  ██║ ╚██████╔╝ ███████║",
+    " ╚═╝ ╚══════╝  ╚═════╝  ╚═╝  ╚═╝  ╚═════╝  ╚══════╝",
 ];
 
-const BANNER_TAGLINE: &str = "Systems language * static capabilities * ISO C99";
+/// Compact box-drawing wordmark (generated with `oh-my-logo --filled --block-font chrome`).
+const BANNER_CHROME: &[&str] = &[
+    " ╦ ╔═╗ ╦ ╦ ╦═╗ ╦ ╦ ╔═╗",
+    " ║ ╚═╗ ║ ║ ╠╦╝ ║ ║ ╚═╗",
+    " ╩ ╚═╝ ╚═╝ ╩╚═ ╚═╝ ╚═╝",
+];
+
+/// Pure 7-bit ASCII fallback wordmark (used when `ISURUS_ASCII=1` or non-UTF-8 locale).
+const BANNER_ASCII: &[&str] = &[
+    r"  ___   ____   _   _  ____   _   _   ____",
+    r" |_ _| / ___| | | | ||  _ \ | | | | / ___|",
+    r"  | |  \___ \ | | | || |_) || | | | \___ \",
+    r"  | |   ___) || |_| ||  _ < | |_| |  ___) |",
+    r" |___| |____/  \___/ |_| \_\ \___/  |____/",
+];
+
+const BANNER_TAGLINE_UNICODE: &str = "Systems language · static capabilities · ISO C99";
+const BANNER_TAGLINE_ASCII: &str = "Systems language * static capabilities * ISO C99";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ColorMode {
@@ -80,7 +87,6 @@ enum Tone {
     BrandMid,
     BrandBot,
     BrandDeep,
-    Wave,
     Accent,
     Primary,
     Success,
@@ -94,6 +100,7 @@ enum Tone {
 struct Style {
     rich: bool,
     color: ColorMode,
+    unicode: bool,
     width: usize,
 }
 
@@ -117,8 +124,14 @@ impl Style {
         } else {
             ColorMode::Ansi16
         };
+        let unicode = rich && !dumb && !set("ISURUS_ASCII") && is_unicode_env();
         let width = detect_terminal_width(is_terminal, fd);
-        Style { rich, color, width }
+        Style {
+            rich,
+            color,
+            unicode,
+            width,
+        }
     }
 
     fn paint(self, tone: Tone, text: &str) -> String {
@@ -128,7 +141,6 @@ impl Style {
             (ColorMode::TrueColor, Tone::BrandMid) => TC_CYAN,
             (ColorMode::TrueColor, Tone::BrandBot) => TC_AZURE,
             (ColorMode::TrueColor, Tone::BrandDeep) => TC_INDIGO,
-            (ColorMode::TrueColor, Tone::Wave) => TC_TEAL,
             (ColorMode::TrueColor, Tone::Accent) => TC_CYAN,
             (ColorMode::TrueColor, Tone::Primary) => TC_DEEP,
             (ColorMode::TrueColor, Tone::Success) => TC_EMERALD,
@@ -138,7 +150,6 @@ impl Style {
             (ColorMode::TrueColor, Tone::Bold) => TC_BRIGHT,
             (ColorMode::Ansi16, Tone::BrandTop | Tone::BrandMid | Tone::Accent) => ANSI_BOLD_CYAN,
             (ColorMode::Ansi16, Tone::BrandBot | Tone::BrandDeep | Tone::Primary) => ANSI_BLUE,
-            (ColorMode::Ansi16, Tone::Wave) => ANSI_CYAN,
             (ColorMode::Ansi16, Tone::Success) => ANSI_GREEN,
             (ColorMode::Ansi16, Tone::Warning) => ANSI_YELLOW,
             (ColorMode::Ansi16, Tone::Error) => ANSI_RED,
@@ -147,6 +158,21 @@ impl Style {
         };
         format!("\x1b[{code}m{text}\x1b[0m")
     }
+}
+
+fn is_unicode_env() -> bool {
+    if cfg!(windows) {
+        return std::env::var_os("WT_SESSION").is_some_and(|v| !v.is_empty());
+    }
+    for var in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if let Ok(val) = std::env::var(var) {
+            if !val.is_empty() {
+                let lower = val.to_ascii_lowercase();
+                return lower.contains("utf-8") || lower.contains("utf8");
+            }
+        }
+    }
+    true
 }
 
 fn is_truecolor_env() -> bool {
@@ -259,61 +285,111 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Renders the responsive 7-bit ASCII Isurus logo banner with version and tagline.
-/// - `width >= 70`: full mako dorsal-fin emblem + 5-line ISURUS wordmark + rule + tagline
-/// - `52 <= width < 70`: compact 5-line ISURUS wordmark + rule + tagline
-/// - `width < 52`: single-line mini badge
-fn render_banner(version: &str, style: Style) -> String {
+/// Interpolates a 3-stop ocean RGB gradient: `#38BDF8` -> `#0EA5E9` -> `#6366F1`.
+fn ocean_rgb(t: f64) -> (u8, u8, u8) {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |a: u8, b: u8, u: f64| -> u8 {
+        ((a as f64) + ((b as f64) - (a as f64)) * u).round() as u8
+    };
+    if t <= 0.5 {
+        let u = t * 2.0;
+        (lerp(56, 14, u), lerp(189, 165, u), lerp(248, 233, u))
+    } else {
+        let u = (t - 0.5) * 2.0;
+        (lerp(14, 99, u), lerp(165, 102, u), lerp(233, 241, u))
+    }
+}
+
+/// Paints multi-line banner art with a smooth diagonal TrueColor ocean gradient,
+/// falling back to 16-color ANSI or plain unstyled text.
+fn paint_banner_lines(lines: &[&str], version: &str, style: Style) -> String {
+    let max_cols = lines
+        .iter()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let max_rows = lines.len().max(1);
     let tones = [
         Tone::BrandTop,
         Tone::BrandMid,
         Tone::BrandBot,
         Tone::Primary,
         Tone::BrandDeep,
+        Tone::BrandDeep,
     ];
     let mut out = String::new();
 
-    if style.width >= 70 {
-        for i in 0..BANNER_WORDMARK.len() {
-            let tone = tones[i];
-            out.push_str(&style.paint(tone, BANNER_EMBLEM[i]));
-            out.push_str("  ");
-            out.push_str(&style.paint(tone, BANNER_WORDMARK[i]));
-            if i + 1 == BANNER_WORDMARK.len() {
-                out.push_str("   ");
-                out.push_str(&style.paint(Tone::Success, &format!("v{version}")));
+    for (row, line) in lines.iter().enumerate() {
+        match style.color {
+            ColorMode::TrueColor => {
+                for (col, ch) in line.chars().enumerate() {
+                    if ch == ' ' {
+                        out.push(' ');
+                    } else {
+                        let t = (col as f64 / max_cols as f64) * 0.75
+                            + (row as f64 / max_rows as f64) * 0.25;
+                        let (r, g, b) = ocean_rgb(t);
+                        out.push_str(&format!("\x1b[38;2;{r};{g};{b}m{ch}"));
+                    }
+                }
+                out.push_str("\x1b[0m");
             }
-            out.push('\n');
-        }
-        let rule_len = BANNER_TAGLINE.len().min(style.width.saturating_sub(20));
-        out.push_str(&style.paint(Tone::Wave, BANNER_WAVE));
-        out.push_str("  ");
-        out.push_str(&style.paint(Tone::Muted, &"-".repeat(rule_len)));
-        out.push('\n');
-        out.push_str("                  ");
-        out.push_str(&style.paint(Tone::Accent, BANNER_TAGLINE));
-    } else if style.width >= 52 {
-        for (i, line) in BANNER_WORDMARK.iter().enumerate() {
-            let tone = tones[i];
-            out.push_str("  ");
-            out.push_str(&style.paint(tone, line));
-            if i + 1 == BANNER_WORDMARK.len() {
-                out.push_str("  ");
-                out.push_str(&style.paint(Tone::Success, &format!("v{version}")));
+            ColorMode::Ansi16 => {
+                out.push_str(&style.paint(tones[row.min(tones.len() - 1)], line));
             }
-            out.push('\n');
+            ColorMode::None => {
+                out.push_str(line);
+            }
         }
-        let rule_len = 41usize.min(style.width.saturating_sub(4));
-        out.push_str("  ");
-        out.push_str(&style.paint(Tone::Muted, &"-".repeat(rule_len)));
+        if row + 1 == lines.len() {
+            out.push_str("  ");
+            out.push_str(&style.paint(Tone::Success, &format!("v{version}")));
+        }
         out.push('\n');
-        out.push_str("  ");
-        let tag = if style.width >= BANNER_TAGLINE.len() + 2 {
-            BANNER_TAGLINE
+    }
+    out
+}
+
+/// Renders the responsive Isurus logo banner (`oh-my-logo` ANSI Shadow / chrome in UTF-8 mode,
+/// pure 7-bit ASCII wordmark when `ISURUS_ASCII=1` or non-UTF-8).
+fn render_banner(version: &str, style: Style) -> String {
+    let mut out = String::new();
+    if style.unicode {
+        if style.width >= 60 {
+            out.push_str(&paint_banner_lines(BANNER_BLOCK, version, style));
+            let rule_len = 50usize.min(style.width.saturating_sub(2));
+            out.push(' ');
+            out.push_str(&style.paint(Tone::Muted, &"─".repeat(rule_len)));
+            out.push('\n');
+            out.push(' ');
+            out.push_str(&style.paint(Tone::Accent, BANNER_TAGLINE_UNICODE));
+        } else if style.width >= 34 {
+            out.push_str(&paint_banner_lines(BANNER_CHROME, version, style));
+            let rule_len = 30usize.min(style.width.saturating_sub(2));
+            out.push(' ');
+            out.push_str(&style.paint(Tone::Muted, &"─".repeat(rule_len)));
+            out.push('\n');
+            out.push(' ');
+            let tag = if style.width >= BANNER_TAGLINE_UNICODE.chars().count() + 1 {
+                BANNER_TAGLINE_UNICODE
+            } else {
+                "Systems language · ISO C99"
+            };
+            out.push_str(&style.paint(Tone::Accent, tag));
         } else {
-            "Systems language * static caps * C99"
-        };
-        out.push_str(&style.paint(Tone::Accent, tag));
+            out.push_str(&style.paint(Tone::BrandTop, "◆ ISURUS"));
+            out.push(' ');
+            out.push_str(&style.paint(Tone::Success, &format!("v{version}")));
+        }
+    } else if style.width >= 52 {
+        out.push_str(&paint_banner_lines(BANNER_ASCII, version, style));
+        let rule_len = 48usize.min(style.width.saturating_sub(2));
+        out.push(' ');
+        out.push_str(&style.paint(Tone::Muted, &"-".repeat(rule_len)));
+        out.push('\n');
+        out.push(' ');
+        out.push_str(&style.paint(Tone::Accent, BANNER_TAGLINE_ASCII));
     } else {
         out.push_str(&style.paint(Tone::BrandTop, "[ISURUS"));
         out.push(' ');
@@ -381,6 +457,11 @@ pub fn eprint_help_footer() {
         "  {}                 {}",
         style.paint(Tone::Bold, "NO_COLOR=1"),
         style.paint(Tone::Muted, "Disable ANSI colour output")
+    );
+    eprintln!(
+        "  {}               {}",
+        style.paint(Tone::Bold, "ISURUS_ASCII=1"),
+        style.paint(Tone::Muted, "Use 7-bit ASCII banner instead of Unicode blocks")
     );
 }
 
@@ -1015,24 +1096,35 @@ mod tests {
     const ASCII_WIDE: Style = Style {
         rich: true,
         color: ColorMode::None,
+        unicode: false,
         width: 80,
     };
 
-    const ASCII_COMPACT: Style = Style {
+    const UNICODE_WIDE: Style = Style {
         rich: true,
         color: ColorMode::None,
-        width: 56,
+        unicode: true,
+        width: 80,
+    };
+
+    const UNICODE_COMPACT: Style = Style {
+        rich: true,
+        color: ColorMode::None,
+        unicode: true,
+        width: 48,
     };
 
     const ASCII_MINI: Style = Style {
         rich: true,
         color: ColorMode::None,
+        unicode: false,
         width: 36,
     };
 
     const TRUECOLOR_WIDE: Style = Style {
         rich: true,
         color: ColorMode::TrueColor,
+        unicode: true,
         width: 80,
     };
 
@@ -1041,20 +1133,22 @@ mod tests {
     }
 
     #[test]
-    fn banner_is_plain_ascii_and_responsive_across_widths() {
-        let wide = render_banner("3.5.0", ASCII_WIDE);
-        assert!(wide.is_ascii(), "wide banner must remain 7-bit ASCII");
-        assert!(wide.contains("v3.5.0"), "{wide}");
-        assert!(wide.contains("/|"), "wide banner should include shark fin emblem");
-        assert!(wide.contains("Systems language"), "{wide}");
-        assert!(wide.lines().all(|l| l.len() <= 80), "{wide}");
+    fn banner_renders_unicode_block_chrome_and_ascii_fallback() {
+        let block = render_banner("3.5.0", UNICODE_WIDE);
+        assert!(block.contains("██╗"), "{block}");
+        assert!(block.contains("v3.5.0"), "{block}");
+        assert!(block.contains("Systems language"), "{block}");
+        assert!(block.lines().all(|l| l.chars().count() <= 80), "{block}");
 
-        let compact = render_banner("3.5.0", ASCII_COMPACT);
-        assert!(compact.is_ascii());
-        assert!(compact.contains("v3.5.0"));
-        assert!(!compact.contains("/|"), "compact banner omits emblem");
-        assert!(wide.contains("|_| \\_\\"), "wordmark must spell ISURUS with a clear R leg");
-        assert!(compact.lines().all(|l| l.len() <= 56), "{compact}");
+        let chrome = render_banner("3.5.0", UNICODE_COMPACT);
+        assert!(chrome.contains("╦ ╔═╗"), "{chrome}");
+        assert!(chrome.contains("v3.5.0"), "{chrome}");
+        assert!(chrome.lines().all(|l| l.chars().count() <= 48), "{chrome}");
+
+        let ascii = render_banner("3.5.0", ASCII_WIDE);
+        assert!(ascii.is_ascii(), "ASCII fallback must remain 7-bit ASCII");
+        assert!(ascii.contains("|_| \\_\\"), "{ascii}");
+        assert!(ascii.contains("v3.5.0"), "{ascii}");
 
         let mini = render_banner("3.5.0", ASCII_MINI);
         assert!(mini.is_ascii());
@@ -1065,8 +1159,8 @@ mod tests {
     #[test]
     fn truecolor_emits_rgb_escapes_and_no_color_strips_them() {
         let colored = render_banner("3.5.0", TRUECOLOR_WIDE);
-        assert!(colored.contains("\x1b[1;38;2;"), "{colored}");
-        let plain = render_banner("3.5.0", ASCII_WIDE);
+        assert!(colored.contains("\x1b[38;2;"), "{colored}");
+        let plain = render_banner("3.5.0", UNICODE_WIDE);
         assert!(!plain.contains('\x1b'), "{plain}");
     }
 
