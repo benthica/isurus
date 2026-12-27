@@ -36,7 +36,7 @@ The index also records selected non-package surfaces. Raft, Kafka, and QUIC/HTTP
 
 This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 
-### Stable (111)
+### Stable (112)
 
 - `api_key_policy` — test `packages/api_key_policy/test_api_key_policy.isr`; documented in `packages/api_key_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `audit_event` — test `packages/audit_event/test_audit_event.isr`; documented in `packages/audit_event/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
@@ -86,6 +86,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `isurus_concurrency` — test `packages/isurus_concurrency/src/test_isurus_concurrency.isr`; documented in `packages/isurus_concurrency/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_config_12factor` — test `packages/isurus_config_12factor/src/test_isurus_config_12factor.isr`; documented in `packages/isurus_config_12factor/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_errors` — test `packages/isurus_errors/src/test_isurus_errors.isr`; documented in `packages/isurus_errors/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `isurus_ffi` — test `packages/isurus_ffi/src/test_isurus_ffi.isr`; documented in `packages/isurus_ffi/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_grpc` — test `packages/isurus_grpc/test_grpc.isr`; documented in `packages/isurus_grpc/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_h2_tls` — test `packages/isurus_h2_tls/src/test_isurus_h2_tls.isr`; documented in `packages/isurus_h2_tls/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_http_resilient` — test `packages/isurus_http_resilient/src/test_isurus_http_resilient.isr`; documented in `packages/isurus_http_resilient/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -150,10 +151,9 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `worker_scheduler` — test `packages/worker_scheduler/test_worker_scheduler.isr`; documented in `packages/worker_scheduler/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (4)
+### Experimental (3)
 
 - `ffi_zstd` — experimental; promotion evidence is incomplete.
-- `isurus_ffi` — experimental; promotion evidence is incomplete.
 - `isurus_libsodium` — experimental; promotion evidence is incomplete.
 - `isurus_sqlite3` — experimental; promotion evidence is incomplete.
 <!-- package-tiers:end -->
