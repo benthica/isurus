@@ -78,7 +78,11 @@ used_by = "examples/zero_trust_edge_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "daemon_lifecycle"
-tier = "experimental"
+tier = "stable"
+test = "packages/daemon_lifecycle/src/main.isr"
+docs = "packages/daemon_lifecycle/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "db_async"
@@ -651,7 +655,11 @@ defects = "none-known"
 
 [[package]]
 name = "ops_telemetry"
-tier = "experimental"
+tier = "stable"
+test = "packages/ops_telemetry/src/main.isr"
+docs = "packages/ops_telemetry/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "otel_exporter"
@@ -797,7 +805,11 @@ defects = "none-known"
 
 [[package]]
 name = "stream_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/stream_guard/src/main.isr"
+docs = "packages/stream_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "structured_log"

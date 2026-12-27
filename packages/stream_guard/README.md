@@ -9,9 +9,18 @@ Production Hardening Pack 1 (Pillars 1 & 3) implemented as a reusable Pure Isuru
 ## Verification
 
 ```bash
-ISURUS=/working_dir/c_aed82751ec56be34/repos/isurus/target/release/isurus
+ISURUS=isurus
 $ISURUS check --manifest isurus.toml
 $ISURUS audit --manifest isurus.toml
 $ISURUS test --manifest isurus.toml
 $ISURUS run --manifest isurus.toml
 ```
+
+## API
+
+- `src/sliding_window.isr` — cross-chunk sliding-window inspector for `stdio_jsonrpc`, `sse`, and `chunked_http` streams
+- `src/observe_mode.isr` — `OBSERVE` / `ENFORCE` mode verdicts, preflight `doctor` check, and MCP wrap config generator
+
+## Capabilities
+
+Library modules (`sliding_window.isr`, `observe_mode.isr`) are pure (`uses []`); `src/main.isr` requires `[IO]` (`[policy] allow = ["IO"]`, denying `Proc`, `Net.*`, `FS.*`, `FFI`, `Env`).

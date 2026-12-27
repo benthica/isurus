@@ -17,7 +17,13 @@ Reusable **Pure Isurus** package implementing:
    - Signed `ResyncChallenge` / `ResyncProof` verification using **FIPS-204 ML-DSA-65** (`crypto_mldsa65_verify`, pure) + `BLAKE2b-256` + `ct_eq`.
    - Monotonic recovery epoch enforcement (`recovery_epoch > last_epoch`), replay nonce rejection, and explicit outcomes: `RESYNC_ACCEPTED`, `RESYNC_REPLAY_REJECTED`, `RESYNC_BAD_SIG`.
 
-## Module Capabilities
+## API
+
+- `src/hot_reload.isr` — `PolicyVersion` snapshot management, validation, `policy_rollback`
+- `src/graceful_drain.isr` — `SIGTERM` drain & WAL checkpoint state machine
+- `src/crash_resync.isr` — `ratchet_step_digest`, `linear struct LeaseToken`, `crypto_mldsa65_verify` resync proof verifier
+
+## Capabilities
 
 | File | Capabilities | Role |
 | --- | --- | --- |
@@ -29,7 +35,7 @@ Reusable **Pure Isurus** package implementing:
 ## Verification
 
 ```bash
-ISURUS=/working_dir/c_aed82751ec56be34/repos/isurus/target/release/isurus
+ISURUS=isurus
 $ISURUS check --manifest isurus.toml
 $ISURUS audit --manifest isurus.toml
 $ISURUS test --manifest isurus.toml
