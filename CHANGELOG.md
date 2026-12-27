@@ -5,6 +5,20 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-27
+
+### Added
+- **Stdlib Stability Milestone (`102/115` stable packages)**: Promoted Waves 1–3 across HTTP/AppSec guards, DB utilities, OTLP/Redis/NATS/S3 infrastructure clients, gRPC, OAuth2/OIDC, OpenAPI, SQL query/migration, and pure-Isurus service stacks (PRs #226, #231, #232, #233, #234, #237).
+- **LSP, DAP, VS Code & Tree-sitter IDE Upgrades**: Added UTF-16 safety, `signatureHelp`, `references`, `rename`, `workspace/symbol`, `semanticTokens/full`, `uses [...]` capability completion, v3.4 snake_case hints, monotonic DAP breakpoints with variable-ref cleanup, VS Code v3.5.0 grammar/formatter gating, and expanded Tree-sitter attribute parsing (PRs #235, #236).
+- **Cross-Platform Parity**: Hardened Win32 Job Object + `SetProcessMitigationPolicy` + cross-OS fail-closed `isurus_sandbox_check_fs_path()`, and added WASI Preview 2 (`wasi@0.2.0`) Component Model `.wit` emitter (`emit_wasi_p2_wit`) (PR #238).
+- **Static Builds, Distroless Containers & Signed OCI**: Added `--static` musl linking (`-static-pie`/`-static`), `--debug`-gated `#line` directives + `--keep-c`, `deploy/Dockerfile` on `gcr.io/distroless/static-debian12:nonroot`, and `.github/workflows/oci-release.yml` with SBOM, keyless Cosign, and SLSA Build Provenance (PRs #229, #230, #241).
+- **Testing, Continuous Fuzzing & Security Audit Readiness**: Added C99 ASan/UBSan/TSan harnesses (`scripts/run_sanitizers.sh`), live loopback TCP wire-protocol integration tests (NATS Core, S3 SigV4, OTLP/HTTP, Redis RESP3), configurable 24h production soak harness (`scripts/run_soak_24h.sh`), OSS-Fuzz packaging (`fuzz/oss-fuzz/`), `docs/SECURITY_AUDIT_SCOPE.md`, and `docs/INTERNAL_SECURITY_AUDIT_REPORT.md` (PRs #228, #239, #240).
+
+### Security & Fixes
+- Enforced caller `uses [...]` capability checks on `Type::Fn` callbacks across all 12 `vec`/`opt`/`res`/`iter` combinators (PR #224).
+- Hardened Linux seccomp-bpf (`prog[96]`) & Landlock ABI v2/v3/v5 and rejected empty SNI when `verify_peer` is enabled (PR #225).
+- Added `pg_rollback` on transaction error + autovacuum tuning in `examples/production_service` (PR #227).
+
 ## [3.4.0] - 2026-12-27
 
 ### Added

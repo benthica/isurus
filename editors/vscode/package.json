@@ -3,7 +3,7 @@
   "displayName": "Isurus Language",
   "description": "Isurus syntax highlighting, snippets, diagnostics, definitions, hover, formatting, docs, benchmarks, Wasm build, and native DAP debugging.",
   "publisher": "Bitx",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "license": "MIT",
   "engines": {
     "vscode": "^1.82.0"
@@ -46,8 +46,13 @@
     "languages": [
       {
         "id": "isurus",
-        "aliases": ["Isurus", "isurus"],
-        "extensions": [".isr"],
+        "aliases": [
+          "Isurus",
+          "isurus"
+        ],
+        "extensions": [
+          ".isr"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -68,10 +73,14 @@
       {
         "type": "isurus",
         "label": "Isurus Native Debugger (DAP)",
-        "languages": ["isurus"],
+        "languages": [
+          "isurus"
+        ],
         "configurationAttributes": {
           "launch": {
-            "required": ["program"],
+            "required": [
+              "program"
+            ],
             "properties": {
               "program": {
                 "type": "string",
@@ -80,7 +89,9 @@
               },
               "args": {
                 "type": "array",
-                "items": { "type": "string" },
+                "items": {
+                  "type": "string"
+                },
                 "description": "Command-line arguments passed to the debugged program.",
                 "default": []
               },
@@ -96,7 +107,12 @@
               },
               "backend": {
                 "type": "string",
-                "enum": ["auto", "inspect", "gdb", "lldb"],
+                "enum": [
+                  "auto",
+                  "inspect",
+                  "gdb",
+                  "lldb"
+                ],
                 "description": "Debugger backend override.",
                 "default": "auto"
               }
@@ -111,7 +127,12 @@
               },
               "backend": {
                 "type": "string",
-                "enum": ["auto", "inspect", "gdb", "lldb"],
+                "enum": [
+                  "auto",
+                  "inspect",
+                  "gdb",
+                  "lldb"
+                ],
                 "default": "auto"
               }
             }
@@ -174,7 +195,12 @@
         },
         "isurus.debug.backend": {
           "type": "string",
-          "enum": ["auto", "inspect", "gdb", "lldb"],
+          "enum": [
+            "auto",
+            "inspect",
+            "gdb",
+            "lldb"
+          ],
           "default": "auto",
           "description": "Preferred backend for the native `isurus dap` debugger."
         },
@@ -185,7 +211,10 @@
         },
         "isurus.wasm.defaultTarget": {
           "type": "string",
-          "enum": ["wasm32-wasi", "wasm32-freestanding"],
+          "enum": [
+            "wasm32-wasi",
+            "wasm32-freestanding"
+          ],
           "default": "wasm32-wasi",
           "description": "Default target triple for `isurus.buildWasm`."
         }
