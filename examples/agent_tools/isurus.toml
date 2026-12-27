@@ -4,6 +4,7 @@ version = "0.1.0"
 entry = "main.isr"
 
 [dependencies]
+cli_args = "../../packages/cli_args/lib.isr"
 jsonrpc = "../../packages/jsonrpc/lib.isr"
 yaml = "../../packages/yaml/lib.isr"
 md = "../../packages/md/lib.isr"

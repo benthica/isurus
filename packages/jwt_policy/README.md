@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) strict JWT header, token syntax, and claims policy validator for Isurus. Pure policy checks only — no cryptographic signing or signature verification.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Types
 
 - `JwtHeader`: `alg: str`, `typ: str`, `kid: str`

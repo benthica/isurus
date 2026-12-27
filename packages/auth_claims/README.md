@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) pure JWT claims validation, constant-time token comparison, and RBAC scope/role matcher package for Isurus.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Types
 
 - `Claims`: `alg: str`, `iss: str`, `aud: str`, `sub: str`, `exp: i64`, `nbf: i64`, `iat: i64`, `has_exp: bool`, `has_nbf: bool`, `scopes: vec[str]`, `roles: vec[str]`

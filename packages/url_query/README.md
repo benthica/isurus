@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) RFC 3986 percent-encoding/decoding and safe URL query-string parser/builder for Isurus.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Types
 
 - `DecodeResult { ok: bool, value: str, error: str }`

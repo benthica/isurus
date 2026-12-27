@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) pure W3C Trace Context (`traceparent` and `tracestate`) parser, validator, formatter, and span ID helper package for Isurus.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## API
 
 - Types:

@@ -4,6 +4,7 @@ version = "0.1.0"
 entry = "service.isr"
 
 [dependencies]
+http_client = "../../packages/http_client/lib.isr"
 http_router = "../../packages/http_router/lib.isr"
 http_guard = "../../packages/http_guard/lib.isr"
 obs_log = "../../packages/obs_log/lib.isr"

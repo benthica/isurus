@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`, no capabilities/FFI) structured JSON log formatter for Isurus services with threshold-based level filtering, case-insensitive sensitive-key redaction, control-character/CRLF sanitization, and safe RFC 8259 JSON escaping.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Features
 
 - **Log levels & threshold filtering**: `DEBUG` (`0`), `INFO` (`1`), `WARN` (`2`), `ERROR` (`3`), `FATAL` (`4`) with `should_log` / `should_log_code` and case-insensitive `parse_level` (also accepts `"WARNING"`).

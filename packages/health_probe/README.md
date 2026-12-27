@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`, no capabilities/FFI) Kubernetes-style `/healthz` (liveness) and `/readyz` (readiness) probe aggregator for Isurus services.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Policy Semantics
 
 | Condition | `/healthz` (Liveness) | `/readyz` (Readiness) |

@@ -2,6 +2,15 @@
 
 Zero-capability (`allow = []`) pure-Isurus package providing versioned SQL migration filename parsing, monotonic version validation, SHA-256 checksum drift verification, and deterministic plan step formatting. Pairs with the strict ISO C99 transactional executor in `runtime/isurus_migrate.h`.
 
+## Capabilities (`isurus.toml`)
+
+```toml
+[policy]
+allow = []
+```
+
+All functions in this package are **pure** (`uses []`) and require zero capabilities.
+
 ## Companion C99 Runtime (`runtime/isurus_migrate.h`)
 
 - **Parser**: `isurus_mig_parse_filename` parses `V<digits>__<description>.sql` (with optional path prefix), rejecting malformed names, zero/overflowing versions, and unsafe description characters.
@@ -9,7 +18,7 @@ Zero-capability (`allow = []`) pure-Isurus package providing versioned SQL migra
 - **Planner**: deterministic `isurus_mig_plan_up` (ascending) and `isurus_mig_plan_down` (descending) with `target_version` support and idempotent re-run (`count == 0`).
 - **Executor**: callback-driven transactional runner (`begin_tx`, `exec_sql`, `record_applied`, `commit_tx`, `rollback_tx`) supporting single-tx, per-migration-tx, and `dry_run` modes.
 
-## Pure Isurus API (`lib.isr`)
+## API (`lib.isr`)
 
 - **Types**:
   - `ParsedMigration { ok, version, description, err }`
