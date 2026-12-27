@@ -169,7 +169,8 @@ static uint64_t __isurus_rng_state = 0x{:016x}ULL;
 static int64_t __isurus_fuzz_i64(int iter) {
     static const int64_t edges[] = {
         0, 1, -1, 2, -2, 10, -10, 42, -42, 100, -100,
-        1024, 8080, 65535, 65536, -65536, 1000000, -1000000
+        1024, 8080, 65535, 65536, -65536, 1000000, -1000000,
+        (int64_t)INT32_MAX, (int64_t)INT32_MIN, INT64_MAX, INT64_MIN
     };
     int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
     if (iter < n_edges) return edges[iter];
@@ -185,14 +186,14 @@ static uint8_t __isurus_fuzz_u8(int iter) {
 }
 
 static uint32_t __isurus_fuzz_u32(int iter) {
-    static const uint32_t edges[] = { 0, 1, 2, 10, 42, 100, 1024, 65535, 65536, 1000000 };
+    static const uint32_t edges[] = { 0, 1, 2, 10, 42, 100, 1024, 65535, 65536, 1000000, UINT32_MAX };
     int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
     if (iter < n_edges) return edges[iter];
     return (uint32_t)(__isurus_rng_next() % 1000001ULL);
 }
 
 static uint64_t __isurus_fuzz_u64(int iter) {
-    static const uint64_t edges[] = { 0, 1, 2, 10, 42, 100, 1024, 65535, 65536, 1000000 };
+    static const uint64_t edges[] = { 0, 1, 2, 10, 42, 100, 1024, 65535, 65536, 1000000, (uint64_t)UINT32_MAX, UINT64_MAX };
     int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
     if (iter < n_edges) return edges[iter];
     return __isurus_rng_next() % 1000001ULL;
@@ -200,7 +201,9 @@ static uint64_t __isurus_fuzz_u64(int iter) {
 
 static double __isurus_fuzz_f64(int iter) {
     static const double edges[] = {
-        0.0, 1.0, -1.0, 0.5, -0.5, 2.0, -2.0, 10.0, -10.0, 100.0, -100.0, 1024.0, -1024.0
+        0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, -2.0, 10.0, -10.0,
+        100.0, -100.0, 1024.0, -1024.0, 1e300, -1e300,
+        (1.0 / 0.0), (-1.0 / 0.0), (0.0 / 0.0)
     };
     int n_edges = (int)(sizeof(edges) / sizeof(edges[0]));
     if (iter < n_edges) return edges[iter];
@@ -425,7 +428,7 @@ static isurus_str __isurus_fuzz_str(int iter) {
                 Type::F32 | Type::F64 => {
                     let cty = c_param_type(&p.ty);
                     harness.push_str(&format!(
-                        "            if ({aname} != ({cty})0.0 && __shrink_budget > 0) {{\n\
+                        "            if (({aname} == {aname}) && {aname} != ({cty})0.0 && __shrink_budget > 0) {{\n\
                          \x20               {cty} __orig = {aname};\n\
                          \x20               bool __done_q = false;\n\
                          \x20               double __qs[3] = {{ 0.0, 1.0, -1.0 }};\n\
