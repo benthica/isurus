@@ -250,3 +250,9 @@ fn main() uses [IO, Net.Listen] {
 | `E225_REAL_SECRET_IN_LURE` | ฟังก์ชันห้องกับดักรับพารามิเตอร์ `secret[T]` จริง |
 | `E226_FORBIDDEN_LURE_CAPABILITY` | ฟังก์ชันห้องกับดักขอสิทธิ์อันตราย (`FS.*`/`Proc`/`KeyStore`/`FFI`) |
 | `E227_AI_POLICY_EXCEEDED` | โมเดล AI ใน `AI.Infer`/`AI.Embed` ไม่อยู่ใน `[ai].allow_models` ของ `isurus.toml` |
+
+## การเชื่อมต่อ C FFI (`extern "C"`) และ WebAssembly (`v3.3.0`)
+
+Isurus รองรับการเรียกไลบรารี C โดยตรงผ่านบล็อก `extern "C" { ... }`, `pub extern "C" fn`, `opaque type`, `#[repr(C)]`, `#[link(lib = "...", header = "...")]` และ typed pointers (`Ptr[T]`, `MutPtr[T]`, `c_str`) ภายใต้สิทธิ์ `uses [FFI("<lib>")]` พร้อมคำสั่งสร้าง binding อัตโนมัติ `isurus bindgen`
+
+สำหรับเบราว์เซอร์และ Edge runtime สามารถคอมไพล์เป็น WebAssembly 1.0 ได้โดยตรงด้วย `isurus build app.isr --target wasm32-wasi` หรือ `--target wasm32-browser`
