@@ -8533,6 +8533,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                         "{pad}isurus_secret_bytes_32 {tmp}; isurus_argon2id_raw({tmp}.value.data, ({}).value, ({}).data, {}, {});\n",
                         ac[0], ac[1], ac[2], ac[3]
                     ));
+                    if let Some(zscope) = self.zeroize_scopes.last_mut() {
+                        zscope.push(tmp.clone());
+                    }
                     return tmp;
                 }
                 if is_intrinsic && callee == "crypto_kdf" {
@@ -8544,6 +8547,9 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     prelude.push_str(&format!(
                         "{pad}isurus_secret_bytes_32 {tmp}; isurus_crypto_kdf_raw({tmp}.value.data, ({a0}).value, ({a1}).data, {a2});\n"
                     ));
+                    if let Some(zscope) = self.zeroize_scopes.last_mut() {
+                        zscope.push(tmp.clone());
+                    }
                     return tmp;
                 }
                 if is_intrinsic && callee == "pqc_kem_decap" {
@@ -8553,8 +8559,11 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     let a0 = ac.first().map(|s| s.as_str()).unwrap_or("\"\"");
                     let a1 = ac.get(1).map(|s| s.as_str()).unwrap_or("\"\"");
                     prelude.push_str(&format!(
-                        "{pad}isurus_secret_bytes_32 {ss_tmp}; memset(&{ss_tmp}, 0, sizeof({ss_tmp}));\n"
+                        "{pad}isurus_secret_bytes_32 {ss_tmp}; isurus_zeroize(&{ss_tmp}, sizeof({ss_tmp}));\n"
                     ));
+                    if let Some(zscope) = self.zeroize_scopes.last_mut() {
+                        zscope.push(ss_tmp.clone());
+                    }
                     prelude.push_str(&format!(
                         "{pad}bool {ok_tmp} = isurus_pqc_kem_decap_raw({ss_tmp}.value.data, {a0}, {a1});\n"
                     ));

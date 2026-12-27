@@ -468,9 +468,22 @@ pub fn render_sarif(file: &str, module: &Module, diags: &[crate::diag::Diagnosti
             ));
         }
     }
+    let rules: Vec<String> = CT_SARIF_RULES
+        .iter()
+        .map(|(id, name, desc, level)| {
+            format!(
+                "{{\"id\":\"{}\",\"shortDescription\":{{\"text\":\"{}\"}},\"fullDescription\":{{\"text\":\"{}\"}},\"defaultConfiguration\":{{\"level\":\"{}\"}}}}",
+                json_escape(id),
+                json_escape(name),
+                json_escape(desc),
+                json_escape(level),
+            )
+        })
+        .collect();
     format!(
-        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"isurus\",\"version\":\"{}\"}}}},\"results\":[{}]}}]}}",
+        "{{\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"isurus\",\"version\":\"{}\",\"rules\":[{}]}}}},\"results\":[{}]}}]}}",
         env!("CARGO_PKG_VERSION"),
+        rules.join(","),
         results.join(",")
     )
 }
@@ -548,12 +561,413 @@ pub(crate) fn count_declassify_stmt(stmt: &crate::ast::Stmt) -> usize {
 
 pub(crate) fn has_secret_ty(ty: &crate::ast::Type) -> bool {
     use crate::ast::Type;
+    if crate::pqc::contains_secret(ty) {
+        return true;
+    }
     match ty {
         Type::Secret(_) => true,
         Type::Opt(i) | Type::Vec(i) | Type::Iter(i) | Type::Chan(i) => has_secret_ty(i),
         Type::Res(o, e) | Type::Map(o, e) => has_secret_ty(o) || has_secret_ty(e),
         _ => false,
     }
+}
+
+const CT_SARIF_RULES: &[(&str, &str, &str, &str)] = &[
+    (
+        "W260_CT_SECRET_BRANCH",
+        "Secret-dependent control flow (CWE-208)",
+        "Branching on a Secret or PQC private key value leaks timing information; use constant-time selection or explicit declassify().",
+        "warning",
+    ),
+    (
+        "W261_CT_SECRET_INDEX",
+        "Secret-dependent memory indexing (CWE-208)",
+        "Indexing an array or slice with a Secret value leaks cache-timing side channels; use constant-time table lookup.",
+        "warning",
+    ),
+    (
+        "W262_CT_SECRET_LOG",
+        "Secret value flowing into logging or string formatting (CWE-532)",
+        "Secret material flows into print/log output or string interpolation; redact or declassify() explicitly if intended.",
+        "warning",
+    ),
+    (
+        "W252_PKG_YANKED",
+        "Yanked dependency in lockfile",
+        "Dependency version recorded in isurus.lock has been yanked from the registry.",
+        "warning",
+    ),
+    (
+        "ISURUS_CAPABILITY_SURFACE",
+        "Function capability surface declaration",
+        "Documents declared effects/capabilities for security review.",
+        "note",
+    ),
+];
+
+fn is_public_crypto_field(field: &str) -> bool {
+    matches!(
+        field,
+        "public_key" | "pubkey" | "pub_key" | "ciphertext" | "ct" | "pk"
+    )
+}
+
+fn is_log_callee(name: &str) -> bool {
+    matches!(
+        name,
+        "print" | "println" | "eprint" | "eprintln" | "log" | "log_info" | "log_warn" | "log_error" | "log_debug"
+    ) || name.starts_with("log_")
+}
+
+fn expr_is_secret(
+    expr: &crate::ast::Expr,
+    tainted: &std::collections::HashSet<String>,
+    secret_fns: &std::collections::HashSet<String>,
+) -> bool {
+    use crate::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::Ident(name) => tainted.contains(name),
+        ExprKind::Call { callee, args } => {
+            if callee == "declassify" {
+                return false;
+            }
+            secret_fns.contains(callee)
+                || args.iter().any(|a| expr_is_secret(a, tainted, secret_fns))
+        }
+        ExprKind::MethodCall { receiver, method, args } => {
+            if method == "declassify" {
+                return false;
+            }
+            expr_is_secret(receiver, tainted, secret_fns)
+                || args.iter().any(|a| expr_is_secret(a, tainted, secret_fns))
+        }
+        ExprKind::FieldAccess { object, field } => {
+            if is_public_crypto_field(field) {
+                false
+            } else {
+                expr_is_secret(object, tainted, secret_fns)
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            expr_is_secret(left, tainted, secret_fns) || expr_is_secret(right, tainted, secret_fns)
+        }
+        ExprKind::Unary { expr: e, .. }
+        | ExprKind::Cast { expr: e, .. }
+        | ExprKind::Try(e)
+        | ExprKind::OptSome(e)
+        | ExprKind::ResOk(e)
+        | ExprKind::ResErr(e) => expr_is_secret(e, tainted, secret_fns),
+        ExprKind::Index { object, index } => {
+            expr_is_secret(object, tainted, secret_fns) || expr_is_secret(index, tainted, secret_fns)
+        }
+        ExprKind::VecLit { elems, .. } => {
+            elems.iter().any(|e| expr_is_secret(e, tainted, secret_fns))
+        }
+        ExprKind::FStr(parts) => parts.iter().any(|p| match p {
+            FStrPart::Expr(e) => expr_is_secret(e, tainted, secret_fns),
+            FStrPart::Literal(_) => false,
+        }),
+        ExprKind::StructLit { fields, .. } => fields
+            .iter()
+            .any(|(_, e)| expr_is_secret(e, tainted, secret_fns)),
+        ExprKind::If {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_is_secret(cond, tainted, secret_fns)
+                || expr_is_secret(then_expr, tainted, secret_fns)
+                || expr_is_secret(else_expr, tainted, secret_fns)
+        }
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            expr_is_secret(scrutinee, tainted, secret_fns)
+                || arms
+                    .iter()
+                    .any(|a| expr_is_secret(&a.expr, tainted, secret_fns))
+        }
+        _ => false,
+    }
+}
+
+fn scan_ct_expr(
+    file: &str,
+    fn_name: &str,
+    expr: &crate::ast::Expr,
+    tainted: &std::collections::HashSet<String>,
+    secret_fns: &std::collections::HashSet<String>,
+    out: &mut Vec<crate::diag::Diagnostic>,
+) {
+    use crate::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::If {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            if expr_is_secret(cond, tainted, secret_fns) {
+                out.push(crate::diag::Diagnostic::new(
+                    "W260_CT_SECRET_BRANCH",
+                    file,
+                    cond.span.line.max(1),
+                    cond.span.col.max(1),
+format!(
+                        "function '{}' branches on a secret value in if-expression (CWE-208); use constant-time selection or declassify()",
+                        fn_name
+                    ),
+                ));
+            }
+            scan_ct_expr(file, fn_name, cond, tainted, secret_fns, out);
+            scan_ct_expr(file, fn_name, then_expr, tainted, secret_fns, out);
+            scan_ct_expr(file, fn_name, else_expr, tainted, secret_fns, out);
+        }
+        ExprKind::MatchExpr { scrutinee, arms } => {
+            if expr_is_secret(scrutinee, tainted, secret_fns) {
+                out.push(crate::diag::Diagnostic::new(
+                    "W260_CT_SECRET_BRANCH",
+                    file,
+                    scrutinee.span.line.max(1),
+                    scrutinee.span.col.max(1),
+format!(
+                        "function '{}' matches on a secret value (CWE-208); avoid secret-dependent branching",
+                        fn_name
+                    ),
+                ));
+            }
+            scan_ct_expr(file, fn_name, scrutinee, tainted, secret_fns, out);
+            for a in arms {
+                scan_ct_expr(file, fn_name, &a.expr, tainted, secret_fns, out);
+            }
+        }
+        ExprKind::Index { object, index } => {
+            if expr_is_secret(index, tainted, secret_fns) {
+                out.push(crate::diag::Diagnostic::new(
+                    "W261_CT_SECRET_INDEX",
+                    file,
+                    index.span.line.max(1),
+                    index.span.col.max(1),
+format!(
+                        "function '{}' indexes a buffer/array using a secret value (CWE-208 cache-timing leak)",
+                        fn_name
+                    ),
+                ));
+            }
+            scan_ct_expr(file, fn_name, object, tainted, secret_fns, out);
+            scan_ct_expr(file, fn_name, index, tainted, secret_fns, out);
+        }
+        ExprKind::FStr(parts) => {
+            for part in parts {
+                if let FStrPart::Expr(e) = part {
+                    if expr_is_secret(e, tainted, secret_fns) {
+                        out.push(crate::diag::Diagnostic::new(
+                    "W262_CT_SECRET_LOG",
+                    file,
+                    e.span.line.max(1),
+                    e.span.col.max(1),
+format!(
+                                "function '{}' interpolates a secret value into a format string (CWE-532)",
+                                fn_name
+                            ),
+                        ));
+                    }
+                    scan_ct_expr(file, fn_name, e, tainted, secret_fns, out);
+                }
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            if is_log_callee(callee) {
+                for a in args {
+                    if expr_is_secret(a, tainted, secret_fns) {
+                        out.push(crate::diag::Diagnostic::new(
+                    "W262_CT_SECRET_LOG",
+                    file,
+                    a.span.line.max(1),
+                    a.span.col.max(1),
+format!(
+                                "function '{}' passes a secret value to '{}()' (CWE-532)",
+                                fn_name, callee
+                            ),
+                        ));
+                    }
+                }
+            }
+            for a in args {
+                scan_ct_expr(file, fn_name, a, tainted, secret_fns, out);
+            }
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            scan_ct_expr(file, fn_name, receiver, tainted, secret_fns, out);
+            for a in args {
+                scan_ct_expr(file, fn_name, a, tainted, secret_fns, out);
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            scan_ct_expr(file, fn_name, left, tainted, secret_fns, out);
+            scan_ct_expr(file, fn_name, right, tainted, secret_fns, out);
+        }
+        ExprKind::Unary { expr: e, .. }
+        | ExprKind::Cast { expr: e, .. }
+        | ExprKind::Try(e)
+        | ExprKind::OptSome(e)
+        | ExprKind::ResOk(e)
+        | ExprKind::ResErr(e)
+        | ExprKind::FieldAccess { object: e, .. } => {
+            scan_ct_expr(file, fn_name, e, tainted, secret_fns, out);
+        }
+        ExprKind::VecLit { elems, .. } => {
+            for e in elems {
+                scan_ct_expr(file, fn_name, e, tainted, secret_fns, out);
+            }
+        }
+        ExprKind::StructLit { fields, .. } => {
+            for (_, e) in fields {
+                scan_ct_expr(file, fn_name, e, tainted, secret_fns, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scan_ct_stmts(
+    file: &str,
+    fn_name: &str,
+    stmts: &[crate::ast::Stmt],
+    tainted: &mut std::collections::HashSet<String>,
+    secret_fns: &std::collections::HashSet<String>,
+    out: &mut Vec<crate::diag::Diagnostic>,
+) {
+    use crate::ast::Stmt;
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { name, ty, value, .. } => {
+                scan_ct_expr(file, fn_name, value, tainted, secret_fns, out);
+                let is_sec = ty.as_ref().map(has_secret_ty).unwrap_or(false)
+                    || expr_is_secret(value, tainted, secret_fns);
+                if is_sec {
+                    tainted.insert(name.clone());
+                } else {
+                    tainted.remove(name);
+                }
+            }
+            Stmt::Assign { name, value, .. } => {
+                scan_ct_expr(file, fn_name, value, tainted, secret_fns, out);
+                if expr_is_secret(value, tainted, secret_fns) {
+                    tainted.insert(name.clone());
+                } else {
+                    tainted.remove(name);
+                }
+            }
+            Stmt::FieldAssign { value, .. } => {
+                scan_ct_expr(file, fn_name, value, tainted, secret_fns, out);
+            }
+            Stmt::IndexAssign { target, value, .. } => {
+                scan_ct_expr(file, fn_name, target, tainted, secret_fns, out);
+                scan_ct_expr(file, fn_name, value, tainted, secret_fns, out);
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => {
+                if expr_is_secret(cond, tainted, secret_fns) {
+                    out.push(crate::diag::Diagnostic::new(
+                    "W260_CT_SECRET_BRANCH",
+                    file,
+                    cond.span.line.max(1),
+                    cond.span.col.max(1),
+format!(
+                            "function '{}' branches on a secret condition (CWE-208); use constant-time selection or declassify()",
+                            fn_name
+                        ),
+                    ));
+                }
+                scan_ct_expr(file, fn_name, cond, tainted, secret_fns, out);
+                let mut then_t = tainted.clone();
+                scan_ct_stmts(file, fn_name, then_body, &mut then_t, secret_fns, out);
+                let mut else_t = tainted.clone();
+                scan_ct_stmts(file, fn_name, else_body, &mut else_t, secret_fns, out);
+                tainted.extend(then_t);
+                tainted.extend(else_t);
+            }
+            Stmt::While { cond, body, .. } => {
+                if expr_is_secret(cond, tainted, secret_fns) {
+                    out.push(crate::diag::Diagnostic::new(
+                    "W260_CT_SECRET_BRANCH",
+                    file,
+                    cond.span.line.max(1),
+                    cond.span.col.max(1),
+format!(
+                            "function '{}' loops on a secret condition (CWE-208 timing side channel)",
+                            fn_name
+                        ),
+                    ));
+                }
+                scan_ct_expr(file, fn_name, cond, tainted, secret_fns, out);
+                scan_ct_stmts(file, fn_name, body, tainted, secret_fns, out);
+            }
+            Stmt::For { iter, body, .. } => {
+                scan_ct_expr(file, fn_name, iter, tainted, secret_fns, out);
+                scan_ct_stmts(file, fn_name, body, tainted, secret_fns, out);
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                if expr_is_secret(scrutinee, tainted, secret_fns) {
+                    out.push(crate::diag::Diagnostic::new(
+                    "W260_CT_SECRET_BRANCH",
+                    file,
+                    scrutinee.span.line.max(1),
+                    scrutinee.span.col.max(1),
+format!(
+                            "function '{}' matches on a secret value (CWE-208); avoid secret-dependent branching",
+                            fn_name
+                        ),
+                    ));
+                }
+                scan_ct_expr(file, fn_name, scrutinee, tainted, secret_fns, out);
+                for arm in arms {
+                    let mut arm_t = tainted.clone();
+                    scan_ct_stmts(file, fn_name, &arm.body, &mut arm_t, secret_fns, out);
+                }
+            }
+            Stmt::Scope { body, .. } => {
+                scan_ct_stmts(file, fn_name, body, tainted, secret_fns, out);
+            }
+            Stmt::Mock { body, .. } => {
+                scan_ct_stmts(file, fn_name, body, tainted, secret_fns, out);
+            }
+            Stmt::Spawn { args, .. } => {
+                for a in args {
+                    scan_ct_expr(file, fn_name, a, tainted, secret_fns, out);
+                }
+            }
+            Stmt::Return { value: Some(e), .. } | Stmt::Expr { expr: e, .. } => {
+                scan_ct_expr(file, fn_name, e, tainted, secret_fns, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Zero-dependency constant-time & secret-flow lint pass (`W260`–`W262`).
+pub fn ct_secret_flow_warnings(file: &str, module: &Module) -> Vec<crate::diag::Diagnostic> {
+    let mut secret_fns = std::collections::HashSet::new();
+    for f in &module.functions {
+        if has_secret_ty(&f.ret_ty) {
+            secret_fns.insert(f.name.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for f in &module.functions {
+        let mut tainted = std::collections::HashSet::new();
+        for p in &f.params {
+            if has_secret_ty(&p.ty) {
+                tainted.insert(p.name.clone());
+            }
+        }
+        scan_ct_stmts(file, &f.name, &f.body, &mut tainted, &secret_fns, &mut out);
+    }
+    out
 }
 
 pub fn is_autonomy_safe(diff: &AuditDiff) -> bool {
@@ -685,5 +1099,39 @@ pub fn open_db() -> i64 uses [FFI("sqlite3")] {
         let sarif = render_sarif("ffi.isr", &m, &[]);
         assert!(sarif.contains("ISURUS_CAPABILITY_SURFACE"), "{}", sarif);
         assert!(sarif.contains("sqlite3"), "{}", sarif);
+        assert!(sarif.contains("\"rules\":["), "{}", sarif);
+    }
+
+    #[test]
+    fn test_ct_secret_flow_lint_detects_w260_w261_w262_and_honors_declassify() {
+        let src = r#"
+mod ct_test
+pub fn leaky(k: Secret<i64>, tbl: Vec<i64>) -> i64 uses [IO] {
+    if k == 0 {
+        println(k)
+    }
+    let idx: i64 = k + 1
+    let v: i64 = tbl[idx]
+    let safe_k: i64 = declassify(k)
+    if safe_k == 0 {
+        println(safe_k)
+    }
+    return v
+}
+"#;
+        let tokens = crate::lexer::tokenize(src, "ct.isr").expect("lex");
+        let m = crate::parser::parse_module("ct.isr", &tokens).expect("parse");
+        let warns = ct_secret_flow_warnings("ct.isr", &m);
+        let codes: Vec<&str> = warns.iter().map(|d| d.code).collect();
+        assert!(codes.contains(&"W260_CT_SECRET_BRANCH"), "{:?}", codes);
+        assert!(codes.contains(&"W261_CT_SECRET_INDEX"), "{:?}", codes);
+        assert!(codes.contains(&"W262_CT_SECRET_LOG"), "{:?}", codes);
+        assert_eq!(codes.iter().filter(|&&c| c == "W260_CT_SECRET_BRANCH").count(), 1, "{:?}", codes);
+        assert_eq!(codes.iter().filter(|&&c| c == "W262_CT_SECRET_LOG").count(), 1, "{:?}", codes);
+
+        let sarif = render_sarif("ct.isr", &m, &warns);
+        assert!(sarif.contains("W260_CT_SECRET_BRANCH"), "{}", sarif);
+        assert!(sarif.contains("W261_CT_SECRET_INDEX"), "{}", sarif);
+        assert!(sarif.contains("W262_CT_SECRET_LOG"), "{}", sarif);
     }
 }

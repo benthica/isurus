@@ -4773,7 +4773,9 @@ fn main() {
                 if sarif_mode {
                     match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                         Ok((m, _)) => {
-                            println!("{}", audit::render_sarif(&path, &m, &yank_warns));
+                            let mut warns = yank_warns.clone();
+                            warns.extend(audit::ct_secret_flow_warnings(&path, &m));
+                            println!("{}", audit::render_sarif(&path, &m, &warns));
                         }
                         Err(mut all_diags) => {
                             all_diags.extend(yank_warns);
@@ -4800,7 +4802,9 @@ fn main() {
                 } else if parsed.ai_mode {
                     match load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
                         Ok((m, _)) => {
-                            println!("{}", audit::render_audit_json(&m, &yank_warns));
+                            let mut warns = yank_warns.clone();
+                            warns.extend(audit::ct_secret_flow_warnings(&path, &m));
+                            println!("{}", audit::render_audit_json(&m, &warns));
                         }
                         Err(mut all_diags) => {
                             all_diags.extend(yank_warns);
@@ -4830,6 +4834,9 @@ fn main() {
                             print!("{}", audit::render_audit(&m));
                             for w in &yank_warns {
                                 term::eprint_diag(w);
+                            }
+                            for w in audit::ct_secret_flow_warnings(&path, &m) {
+                                term::eprint_diag(&w);
                             }
                         }
                         Err(diags) => {

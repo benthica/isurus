@@ -27,6 +27,7 @@ const HELPER_MAIN: &str = r#"
 #define ISURUS_MLDSA_PK_BYTES 1952
 #define ISURUS_MLDSA_SK_BYTES 4032
 #define ISURUS_MLDSA_SIG_BYTES 3309
+#define ISURUS_MLDSA_MAX_MSG_BYTES (256UL * 1024UL * 1024UL)
 
 static int read_exact(const char *path, unsigned char *buf, size_t len) {
     FILE *f = fopen(path, "rb");
@@ -57,7 +58,7 @@ static int read_all(const char *path, unsigned char **out, size_t *out_len) {
     if (!f) return -1;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
     n = ftell(f);
-    if (n < 0) { fclose(f); return -1; }
+    if (n < 0 || (unsigned long)n > ISURUS_MLDSA_MAX_MSG_BYTES) { fclose(f); return -1; }
     rewind(f);
     buf = (unsigned char *)malloc((size_t)n + 1);
     if (!buf) { fclose(f); return -1; }
@@ -75,10 +76,20 @@ int main(int argc, char **argv) {
         unsigned char pk[ISURUS_MLDSA_PK_BYTES];
         unsigned char sk[ISURUS_MLDSA_SK_BYTES];
         isurus_csprng_fill(seed, sizeof(seed));
-        if (isurus_mldsa_native_keypair_internal(pk, sk, seed) != 0) return 11;
+        if (isurus_mldsa_native_keypair_internal(pk, sk, seed) != 0) {
+            isurus_zeroize(seed, sizeof(seed));
+            isurus_zeroize(sk, sizeof(sk));
+            return 11;
+        }
         isurus_zeroize(seed, sizeof(seed));
-        if (write_exact(argv[2], pk, sizeof(pk)) != 0) return 12;
-        if (write_exact(argv[3], sk, sizeof(sk)) != 0) return 13;
+        if (write_exact(argv[2], pk, sizeof(pk)) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 12;
+        }
+        if (write_exact(argv[3], sk, sizeof(sk)) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 13;
+        }
         isurus_zeroize(sk, sizeof(sk));
         return 0;
     }
@@ -90,8 +101,14 @@ int main(int argc, char **argv) {
         unsigned char *msg = NULL;
         size_t mlen = 0;
         int rc;
-        if (read_exact(argv[2], sk, sizeof(sk)) != 0) return 20;
-        if (read_all(argv[3], &msg, &mlen) != 0) return 21;
+        if (read_exact(argv[2], sk, sizeof(sk)) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 20;
+        }
+        if (read_all(argv[3], &msg, &mlen) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 21;
+        }
         rc = isurus_mldsa_native_signature_internal(
             sig, msg, mlen, pre, sizeof(pre), rnd, sk, 0);
         free(msg);
@@ -119,9 +136,18 @@ int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "pk-from-sk") == 0) {
         unsigned char sk[ISURUS_MLDSA_SK_BYTES];
         unsigned char pk[ISURUS_MLDSA_PK_BYTES];
-        if (read_exact(argv[2], sk, sizeof(sk)) != 0) return 40;
-        if (isurus_mldsa_native_pk_from_sk(pk, sk) != 0) return 41;
-        if (write_exact(argv[3], pk, sizeof(pk)) != 0) return 42;
+        if (read_exact(argv[2], sk, sizeof(sk)) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 40;
+        }
+        if (isurus_mldsa_native_pk_from_sk(pk, sk) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 41;
+        }
+        if (write_exact(argv[3], pk, sizeof(pk)) != 0) {
+            isurus_zeroize(sk, sizeof(sk));
+            return 42;
+        }
         isurus_zeroize(sk, sizeof(sk));
         return 0;
     }
@@ -228,8 +254,45 @@ impl TempDir {
     }
 }
 
+fn write_secret_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("failed to write secret key: {}", e))?;
+        f.write_all(bytes)
+            .map_err(|e| format!("failed to write secret key: {}", e))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, bytes).map_err(|e| format!("failed to write secret key: {}", e))
+    }
+}
+
+fn wipe_file_before_remove(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.is_file() && meta.len() > 0 && meta.len() <= 64 * 1024 {
+            let zeros = vec![0u8; meta.len() as usize];
+            let _ = fs::write(path, &zeros);
+        }
+    }
+    let _ = fs::remove_file(path);
+}
+
 impl Drop for TempDir {
     fn drop(&mut self) {
+        if let Ok(entries) = fs::read_dir(&self.0) {
+            for entry in entries.flatten() {
+                wipe_file_before_remove(&entry.path());
+            }
+        }
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -286,7 +349,7 @@ pub fn sign(sk: &[u8], message: &[u8]) -> Result<Vec<u8>, String> {
     let sk_path = tmp.path().join("sk.bin");
     let msg_path = tmp.path().join("msg.bin");
     let sig_path = tmp.path().join("sig.bin");
-    fs::write(&sk_path, sk).map_err(|e| format!("failed to write secret key: {}", e))?;
+    write_secret_file(&sk_path, sk)?;
     fs::write(&msg_path, message).map_err(|e| format!("failed to write message: {}", e))?;
     run_helper(&[
         OsStr::new("sign"),
@@ -357,7 +420,7 @@ pub fn pk_from_sk(sk: &[u8]) -> Result<Vec<u8>, String> {
     let tmp = TempDir::new()?;
     let sk_path = tmp.path().join("sk.bin");
     let pk_path = tmp.path().join("pk.bin");
-    fs::write(&sk_path, sk).map_err(|e| format!("failed to write secret key: {}", e))?;
+    write_secret_file(&sk_path, sk)?;
     run_helper(&[
         OsStr::new("pk-from-sk"),
         arg(&sk_path),
