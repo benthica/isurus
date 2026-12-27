@@ -127,7 +127,7 @@ fn declarative_macro_diagnostics_report_depth_and_arity() {
     );
     let o1 = tc.run_args(&["check", rec.to_str().unwrap()]);
     assert!(!o1.status.success());
-    assert!(stderr_norm(&o1).contains("E105_MACRO_DEPTH"));
+    assert!(stderr_norm(&o1).contains("E106_MACRO_DEPTH"));
 
     let bad = tc.write_file(
         "bad.isr",

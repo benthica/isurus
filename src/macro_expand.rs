@@ -480,7 +480,7 @@ fn expand_stream(
                     let call_span = tokens[i].span;
                     if depth >= MAX_MACRO_DEPTH {
                         diags.push(Diagnostic::new(
-                            "E105_MACRO_DEPTH",
+                            "E106_MACRO_DEPTH",
                             file,
                             call_span.line,
                             call_span.col,
@@ -1174,7 +1174,7 @@ fn main() {
 "#;
         let toks = tokenize("m_rec.isr", rec_src).expect("lex");
         let err = expand_macros("m_rec.isr", &toks).unwrap_err();
-        assert!(err.iter().any(|d| d.code == "E105_MACRO_DEPTH"));
+        assert!(err.iter().any(|d| d.code == "E106_MACRO_DEPTH"));
 
         let arity_src = r#"mod m_arity
 macro pair!($a, $b) { ($a + $b) }

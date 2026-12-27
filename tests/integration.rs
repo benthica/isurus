@@ -1835,7 +1835,7 @@ pub fn main() uses [IO] {
 
     // Verify #line source map emitted
     let emitted = Command::new(isurus_bin())
-        .args(["emit-c", src.to_str().unwrap()])
+        .args(["emit-c", "--debug", src.to_str().unwrap()])
         .output()
         .expect("isurus emit-c gp");
     assert!(emitted.status.success());
