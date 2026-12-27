@@ -438,6 +438,12 @@ fn handle_patch_task(app: App, id: i64, raw_body: untrusted[str]) -> Response
                 match pg_acquire(app.db) {
                     Ok(conn) => {
                         let outcome = pg_patch_tx(conn, id, input)
+                        match outcome {
+                            Err(_) => {
+                                let _ = pg_rollback(conn)
+                            }
+                            Ok(_) => {}
+                        }
                         pg_release(conn)
                         match outcome {
                             Ok(maybe) => {
