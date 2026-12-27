@@ -342,3 +342,83 @@ fn test_release_codegen_hints_strict_c99_and_sanitizers() {
     }
 
 }
+
+#[test]
+fn release_restrict_soundness_rejects_rebound_or_aliased_mut_vec() {
+    let td = TempDir::new("restrict_sound");
+    let dir = td.path().to_path_buf();
+    let main_isr = dir.join("main.isr");
+    let helper_isr = dir.join("helper.isr");
+
+    fs::write(
+        &helper_isr,
+        r#"mod helper
+
+pub fn dot_readonly(a: vec[i64], b: vec[i64]) -> i64 {
+    let mut acc: i64 = 0
+    let mut i: i64 = 0
+    while i < a.len() {
+        acc = acc + a[i] * b[i]
+        i = i + 1
+    }
+    return acc
+}
+
+pub fn rebind_and_mutate(a: vec[i64], b: vec[i64]) -> i64 {
+    let mut alias = a
+    alias[0] = alias[0] + b[0]
+    return alias[0]
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &main_isr,
+        r#"mod main
+import helper
+
+pub fn main() uses [IO] {
+    let v: vec[i64] = [3, 4]
+    let d = dot_readonly(v, v)
+    let r = rebind_and_mutate(v, v)
+    print(f"{d}:{r}")
+}
+"#,
+    )
+    .unwrap();
+
+    let bin = dir.join("app_rel");
+    let b = Command::new(isurus_bin())
+        .args(["build", "--release", main_isr.to_str().unwrap(), "-o", bin.to_str().unwrap()])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(b.status.success(), "build failed: {}", String::from_utf8_lossy(&b.stderr));
+
+    let out = Command::new(&bin).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "25:6");
+
+    let helper_h = fs::read_to_string(dir.join(".isurus-cache/gen/release/helper.h")).unwrap();
+    // dot_readonly has two strictly read-only vec params -> restrict is sound and emitted
+    let dot_line = helper_h
+        .lines()
+        .find(|l| l.contains("isurus_fn_dot_readonly"))
+        .expect("dot_readonly decl missing");
+    assert!(
+        dot_line.contains("restrict a") && dot_line.contains("restrict b"),
+        "expected restrict on strictly read-only vec params, got: {}",
+        dot_line
+    );
+    // rebind_and_mutate copies `a` (inc's hdr.rc + mutates through alias) -> neither param may be restrict
+    let rebind_line = helper_h
+        .lines()
+        .find(|l| l.contains("isurus_fn_rebind_and_mutate"))
+        .expect("rebind_and_mutate decl missing");
+    assert!(
+        !rebind_line.contains("restrict"),
+        "rebind_and_mutate must NOT emit restrict on potentially aliased/mutated vec params, got: {}",
+        rebind_line
+    );
+}

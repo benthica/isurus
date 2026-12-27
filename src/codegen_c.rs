@@ -6302,37 +6302,98 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
     fn fn_name_taken_as_value(&self, fn_name: &str) -> bool {
         fn expr_takes(e: &Expr, name: &str) -> bool {
             match &e.kind {
+                ExprKind::Int(_)
+                | ExprKind::UInt(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::MapLit { .. }
+                | ExprKind::OptNone => false,
+                ExprKind::FStr(parts) => parts.iter().any(|p| match p {
+                    FStrPart::Literal(_) => false,
+                    FStrPart::Expr(inner) => expr_takes(inner, name),
+                }),
                 ExprKind::Ident(id) => id == name,
                 ExprKind::Call { args, .. } => args.iter().any(|a| expr_takes(a, name)),
                 ExprKind::MethodCall { receiver, args, .. } => {
                     expr_takes(receiver, name) || args.iter().any(|a| expr_takes(a, name))
                 }
-                ExprKind::Binary { left, right, .. } => expr_takes(left, name) || expr_takes(right, name),
+                ExprKind::Binary { left, right, .. }
+                | ExprKind::Range { start: left, end: right, .. } => {
+                    expr_takes(left, name) || expr_takes(right, name)
+                }
                 ExprKind::Unary { expr: i, .. }
                 | ExprKind::Cast { expr: i, .. }
                 | ExprKind::FieldAccess { object: i, .. }
-                | ExprKind::Try(i) => expr_takes(i, name),
+                | ExprKind::OptSome(i)
+                | ExprKind::ResOk(i)
+                | ExprKind::ResErr(i)
+                | ExprKind::Try(i)
+                | ExprKind::Spawn(i)
+                | ExprKind::Await(i) => expr_takes(i, name),
                 ExprKind::Index { object: a, index: b } => expr_takes(a, name) || expr_takes(b, name),
                 ExprKind::StructLit { fields, .. } => fields.iter().any(|(_, v)| expr_takes(v, name)),
+                ExprKind::EnumLit { payload, .. } => {
+                    payload.as_deref().map_or(false, |p| expr_takes(p, name))
+                }
                 ExprKind::VecLit { elems, .. } => elems.iter().any(|v| expr_takes(v, name)),
+                ExprKind::If { cond, then_expr, else_expr } => {
+                    expr_takes(cond, name)
+                        || expr_takes(then_expr, name)
+                        || expr_takes(else_expr, name)
+                }
+                ExprKind::MatchExpr { scrutinee, arms } => {
+                    expr_takes(scrutinee, name)
+                        || arms.iter().any(|arm| {
+                            arm.guard.as_ref().map_or(false, |g| expr_takes(g, name))
+                                || expr_takes(&arm.expr, name)
+                        })
+                }
                 ExprKind::Closure { body, .. } => stmts_take(body, name),
-                _ => false,
             }
         }
         fn stmts_take(stmts: &[Stmt], name: &str) -> bool {
             for s in stmts {
                 let hit = match s {
-                    Stmt::Let { value, .. } | Stmt::Assign { value, .. } => expr_takes(value, name),
+                    Stmt::Let { value, .. }
+                    | Stmt::Assign { value, .. }
+                    | Stmt::FieldAssign { value, .. } => expr_takes(value, name),
                     Stmt::IndexAssign { target, value, .. } => {
                         expr_takes(target, name) || expr_takes(value, name)
                     }
-                    Stmt::Return { value: Some(e), .. } | Stmt::Expr { expr: e, .. } => expr_takes(e, name),
+                    Stmt::Return { value, .. } => {
+                        value.as_ref().map_or(false, |e| expr_takes(e, name))
+                    }
+                    Stmt::Expr { expr: e, .. } => expr_takes(e, name),
                     Stmt::If { cond, then_body, else_body, .. } => {
                         expr_takes(cond, name) || stmts_take(then_body, name) || stmts_take(else_body, name)
                     }
-                    Stmt::While { cond, body, .. } => expr_takes(cond, name) || stmts_take(body, name),
-                    Stmt::For { iter, body, .. } => expr_takes(iter, name) || stmts_take(body, name),
-                    _ => false,
+                    Stmt::While { cond, invariants, body, .. } => {
+                        expr_takes(cond, name)
+                            || invariants.iter().any(|inv| expr_takes(inv, name))
+                            || stmts_take(body, name)
+                    }
+                    Stmt::For { iter, invariants, body, .. } => {
+                        expr_takes(iter, name)
+                            || invariants.iter().any(|inv| expr_takes(inv, name))
+                            || stmts_take(body, name)
+                    }
+                    Stmt::Match { scrutinee, arms, .. } => {
+                        expr_takes(scrutinee, name)
+                            || arms.iter().any(|arm| {
+                                arm.guard.as_ref().map_or(false, |g| expr_takes(g, name))
+                                    || stmts_take(&arm.body, name)
+                            })
+                    }
+                    Stmt::Scope { body, .. } => stmts_take(body, name),
+                    Stmt::Mock { handlers, body, .. } => {
+                        handlers.iter().any(|h| expr_takes(&h.handler, name))
+                            || stmts_take(body, name)
+                    }
+                    Stmt::Spawn { callee, args, .. } => {
+                        callee == name || args.iter().any(|a| expr_takes(a, name))
+                    }
+                    Stmt::Continue { .. } | Stmt::Break { .. } => false,
                 };
                 if hit {
                     return true;
@@ -6363,63 +6424,165 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
         !self.fn_name_taken_as_value(&f.name)
     }
 
-    fn ident_mutated_in_stmts(stmts: &[Stmt], name: &str) -> bool {
-        fn expr_mutates(e: &Expr, name: &str) -> bool {
+    fn ty_is_pure_scalar(ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::I64
+                | Type::U8
+                | Type::U32
+                | Type::U64
+                | Type::F32
+                | Type::F64
+                | Type::Bool
+                | Type::Unit
+                | Type::CInt
+                | Type::CUInt
+                | Type::CLong
+                | Type::CULong
+                | Type::CShort
+                | Type::CUShort
+                | Type::CChar
+                | Type::CUChar
+                | Type::CSize
+                | Type::CSSize
+                | Type::CFloat
+                | Type::CDouble
+        )
+    }
+
+    /// Returns true iff every reference to `name` in `stmts` is strictly a
+    /// read-only `name[idx]` element load or `name.len()` / `name.is_empty()`
+    /// query — never mutating `data` or `hdr.rc` (no `inc`/`clone`/rebind),
+    /// never passing `name` to another call, and never returning or capturing it.
+    fn ident_strictly_readonly_vec_in_stmts(stmts: &[Stmt], name: &str) -> bool {
+        fn expr_ok(e: &Expr, name: &str) -> bool {
             match &e.kind {
-                ExprKind::MethodCall { receiver, method, args, .. } => {
-                    if matches!(method.as_str(), "push" | "pop" | "set" | "insert" | "remove" | "swap") {
-                        if let ExprKind::Ident(id) = &receiver.kind {
-                            if id == name {
-                                return true;
-                            }
-                        }
-                    }
-                    expr_mutates(receiver, name) || args.iter().any(|a| expr_mutates(a, name))
+                ExprKind::Int(_)
+                | ExprKind::UInt(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::MapLit { .. }
+                | ExprKind::OptNone => true,
+                ExprKind::Ident(id) => id != name,
+                ExprKind::Index { object, index } => {
+                    let obj_ok = matches!(&object.kind, ExprKind::Ident(id) if id == name)
+                        || expr_ok(object, name);
+                    obj_ok && expr_ok(index, name)
                 }
-                ExprKind::Call { args, .. } => args.iter().any(|a| expr_mutates(a, name)),
-                ExprKind::Binary { left, right, .. } => expr_mutates(left, name) || expr_mutates(right, name),
+                ExprKind::MethodCall { receiver, method, args } => {
+                    if matches!(method.as_str(), "len" | "is_empty")
+                        && args.is_empty()
+                        && matches!(&receiver.kind, ExprKind::Ident(id) if id == name)
+                    {
+                        return true;
+                    }
+                    expr_ok(receiver, name) && args.iter().all(|a| expr_ok(a, name))
+                }
+                ExprKind::FStr(parts) => parts.iter().all(|p| match p {
+                    FStrPart::Literal(_) => true,
+                    FStrPart::Expr(inner) => expr_ok(inner, name),
+                }),
+                ExprKind::Call { args, .. } => args.iter().all(|a| expr_ok(a, name)),
+                ExprKind::Binary { left, right, .. }
+                | ExprKind::Range { start: left, end: right, .. } => {
+                    expr_ok(left, name) && expr_ok(right, name)
+                }
                 ExprKind::Unary { expr: i, .. }
                 | ExprKind::Cast { expr: i, .. }
                 | ExprKind::FieldAccess { object: i, .. }
-                | ExprKind::Try(i) => expr_mutates(i, name),
-                ExprKind::Index { object: a, index: b } => expr_mutates(a, name) || expr_mutates(b, name),
-                _ => false,
+                | ExprKind::OptSome(i)
+                | ExprKind::ResOk(i)
+                | ExprKind::ResErr(i)
+                | ExprKind::Try(i)
+                | ExprKind::Spawn(i)
+                | ExprKind::Await(i) => expr_ok(i, name),
+                ExprKind::StructLit { fields, .. } => fields.iter().all(|(_, v)| expr_ok(v, name)),
+                ExprKind::EnumLit { payload, .. } => {
+                    payload.as_deref().map_or(true, |p| expr_ok(p, name))
+                }
+                ExprKind::VecLit { elems, .. } => elems.iter().all(|v| expr_ok(v, name)),
+                ExprKind::If { cond, then_expr, else_expr } => {
+                    expr_ok(cond, name)
+                        && expr_ok(then_expr, name)
+                        && expr_ok(else_expr, name)
+                }
+                ExprKind::MatchExpr { scrutinee, arms } => {
+                    expr_ok(scrutinee, name)
+                        && arms.iter().all(|arm| {
+                            arm.guard.as_ref().map_or(true, |g| expr_ok(g, name))
+                                && expr_ok(&arm.expr, name)
+                        })
+                }
+                ExprKind::Closure { body, .. } => {
+                    CGen::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+            }
+        }
+        fn root_ident(e: &Expr) -> Option<&str> {
+            match &e.kind {
+                ExprKind::Ident(id) => Some(id.as_str()),
+                ExprKind::Index { object: base, .. }
+                | ExprKind::FieldAccess { object: base, .. } => root_ident(base),
+                _ => None,
             }
         }
         for s in stmts {
-            let hit = match s {
-                Stmt::Assign { name: lhs, value, .. } => lhs == name || expr_mutates(value, name),
-                Stmt::IndexAssign { target, value, .. } => {
-                    fn root_ident(e: &Expr) -> Option<&str> {
-                        match &e.kind {
-                            ExprKind::Ident(id) => Some(id.as_str()),
-                            ExprKind::Index { object: base, .. }
-                            | ExprKind::FieldAccess { object: base, .. } => root_ident(base),
-                            _ => None,
-                        }
+            let ok = match s {
+                Stmt::Let { name: lhs, value, .. } => {
+                    if lhs == name {
+                        return false;
                     }
-                    root_ident(target) == Some(name) || expr_mutates(target, name) || expr_mutates(value, name)
+                    expr_ok(value, name)
                 }
-                Stmt::Let { value, .. } | Stmt::Expr { expr: value, .. } => expr_mutates(value, name),
-                Stmt::Return { value: Some(e), .. } => expr_mutates(e, name),
+                Stmt::Assign { name: lhs, value, .. } => lhs != name && expr_ok(value, name),
+                Stmt::FieldAssign { object, value, .. } => object != name && expr_ok(value, name),
+                Stmt::IndexAssign { target, value, .. } => {
+                    root_ident(target) != Some(name)
+                        && expr_ok(target, name)
+                        && expr_ok(value, name)
+                }
+                Stmt::Return { value, .. } => {
+                    value.as_ref().map_or(true, |e| expr_ok(e, name))
+                }
+                Stmt::Expr { expr: e, .. } => expr_ok(e, name),
                 Stmt::If { cond, then_body, else_body, .. } => {
-                    expr_mutates(cond, name)
-                        || Self::ident_mutated_in_stmts(then_body, name)
-                        || Self::ident_mutated_in_stmts(else_body, name)
+                    expr_ok(cond, name)
+                        && Self::ident_strictly_readonly_vec_in_stmts(then_body, name)
+                        && Self::ident_strictly_readonly_vec_in_stmts(else_body, name)
                 }
-                Stmt::While { cond, body, .. } => {
-                    expr_mutates(cond, name) || Self::ident_mutated_in_stmts(body, name)
+                Stmt::While { cond, invariants, body, .. } => {
+                    expr_ok(cond, name)
+                        && invariants.iter().all(|inv| expr_ok(inv, name))
+                        && Self::ident_strictly_readonly_vec_in_stmts(body, name)
                 }
-                Stmt::For { iter, body, .. } => {
-                    expr_mutates(iter, name) || Self::ident_mutated_in_stmts(body, name)
+                Stmt::For { iter, invariants, body, .. } => {
+                    expr_ok(iter, name)
+                        && invariants.iter().all(|inv| expr_ok(inv, name))
+                        && Self::ident_strictly_readonly_vec_in_stmts(body, name)
                 }
-                _ => false,
+                Stmt::Match { scrutinee, arms, .. } => {
+                    expr_ok(scrutinee, name)
+                        && arms.iter().all(|arm| {
+                            arm.guard.as_ref().map_or(true, |g| expr_ok(g, name))
+                                && Self::ident_strictly_readonly_vec_in_stmts(&arm.body, name)
+                        })
+                }
+                Stmt::Scope { body, .. } => {
+                    Self::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+                Stmt::Mock { handlers, body, .. } => {
+                    handlers.iter().all(|h| expr_ok(&h.handler, name))
+                        && Self::ident_strictly_readonly_vec_in_stmts(body, name)
+                }
+                Stmt::Spawn { args, .. } => args.iter().all(|a| expr_ok(a, name)),
+                Stmt::Continue { .. } | Stmt::Break { .. } => true,
             };
-            if hit {
-                return true;
+            if !ok {
+                return false;
             }
         }
-        false
+        true
     }
 
     fn param_can_restrict(&self, f: &FnDecl, idx: usize) -> bool {
@@ -6441,7 +6604,27 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     .iter()
                     .any(|q| matches!(q.ty, Type::Ptr | Type::MutPtrT(_)))
             }
-            Type::Vec(_) => !Self::ident_mutated_in_stmts(&f.body, &p.name),
+            Type::Vec(_) => {
+                // ISO C99 6.7.3.1 soundness:
+                // 1. `p` must be strictly read-only in `f.body` (never mutated,
+                //    never copied/inc'd on hdr.rc, never escaped/returned).
+                // 2. Every other parameter must either be a pure scalar or also a
+                //    strictly read-only `Vec` (with no side-effecting `uses`),
+                //    guaranteeing no object accessed through `p` can be modified
+                //    during execution of `f` even if the caller passes aliases.
+                if !Self::ident_strictly_readonly_vec_in_stmts(&f.body, &p.name) {
+                    return false;
+                }
+                if !f.uses.is_empty() {
+                    return false;
+                }
+                f.params.iter().enumerate().all(|(j, q)| {
+                    j == idx
+                        || Self::ty_is_pure_scalar(&q.ty)
+                        || (matches!(q.ty, Type::Vec(_))
+                            && Self::ident_strictly_readonly_vec_in_stmts(&f.body, &q.name))
+                })
+            }
             _ => false,
         }
     }

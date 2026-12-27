@@ -406,8 +406,19 @@ fn compile_to_bin_with_links(
             }
 
             let compiler_key = cc::compiler_cache_key(target);
-            let cc_flags = env::var("ISURUS_CC_FLAGS").unwrap_or_default()
-                + &env::var("ISURUS_LTO").unwrap_or_default();
+            let mut inc_dirs: Vec<String> = link_opts
+                .include_dirs
+                .iter()
+                .cloned()
+                .collect();
+            inc_dirs.sort();
+            let cc_flags = format!(
+                "flags={}\nlto={}\ncfi={}\ninc={}",
+                env::var("ISURUS_CC_FLAGS").unwrap_or_default(),
+                env::var("ISURUS_LTO").unwrap_or_default(),
+                env::var("ISURUS_ENABLE_CFI").unwrap_or_default(),
+                inc_dirs.join("\n")
+            );
 
             let mut obj_paths: Vec<PathBuf> = Vec::with_capacity(modular.units.len());
             let mut to_compile: Vec<(PathBuf, PathBuf)> = Vec::new();

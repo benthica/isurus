@@ -71,32 +71,24 @@ pub fn compute_modular_obj_hash(
     body_hash: &str,
 ) -> String {
     let mut h = Sha256::new();
-    h.update(b"isurus-mod-obj-v1
-");
+    h.update(b"isurus-mod-obj-v1\n");
     h.update(compiler_key.as_bytes());
-    h.update(b"
-");
+    h.update(b"\n");
     h.update(profile.as_bytes());
-    h.update(b"
-");
+    h.update(b"\n");
     if let Some(t) = target {
         h.update(t.as_bytes());
     }
-    h.update(b"
-");
+    h.update(b"\n");
     h.update(cc_flags.as_bytes());
-    h.update(b"
-shared=");
+    h.update(b"\nshared=");
     h.update(shared_hash.as_bytes());
-    h.update(b"
-sig=");
+    h.update(b"\nsig=");
     h.update(sig_hash.as_bytes());
-    h.update(b"
-body=");
+    h.update(b"\nbody=");
     h.update(body_hash.as_bytes());
     for (dep_name, dep_sig) in dep_sig_hashes {
-        h.update(b"
-dep:");
+        h.update(b"\ndep:");
         h.update(dep_name.as_bytes());
         h.update(b"=");
         h.update(dep_sig.as_bytes());
@@ -1010,12 +1002,18 @@ fn is_stale_marker(path: &Path, now: u64) -> bool {
 }
 
 #[derive(Debug)]
+enum CacheEntryKind {
+    Bin,
+    ModCache,
+    ModObj(PathBuf),
+}
+
 struct CacheEntry {
     fingerprint: String,
     path: PathBuf,
     size: u64,
     last_used_secs: u64,
-    is_mod_cache: bool,
+    kind: CacheEntryKind,
 }
 
 /// Garbage-collects `.isr/cache/` and `.isr/mod_cache/` under `project_root`.
@@ -1037,14 +1035,21 @@ pub fn gc(
 ) -> Result<GcReport, String> {
     let dir = cache_dir(project_root);
     let mdir = mod_cache_dir(project_root);
-    if !dir.is_dir() && !mdir.is_dir() {
+    let odir = project_root.join(".isurus-cache").join("obj");
+    if !dir.is_dir() && !mdir.is_dir() && !odir.is_dir() {
         return Ok(GcReport {
             dry_run,
             ..Default::default()
         });
     }
     let now = now_unix_secs();
-    let lock_dir = if dir.is_dir() { &dir } else { &mdir };
+    let lock_dir = if dir.is_dir() {
+        &dir
+    } else if mdir.is_dir() {
+        &mdir
+    } else {
+        &odir
+    };
     let _lock = if dry_run {
         None
     } else {
@@ -1093,7 +1098,7 @@ pub fn gc(
                     path,
                     size: meta.len(),
                     last_used_secs,
-                    is_mod_cache: false,
+                    kind: CacheEntryKind::Bin,
                 });
             }
         }
@@ -1131,7 +1136,7 @@ pub fn gc(
                     path,
                     size: meta.len(),
                     last_used_secs,
-                    is_mod_cache: true,
+                    kind: CacheEntryKind::ModCache,
                 });
             }
         }
@@ -1173,6 +1178,43 @@ pub fn gc(
             evictable.push(entry);
         }
     }
+    if odir.is_dir() {
+        if let Ok(profiles) = fs::read_dir(&odir) {
+            for pentry in profiles.flatten() {
+                let pdir = pentry.path();
+                if !pdir.is_dir() {
+                    continue;
+                }
+                let Ok(rd) = fs::read_dir(&pdir) else { continue };
+                for entry in rd.flatten() {
+                    let path = entry.path();
+                    let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+                    if !meta.is_file() {
+                        continue;
+                    }
+                    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    if name.contains(".tmp-") {
+                        if is_stale_marker(&path, now) {
+                            stale_files.push((path, meta.len(), pdir.clone()));
+                        }
+                        continue;
+                    }
+                    if let Some(stem) = name.strip_suffix(".o") {
+                        let last_used_secs = file_mtime_secs(&path).unwrap_or(0);
+                        evictable.push(CacheEntry {
+                            fingerprint: stem.to_string(),
+                            path,
+                            size: meta.len(),
+                            last_used_secs,
+                            kind: CacheEntryKind::ModObj(pdir.clone()),
+                        });
+                    }
+                }
+            }
+        }
+    }
     evictable.extend(mod_entries);
 
     evictable.sort_by(|a, b| (a.last_used_secs, &a.fingerprint).cmp(&(b.last_used_secs, &b.fingerprint)));
@@ -1209,20 +1251,26 @@ pub fn gc(
         }
         report.kept += 1;
         report.remaining_bytes += entry.size;
-        if !entry.is_mod_cache {
+        if matches!(entry.kind, CacheEntryKind::Bin) {
             surviving_fps.insert(entry.fingerprint);
         }
     }
 
     if !dry_run {
         for entry in &evicted {
-            if entry.is_mod_cache {
-                atomic_unlink(&mdir, &entry.path, &entry.fingerprint)?;
-            } else {
-                atomic_unlink(&dir, &entry.path, &entry.fingerprint)?;
-                let ap = atime_path(project_root, &entry.fingerprint);
-                if ap.exists() {
-                    let _ = fs::remove_file(&ap);
+            match &entry.kind {
+                CacheEntryKind::ModCache => {
+                    atomic_unlink(&mdir, &entry.path, &entry.fingerprint)?;
+                }
+                CacheEntryKind::ModObj(parent_dir) => {
+                    atomic_unlink(parent_dir, &entry.path, &entry.fingerprint)?;
+                }
+                CacheEntryKind::Bin => {
+                    atomic_unlink(&dir, &entry.path, &entry.fingerprint)?;
+                    let ap = atime_path(project_root, &entry.fingerprint);
+                    if ap.exists() {
+                        let _ = fs::remove_file(&ap);
+                    }
                 }
             }
         }
@@ -1590,5 +1638,24 @@ mod tests {
         assert!(write_file_if_changed(&gen_file, "int x = 2;\n").unwrap());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gc_cleans_modular_obj_cache() {
+        let dir = temp_project("gc_mod_obj");
+        let obj = modular_obj_path(&dir, "release", "math", "0123456789abcdef0123456789abcdef");
+        fs::create_dir_all(obj.parent().unwrap()).unwrap();
+        fs::write(&obj, b"fake-object-bytes").unwrap();
+        assert!(obj.exists());
+
+        let dry = gc(&dir, None, Some(0), true).unwrap();
+        assert!(dry.evicted_age >= 1, "dry-run should report obj eviction");
+        assert!(obj.exists(), "dry-run must not delete .o file");
+
+        let real = gc(&dir, None, Some(0), false).unwrap();
+        assert!(real.evicted_age >= 1, "gc should evict .o file");
+        assert!(!obj.exists(), "gc must delete evicted .o file");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

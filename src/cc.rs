@@ -1136,6 +1136,7 @@ fn exe_on_path(bin: &str) -> bool {
 
 #[allow(dead_code)]
 fn probe_linker_flag(compiler: &str, linker: &str) -> bool {
+    static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let is_zig = is_zig_name(compiler);
     let mut cmd = Command::new(compiler);
     if is_zig {
@@ -1143,8 +1144,9 @@ fn probe_linker_flag(compiler: &str, linker: &str) -> bool {
     }
     let tmp_dir = env::temp_dir();
     let pid = std::process::id();
-    let probe_c = tmp_dir.join(format!("isurus_ld_probe_{}_{}.c", linker, pid));
-    let probe_out = tmp_dir.join(format!("isurus_ld_probe_{}_{}", linker, pid));
+    let seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let probe_c = tmp_dir.join(format!("isurus_ld_probe_{}_{}_{}.c", linker, pid, seq));
+    let probe_out = tmp_dir.join(format!("isurus_ld_probe_{}_{}_{}", linker, pid, seq));
     if fs::write(&probe_c, "int main(void){return 0;}\n").is_err() {
         return false;
     }
@@ -1186,16 +1188,26 @@ pub fn detect_fast_linker(compiler: &str, target_info: TargetInfo) -> Option<&'s
         return None;
     }
 
-    static CACHED: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
-    *CACHED.get_or_init(|| {
-        if exe_on_path("mold") && probe_linker_flag(compiler, "mold") {
-            return Some("mold");
+    static CACHED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<&'static str>>>,
+    > = std::sync::OnceLock::new();
+    let map = CACHED.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(guard) = map.lock() {
+        if let Some(&cached) = guard.get(compiler) {
+            return cached;
         }
-        if (exe_on_path("ld.lld") || exe_on_path("lld")) && probe_linker_flag(compiler, "lld") {
-            return Some("lld");
-        }
+    }
+    let detected = if exe_on_path("mold") && probe_linker_flag(compiler, "mold") {
+        Some("mold")
+    } else if (exe_on_path("ld.lld") || exe_on_path("lld")) && probe_linker_flag(compiler, "lld") {
+        Some("lld")
+    } else {
         None
-    })
+    };
+    if let Ok(mut guard) = map.lock() {
+        guard.insert(compiler.to_string(), detected);
+    }
+    detected
 }
 
 /// Returns true when ThinLTO (`-flto=thin`) is requested/enabled and supported
