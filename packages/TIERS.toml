@@ -456,7 +456,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_protobuf"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_protobuf/test_protobuf.isr"
+docs = "packages/isurus_protobuf/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_sql_migrate"
