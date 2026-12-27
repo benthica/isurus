@@ -5351,12 +5351,7 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
 
             self.line_emitter.reset_function();
             if f.span.line > 0 {
-                let fallback = format!("{}.isr", self.module.name);
-                let filename = self.source_map.filename(f.span.file_id).unwrap_or(&fallback);
-                if let Some(dir) = crate::line_map::format_line_directive(f.span.line, filename) {
-                    self.out.push_str(&dir);
-                }
-                self.line_emitter.emit_file_line(f.span.file_id, f.span.line, filename);
+                self.emit_line_directive(f.span);
             }
             if f.name == "main" {
                 self.fn_has_frame = true;
