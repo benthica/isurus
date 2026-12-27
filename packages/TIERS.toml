@@ -3,8 +3,11 @@ version = 1
 
 [[package]]
 name = "api_key_policy"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/api_key_policy/test_api_key_policy.isr"
+docs = "packages/api_key_policy/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "audit_event"
 tier = "experimental"
@@ -39,20 +42,32 @@ tier = "experimental"
 
 [[package]]
 name = "cookie_policy"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/cookie_policy/test_cookie_policy.isr"
+docs = "packages/cookie_policy/README.md"
+used_by = "examples/api_web_edge_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "cors_policy"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/cors_policy/test_cors_policy.isr"
+docs = "packages/cors_policy/README.md"
+used_by = "examples/security_gateway_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "csp_headers"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/csp_headers/test_csp_headers.isr"
+docs = "packages/csp_headers/README.md"
+used_by = "examples/security_gateway_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "csrf_policy"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/csrf_policy/test_csrf_policy.isr"
+docs = "packages/csrf_policy/README.md"
+used_by = "examples/zero_trust_edge_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "daemon_lifecycle"
 tier = "experimental"
@@ -227,12 +242,18 @@ tier = "experimental"
 
 [[package]]
 name = "idempotency_store"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/idempotency_store/test_idempotency_store.isr"
+docs = "packages/idempotency_store/README.md"
+used_by = "examples/security_gateway_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "ip_cidr"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/ip_cidr/test_ip_cidr.isr"
+docs = "packages/ip_cidr/README.md"
+used_by = "examples/defense_in_depth_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "isurus_async_std"
 tier = "experimental"
@@ -395,8 +416,11 @@ tier = "experimental"
 
 [[package]]
 name = "oauth_scope"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/oauth_scope/test_oauth_scope.isr"
+docs = "packages/oauth_scope/README.md"
+used_by = "examples/defense_in_depth_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "obs_log"
 tier = "stable"
@@ -435,8 +459,11 @@ tier = "experimental"
 
 [[package]]
 name = "password_policy"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/password_policy/test_password_policy.isr"
+docs = "packages/password_policy/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "path_traversal_guard"
 tier = "experimental"
@@ -455,8 +482,11 @@ tier = "experimental"
 
 [[package]]
 name = "redis_cache"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/redis_cache/test_redis_cache.isr"
+docs = "packages/redis_cache/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "redis_client"
 tier = "experimental"
@@ -531,8 +561,11 @@ defects = "none-known"
 
 [[package]]
 name = "url_ssrf_guard"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/url_ssrf_guard/test_url_ssrf_guard.isr"
+docs = "packages/url_ssrf_guard/README.md"
+used_by = "examples/defense_in_depth_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "web_health"
 tier = "experimental"
@@ -543,8 +576,11 @@ tier = "experimental"
 
 [[package]]
 name = "webhook_sig"
-tier = "experimental"
-
+tier = "stable"
+test = "packages/webhook_sig/test_webhook_sig.isr"
+docs = "packages/webhook_sig/README.md"
+used_by = "examples/security_gateway_kit/isurus.toml"
+defects = "none-known"
 [[package]]
 name = "worker_scheduler"
 tier = "experimental"
