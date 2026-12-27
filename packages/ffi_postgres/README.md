@@ -6,7 +6,7 @@ Capability-gated Isurus wrapper for PostgreSQL `libpq` using strict `FFI("pq")`.
 
 - **Runtime**: PostgreSQL client shared library (`libpq.so.5`, e.g., Debian/Ubuntu package `libpq5`).
 - **Build / linking**: PostgreSQL development headers and unversioned linker symlink (`/usr/include/postgresql/libpq-fe.h`, `libpq.so`, e.g., `libpq-dev`), plus a C toolchain (`cc`/`gcc`) and a native shim exporting the `isurus_pq_*` symbols declared in `lib.isr`.
-- Note: This package contains only the Isurus FFI declarations (`lib.isr`) and manifest (`isurus.toml`); no `.c`/`.h` shim files are bundled here.
+- Note: This package contains only the Isurus FFI declarations (`lib.isr`) and manifest (`isurus.toml`); bundled `isurus_pq_shim.c` bridges Isurus types to `libpq`.
 
 ## Capabilities & Policy
 
@@ -69,3 +69,8 @@ fn fetch_user_email(conninfo: str, username: str) -> str
 ```
 
 Runs `isurus check`, `isurus audit`, and `isurus audit --ai` against `isurus.toml`, verifies `ffi_scopes: [pq]` and manifest policy/hardening settings, and checks whether `/usr/include/postgresql/libpq-fe.h` and `libpq.so` are available for runtime C linking.
+
+## API
+
+- Connection lifecycle (`PgConn` linear handle), `pg_is_connected`, `pg_is_connected_handle`, `pg_status`, `pg_error_message`
+- Parameterized queries and transaction helpers via bundled `isurus_pq_shim.c` and system `libpq`
