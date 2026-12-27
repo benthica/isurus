@@ -1,0 +1,701 @@
+mod production_service
+
+// Real-World Production Service Template for Isurus:
+//   - Concurrent REST/HTTP JSON API (import http_server)
+//   - PostgreSQL connection pool + parameterized SQL + transactions (pg_pool / pg_exec / pg_begin / pg_commit)
+//     with automatic in-memory fallback when PGHOST is unset (for zero-dependency local soak testing)
+//   - Kernel-enforced least-privilege sandbox:
+//       isurus build --release --os-sandbox-strict examples/production_service/server.isr -o prod_service
+//     (main() declares uses [Net, Net.Listen, IO, Env] -> seccomp-bpf allows Net, blocks execve/execveat)
+//   - #[derive(Json, Row, Default, Ord, Eq, Hash)] for JSON wire format, SQL row hydration,
+//     zero-defaults, deterministic priority sorting (WorkItem_cmp), change detection (WorkItem_eq),
+//     and ETag/content fingerprinting (WorkItem_hash)
+//   - Compile-time declarative macros (fixed-parameter & variadic repetition)
+//   - Design-by-contract pre/post helpers verifiable with `isurus fuzz` and unit tests (`isurus test`)
+
+import http_server
+
+// ---- Declarative Macros ----
+
+// Fixed-parameter macro: generates typed JSON error response helpers.
+macro api_error_helper!($fn_name, $status, $code) {
+    fn $fn_name(message: str) -> Response {
+        return json_response(
+            $status,
+            ErrorEnvelope_to_json(ErrorEnvelope {
+                code: $code,
+                message: message,
+            })
+        )
+    }
+}
+
+// Fixed-parameter macro: generates a JSON-serializable collection envelope with Default.
+macro define_list_envelope!($name, $item_ty) {
+    #[derive(Json, Default)]
+    pub struct $name {
+        items: vec[$item_ty],
+        total: i64,
+        mode: str,
+    }
+}
+
+// Variadic repetition macro: builds the HTTP route table.
+macro route_table!($($entry),*) {
+    [ $($entry),* ]
+}
+
+// ---- Domain Models ----
+
+#[derive(Json, Default)]
+pub struct ErrorEnvelope {
+    code: str,
+    message: str,
+}
+
+#[derive(Json, Default)]
+pub struct HealthStatus {
+    status: str,
+    mode: str,
+}
+
+#[derive(Json, Default)]
+pub struct WorkItemCreateIn {
+    priority: i64,
+    title: str,
+    notes: opt[str],
+}
+
+#[derive(Json, Default)]
+pub struct WorkItemPatchIn {
+    priority: opt[i64],
+    status: opt[str],
+    notes: opt[str],
+}
+
+// Field order defines derived Ord priority: lower `priority` comes first, then `id`, then `title`.
+#[derive(Json, Row, Default, Ord, Eq, Hash)]
+pub struct WorkItem {
+    priority: i64,
+    id: i64,
+    title: str,
+    status: str,
+    notes: opt[str],
+}
+
+define_list_envelope!(WorkItemListEnvelope, WorkItem)
+
+#[derive(Json, Default)]
+pub struct MemoryStore {
+    next_id: i64,
+    tasks: vec[WorkItem],
+}
+
+#[derive(Row)]
+struct PingRow {
+    ok: i64,
+}
+
+struct App {
+    use_pg: bool,
+    db: i64,
+    mem: chan[str],
+}
+
+api_error_helper!(err_bad_request, 400, "bad_request")
+api_error_helper!(err_not_found, 404, "not_found")
+api_error_helper!(err_conflict, 409, "conflict")
+api_error_helper!(err_unavailable, 503, "service_unavailable")
+api_error_helper!(err_internal, 500, "internal_error")
+
+// ---- Contracted Validation & Ordering Helpers ----
+
+pub fn clamp_limit(requested: i64) -> i64
+    pre  requested >= 0 && requested <= 100000
+    post (out) => out >= 1 && out <= 200
+{
+    if requested < 1 {
+        return 1
+    }
+    if requested > 200 {
+        return 200
+    }
+    return requested
+}
+
+pub fn valid_priority(p: i64) -> bool {
+    return p >= 1 && p <= 5
+}
+
+pub fn valid_status(s: str) -> bool {
+    return str_eq(s, "open") || str_eq(s, "in_progress") || str_eq(s, "done")
+}
+
+pub fn valid_title(title: str) -> bool {
+    let n = str_len(title)
+    return n >= 1 && n <= 200
+}
+
+fn task_lt(a: WorkItem, b: WorkItem) -> bool {
+    return WorkItem_cmp(a, b) < 0
+}
+
+fn hash_task_list(tasks: vec[WorkItem]) -> str {
+    let mut acc: u64 = 1469598103934665603
+    let mut i = 0
+    while i < tasks.len() {
+        acc = acc ^ WorkItem_hash(tasks[i])
+        i = i + 1
+    }
+    return f"{acc}"
+}
+
+fn parse_positive_id(raw: str) -> opt[i64] {
+    if str_len(raw) == 0 || str_len(raw) > 18 {
+        return None
+    }
+    match json_parse_i64(raw) {
+        Ok(id) => {
+            if id > 0 {
+                return Some(id)
+            }
+            return None
+        }
+        Err(_) => return None,
+    }
+}
+
+// ---- In-Memory Fallback Store (thread-safe via 1-slot channel) ----
+
+fn empty_mem_store() -> MemoryStore {
+    let mut s = MemoryStore_default()
+    s.next_id = 1
+    return s
+}
+
+fn mem_take(ch: chan[str]) -> MemoryStore {
+    match chan_recv(ch) {
+        Some(raw) => {
+            match MemoryStore_from_json(raw) {
+                Ok(s) => return s,
+                Err(_) => return empty_mem_store(),
+            }
+        }
+        None => return empty_mem_store(),
+    }
+}
+
+fn mem_put(ch: chan[str], s: MemoryStore) {
+    chan_send(ch, MemoryStore_to_json(s))
+}
+
+fn mem_peek(ch: chan[str]) -> MemoryStore {
+    let s = mem_take(ch)
+    mem_put(ch, s)
+    return s
+}
+
+// ---- Storage Operations (PostgreSQL or Memory) ----
+
+fn handle_health(app: App) -> Response {
+    let mode = if app.use_pg { "postgres" } else { "memory" }
+    return json_response(200, HealthStatus_to_json(HealthStatus { status: "ok", mode: mode }))
+}
+
+fn handle_ready(app: App) -> Response
+    uses [Net]
+{
+    if !app.use_pg {
+        return json_response(200, HealthStatus_to_json(HealthStatus { status: "ready", mode: "memory" }))
+    }
+    match pg_exec(app.db, "SELECT 1 AS ok", []) {
+        Ok(res) => {
+            if res.rows.len() == 1 {
+                match PingRow_from_row(res.rows[0]) {
+                    Ok(p) => {
+                        if p.ok == 1 {
+                            return json_response(200, HealthStatus_to_json(HealthStatus { status: "ready", mode: "postgres" }))
+                        }
+                        return err_unavailable("database ping mismatch")
+                    }
+                    Err(_) => return err_unavailable("database ping decode failed"),
+                }
+            }
+            return err_unavailable("database ping returned empty")
+        }
+        Err(_) => return err_unavailable("database unavailable"),
+    }
+}
+
+fn handle_list_tasks(app: App) -> Response
+    uses [Net, IO]
+{
+    let mode = if app.use_pg { "postgres" } else { "memory" }
+    if app.use_pg {
+        match pg_exec(app.db, "SELECT priority, id, title, status, notes FROM prod_tasks ORDER BY priority ASC, id ASC LIMIT $1", [pg_int(clamp_limit(200))]) {
+            Ok(res) => {
+                let mut tasks: vec[WorkItem] = []
+                for row in res.rows {
+                    match WorkItem_from_row(row) {
+                        Ok(t) => tasks.push(t),
+                        Err(e) => {
+                            print(f"row decode error: {e}")
+                            return err_internal("failed to decode task row")
+                        }
+                    }
+                }
+                tasks.sort_by(task_lt)
+                let digest = hash_task_list(tasks)
+                let body = WorkItemListEnvelope_to_json(WorkItemListEnvelope {
+                    items: tasks,
+                    total: tasks.len(),
+                    mode: mode,
+                })
+                return with_header(json_response(200, body), "X-Content-Hash", digest)
+            }
+            Err(e) => {
+                print(f"pg list error: {e}")
+                return err_internal("database query failed")
+            }
+        }
+    }
+
+    let store = mem_peek(app.mem)
+    let mut tasks = store.tasks
+    tasks.sort_by(task_lt)
+    let digest = hash_task_list(tasks)
+    let body = WorkItemListEnvelope_to_json(WorkItemListEnvelope {
+        items: tasks,
+        total: tasks.len(),
+        mode: mode,
+    })
+    return with_header(json_response(200, body), "X-Content-Hash", digest)
+}
+
+fn handle_create_task(app: App, raw_body: untrusted[str]) -> Response
+    uses [Net, IO]
+{
+    match WorkItemCreateIn_from_json(trust(raw_body)) {
+        Ok(input) => {
+            if !valid_priority(input.priority) {
+                return err_bad_request("priority must be between 1 and 5")
+            }
+            if !valid_title(input.title) {
+                return err_bad_request("title must be 1 to 200 bytes")
+            }
+            if app.use_pg {
+                let note_param = match input.notes {
+                    Some(n) => pg_text(n),
+                    None => pg_null(),
+                }
+                match pg_exec(
+                    app.db,
+                    "INSERT INTO prod_tasks (priority, title, status, notes) VALUES ($1, $2, 'open', $3) RETURNING priority, id, title, status, notes",
+                    [pg_int(input.priority), pg_text(input.title), note_param]
+                ) {
+                    Ok(res) => {
+                        if res.rows.len() != 1 {
+                            return err_internal("insert did not return a row")
+                        }
+                        match WorkItem_from_row(res.rows[0]) {
+                            Ok(task) => return with_header(json_response(201, WorkItem_to_json(task)), "X-Content-Hash", f"{WorkItem_hash(task)}"),
+                            Err(e) => {
+                                print(f"pg insert decode error: {e}")
+                                return err_internal("failed to decode created task")
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        print(f"pg insert error: {e}")
+                        return err_internal("database insert failed")
+                    }
+                }
+            }
+
+            let mut store = mem_take(app.mem)
+            if store.tasks.len() >= 2000 {
+                mem_put(app.mem, store)
+                return err_conflict("memory store capacity reached")
+            }
+            let id = store.next_id
+            store.next_id = id + 1
+            let task = WorkItem {
+                priority: input.priority,
+                id: id,
+                title: input.title,
+                status: "open",
+                notes: input.notes,
+            }
+            let mut tasks = store.tasks
+            tasks.push(task)
+            mem_put(app.mem, MemoryStore { next_id: store.next_id, tasks: tasks })
+            return with_header(json_response(201, WorkItem_to_json(task)), "X-Content-Hash", f"{WorkItem_hash(task)}")
+        }
+        Err(e) => return err_bad_request(e),
+    }
+}
+
+fn handle_get_task(app: App, id: i64) -> Response
+    uses [Net, IO]
+{
+    if app.use_pg {
+        match pg_exec(app.db, "SELECT priority, id, title, status, notes FROM prod_tasks WHERE id = $1", [pg_int(id)]) {
+            Ok(res) => {
+                if res.rows.len() == 0 {
+                    return err_not_found("task not found")
+                }
+                match WorkItem_from_row(res.rows[0]) {
+                    Ok(task) => return with_header(json_response(200, WorkItem_to_json(task)), "X-Content-Hash", f"{WorkItem_hash(task)}"),
+                    Err(e) => {
+                        print(f"pg get decode error: {e}")
+                        return err_internal("failed to decode task")
+                    }
+                }
+            }
+            Err(e) => {
+                print(f"pg get error: {e}")
+                return err_internal("database query failed")
+            }
+        }
+    }
+
+    let store = mem_peek(app.mem)
+    let mut i = 0
+    while i < store.tasks.len() {
+        let t = store.tasks[i]
+        if t.id == id {
+            return with_header(json_response(200, WorkItem_to_json(t)), "X-Content-Hash", f"{WorkItem_hash(t)}")
+        }
+        i = i + 1
+    }
+    return err_not_found("task not found")
+}
+
+fn pg_patch_tx(conn: i64, id: i64, input: WorkItemPatchIn) -> res[opt[WorkItem], str]
+    uses [Net]
+{
+    pg_begin(conn)?
+    let found = pg_exec(conn, "SELECT priority, id, title, status, notes FROM prod_tasks WHERE id = $1 FOR UPDATE", [pg_int(id)])?
+    if found.rows.len() == 0 {
+        pg_commit(conn)?
+        return Ok(None)
+    }
+    let current = WorkItem_from_row(found.rows[0])?
+    let next_priority = input.priority.unwrap_or(current.priority)
+    let next_status = input.status.unwrap_or(current.status)
+    let next_notes = match input.notes {
+        Some(n) => Some(n),
+        None => current.notes,
+    }
+    let updated = WorkItem {
+        priority: next_priority,
+        id: current.id,
+        title: current.title,
+        status: next_status,
+        notes: next_notes,
+    }
+    // Derived Eq avoids unnecessary writes when the patch is a no-op.
+    if WorkItem_eq(current, updated) {
+        pg_commit(conn)?
+        return Ok(Some(current))
+    }
+    let note_param = match updated.notes {
+        Some(n) => pg_text(n),
+        None => pg_null(),
+    }
+    let res = pg_exec(
+        conn,
+        "UPDATE prod_tasks SET priority = $1, status = $2, notes = $3 WHERE id = $4 RETURNING priority, id, title, status, notes",
+        [pg_int(updated.priority), pg_text(updated.status), note_param, pg_int(id)]
+    )?
+    let out = WorkItem_from_row(res.rows[0])?
+    pg_commit(conn)?
+    return Ok(Some(out))
+}
+
+fn handle_patch_task(app: App, id: i64, raw_body: untrusted[str]) -> Response
+    uses [Net, IO]
+{
+    match WorkItemPatchIn_from_json(trust(raw_body)) {
+        Ok(input) => {
+            match input.priority {
+                Some(p) => {
+                    if !valid_priority(p) {
+                        return err_bad_request("priority must be between 1 and 5")
+                    }
+                }
+                None => {}
+            }
+            match input.status {
+                Some(s) => {
+                    if !valid_status(s) {
+                        return err_bad_request("status must be open, in_progress, or done")
+                    }
+                }
+                None => {}
+            }
+            if app.use_pg {
+                match pg_acquire(app.db) {
+                    Ok(conn) => {
+                        let outcome = pg_patch_tx(conn, id, input)
+                        pg_release(conn)
+                        match outcome {
+                            Ok(maybe) => {
+                                match maybe {
+                                    Some(task) => return with_header(json_response(200, WorkItem_to_json(task)), "X-Content-Hash", f"{WorkItem_hash(task)}"),
+                                    None => return err_not_found("task not found"),
+                                }
+                            }
+                            Err(e) => {
+                                print(f"pg patch tx error: {e}")
+                                return err_internal("database update failed")
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        print(f"pg acquire error: {e}")
+                        return err_unavailable("database pool exhausted")
+                    }
+                }
+            }
+
+            let store = mem_take(app.mem)
+            let mut next_tasks: vec[WorkItem] = []
+            let mut updated_opt: opt[WorkItem] = None
+            let mut i = 0
+            while i < store.tasks.len() {
+                let t = store.tasks[i]
+                if t.id == id {
+                    let next_notes = match input.notes {
+                        Some(n) => Some(n),
+                        None => t.notes,
+                    }
+                    let u = WorkItem {
+                        priority: input.priority.unwrap_or(t.priority),
+                        id: t.id,
+                        title: t.title,
+                        status: input.status.unwrap_or(t.status),
+                        notes: next_notes,
+                    }
+                    updated_opt = Some(u)
+                    next_tasks.push(u)
+                } else {
+                    next_tasks.push(t)
+                }
+                i = i + 1
+            }
+            mem_put(app.mem, MemoryStore { next_id: store.next_id, tasks: next_tasks })
+            match updated_opt {
+                Some(task) => return with_header(json_response(200, WorkItem_to_json(task)), "X-Content-Hash", f"{WorkItem_hash(task)}"),
+                None => return err_not_found("task not found"),
+            }
+        }
+        Err(e) => return err_bad_request(e),
+    }
+}
+
+fn handle_delete_task(app: App, id: i64) -> Response
+    uses [Net, IO]
+{
+    if app.use_pg {
+        match pg_exec(app.db, "DELETE FROM prod_tasks WHERE id = $1", [pg_int(id)]) {
+            Ok(res) => {
+                if res.affected == 0 {
+                    return err_not_found("task not found")
+                }
+                return json_response(200, "{\"deleted\":true}")
+            }
+            Err(e) => {
+                print(f"pg delete error: {e}")
+                return err_internal("database delete failed")
+            }
+        }
+    }
+
+    let store = mem_take(app.mem)
+    let mut next_tasks: vec[WorkItem] = []
+    let mut removed = false
+    let mut i = 0
+    while i < store.tasks.len() {
+        let t = store.tasks[i]
+        if t.id == id {
+            removed = true
+        } else {
+            next_tasks.push(t)
+        }
+        i = i + 1
+    }
+    mem_put(app.mem, MemoryStore { next_id: store.next_id, tasks: next_tasks })
+    if !removed {
+        return err_not_found("task not found")
+    }
+    return json_response(200, "{\"deleted\":true}")
+}
+
+// ---- Router ----
+
+fn dispatch(app: App, req: Request) -> Response
+    uses [Net, IO]
+{
+    let routes: vec[str] = route_table!(
+        "GET /healthz",
+        "GET /readyz",
+        "GET /tasks",
+        "POST /tasks",
+        "GET /tasks/:id",
+        "PATCH /tasks/:id",
+        "DELETE /tasks/:id"
+    )
+    let hit = route(req, routes)
+    if hit.index == 0 {
+        return handle_health(app)
+    }
+    if hit.index == 1 {
+        return handle_ready(app)
+    }
+    if hit.index == 2 {
+        return handle_list_tasks(app)
+    }
+    if hit.index == 3 {
+        return handle_create_task(app, req.body)
+    }
+    if hit.index == 4 || hit.index == 5 || hit.index == 6 {
+        match path_param(hit, "id") {
+            Some(raw_id) => {
+                match parse_positive_id(trust(raw_id)) {
+                    Some(id) => {
+                        if hit.index == 4 {
+                            return handle_get_task(app, id)
+                        }
+                        if hit.index == 5 {
+                            return handle_patch_task(app, id, req.body)
+                        }
+                        return handle_delete_task(app, id)
+                    }
+                    None => return err_bad_request("id must be a positive integer"),
+                }
+            }
+            None => return route_error(hit),
+        }
+    }
+    return route_error(hit)
+}
+
+// ---- Environment & Entrypoint ----
+
+fn env_str(name: str, fallback: str) -> str
+    uses [Env]
+{
+    return env_get(name).unwrap_or(fallback)
+}
+
+fn env_i64(name: str, fallback: i64) -> i64
+    uses [Env]
+{
+    return json_parse_i64(env_get(name).unwrap_or("")).unwrap_or(fallback)
+}
+
+// Least-privilege capability set: Net + Net.Listen + IO + Env.
+// No Proc and no FS -> with `--os-sandbox-strict`, Linux seccomp-bpf blocks execve/execveat.
+pub fn main()
+    uses [Net, Net.Listen, IO, Env]
+{
+    let host = env_str("BIND_HOST", "127.0.0.1")
+    let port = env_i64("PORT", 8080)
+    let workers = env_i64("WORKERS", 4)
+    let pool_size = env_i64("DB_POOL_SIZE", 16)
+    let pg_host = env_str("PGHOST", "")
+
+    let mem: chan[str] = chan_new(1)
+    mem_put(mem, empty_mem_store())
+
+    let mut use_pg = false
+    let mut db: i64 = 0
+
+    if str_len(pg_host) > 0 {
+        let pg_port = env_i64("PGPORT", 5432)
+        let pg_user = env_str("PGUSER", "postgres")
+        let pg_db = env_str("PGDATABASE", "postgres")
+        let pg_pw = secret(env_str("PGPASSWORD", ""))
+        match pg_pool(pg_host, pg_port, pg_user, pg_db, pg_pw, f"max={pool_size}") {
+            Ok(pool) => {
+                use_pg = true
+                db = pool
+            }
+            Err(e) => {
+                print(f"fatal: failed to connect PostgreSQL at {pg_host}:{pg_port}: {e}")
+                return
+            }
+        }
+    }
+
+    let app = App { use_pg: use_pg, db: db, mem: mem }
+    match httpd_listen(host, port) {
+        Ok(server) => {
+            let mut config = server_config()
+            config.workers = workers
+            config.max_connections = 1024
+            config.max_body_bytes = 65536
+            config.max_requests_per_connection = 1000000
+            let mode = if use_pg { "postgres" } else { "memory" }
+            print(f"listening on http://{host}:{httpd_port(server)} mode={mode} workers={workers}")
+            let served = httpd_serve(server, config, fn(req: Request) -> Response uses [Net, IO] {
+                return dispatch(app, req)
+            })
+            match served {
+                Ok(n) => print(f"graceful shutdown: served {n} requests"),
+                Err(e) => print(f"server error: {e}"),
+            }
+        }
+        Err(e) => print(f"fatal: listen failed: {e}"),
+    }
+
+    if use_pg {
+        pg_pool_close(db)
+    }
+}
+
+// ---- Unit Tests (`isurus test examples/production_service/server.isr`) ----
+
+fn test_task_default_ord_eq_hash() -> bool {
+    let d = WorkItem_default()
+    if d.priority != 0 || d.id != 0 || str_len(d.title) != 0 {
+        return false
+    }
+    let t_low = WorkItem { priority: 3, id: 1, title: "docs", status: "open", notes: None }
+    let t_high = WorkItem { priority: 1, id: 2, title: "incident", status: "open", notes: Some("p0") }
+    let t_high_copy = WorkItem { priority: 1, id: 2, title: "incident", status: "open", notes: Some("p0") }
+    if !WorkItem_eq(t_high, t_high_copy) {
+        return false
+    }
+    if WorkItem_hash(t_high) != WorkItem_hash(t_high_copy) {
+        return false
+    }
+    if WorkItem_cmp(t_high, t_low) >= 0 {
+        return false
+    }
+    let mut items: vec[WorkItem] = [t_low, t_high]
+    items.sort_by(task_lt)
+    return items[0].id == 2 && items[1].id == 1
+}
+
+fn test_task_json_and_macro_envelopes() -> bool {
+    let t = WorkItem { priority: 2, id: 7, title: "soak", status: "in_progress", notes: Some("24h") }
+    let encoded = WorkItem_to_json(t)
+    match WorkItem_from_json(encoded) {
+        Ok(decoded) => {
+            if !WorkItem_eq(t, decoded) {
+                return false
+            }
+        }
+        Err(_) => return false,
+    }
+    let env_def = WorkItemListEnvelope_default()
+    return env_def.total == 0 && env_def.items.len() == 0
+}
+
+fn test_contract_helpers() -> bool {
+    return clamp_limit(0) == 1 && clamp_limit(50) == 50 && clamp_limit(9999) == 200
+        && valid_priority(1) && valid_priority(5) && !valid_priority(0) && !valid_priority(6)
+        && valid_status("open") && valid_status("done") && !valid_status("invalid")
+}
