@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## 3.5.0
+
+- Sync extension with Isurus `v3.5.0` (LSP `signatureHelp`, `references`, `rename`, `workspace/symbol`, `semanticTokens/full`, UTF-16 safety, DAP breakpoint/stepping fixes, and `102` stable stdlib packages).
+
 ## 3.4.0
 
 - Sync lockfile metadata (`isurus` `3.4.0`) and Tree-sitter grammar version (`3.4.0`).
