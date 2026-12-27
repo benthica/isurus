@@ -196,10 +196,42 @@ pub fn map_zig_target(triple: &str) -> &str {
         "x86_64-apple-darwin" => "x86_64-macos",
         "aarch64-apple-darwin" => "aarch64-macos",
         "x86_64-pc-windows-gnu" => "x86_64-windows-gnu",
+        "aarch64-pc-windows-gnu" => "aarch64-windows-gnu",
         "x86_64-pc-windows-msvc" => "x86_64-windows-msvc",
         "aarch64-pc-windows-msvc" => "aarch64-windows-msvc",
         "wasm32-unknown-unknown" => "wasm32-freestanding",
         other => other,
+    }
+}
+
+/// Returns true when the target triple (or host when None) uses musl libc.
+pub fn is_musl_target(target: Option<&str>) -> bool {
+    match target {
+        Some(t) => t.to_ascii_lowercase().contains("musl"),
+        None => cfg!(target_env = "musl"),
+    }
+}
+
+/// Choose the appropriate static linker flag for Linux targets.
+/// Returns `Some("-static-pie")` when hardened (compatible with `-fPIE`),
+/// `Some("-static")` for non-hardened static/musl Linux builds, and `None`
+/// for dynamic or non-Linux targets.
+pub fn resolve_static_link_flag(
+    static_link: bool,
+    target: Option<&str>,
+    target_os: TargetOs,
+    opt: OptLevel,
+) -> Option<&'static str> {
+    if target_os != TargetOs::Linux {
+        return None;
+    }
+    if !(static_link || is_musl_target(target)) {
+        return None;
+    }
+    if opt == OptLevel::Hardened {
+        Some("-static-pie")
+    } else {
+        Some("-static")
     }
 }
 
@@ -671,7 +703,7 @@ pub fn ensure_precompiled_rt(
             return None;
         }
     }
-    let (compiler, kind) = detect_compiler();
+    let (compiler, kind) = detect_compiler_for_target(target);
     if kind == CompilerKind::Tcc {
         return None;
     }
@@ -794,6 +826,7 @@ pub struct NativeLinkOptions {
     pub search_dirs: Vec<String>,
     pub include_dirs: Vec<String>,
     pub c_sources: Vec<String>,
+    pub static_link: bool,
 }
 
 impl NativeLinkOptions {
@@ -803,6 +836,7 @@ impl NativeLinkOptions {
             && self.search_dirs.is_empty()
             && self.include_dirs.is_empty()
             && self.c_sources.is_empty()
+            && !self.static_link
     }
 
     pub fn push_lib(&mut self, lib: String) {
@@ -915,6 +949,12 @@ pub fn compile_c_target_with_rt_and_links(
             }
             cmd.arg("-o").arg(&final_out);
 
+            if let Some(static_flag) =
+                resolve_static_link_flag(link_opts.static_link, target, target_info.os, opt)
+            {
+                post_link_flags.retain(|f| f != "-pie" && f != "-static" && f != "-static-pie");
+                post_link_flags.push(static_flag.to_string());
+            }
             for f in post_link_flags {
                 cmd.arg(f);
             }
@@ -1433,5 +1473,46 @@ mod tests {
 
         let bad = check_native_min_cc("bogus", "gcc", CompilerKind::GccLike).unwrap_err();
         assert!(bad.contains("E255_NATIVE_CC_UNSUPPORTED"));
+    }
+
+    #[test]
+    fn test_map_zig_target_aarch64_windows_gnu() {
+        assert_eq!(
+            map_zig_target("aarch64-pc-windows-gnu"),
+            "aarch64-windows-gnu"
+        );
+    }
+
+    #[test]
+    fn test_is_musl_target_and_static_link_flags() {
+        assert!(is_musl_target(Some("x86_64-unknown-linux-musl")));
+        assert!(is_musl_target(Some("aarch64-unknown-linux-musl")));
+        assert!(!is_musl_target(Some("x86_64-unknown-linux-gnu")));
+        assert!(!is_musl_target(Some("aarch64-apple-darwin")));
+
+        assert_eq!(
+            resolve_static_link_flag(true, Some("x86_64-unknown-linux-gnu"), TargetOs::Linux, OptLevel::Release),
+            Some("-static")
+        );
+        assert_eq!(
+            resolve_static_link_flag(true, Some("x86_64-unknown-linux-gnu"), TargetOs::Linux, OptLevel::Hardened),
+            Some("-static-pie")
+        );
+        assert_eq!(
+            resolve_static_link_flag(false, Some("x86_64-unknown-linux-musl"), TargetOs::Linux, OptLevel::O2),
+            Some("-static")
+        );
+        assert_eq!(
+            resolve_static_link_flag(false, Some("x86_64-unknown-linux-musl"), TargetOs::Linux, OptLevel::Hardened),
+            Some("-static-pie")
+        );
+        assert_eq!(
+            resolve_static_link_flag(true, Some("aarch64-apple-darwin"), TargetOs::MacOs, OptLevel::Release),
+            None
+        );
+        assert_eq!(
+            resolve_static_link_flag(true, Some("x86_64-pc-windows-gnu"), TargetOs::Windows, OptLevel::Release),
+            None
+        );
     }
 }

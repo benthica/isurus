@@ -261,6 +261,9 @@ fn compile_to_bin_with_links(
     for cs in &cli_links.c_sources {
         flags.push(format!("--c-source={}", cs));
     }
+    if cli_links.static_link {
+        flags.push("--static".to_string());
+    }
     let fingerprint = if cache_enabled {
         cache::compute_fingerprint(
             env!("CARGO_PKG_VERSION"),
@@ -537,6 +540,7 @@ struct ParsedArgs {
     link_search: Vec<String>,
     include_dirs: Vec<String>,
     c_sources: Vec<String>,
+    static_link: bool,
     positional: Vec<String>,
     pass_args: Vec<String>,
 }
@@ -548,6 +552,7 @@ fn cli_link_options(parsed: &ParsedArgs) -> cc::NativeLinkOptions {
         search_dirs: parsed.link_search.clone(),
         include_dirs: parsed.include_dirs.clone(),
         c_sources: parsed.c_sources.clone(),
+        static_link: parsed.static_link,
     }
 }
 
@@ -644,6 +649,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut link_search = Vec::new();
     let mut include_dirs = Vec::new();
     let mut c_sources = Vec::new();
+    let mut static_link = false;
     let mut positional = Vec::new();
     let mut pass_args = Vec::new();
     let mut i = 0;
@@ -656,6 +662,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--ai" | "--json" => ai_mode = true,
             "--release" => release = true,
             "--hardened" => hardened = true,
+            "--static" => static_link = true,
             "--debug" | "-g" => debug = true,
             "--os-sandbox" => {
                 if os_sandbox.mode == codegen_c::OsSandboxMode::Off {
@@ -897,6 +904,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         link_search,
         include_dirs,
         c_sources,
+        static_link,
         positional,
         pass_args,
     }
