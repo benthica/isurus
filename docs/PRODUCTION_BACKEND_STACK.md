@@ -1,6 +1,6 @@
-# Production Backend Stack Reference (Waves 1–8)
+# Production Backend Stack Reference (Waves 1–11)
 
-Authoritative engineering index of all 80 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, turnkey products, SDK, and full-stack E2E suites) built across Waves 1–8 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
+Authoritative engineering index of all 110 production backend tracks (runtime headers, pure `.isr` packages, CLI/workspace/supply-chain features, dogfooding gateway, turnkey products, SDK, and full-stack E2E suites) built across Waves 1–8 on `benthica/isurus` (zero external Rust crate dependencies; strict ISO C99 runtime).
 
 ## 1. Strict C99 Compile Baseline
 

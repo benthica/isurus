@@ -100,7 +100,26 @@ pub fn run_tests_with_options(
     prop_seeds: usize,
     seed: u64,
 ) -> Result<TestReport, String> {
-    let mut report = run_unit_tests(module, type_info)?;
+    run_tests_with_options_and_links(
+        module,
+        type_info,
+        prop_seeds,
+        seed,
+        &crate::cc::NativeLinkOptions::default(),
+    )
+}
+
+/// Same as [`run_tests_with_options`], forwarding CLI native linker options
+/// (`--link-lib`, `--link-search`, `--include-dir`, `--c-source`, `--static`)
+/// to the generated test harness compiler invocation.
+pub fn run_tests_with_options_and_links(
+    module: &Module,
+    type_info: &TypeInfo,
+    prop_seeds: usize,
+    seed: u64,
+    link_opts: &crate::cc::NativeLinkOptions,
+) -> Result<TestReport, String> {
+    let mut report = run_unit_tests(module, type_info, link_opts)?;
     let has_properties = module.functions.iter().any(fuzz::is_property_fn);
     if !has_properties {
         return Ok(report);
@@ -141,6 +160,7 @@ pub fn run_tests_with_options(
 fn run_unit_tests(
     module: &Module,
     type_info: &TypeInfo,
+    link_opts: &crate::cc::NativeLinkOptions,
 ) -> Result<TestReport, String> {
     let tests: Vec<&FnDecl> = module.functions.iter().filter(|f| is_test_fn(f)).collect();
     if tests.is_empty() {
@@ -202,7 +222,14 @@ static inline void isurus_test_contract_fail(const char* kind, const char* fn_na
 
     fs::write(&tmp_c, &base_c).map_err(|e| format!("failed to write test harness: {}", e))?;
 
-    let cc = crate::cc::compile_c(&tmp_c, &tmp_bin, crate::cc::OptLevel::O1);
+    let cc = crate::cc::compile_c_target_with_rt_and_links(
+        &tmp_c,
+        &tmp_bin,
+        crate::cc::OptLevel::O1,
+        None,
+        None,
+        link_opts,
+    );
     let _ = fs::remove_file(&tmp_c);
     if let Err(err) = cc {
         let _ = fs::remove_file(&tmp_bin);

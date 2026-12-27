@@ -1,7 +1,7 @@
 # Isurus Stability & Compatibility Policy (`STABILITY.md`)
 
 > **Status:** Package tier policy for **ROADMAP Phase D #18** (Formal language spec & stability guarantee).
-> **Repository baseline:** `isurus` crate version `3.4.0` (`Cargo.toml`, `38 stable, 75 experimental; 18 runtime/product surfaces`).
+> **Repository baseline:** `isurus` crate version `3.5.0` (`Cargo.toml`, `102 stable, 13 experimental; 18 runtime/product surfaces`).
 
 This document defines Isurus's stability tiers, Semantic Versioning (SemVer 2.0.0) rules, breaking-change boundaries, error-code compatibility, and deprecation policy.
 
@@ -36,7 +36,7 @@ The index also records selected non-package surfaces. Raft, Kafka, and QUIC/HTTP
 
 This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 
-### Stable (102)
+### Stable (112)
 
 - `api_key_policy` — test `packages/api_key_policy/test_api_key_policy.isr`; documented in `packages/api_key_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `audit_event` — test `packages/audit_event/test_audit_event.isr`; documented in `packages/audit_event/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
@@ -48,6 +48,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `cors_policy` — test `packages/cors_policy/test_cors_policy.isr`; documented in `packages/cors_policy/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `csp_headers` — test `packages/csp_headers/test_csp_headers.isr`; documented in `packages/csp_headers/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `csrf_policy` — test `packages/csrf_policy/test_csrf_policy.isr`; documented in `packages/csrf_policy/README.md`; used by `examples/zero_trust_edge_kit/isurus.toml`; defects: none-known.
+- `daemon_lifecycle` — test `packages/daemon_lifecycle/src/main.isr`; documented in `packages/daemon_lifecycle/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `db_async` — test `packages/db_async/test_db_async.isr`; documented in `packages/db_async/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `db_health` — test `packages/db_health/test_db_health.isr`; documented in `packages/db_health/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `db_migrate` — test `packages/db_migrate/test_db_migrate.isr`; documented in `packages/db_migrate/README.md`; used by `examples/backend_stack_kit/isurus.toml`; defects: none-known.
@@ -58,7 +59,9 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `email_header_guard` — test `packages/email_header_guard/test_email_header_guard.isr`; documented in `packages/email_header_guard/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `env_config` — test `packages/env_config/test_env_config.isr`; documented in `packages/env_config/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `feature_flags` — test `packages/feature_flags/test_feature_flags.isr`; documented in `packages/feature_flags/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `ffi_postgres` — test `packages/ffi_postgres/test_postgres_e2e.isr`; documented in `packages/ffi_postgres/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `ffi_sqlite` — test `packages/ffi_sqlite/test_sqlite_e2e.isr`; documented in `packages/ffi_sqlite/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `ffi_tls` — test `packages/ffi_tls/test_ffi_tls.isr`; documented in `packages/ffi_tls/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `graphql_guard` — test `packages/graphql_guard/test_graphql_guard.isr`; documented in `packages/graphql_guard/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
 - `health_probe` — test `packages/health_probe/test_health_probe.isr`; documented in `packages/health_probe/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
 - `html_safe` — test `packages/html_safe/test_html_safe.isr`; documented in `packages/html_safe/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -78,10 +81,12 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `http_server` — test `packages/http_server/test_http_server.isr`; documented in `packages/http_server/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `idempotency_store` — test `packages/idempotency_store/test_idempotency_store.isr`; documented in `packages/idempotency_store/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `ip_cidr` — test `packages/ip_cidr/test_ip_cidr.isr`; documented in `packages/ip_cidr/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
+- `isurus_async_std` — test `packages/isurus_async_std/tests/async_std_test.isr`; documented in `packages/isurus_async_std/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_async_structured` — test `packages/isurus_async_structured/src/test_isurus_async_structured.isr`; documented in `packages/isurus_async_structured/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_concurrency` — test `packages/isurus_concurrency/src/test_isurus_concurrency.isr`; documented in `packages/isurus_concurrency/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_config_12factor` — test `packages/isurus_config_12factor/src/test_isurus_config_12factor.isr`; documented in `packages/isurus_config_12factor/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_errors` — test `packages/isurus_errors/src/test_isurus_errors.isr`; documented in `packages/isurus_errors/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `isurus_ffi` — test `packages/isurus_ffi/src/test_isurus_ffi.isr`; documented in `packages/isurus_ffi/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_grpc` — test `packages/isurus_grpc/test_grpc.isr`; documented in `packages/isurus_grpc/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_h2_tls` — test `packages/isurus_h2_tls/src/test_isurus_h2_tls.isr`; documented in `packages/isurus_h2_tls/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_http_resilient` — test `packages/isurus_http_resilient/src/test_isurus_http_resilient.isr`; documented in `packages/isurus_http_resilient/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -92,12 +97,14 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `isurus_orm` — test `packages/isurus_orm/src/test_isurus_orm.isr`; documented in `packages/isurus_orm/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_otel_otlp` — test `packages/isurus_otel_otlp/test_otel_otlp.isr`; documented in `packages/isurus_otel_otlp/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `isurus_pqc_fips` — test `packages/isurus_pqc_fips/src/test_isurus_pqc_fips.isr`; documented in `packages/isurus_pqc_fips/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `isurus_protobuf` — test `packages/isurus_protobuf/test_protobuf.isr`; documented in `packages/isurus_protobuf/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_sql_migrate` — test `packages/isurus_sql_migrate/test_migrate.isr`; documented in `packages/isurus_sql_migrate/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_sql_query` — test `packages/isurus_sql_query/test_query.isr`; documented in `packages/isurus_sql_query/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_stack_auth` — test `packages/isurus_stack_auth/src/test_isurus_stack_auth.isr`; documented in `packages/isurus_stack_auth/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_stack_kv` — test `packages/isurus_stack_kv/src/test_isurus_stack_kv.isr`; documented in `packages/isurus_stack_kv/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_stack_web` — test `packages/isurus_stack_web/src/test_isurus_stack_web.isr`; documented in `packages/isurus_stack_web/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_std_stack` — test `packages/isurus_std_stack/src/test_isurus_std_stack.isr`; documented in `packages/isurus_std_stack/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `isurus_zlib` — test `packages/isurus_zlib/src/test_isurus_zlib.isr`; documented in `packages/isurus_zlib/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `json_codec` — test `packages/json_codec/test_json_codec.isr`; documented in `packages/json_codec/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `json_patch_guard` — test `packages/json_patch_guard/test_json_patch_guard.isr`; documented in `packages/json_patch_guard/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
 - `json_snapshot` — test `packages/json_snapshot/test_json_snapshot.isr`; documented in `packages/json_snapshot/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -114,6 +121,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `obs_log` — test `packages/obs_log/test_obs_log.isr`; documented in `packages/obs_log/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `openapi` — test `packages/openapi/test_openapi.isr`; documented in `packages/openapi/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `openapi_spec` — test `packages/openapi_spec/test_openapi_spec.isr`; documented in `packages/openapi_spec/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `ops_telemetry` — test `packages/ops_telemetry/src/main.isr`; documented in `packages/ops_telemetry/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `otel_exporter` — test `packages/otel_exporter/test_otel_exporter.isr`; documented in `packages/otel_exporter/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `otel_trace` — test `packages/otel_trace/test_otel_trace.isr`; documented in `packages/otel_trace/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `pagination` — test `packages/pagination/test_pagination.isr`; documented in `packages/pagination/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
@@ -132,6 +140,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `sql_builder` — test `packages/sql_builder/test_sql_builder.isr`; documented in `packages/sql_builder/README.md`; used by `examples/backend_stack_kit/isurus.toml`; defects: none-known.
 - `sql_guard` — test `packages/sql_guard/test_sql_guard.isr`; documented in `packages/sql_guard/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `sse` — test `packages/sse/test_sse.isr`; documented in `packages/sse/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `stream_guard` — test `packages/stream_guard/src/main.isr`; documented in `packages/stream_guard/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `structured_log` — test `packages/structured_log/test_structured_log.isr`; documented in `packages/structured_log/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
 - `tenant_isolation` — test `packages/tenant_isolation/test_tenant_isolation.isr`; documented in `packages/tenant_isolation/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `url_query` — test `packages/url_query/test_url_query.isr`; documented in `packages/url_query/README.md`; used by `examples/api_web_edge_kit/isurus.toml`; defects: none-known.
@@ -139,23 +148,14 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `web_health` — test `packages/web_health/test_web_health.isr`; documented in `packages/web_health/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `webhook_hmac_policy` — test `packages/webhook_hmac_policy/test_webhook_hmac_policy.isr`; documented in `packages/webhook_hmac_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `webhook_sig` — test `packages/webhook_sig/test_webhook_sig.isr`; documented in `packages/webhook_sig/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
+- `worker_scheduler` — test `packages/worker_scheduler/test_worker_scheduler.isr`; documented in `packages/worker_scheduler/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (13)
+### Experimental (3)
 
-- `daemon_lifecycle` — experimental; promotion evidence is incomplete.
-- `ffi_postgres` — experimental; promotion evidence is incomplete.
-- `ffi_tls` — experimental; promotion evidence is incomplete.
 - `ffi_zstd` — experimental; promotion evidence is incomplete.
-- `isurus_async_std` — experimental; promotion evidence is incomplete.
-- `isurus_ffi` — experimental; promotion evidence is incomplete.
 - `isurus_libsodium` — experimental; promotion evidence is incomplete.
-- `isurus_protobuf` — experimental; promotion evidence is incomplete.
 - `isurus_sqlite3` — experimental; promotion evidence is incomplete.
-- `isurus_zlib` — experimental; promotion evidence is incomplete.
-- `ops_telemetry` — experimental; promotion evidence is incomplete.
-- `stream_guard` — experimental; promotion evidence is incomplete.
-- `worker_scheduler` — experimental; promotion evidence is incomplete.
 <!-- package-tiers:end -->
 
 ---

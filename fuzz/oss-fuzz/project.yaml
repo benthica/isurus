@@ -2,6 +2,7 @@ homepage: "https://github.com/benthica/isurus"
 language: c
 primary_contact: "security@benthica.dev"
 main_repo: "https://github.com/benthica/isurus.git"
+base_os_version: ubuntu-24-04
 fuzzing_engines:
   - libfuzzer
   - afl

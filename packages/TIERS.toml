@@ -78,7 +78,11 @@ used_by = "examples/zero_trust_edge_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "daemon_lifecycle"
-tier = "experimental"
+tier = "stable"
+test = "packages/daemon_lifecycle/src/main.isr"
+docs = "packages/daemon_lifecycle/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "db_async"
@@ -162,7 +166,11 @@ defects = "none-known"
 
 [[package]]
 name = "ffi_postgres"
-tier = "experimental"
+tier = "stable"
+test = "packages/ffi_postgres/test_postgres_e2e.isr"
+docs = "packages/ffi_postgres/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "ffi_sqlite"
@@ -174,7 +182,11 @@ defects = "none-known"
 
 [[package]]
 name = "ffi_tls"
-tier = "experimental"
+tier = "stable"
+test = "packages/ffi_tls/test_ffi_tls.isr"
+docs = "packages/ffi_tls/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "ffi_zstd"
@@ -332,7 +344,11 @@ used_by = "examples/defense_in_depth_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "isurus_async_std"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_async_std/tests/async_std_test.isr"
+docs = "packages/isurus_async_std/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_async_structured"
@@ -368,7 +384,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_ffi"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_ffi/src/test_isurus_ffi.isr"
+docs = "packages/isurus_ffi/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_grpc"
@@ -456,7 +476,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_protobuf"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_protobuf/test_protobuf.isr"
+docs = "packages/isurus_protobuf/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_sql_migrate"
@@ -512,7 +536,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_zlib"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_zlib/src/test_isurus_zlib.isr"
+docs = "packages/isurus_zlib/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "json_codec"
@@ -643,7 +671,11 @@ defects = "none-known"
 
 [[package]]
 name = "ops_telemetry"
-tier = "experimental"
+tier = "stable"
+test = "packages/ops_telemetry/src/main.isr"
+docs = "packages/ops_telemetry/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "otel_exporter"
@@ -789,7 +821,11 @@ defects = "none-known"
 
 [[package]]
 name = "stream_guard"
-tier = "experimental"
+tier = "stable"
+test = "packages/stream_guard/src/main.isr"
+docs = "packages/stream_guard/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "structured_log"
@@ -847,7 +883,11 @@ used_by = "examples/security_gateway_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "worker_scheduler"
-tier = "experimental"
+tier = "stable"
+test = "packages/worker_scheduler/test_worker_scheduler.isr"
+docs = "packages/worker_scheduler/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "yaml"

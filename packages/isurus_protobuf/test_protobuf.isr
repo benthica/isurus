@@ -502,5 +502,5 @@ fn main() -> i64
     passed = passed + check_ok(test_hex_round_trip_and_errors(), "hex round-trip & invalid hex errors")
     passed = passed + check_ok(test_proto_schema_descriptor(), "proto3 schema descriptor renderer")
     print(str_format_i64("TOTAL PASSED: ", passed, "/16"))
-    return 0
+    return 16 - passed
 }

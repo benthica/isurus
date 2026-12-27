@@ -51,6 +51,16 @@
 #define SOAK_MAX_WORKERS 128
 
 static volatile sig_atomic_t g_stop = 0;
+static pthread_mutex_t g_workers_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_workers_cv = PTHREAD_COND_INITIALIZER;
+static int g_active_workers = 0;
+
+static void worker_release(void) {
+    pthread_mutex_lock(&g_workers_mu);
+    if (g_active_workers > 0) g_active_workers--;
+    pthread_cond_broadcast(&g_workers_cv);
+    pthread_mutex_unlock(&g_workers_mu);
+}
 
 static void handle_signal(int sig) {
     (void)sig;
@@ -577,6 +587,7 @@ static void* worker_main(void* arg) {
         SSL* ssl = SSL_new(ssl_ctx);
         if (!ssl) {
             close(fd);
+            worker_release();
             return NULL;
         }
         SSL_set_fd(ssl, fd);
@@ -598,6 +609,7 @@ static void* worker_main(void* arg) {
     }
 #endif
     close(fd);
+    worker_release();
     return NULL;
 }
 
@@ -727,13 +739,28 @@ int main(int argc, char** argv) {
 #ifdef ISURUS_TLS_ENABLE_OPENSSL
         ctx->ssl_ctx = ssl_ctx;
 #endif
+        pthread_mutex_lock(&g_workers_mu);
+        if (g_active_workers >= SOAK_MAX_WORKERS) {
+            pthread_mutex_unlock(&g_workers_mu);
+            free(ctx);
+            close(cfd);
+            continue;
+        }
+        g_active_workers++;
+        pthread_mutex_unlock(&g_workers_mu);
         pthread_t th;
         if (pthread_create(&th, &attr, worker_main, ctx) != 0) {
+            worker_release();
             free(ctx);
             close(cfd);
         }
     }
 
+    pthread_mutex_lock(&g_workers_mu);
+    while (g_active_workers > 0) {
+        pthread_cond_wait(&g_workers_cv, &g_workers_mu);
+    }
+    pthread_mutex_unlock(&g_workers_mu);
     pthread_attr_destroy(&attr);
     close(listen_fd);
 #ifdef ISURUS_TLS_ENABLE_OPENSSL

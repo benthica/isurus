@@ -109,6 +109,7 @@ fn wasm_ret(ty: &Type) -> Vec<ValType> {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 struct LocalInfo {
     index: u32,
     ty: ValType,
@@ -131,6 +132,7 @@ struct StructLayout {
 }
 
 /// Dual binary + WAT function body emitter.
+#[allow(dead_code)]
 struct BodyBuilder {
     code: Vec<u8>,
     wat: Vec<String>,
@@ -338,6 +340,7 @@ impl BodyBuilder {
     }
 }
 
+#[allow(dead_code)]
 struct CompiledFunc {
     name: String,
     type_idx: u32,
@@ -1628,6 +1631,7 @@ pub fn emit_wat(module: &Module, target: WasmTarget) -> Result<String, String> {
 }
 
 
+#[allow(dead_code)]
 fn wit_type(ty: &Type) -> String {
     match ty {
         Type::I64 => "s64".to_string(),
@@ -1646,6 +1650,7 @@ fn wit_type(ty: &Type) -> String {
     }
 }
 
+#[allow(dead_code)]
 fn to_kebab(name: &str) -> String {
     name.replace('_', "-").to_ascii_lowercase()
 }
@@ -1653,6 +1658,7 @@ fn to_kebab(name: &str) -> String {
 /// Emits a WASI Preview 2 (`wasi@0.2.0`) Component Model `.wit` world definition
 /// mapping declared Isurus `uses [...]` capabilities to standard WASI 0.2 interfaces
 /// and exporting all `pub fn` entrypoints.
+#[allow(dead_code)]
 pub fn emit_wasi_p2_wit(module: &Module) -> String {
     let pkg_name = to_kebab(&module.name);
     let mut caps: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();

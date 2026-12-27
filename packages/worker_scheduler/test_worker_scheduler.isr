@@ -1,8 +1,8 @@
 mod test_worker_scheduler
 
-import worker_scheduler
+import lib
 
-test test_backpressure_and_shutdown() -> bool
+pub fn test_backpressure_and_shutdown() -> bool
     uses []
 {
     let cfg: SchedulerConfig = default_config(2, 2)
@@ -37,7 +37,7 @@ test test_backpressure_and_shutdown() -> bool
     return true
 }
 
-test test_min_deadline_propagation() -> bool
+pub fn test_min_deadline_propagation() -> bool
     uses []
 {
     assert(min_deadline(0, 0) == 0)

@@ -1,4 +1,4 @@
-# Isurus Internal Security & Readiness Audit Report (v3.4.0+ `main`)
+# Isurus Internal Security & Readiness Audit Report (v3.5.0)
 
 ## Executive Summary
 This document records all security invariants, sanitizer runs, fuzzing coverage, and hardening controls verified directly in the `benthica/isurus` repository prior to external 3rd-party cryptographic & runtime sign-off.

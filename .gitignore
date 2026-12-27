@@ -1,11 +1,73 @@
+# Rust / compiler build outputs
 /target/
 /bench/out/
 *.out
 *.c.gen
-.DS_Store
-.isr/
+*.keep.c
+*.isr.c
 
+# C99 / native / WASM artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.dSYM/
+*.wasm
+!docs/assets/check.wasm
+
+# Fuzzing, sanitizers & coverage
+*.profraw
+*.profdata
+crash-*
+leak-*
+timeout-*
+oom-*
+/fuzz/corpus/
+
+# Isurus runtime cache, traces & soak outputs
+.isr/
+.isurus-cache/
+*.ytrace
+soak_*.log
+soak_*.json
+/soak_results/
+
+# Local secrets & signing keys
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# Editors & Node / Tree-sitter
 /editors/vscode/node_modules/
 /editors/vscode/*.vsix
+/editors/vscode/out/
+/editors/tree-sitter-isurus/node_modules/
+/editors/tree-sitter-isurus/build/
+/editors/tree-sitter-isurus/src/
+
+# Docs / GitHub Pages (Jekyll)
+/docs/_site/
+/docs/.sass-cache/
+/docs/.jekyll-cache/
+/docs/.jekyll-metadata
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# OS & IDE metadata
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/

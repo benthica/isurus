@@ -422,6 +422,21 @@ fn manifest_ur_toml_check_run_fuzz_policy_and_init() {
         .expect("check initialized project");
     assert!(init_chk.status.success());
     let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    // isurus new --template backend scaffolds a valid least-privilege HTTP backend
+    let be_dir = std::env::temp_dir().join(format!("isurus_backend_init_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&be_dir);
+    let be_init = Command::new(isurus_bin())
+        .args(["new", "--template", "backend", be_dir.to_str().unwrap()])
+        .output()
+        .expect("isurus new --template backend");
+    assert!(be_init.status.success(), "{}", String::from_utf8_lossy(&be_init.stderr));
+    let be_chk = Command::new(isurus_bin())
+        .args(["check", "--manifest", be_dir.join("isurus.toml").to_str().unwrap()])
+        .output()
+        .expect("check backend initialized project");
+    assert!(be_chk.status.success(), "{}", String::from_utf8_lossy(&be_chk.stderr));
+    let _ = std::fs::remove_dir_all(&be_dir);
 }
 
 #[test]
@@ -1820,7 +1835,7 @@ pub fn main() uses [IO] {
 
     // Verify #line source map emitted
     let emitted = Command::new(isurus_bin())
-        .args(["emit-c", src.to_str().unwrap()])
+        .args(["emit-c", "--debug", src.to_str().unwrap()])
         .output()
         .expect("isurus emit-c gp");
     assert!(emitted.status.success());
