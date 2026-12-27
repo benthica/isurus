@@ -19,6 +19,10 @@ cat > "${OUT_DIR}/strict_check.c" <<'EOF'
 #include "isurus_pg_wire.h"
 #include "isurus_tls_transport.h"
 #include "isurus_tls_server_live.h"
+#include "isurus_nats_wire.h"
+#include "isurus_s3_sigv4.h"
+#include "isurus_redis_client.h"
+#include "isurus_log_otel.h"
 int main(void) {
     (void)isurus_sandbox_probe();
     return 0;

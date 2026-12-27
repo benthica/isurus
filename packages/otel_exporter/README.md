@@ -32,3 +32,7 @@ isurus check
 isurus audit
 isurus test
 ```
+
+## Capabilities
+
+Requires `Net.Http` (`allow = ["Net.Http"]`) for live OTLP HTTP export; batching and JSON payload builders are pure.

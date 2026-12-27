@@ -25,6 +25,22 @@ hash = "fnv1a64:d770beee52cc10e5"
 capabilities = []
 
 [[dependency]]
+name = "isurus_otel_otlp"
+path = "../../packages/isurus_otel_otlp/lib.isr"
+version = "0.1.0"
+checksum = "sha256:ccc405882888d2b4e86e9912041a9f831ab710b8cd0b9af48af4627fddde33cb"
+hash = "fnv1a64:f8ea33da2f85bbd0"
+capabilities = []
+
+[[dependency]]
+name = "otel_exporter"
+path = "../../packages/otel_exporter/lib.isr"
+version = "0.1.0"
+checksum = "sha256:a435efad697c956f02d63c81e6d0f25cadc49f5ce4347970b472db8a8a402c69"
+hash = "fnv1a64:e2c785db2e5ec73a"
+capabilities = ["Net.Http"]
+
+[[dependency]]
 name = "otel_trace"
 path = "../../packages/otel_trace/lib.isr"
 version = "0.1.0"
@@ -46,4 +62,20 @@ path = "../../packages/redis_cache/lib.isr"
 version = "0.1.0"
 checksum = "sha256:c6270da8ceff082b0ca6c9ef2bd9012c3213b16475220c536f33f27e5e8bf908"
 hash = "fnv1a64:805ee1a21441aa10"
+capabilities = []
+
+[[dependency]]
+name = "redis_client"
+path = "../../packages/redis_client/redis_client.isr"
+version = "0.1.0"
+checksum = "sha256:e92f245c473e824a7195bf64dcce69d85766b644ca4ebc770f2af29dabc0a939"
+hash = "fnv1a64:1d0c71aad9dd8ce7"
+capabilities = []
+
+[[dependency]]
+name = "redis_resp3"
+path = "../../packages/redis_resp3/redis_resp3.isr"
+version = "0.1.0"
+checksum = "sha256:9a494d49b569e51e070c88dfa1abddd37efc5b9fe9b2668f6c07d4302d89c324"
+hash = "fnv1a64:9200d7b590a23a00"
 capabilities = []
