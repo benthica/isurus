@@ -34,6 +34,7 @@ DEFAULT_CRANELIFT = str(
     / "release"
     / ("isurus-cranelift.exe" if os.name == "nt" else "isurus-cranelift")
 )
+# Kept separate from bench/workloads, whose long string programs the JIT cannot finish in CI.
 DEFAULT_WORKLOADS = ["hello", "collatz", "dot2d", "str_concat", "str_len"]
 
 
@@ -73,7 +74,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Compare C99 vs Cranelift/auto backends.")
     p.add_argument("--isurus", default=DEFAULT_ISURUS)
     p.add_argument("--cranelift", default=DEFAULT_CRANELIFT)
-    p.add_argument("--src-dir", default=str(REPO_ROOT / "bench" / "workloads"))
+    p.add_argument("--src-dir", default=str(REPO_ROOT / "bench" / "backend_workloads"))
     p.add_argument("--workloads", nargs="+", default=DEFAULT_WORKLOADS)
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--timeout", type=int, default=120)
