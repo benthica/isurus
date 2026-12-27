@@ -10,6 +10,10 @@ http_problem = "../../packages/http_problem/lib.isr"
 rate_limit = "../../packages/rate_limit/lib.isr"
 db_tx = "../../packages/db_tx/lib.isr"
 redis_cache = "../../packages/redis_cache/lib.isr"
+redis_client = "../../packages/redis_client/redis_client.isr"
+redis_resp3 = "../../packages/redis_resp3/redis_resp3.isr"
+otel_exporter = "../../packages/otel_exporter/lib.isr"
+isurus_otel_otlp = "../../packages/isurus_otel_otlp/lib.isr"
 
 [policy]
 allow = []

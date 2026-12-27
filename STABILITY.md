@@ -36,7 +36,7 @@ The index also records selected non-package surfaces. Raft, Kafka, and QUIC/HTTP
 
 This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 
-### Stable (38)
+### Stable (42)
 
 - `api_key_policy` — test `packages/api_key_policy/test_api_key_policy.isr`; documented in `packages/api_key_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `auth_claims` — test `packages/auth_claims/test_auth_claims.isr`; documented in `packages/auth_claims/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
@@ -59,15 +59,19 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `http_router` — test `packages/http_router/test_http_router.isr`; documented in `packages/http_router/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `idempotency_store` — test `packages/idempotency_store/test_idempotency_store.isr`; documented in `packages/idempotency_store/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `ip_cidr` — test `packages/ip_cidr/test_ip_cidr.isr`; documented in `packages/ip_cidr/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
+- `isurus_otel_otlp` — test `packages/isurus_otel_otlp/test_otel_otlp.isr`; documented in `packages/isurus_otel_otlp/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `jsonrpc` — test `packages/jsonrpc/test_jsonrpc.isr`; documented in `packages/jsonrpc/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 - `jwt_policy` — test `packages/jwt_policy/test_jwt_policy.isr`; documented in `packages/jwt_policy/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
 - `md` — test `packages/md/test_md.isr`; documented in `packages/md/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 - `oauth_scope` — test `packages/oauth_scope/test_oauth_scope.isr`; documented in `packages/oauth_scope/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
 - `obs_log` — test `packages/obs_log/test_obs_log.isr`; documented in `packages/obs_log/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
+- `otel_exporter` — test `packages/otel_exporter/test_otel_exporter.isr`; documented in `packages/otel_exporter/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `otel_trace` — test `packages/otel_trace/test_otel_trace.isr`; documented in `packages/otel_trace/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `password_policy` — test `packages/password_policy/test_password_policy.isr`; documented in `packages/password_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `rate_limit` — test `packages/rate_limit/test_rate_limit.isr`; documented in `packages/rate_limit/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `redis_cache` — test `packages/redis_cache/test_redis_cache.isr`; documented in `packages/redis_cache/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
+- `redis_client` — test `packages/redis_client/test_redis_client.isr`; documented in `packages/redis_client/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
+- `redis_resp3` — test `packages/redis_resp3/test_redis_resp3.isr`; documented in `packages/redis_resp3/README.md`; used by `examples/api_gateway_kit/isurus.toml`; defects: none-known.
 - `retry_budget` — test `packages/retry_budget/test_retry_budget.isr`; documented in `packages/retry_budget/README.md`; used by `examples/api_web_edge_kit/isurus.toml`; defects: none-known.
 - `sql_builder` — test `packages/sql_builder/test_sql_builder.isr`; documented in `packages/sql_builder/README.md`; used by `examples/backend_stack_kit/isurus.toml`; defects: none-known.
 - `sql_guard` — test `packages/sql_guard/test_sql_guard.isr`; documented in `packages/sql_guard/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -77,7 +81,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `webhook_sig` — test `packages/webhook_sig/test_webhook_sig.isr`; documented in `packages/webhook_sig/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (77)
+### Experimental (73)
 
 - `audit_event` — experimental; promotion evidence is incomplete.
 - `content_negotiation` — experimental; promotion evidence is incomplete.
@@ -117,7 +121,6 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `isurus_oauth2_oidc` — experimental; promotion evidence is incomplete.
 - `isurus_observability` — experimental; promotion evidence is incomplete.
 - `isurus_orm` — experimental; promotion evidence is incomplete.
-- `isurus_otel_otlp` — experimental; promotion evidence is incomplete.
 - `isurus_pqc_fips` — experimental; promotion evidence is incomplete.
 - `isurus_protobuf` — experimental; promotion evidence is incomplete.
 - `isurus_sql_migrate` — experimental; promotion evidence is incomplete.
@@ -140,12 +143,9 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `openapi` — experimental; promotion evidence is incomplete.
 - `openapi_spec` — experimental; promotion evidence is incomplete.
 - `ops_telemetry` — experimental; promotion evidence is incomplete.
-- `otel_exporter` — experimental; promotion evidence is incomplete.
 - `pagination` — experimental; promotion evidence is incomplete.
 - `path_traversal_guard` — experimental; promotion evidence is incomplete.
 - `rate_limit_key` — experimental; promotion evidence is incomplete.
-- `redis_client` — experimental; promotion evidence is incomplete.
-- `redis_resp3` — experimental; promotion evidence is incomplete.
 - `s3_client` — experimental; promotion evidence is incomplete.
 - `sbom_manifest` — experimental; promotion evidence is incomplete.
 - `secrets_env_guard` — experimental; promotion evidence is incomplete.

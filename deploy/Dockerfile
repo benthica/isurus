@@ -10,7 +10,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY runtime ./runtime
-COPY stdlib ./stdlib
+COPY packages ./packages
 COPY examples ./examples
 
 ARG APP_SRC=examples/production_service/server.isr

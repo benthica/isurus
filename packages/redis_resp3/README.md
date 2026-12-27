@@ -11,7 +11,7 @@ allow = []
 
 All functions are **pure** and require **zero** capabilities (no filesystem, network, process, environment, or FFI access).
 
-## Features
+## API
 
 - **Frame Classification**: `resp3_classify` identifies RESP3-specific prefixes (`_` Null, `#` Boolean, `,` Double, `(` BigNumber, `>` Push, `%` Map, `~` Set, `=` Verbatim) as well as shared RESP2/RESP3 types (`+`, `-`, `:`, `$`, `*`, `!`).
 - **Encode / Decode Helpers**:

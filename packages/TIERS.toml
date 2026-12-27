@@ -316,7 +316,11 @@ tier = "experimental"
 
 [[package]]
 name = "isurus_otel_otlp"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_otel_otlp/test_otel_otlp.isr"
+docs = "packages/isurus_otel_otlp/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_pqc_fips"
@@ -447,7 +451,11 @@ tier = "experimental"
 
 [[package]]
 name = "otel_exporter"
-tier = "experimental"
+tier = "stable"
+test = "packages/otel_exporter/test_otel_exporter.isr"
+docs = "packages/otel_exporter/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "otel_trace"
@@ -493,11 +501,19 @@ used_by = "examples/api_gateway_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "redis_client"
-tier = "experimental"
+tier = "stable"
+test = "packages/redis_client/test_redis_client.isr"
+docs = "packages/redis_client/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "redis_resp3"
-tier = "experimental"
+tier = "stable"
+test = "packages/redis_resp3/test_redis_resp3.isr"
+docs = "packages/redis_resp3/README.md"
+used_by = "examples/api_gateway_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "retry_budget"
