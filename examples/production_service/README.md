@@ -78,6 +78,26 @@ PGHOST=127.0.0.1 PGPORT=5432 PGUSER=isurus PGDATABASE=prod_service PGPASSWORD=is
   --report-csv soak_pg_24h.csv --report-json soak_pg_24h.json
 ```
 
+### Kubernetes staging soak (24h)
+
+Deploy the compiled `server.isr` in its application image by digest. Set `BIND_HOST=0.0.0.0` and configure PostgreSQL with `schema.sql` in a dedicated staging database. The workload creates, updates, and deletes tasks. Keep the staging Service on a fixed set of replicas for the run and configure its readiness probe to use `/readyz`.
+
+Run from a host with network access to the Service over HTTP, the staging Prometheus API, and `kubectl` access to list pods in the namespace. Prometheus must scrape cAdvisor `container_memory_rss` with `namespace`, `pod`, and `container` labels for this cluster. Use the Service's pod selector and the digest and full source commit from the application image build.
+
+```bash
+python3 examples/production_service/staging_soak.py \
+  --context staging --namespace isurus-staging --selector app=prod-service \
+  --container prod-service --replicas 3 \
+  --image "$STAGING_IMAGE_REF" --commit "$STAGING_BUILD_COMMIT" \
+  --host prod-service.isurus-staging.svc.cluster.local --port 8080 \
+  --prometheus http://prometheus.monitoring.svc.cluster.local:9090 \
+  --report-dir soak-staging-24h
+```
+
+The default run uses 16 clients for 86,400 seconds with a 60-second warmup and 60-second samples. It requires PostgreSQL readiness before sending traffic and checks for the expected ready replicas, stable pod UIDs, stable application container restart counts and image IDs, and fresh application-container RSS for every selected pod. The default thresholds are an error rate of 0.01%, p99 latency of 25 ms, and up to 32 MiB of per-pod application RSS growth from the first post-warmup sample. Interruptions, missing telemetry, and pod changes fail the run. Use `--duration 20 --warmup 4 --sample-interval 2 --concurrency 8` for a staging preflight.
+
+The new report directory contains `staging.json` (target, expected image and source commit, replica count, and thresholds), `soak.json` (verdict, failure reasons, latency, and throughput), `soak.csv` (request time series), and `pods.csv` (sampled pod UIDs, runtime image IDs, restart counts, and RSS in KiB). Review `soak.json` together with `pods.csv` when recording the 24-hour result.
+
 ### Measured Smoke Soak Baseline
 
 Measured on Linux x86_64 (kernel 6.12, `--release --os-sandbox-strict`, 4 server workers, 8 concurrent keep-alive clients, 20s mixed CRUD):

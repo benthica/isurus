@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 
 def find_free_port() -> int:
@@ -224,6 +224,7 @@ def worker_loop(
     port: int,
     stop_evt: threading.Event,
     stats: SoakStats,
+    expected_mode: str | None,
 ) -> None:
     conn = http.client.HTTPConnection(host, port, timeout=5.0)
     seq = 0
@@ -234,8 +235,11 @@ def worker_loop(
             if seq % 10 == 1:
                 st, _, _, ms = http_request(conn, "GET", "/healthz")
                 stats.record(ms, st == 200, f"GET /healthz -> {st}")
-                st, _, _, ms = http_request(conn, "GET", "/readyz")
-                stats.record(ms, st == 200, f"GET /readyz -> {st}")
+                st, body, _, ms = http_request(conn, "GET", "/readyz")
+                ready = st == 200 and (
+                    expected_mode is None or json.loads(body).get("mode") == expected_mode
+                )
+                stats.record(ms, ready, f"GET /readyz -> {st}, expected mode={expected_mode}")
 
             # 2. Create task
             prio = ((worker_id + seq) % 5) + 1
@@ -299,23 +303,25 @@ def worker_loop(
         pass
 
 
-def wait_healthy(host: str, port: int, proc: subprocess.Popen[Any] | None, timeout_s: float = 15.0) -> None:
+def wait_healthy(host: str, port: int, proc: subprocess.Popen[Any] | None,
+                 timeout_s: float = 15.0, *, expected_mode: str | None = None) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(f"server exited early with code {proc.returncode}")
         try:
             conn = http.client.HTTPConnection(host, port, timeout=1.0)
-            conn.request("GET", "/healthz")
-            resp = conn.getresponse()
-            resp.read()
-            conn.close()
-            if resp.status == 200:
+            try:
+                status, body, _, _ = http_request(conn, "GET", "/readyz" if expected_mode else "/healthz")
+            finally:
+                conn.close()
+            if status == 200 and (expected_mode is None or json.loads(body).get("mode") == expected_mode):
                 return
         except Exception:
             pass
         time.sleep(0.05)
-    raise RuntimeError(f"server did not become healthy on {host}:{port} within {timeout_s}s")
+    mode = f" in {expected_mode} mode" if expected_mode else ""
+    raise RuntimeError(f"server did not become healthy{mode} on {host}:{port} within {timeout_s}s")
 
 
 def linear_slope_per_hour(points: list[tuple[float, float]]) -> float:
@@ -333,7 +339,12 @@ def linear_slope_per_hour(points: list[tuple[float, float]]) -> float:
     return round(slope_per_sec * 3600.0, 2)
 
 
-def main() -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    expected_mode: str | None = None,
+    sample_cluster: Callable[[float], None] | None = None,
+) -> int:
     ap = argparse.ArgumentParser(description="Isurus Production Service 24h Soak Test Harness")
     ap.add_argument("--binary", help="Path to compiled prod_service binary to spawn")
     ap.add_argument("--host", default="127.0.0.1", help="Target host (default: 127.0.0.1)")
@@ -351,7 +362,7 @@ def main() -> int:
     ap.add_argument("--no-require-seccomp", action="store_true", help="Do not fail if Linux Seccomp != 2")
     ap.add_argument("--report-csv", help="Write time-series CSV samples to this path")
     ap.add_argument("--report-json", help="Write structured JSON report to this path")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     proc: subprocess.Popen[Any] | None = None
     target_pid = args.pid
@@ -388,8 +399,16 @@ def main() -> int:
     stats = SoakStats()
     threads: list[threading.Thread] = []
 
+    failures: list[str] = []
     try:
-        wait_healthy(args.host, port, proc)
+        try:
+            wait_healthy(args.host, port, proc, expected_mode=expected_mode)
+            if sample_cluster and not stop_evt.is_set():
+                sample_cluster(0.0)
+        except RuntimeError as exc:
+            if not sample_cluster:
+                raise
+            failures.append(str(exc))
         init_metrics = read_proc_metrics(target_pid) if target_pid else {}
         seccomp_mode = init_metrics.get("seccomp")
 
@@ -399,25 +418,24 @@ def main() -> int:
             f"seccomp={seccomp_mode}"
         )
 
-        for wid in range(args.concurrency):
-            t = threading.Thread(
-                target=worker_loop,
-                args=(wid, args.host, port, stop_evt, stats),
-                daemon=True,
-            )
-            t.start()
-            threads.append(t)
+        if not failures and not stop_evt.is_set():
+            for wid in range(args.concurrency):
+                t = threading.Thread(
+                    target=worker_loop,
+                    args=(wid, args.host, port, stop_evt, stats, expected_mode),
+                    daemon=True,
+                )
+                t.start()
+                threads.append(t)
 
         t_start = time.monotonic()
         last_sample = t_start
 
-        while not stop_evt.is_set():
-            now = time.monotonic()
-            elapsed = now - t_start
-            if elapsed >= args.duration:
+        while not failures and not stop_evt.is_set():
+            next_sample = min(last_sample + args.sample_interval, t_start + args.duration)
+            sleep_for = max(0.0, next_sample - time.monotonic())
+            if stop_evt.wait(sleep_for):
                 break
-            sleep_for = min(args.sample_interval, max(0.05, args.duration - elapsed))
-            time.sleep(sleep_for)
             now = time.monotonic()
             elapsed = now - t_start
             dt = max(0.001, now - last_sample)
@@ -448,12 +466,22 @@ def main() -> int:
                 f"p50={row['p50_ms']:5.2f}ms p95={row['p95_ms']:5.2f}ms p99={row['p99_ms']:5.2f}ms | "
                 f"rss={row['rss_kib']}KiB | fds={row['open_fds']}"
             )
+            if sample_cluster:
+                try:
+                    sample_cluster(elapsed)
+                except RuntimeError as exc:
+                    failures.append(str(exc))
+            if elapsed >= args.duration:
+                break
 
+        traffic_duration = time.monotonic() - t_start if threads else 0.0
+        if stop_evt.is_set() or traffic_duration < args.duration:
+            failures.append("requested soak duration did not complete")
         stop_evt.set()
         for t in threads:
             t.join(timeout=5.0)
 
-        actual_duration = max(0.001, time.monotonic() - t_start)
+        actual_duration = max(0.001, traffic_duration)
         final = stats.final_summary()
         avg_rps = round(final["total_reqs"] / actual_duration, 1)
 
@@ -476,12 +504,12 @@ def main() -> int:
         fd_max = max(fd_vals) if fd_vals else None
         fd_growth = (fd_max - fd_start) if (fd_start is not None and fd_max is not None) else None
 
-        failures: list[str] = []
         if final["total_reqs"] == 0:
             failures.append("zero requests completed")
-        if final["error_rate"] > args.max_error_rate:
+        if final["total_errors"] > args.max_error_rate * final["total_reqs"]:
+            raw_error_rate = final["total_errors"] / final["total_reqs"]
             failures.append(
-                f"error_rate {final['error_rate']:.6f} > {args.max_error_rate}"
+                f"error_rate {raw_error_rate:.8g} > {args.max_error_rate}"
             )
         if final["order_failures"] > 0:
             failures.append(f"Ord sort verification failed {final['order_failures']} times")
@@ -503,7 +531,8 @@ def main() -> int:
             "passed": len(failures) == 0,
             "failures": failures,
             "config": {
-                "duration_s": round(actual_duration, 2),
+                "duration_s": round(traffic_duration, 2),
+                "requested_duration_s": args.duration,
                 "warmup_s": args.warmup,
                 "concurrency": args.concurrency,
                 "workers": args.workers,
