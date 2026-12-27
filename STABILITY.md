@@ -77,7 +77,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `webhook_sig` — test `packages/webhook_sig/test_webhook_sig.isr`; documented in `packages/webhook_sig/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (75)
+### Experimental (76)
 
 - `audit_event` — experimental; promotion evidence is incomplete.
 - `content_negotiation` — experimental; promotion evidence is incomplete.
@@ -136,6 +136,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `micro_mind` — experimental; promotion evidence is incomplete.
 - `mime_sniff` — experimental; promotion evidence is incomplete.
 - `multipart` — experimental; promotion evidence is incomplete.
+- `nats_client` — experimental; promotion evidence is incomplete.
 - `openapi` — experimental; promotion evidence is incomplete.
 - `openapi_spec` — experimental; promotion evidence is incomplete.
 - `ops_telemetry` — experimental; promotion evidence is incomplete.

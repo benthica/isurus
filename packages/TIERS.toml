@@ -415,6 +415,10 @@ name = "multipart"
 tier = "experimental"
 
 [[package]]
+name = "nats_client"
+tier = "experimental"
+
+[[package]]
 name = "oauth_scope"
 tier = "stable"
 test = "packages/oauth_scope/test_oauth_scope.isr"
