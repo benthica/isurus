@@ -55,6 +55,11 @@
         {
           "name": "comment.line.double-slash.isurus",
           "match": "//.*$"
+        },
+        {
+          "name": "comment.block.isurus",
+          "begin": "/\\*",
+          "end": "\\*/"
         }
       ]
     },
@@ -337,11 +342,11 @@
       "patterns": [
         {
           "name": "keyword.control.isurus",
-          "match": "\\b(if|else|while|for|in|match|scope|spawn|return|continue|break)\\b"
+          "match": "\\b(if|else|while|for|in|match|scope|spawn|async|await|return|continue|break)\\b"
         },
         {
           "name": "keyword.declaration.isurus",
-          "match": "\\b(mod|import|pub|struct|enum|fn|let|mut|linear|extern|trait|impl)\\b"
+          "match": "\\b(mod|import|pub|const|macro|struct|enum|fn|let|mut|linear|extern|opaque|trait|impl|test|mock)\\b"
         },
         {
           "name": "keyword.other.isurus",

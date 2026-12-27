@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-isurus",
-  "version": "0.1.0",
+  "version": "3.4.0",
   "description": "Tree-sitter grammar starter for the Isurus programming language (.isr)",
   "license": "MIT",
   "main": "bindings/node",
