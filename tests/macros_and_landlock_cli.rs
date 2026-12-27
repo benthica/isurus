@@ -167,13 +167,16 @@ pub fn main() uses [IO] {
     assert!(emit.status.success(), "stderr:\n{}", stderr_norm(&emit));
     let c_code = stdout_norm(&emit);
     let main_body = c_code.split("int main(int argc, char** argv)").nth(1).expect("missing main");
-    let ll_pos = main_body
-        .find("isurus_sandbox_apply_landlock(")
-        .expect("missing landlock call in main");
-    let sc_pos = main_body
-        .find("isurus_sandbox_apply_seccomp(")
-        .expect("missing seccomp call in main");
-    assert!(ll_pos < sc_pos, "Landlock must be applied before seccomp");
+    assert!(
+        main_body.contains("isurus_sandbox_apply(ISURUS_SANDBOX_ALLOW_NONE, isurus_sb_ro, (size_t)1u, isurus_sb_rw, (size_t)1u, 0)"),
+        "missing unified cross-OS sandbox apply call in main:\n{}",
+        main_body
+    );
+    // Verify Linux path inside embedded header still applies Landlock before seccomp.
+    let apply_body = c_code.split("static inline int isurus_sandbox_apply(").nth(1).expect("missing isurus_sandbox_apply");
+    let ll_pos = apply_body.find("isurus_sandbox_apply_landlock(").expect("missing landlock call in isurus_sandbox_apply");
+    let sc_pos = apply_body.find("isurus_sandbox_apply_seccomp(").expect("missing seccomp call in isurus_sandbox_apply");
+    assert!(ll_pos < sc_pos, "Landlock must be applied before seccomp on Linux");
 
     // Verify advisory run works cleanly with --sandbox-ro and --sandbox-rw.
     let run = tc.run_args(&[

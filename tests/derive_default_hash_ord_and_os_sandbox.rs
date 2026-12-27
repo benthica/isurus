@@ -202,8 +202,11 @@ fn main() uses [FFI] {
     assert!(out_ffi.status.success(), "stderr:\n{}", stderr_norm(&out_ffi));
     let c_ffi = stdout_norm(&out_ffi);
     assert!(c_ffi.contains("ISURUS_OS_SANDBOX_H"), "missing sandbox header");
+    assert!(c_ffi.contains("sandbox_init_with_parameters"), "missing macOS Seatbelt backend");
+    assert!(c_ffi.contains("CreateJobObjectA"), "missing Windows Job Object backend");
+    assert!(c_ffi.contains("SetProcessMitigationPolicy"), "missing Windows mitigation backend");
     assert!(
-        c_ffi.contains("isurus_sandbox_apply_seccomp(ISURUS_SANDBOX_ALLOW_NONE, 1)"),
+        c_ffi.contains("isurus_sandbox_apply(ISURUS_SANDBOX_ALLOW_NONE, (const char* const*)NULL, (size_t)0u, (const char* const*)NULL, (size_t)0u, 1)"),
         "expected ALLOW_NONE for FFI-only main, got:\n{}",
         c_ffi.lines().filter(|l| l.contains("isurus_sandbox")).collect::<Vec<_>>().join("\n")
     );
@@ -219,7 +222,7 @@ fn main() uses [Net, Proc] {
     assert!(out_np.status.success(), "stderr:\n{}", stderr_norm(&out_np));
     let c_np = stdout_norm(&out_np);
     assert!(
-        c_np.contains("isurus_sandbox_apply_seccomp(ISURUS_SANDBOX_ALLOW_NET | ISURUS_SANDBOX_ALLOW_PROC, 0)"),
+        c_np.contains("isurus_sandbox_apply(ISURUS_SANDBOX_ALLOW_NET | ISURUS_SANDBOX_ALLOW_PROC, (const char* const*)NULL, (size_t)0u, (const char* const*)NULL, (size_t)0u, 0)"),
         "expected ALLOW_NET | ALLOW_PROC, got:\n{}",
         c_np.lines().filter(|l| l.contains("isurus_sandbox")).collect::<Vec<_>>().join("\n")
     );

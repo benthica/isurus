@@ -183,7 +183,7 @@ pub fn emit_with_hook_all_options(
         ""
     };
     let gnu_prefix = if os_sandbox.is_active() {
-        "#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n"
+        "#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)\n#define _DARWIN_C_SOURCE\n#endif\n"
     } else {
         ""
     };
@@ -5367,42 +5367,6 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                 ));
                 if self.os_sandbox.is_active() {
                     let strict_int = if self.os_sandbox.mode == OsSandboxMode::Strict { 1 } else { 0 };
-                    if !self.os_sandbox.ro_paths.is_empty() || !self.os_sandbox.rw_paths.is_empty() {
-                        self.out.push_str("  {\n");
-                        let (ro_arg, ro_len) = if self.os_sandbox.ro_paths.is_empty() {
-                            ("(const char* const*)NULL".to_string(), 0usize)
-                        } else {
-                            let elems: Vec<String> = self
-                                .os_sandbox
-                                .ro_paths
-                                .iter()
-                                .map(|p| format!("\"{}\"", c_escape(p)))
-                                .collect();
-                            self.out.push_str(&format!(
-                                "    const char* isurus_ll_ro[] = {{ {} }};\n",
-                                elems.join(", ")
-                            ));
-                            ("isurus_ll_ro".to_string(), elems.len())
-                        };
-                        let (rw_arg, rw_len) = if self.os_sandbox.rw_paths.is_empty() {
-                            ("(const char* const*)NULL".to_string(), 0usize)
-                        } else {
-                            let elems: Vec<String> = self
-                                .os_sandbox
-                                .rw_paths
-                                .iter()
-                                .map(|p| format!("\"{}\"", c_escape(p)))
-                                .collect();
-                            self.out.push_str(&format!(
-                                "    const char* isurus_ll_rw[] = {{ {} }};\n",
-                                elems.join(", ")
-                            ));
-                            ("isurus_ll_rw".to_string(), elems.len())
-                        };
-                        self.out.push_str(&format!(
-                            "    int isurus_ll_rc = isurus_sandbox_apply_landlock({ro_arg}, (size_t){ro_len}u, {rw_arg}, (size_t){rw_len}u, {strict_int});\n    if (isurus_ll_rc != ISURUS_SANDBOX_OK && {strict_int}) {{\n      fprintf(stderr, \"isurus: landlock sandbox failed (rc=%d)\\n\", isurus_ll_rc);\n      return 126;\n    }}\n  }}\n"
-                        ));
-                    }
                     let mut mask_parts: Vec<&'static str> = Vec::new();
                     for cap in &f.uses {
                         match cap.as_str() {
@@ -5428,8 +5392,39 @@ r#"static inline isurus_str isurus_stdlib_str_join(isurus_vec_str parts, isurus_
                     } else {
                         mask_parts.join(" | ")
                     };
+                    self.out.push_str("  {\n");
+                    let (ro_arg, ro_len) = if self.os_sandbox.ro_paths.is_empty() {
+                        ("(const char* const*)NULL".to_string(), 0usize)
+                    } else {
+                        let elems: Vec<String> = self
+                            .os_sandbox
+                            .ro_paths
+                            .iter()
+                            .map(|p| format!("\"{}\"", c_escape(p)))
+                            .collect();
+                        self.out.push_str(&format!(
+                            "    const char* isurus_sb_ro[] = {{ {} }};\n",
+                            elems.join(", ")
+                        ));
+                        ("isurus_sb_ro".to_string(), elems.len())
+                    };
+                    let (rw_arg, rw_len) = if self.os_sandbox.rw_paths.is_empty() {
+                        ("(const char* const*)NULL".to_string(), 0usize)
+                    } else {
+                        let elems: Vec<String> = self
+                            .os_sandbox
+                            .rw_paths
+                            .iter()
+                            .map(|p| format!("\"{}\"", c_escape(p)))
+                            .collect();
+                        self.out.push_str(&format!(
+                            "    const char* isurus_sb_rw[] = {{ {} }};\n",
+                            elems.join(", ")
+                        ));
+                        ("isurus_sb_rw".to_string(), elems.len())
+                    };
                     self.out.push_str(&format!(
-                        "  {{\n    int isurus_sb_rc = isurus_sandbox_apply_seccomp({mask_expr}, {strict_int});\n    if (isurus_sb_rc != ISURUS_SANDBOX_OK && {strict_int}) {{\n      fprintf(stderr, \"isurus: os sandbox failed (rc=%d)\\n\", isurus_sb_rc);\n      return 126;\n    }}\n  }}\n"
+                        "    int isurus_sb_rc = isurus_sandbox_apply({mask_expr}, {ro_arg}, (size_t){ro_len}u, {rw_arg}, (size_t){rw_len}u, {strict_int});\n    if (isurus_sb_rc != ISURUS_SANDBOX_OK && {strict_int}) {{\n      fprintf(stderr, \"isurus: os sandbox failed (rc=%d)\\n\", isurus_sb_rc);\n      return 126;\n    }}\n  }}\n"
                     ));
                 }
             } else {
