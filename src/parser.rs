@@ -3,14 +3,23 @@ use crate::diag::Diagnostic;
 use crate::lexer::{Token, TokenKind};
 
 pub fn parse_module(file: &str, tokens: &[Token]) -> Result<Module, Vec<Diagnostic>> {
-    let expanded = crate::macro_expand::expand_macros(file, tokens)?;
+    parse_module_with_macros(file, tokens, &[]).map(|(m, _)| m)
+}
+
+pub fn parse_module_with_macros(
+    file: &str,
+    tokens: &[Token],
+    imported_macros: &[crate::macro_expand::MacroDef],
+) -> Result<(Module, Vec<crate::macro_expand::MacroDef>), Vec<Diagnostic>> {
+    let (expanded, exported_macros) =
+        crate::macro_expand::expand_macros_with_imports(file, tokens, imported_macros)?;
     let mut module = parse_surface(file, &expanded)?;
     // Constants imported from other modules are resolved later, by the loader.
     let imports = Default::default();
     let complete = module.imports.is_empty();
     let diags = crate::lower::lower_module(file, &mut module, &imports, complete);
     if diags.is_empty() {
-        Ok(module)
+        Ok((module, exported_macros))
     } else {
         Err(diags)
     }

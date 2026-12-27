@@ -1,7 +1,8 @@
-use crate::ast::{EnumDecl, Expr, ExprKind, FStrPart, FnDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
+use crate::ast::{EnumDecl, Expr, ExprKind, FStrPart, FnDecl, ImportDecl, MatchArm, MatchExprArm, Module, Pattern, Stmt, StructDecl, TraitDecl, Type};
 use crate::diag::Diagnostic;
-use crate::lexer;
+use crate::lexer::{self, Token, TokenKind};
 use crate::lockfile::LockedDep;
+use crate::macro_expand::MacroDef;
 use crate::manifest::{DependencySpec, Manifest};
 use crate::parser;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -121,9 +122,10 @@ pub fn collect_module_files(root_path: &str, ctx: Option<&LoadContext>) -> Vec<P
     let mut visiting: Vec<PathBuf> = Vec::new();
     let mut visited: HashSet<PathBuf> = HashSet::new();
     let mut loaded: Vec<(PathBuf, Module)> = Vec::new();
+    let mut exported_macros: HashMap<PathBuf, Vec<MacroDef>> = HashMap::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
 
-    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut diags);
+    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut exported_macros, &mut diags);
     visited.insert(canonical_or_raw(&root));
     let mut out: Vec<PathBuf> = visited
         .into_iter()
@@ -141,9 +143,10 @@ pub fn load_module_dag_with_context(
     let mut visiting: Vec<PathBuf> = Vec::new();
     let mut visited: HashSet<PathBuf> = HashSet::new();
     let mut loaded: Vec<(PathBuf, Module)> = Vec::new();
+    let mut exported_macros: HashMap<PathBuf, Vec<MacroDef>> = HashMap::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
 
-    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut diags);
+    dfs_load(&root, ctx, &mut visiting, &mut visited, &mut loaded, &mut exported_macros, &mut diags);
 
     if !diags.is_empty() {
         return Err(diags);
@@ -448,12 +451,49 @@ fn find_unlocked_manifest_with_deps(base_dir: &Path) -> Option<PathBuf> {
     Some(manifest_path)
 }
 
+fn ident_like_name(kind: &TokenKind) -> Option<String> {
+    match kind {
+        TokenKind::Ident(s) => Some(s.clone()),
+        TokenKind::Ok => Some("Ok".to_string()),
+        TokenKind::Err => Some("Err".to_string()),
+        TokenKind::Some => Some("Some".to_string()),
+        TokenKind::None => Some("None".to_string()),
+        _ => None,
+    }
+}
+
+/// Scans leading `mod <name>` and `import <name>` declarations directly from
+/// a token stream before macro expansion so imported `pub macro` definitions
+/// are loaded prior to expanding the importing file.
+pub fn scan_imports(tokens: &[Token]) -> Vec<ImportDecl> {
+    let mut i = 0usize;
+    if i < tokens.len() && matches!(tokens[i].kind, TokenKind::Mod) {
+        i += 1;
+        if i < tokens.len() && ident_like_name(&tokens[i].kind).is_some() {
+            i += 1;
+        }
+    }
+    let mut imports = Vec::new();
+    while i < tokens.len() && matches!(tokens[i].kind, TokenKind::Import) {
+        let sp = tokens[i].span;
+        i += 1;
+        if let Some(name) = tokens.get(i).and_then(|t| ident_like_name(&t.kind)) {
+            imports.push(ImportDecl { name, span: sp });
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    imports
+}
+
 fn dfs_load(
     path: &Path,
     ctx: Option<&LoadContext>,
     visiting: &mut Vec<PathBuf>,
     visited: &mut HashSet<PathBuf>,
     loaded: &mut Vec<(PathBuf, Module)>,
+    exported_macros: &mut HashMap<PathBuf, Vec<MacroDef>>,
     diags: &mut Vec<Diagnostic>,
 ) {
     let key = canonical_or_raw(path);
@@ -487,19 +527,14 @@ fn dfs_load(
             return;
         }
     };
-    let module = match parser::parse_module(&path_str, &tokens) {
-        Ok(m) => m,
-        Err(mut d) => {
-            diags.append(&mut d);
-            return;
-        }
-    };
+
+    let raw_imports = scan_imports(&tokens);
 
     visiting.push(key.clone());
     let mut dep_keys: Vec<PathBuf> = Vec::new();
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
-    for imp in &module.imports {
+    for imp in &raw_imports {
         let sibling = base_dir.join(format!("{}.isr", imp.name));
         let alias_target = ctx.and_then(|c| c.resolve_alias(path, &imp.name));
         let dep_path = match (sibling.exists(), alias_target) {
@@ -589,9 +624,57 @@ fn dfs_load(
             );
             continue;
         }
-        dfs_load(&dep_path, ctx, visiting, visited, loaded, diags);
+        dfs_load(&dep_path, ctx, visiting, visited, loaded, exported_macros, diags);
         dep_keys.push(dep_key);
     }
+
+    // Gather exported `pub macro` definitions from direct dependencies before
+    // expanding and parsing this module.
+    let mut seen_macros: HashMap<String, (PathBuf, MacroDef)> = HashMap::new();
+    let mut imported_macros: Vec<MacroDef> = Vec::new();
+    for dep_key in &dep_keys {
+        if let Some(dep_macros) = exported_macros.get(dep_key) {
+            for m in dep_macros {
+                match seen_macros.get(&m.name) {
+                    None => {
+                        seen_macros.insert(m.name.clone(), (dep_key.clone(), m.clone()));
+                        imported_macros.push(m.clone());
+                    }
+                    Some((prev_path, prev)) if !prev.equiv(m) => {
+                        diags.push(
+                            Diagnostic::new(
+                                "E263_SYMBOL_CONFLICT",
+                                &path_str,
+                                m.span.line,
+                                m.span.col,
+                                format!(
+                                    "conflicting macro '{}!' exported by '{}' and '{}'",
+                                    m.name,
+                                    prev_path.display(),
+                                    dep_key.display()
+                                ),
+                            )
+                            .with_patch(format!(
+                                "rename macro '{}!' in one of the conflicting modules or keep identical definitions for diamond dependencies",
+                                m.name
+                            )),
+                        );
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+
+    let (mut module, pub_macros) = match parser::parse_module_with_macros(&path_str, &tokens, &imported_macros) {
+        Ok(res) => res,
+        Err(mut d) => {
+            visiting.pop();
+            diags.append(&mut d);
+            return;
+        }
+    };
+    exported_macros.insert(key.clone(), pub_macros);
 
     // Constants are substituted per module, against what that module imports.
     let mut imported = BTreeMap::new();
@@ -608,7 +691,6 @@ fn dfs_load(
             }
         }
     }
-    let mut module = module;
     diags.extend(crate::lower::lower_module(&path_str, &mut module, &imported, true));
 
     visiting.pop();
