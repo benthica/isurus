@@ -1627,6 +1627,109 @@ pub fn emit_wat(module: &Module, target: WasmTarget) -> Result<String, String> {
     Ok(compiler.format_wat())
 }
 
+
+fn wit_type(ty: &Type) -> String {
+    match ty {
+        Type::I64 => "s64".to_string(),
+        Type::U64 => "u64".to_string(),
+        Type::U32 => "u32".to_string(),
+        Type::U8 => "u8".to_string(),
+        Type::F32 => "f32".to_string(),
+        Type::F64 => "f64".to_string(),
+        Type::Bool => "bool".to_string(),
+        Type::Str => "string".to_string(),
+        Type::Vec(inner) => format!("list<{}>", wit_type(inner)),
+        Type::Opt(inner) => format!("option<{}>", wit_type(inner)),
+        Type::Res(ok, err) => format!("result<{}, {}>", wit_type(ok), wit_type(err)),
+        Type::Unit => "unit".to_string(),
+        other => other.display().to_ascii_lowercase().replace('_', "-"),
+    }
+}
+
+fn to_kebab(name: &str) -> String {
+    name.replace('_', "-").to_ascii_lowercase()
+}
+
+/// Emits a WASI Preview 2 (`wasi@0.2.0`) Component Model `.wit` world definition
+/// mapping declared Isurus `uses [...]` capabilities to standard WASI 0.2 interfaces
+/// and exporting all `pub fn` entrypoints.
+pub fn emit_wasi_p2_wit(module: &Module) -> String {
+    let pkg_name = to_kebab(&module.name);
+    let mut caps: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for f in &module.functions {
+        for c in &f.uses {
+            caps.insert(c.as_str());
+        }
+    }
+
+    let mut imports: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
+    for c in &caps {
+        match *c {
+            "IO" => {
+                imports.insert("wasi:cli/stdout@0.2.0");
+                imports.insert("wasi:cli/stderr@0.2.0");
+            }
+            "Clock" => {
+                imports.insert("wasi:clocks/wall-clock@0.2.0");
+                imports.insert("wasi:clocks/monotonic-clock@0.2.0");
+            }
+            "Env" => {
+                imports.insert("wasi:cli/environment@0.2.0");
+            }
+            "Crypto.Rng" => {
+                imports.insert("wasi:random/random@0.2.0");
+            }
+            "FS" | "FS.Read" | "FS.Write" => {
+                imports.insert("wasi:filesystem/types@0.2.0");
+                imports.insert("wasi:filesystem/preopens@0.2.0");
+            }
+            "Net" | "Net.Http" => {
+                imports.insert("wasi:http/outgoing-handler@0.2.0");
+            }
+            "Net.Listen" => {
+                imports.insert("wasi:http/incoming-handler@0.2.0");
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!("package isurus:{}@0.1.0;\n\n", pkg_name));
+    out.push_str(&format!("world {} {{\n", pkg_name));
+    for imp in &imports {
+        out.push_str(&format!("  import {};\n", imp));
+    }
+    if !imports.is_empty() {
+        out.push('\n');
+    }
+    for f in &module.functions {
+        if !f.is_pub {
+            continue;
+        }
+        let params: Vec<String> = f
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", to_kebab(&p.name), wit_type(&p.ty)))
+            .collect();
+        if matches!(f.ret_ty, Type::Unit) {
+            out.push_str(&format!(
+                "  export {}: func({});\n",
+                to_kebab(&f.name),
+                params.join(", ")
+            ));
+        } else {
+            out.push_str(&format!(
+                "  export {}: func({}) -> {};\n",
+                to_kebab(&f.name),
+                params.join(", "),
+                wit_type(&f.ret_ty)
+            ));
+        }
+    }
+    out.push_str("}\n");
+    out
+}
+
 #[cfg(test)]
 mod wave16_wasm_tests {
     use super::*;
@@ -1709,5 +1812,28 @@ pub fn sum_point() -> i64 {
         assert!(wat.contains("(export \"fib\")"));
         assert!(wat.contains("(export \"sum_point\")"));
         assert!(wat.contains("i64.load"));
+    }
+
+    #[test]
+    fn emits_wasi_preview2_wit_world_from_capabilities() {
+        let src = r#"mod edge_worker
+
+pub fn fetch_time(label: str) -> i64 uses [Clock, Net.Http, IO] {
+    return 42
+}
+
+pub fn pure_add(a: i64, b: i64) -> i64 {
+    return a + b
+}
+"#;
+        let m = parse(src);
+        let wit = emit_wasi_p2_wit(&m);
+        assert!(wit.contains("package isurus:edge-worker@0.1.0;"), "{}", wit);
+        assert!(wit.contains("world edge-worker {"), "{}", wit);
+        assert!(wit.contains("import wasi:clocks/wall-clock@0.2.0;"), "{}", wit);
+        assert!(wit.contains("import wasi:http/outgoing-handler@0.2.0;"), "{}", wit);
+        assert!(wit.contains("import wasi:cli/stdout@0.2.0;"), "{}", wit);
+        assert!(wit.contains("export fetch-time: func(label: string) -> s64;"), "{}", wit);
+        assert!(wit.contains("export pure-add: func(a: s64, b: s64) -> s64;"), "{}", wit);
     }
 }
