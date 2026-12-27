@@ -7,7 +7,7 @@ FROM rust:1.85-alpine AS builder
 RUN apk add --no-cache musl-dev gcc
 
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY runtime ./runtime
 COPY packages ./packages
