@@ -380,6 +380,7 @@ static inline int isurus_sandbox_apply_win32(uint32_t allow_mask, int strict) {
 
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION ext;
     memset(&ext, 0, sizeof(ext));
+    ext.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if ((allow_mask & ISURUS_SANDBOX_ALLOW_PROC) == 0U) {
         /* ActiveProcessLimit = 1 blocks any child process creation in the NT kernel. */
         ext.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
@@ -426,6 +427,16 @@ static inline int isurus_sandbox_apply_win32(uint32_t allow_mask, int strict) {
             if ((allow_mask & ISURUS_SANDBOX_ALLOW_NET) == 0U) {
                 DWORD img_flags = 0x1U | 0x2U; /* NoRemoteImages | NoLowMandatoryLabelImages */
                 (void)set_mit(10, &img_flags, sizeof(img_flags));
+            }
+            /* ProcessStrictHandleCheckPolicy (3): trap invalid handle use */
+            {
+                DWORD handle_flags = 0x1U | 0x2U; /* RaiseExceptionOnInvalidHandleReference | PermanentlyEnabled */
+                (void)set_mit(3, &handle_flags, sizeof(handle_flags));
+            }
+            /* ProcessDynamicCodePolicy (2): prohibit JIT/dynamic code generation without FFI */
+            {
+                DWORD dyn_flags = 0x1U; /* ProhibitDynamicCode */
+                (void)set_mit(2, &dyn_flags, sizeof(dyn_flags));
             }
             /* ProcessChildProcessPolicy (13): kernel-level NoChildProcessCreation */
             if ((allow_mask & ISURUS_SANDBOX_ALLOW_PROC) == 0U) {
@@ -780,6 +791,68 @@ static inline int isurus_sandbox_apply(
     (void)rw_count;
     return strict ? ISURUS_SANDBOX_ERR_UNSUPPORTED : ISURUS_SANDBOX_OK;
 #endif
+}
+
+
+/* Cross-platform fail-closed FS path allowlist verifier (used on Windows and as defense-in-depth).
+ * Rejects path traversal (`..`), UNC/device prefixes (`\\?\`, `\\\\`), and any path
+ * outside the configured read-only (`ro_paths`) or read-write (`rw_paths`) roots.
+ */
+static inline int isurus_sandbox_path_has_traversal(const char *path) {
+    if (!path || path[0] == '\0') {
+        return 1;
+    }
+    if ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')) {
+        return 1;
+    }
+    const char *p = path;
+    while (*p != '\0') {
+        if (p[0] == '.' && p[1] == '.' &&
+            (p[2] == '\0' || p[2] == '/' || p[2] == '\\') &&
+            (p == path || p[-1] == '/' || p[-1] == '\\')) {
+            return 1;
+        }
+        p++;
+    }
+    return 0;
+}
+
+static inline int isurus_sandbox_path_matches_root(const char *path, const char *root) {
+    if (!path || !root || root[0] == '\0') {
+        return 0;
+    }
+    size_t rlen = strlen(root);
+    while (rlen > 1U && (root[rlen - 1U] == '/' || root[rlen - 1U] == '\\')) {
+        rlen--;
+    }
+    if (strncmp(path, root, rlen) != 0) {
+        return 0;
+    }
+    char next = path[rlen];
+    return (next == '\0' || next == '/' || next == '\\') ? 1 : 0;
+}
+
+static inline int isurus_sandbox_check_fs_path(
+    const char *path,
+    int want_write,
+    const char *const *ro_paths, size_t ro_count,
+    const char *const *rw_paths, size_t rw_count) {
+    if (isurus_sandbox_path_has_traversal(path)) {
+        return 0;
+    }
+    for (size_t i = 0; i < rw_count; i++) {
+        if (rw_paths && rw_paths[i] && isurus_sandbox_path_matches_root(path, rw_paths[i])) {
+            return 1;
+        }
+    }
+    if (!want_write) {
+        for (size_t i = 0; i < ro_count; i++) {
+            if (ro_paths && ro_paths[i] && isurus_sandbox_path_matches_root(path, ro_paths[i])) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 #ifdef __cplusplus
