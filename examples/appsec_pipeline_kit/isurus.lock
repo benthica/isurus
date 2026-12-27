@@ -9,6 +9,13 @@ hash = "fnv1a64:45f3d4aadf365349"
 capabilities = []
 
 [[dependency]]
+name = "daemon_lifecycle"
+path = "../../packages/daemon_lifecycle/src/hot_reload.isr"
+checksum = "sha256:080c63eb5f85af302249ab3980cd571167ed0e84d9bf57e44ce0f21b34944f1d"
+hash = "fnv1a64:8149c7b5ce285f86"
+capabilities = []
+
+[[dependency]]
 name = "email_header_guard"
 path = "../../packages/email_header_guard/lib.isr"
 version = "0.1.0"
@@ -25,12 +32,28 @@ hash = "fnv1a64:59034aedaecbbd5d"
 capabilities = []
 
 [[dependency]]
+name = "ffi_postgres"
+path = "../../packages/ffi_postgres/lib.isr"
+version = "0.1.0"
+checksum = "sha256:dac63ad43812ed93e8c37b6e23e6454b259f74758d4fb47a120928c5baefa6e1"
+hash = "fnv1a64:760f4aa25f1f18a8"
+capabilities = ["FFI("pq")"]
+
+[[dependency]]
 name = "ffi_sqlite"
 path = "../../packages/ffi_sqlite/lib.isr"
 version = "0.1.0"
 checksum = "sha256:84752dcbf65714cdbf27b80e9aa8cd382eb996d3a49c06d7794b40b12796e6ea"
 hash = "fnv1a64:5e6dcc9701787acc"
 capabilities = ["FFI("sqlite3")", "FS.Read", "FS.Write"]
+
+[[dependency]]
+name = "ffi_tls"
+path = "../../packages/ffi_tls/lib.isr"
+version = "0.1.0"
+checksum = "sha256:5073e16fe15eb8247145277f08dcf5a83a04337c6246dff12690e14fda463e12"
+hash = "fnv1a64:1c4401f9b1313883"
+capabilities = ["FFI("tls")", "Net.Https"]
 
 [[dependency]]
 name = "html_safe"
@@ -73,6 +96,13 @@ hash = "fnv1a64:9065c361d36c718a"
 capabilities = []
 
 [[dependency]]
+name = "isurus_async_std"
+path = "../../packages/isurus_async_std/src/lib.isr"
+checksum = "sha256:ca01eb244abde822d23dcf75e9f598cd9b98bb8942dd8d901a3c18a966e13c89"
+hash = "fnv1a64:9697dc4f83301f89"
+capabilities = []
+
+[[dependency]]
 name = "isurus_async_structured"
 path = "../../packages/isurus_async_structured/src/lib.isr"
 checksum = "sha256:f21a7d66a8248eb6389460858ae726abdf20894f61e6476ba990e549b5afedbd"
@@ -99,6 +129,13 @@ path = "../../packages/isurus_errors/src/lib.isr"
 checksum = "sha256:eed2d1ff25409f6bda62ebc93a91335eea7e3d161feb7669c09fd3744c981ab2"
 hash = "fnv1a64:db822dac294ee773"
 capabilities = []
+
+[[dependency]]
+name = "isurus_ffi"
+path = "../../packages/isurus_ffi/src/lib.isr"
+checksum = "sha256:15be397d29f7048b73296a6e6a9c790f1ed763c91b1632369bf3a1301c9a0f81"
+hash = "fnv1a64:39877d36a589c526"
+capabilities = ["FFI("c")"]
 
 [[dependency]]
 name = "isurus_grpc"
@@ -166,6 +203,14 @@ hash = "fnv1a64:2f4db06573ffcdcd"
 capabilities = []
 
 [[dependency]]
+name = "isurus_protobuf"
+path = "../../packages/isurus_protobuf/lib.isr"
+version = "0.1.0"
+checksum = "sha256:cb2dc03199df9a1b8525e838fa58338640146365d40b9d37e0b3cbd5c192a27f"
+hash = "fnv1a64:b8ed6e4d03a0bf0a"
+capabilities = []
+
+[[dependency]]
 name = "isurus_sql_migrate"
 path = "../../packages/isurus_sql_migrate/lib.isr"
 version = "0.1.0"
@@ -208,6 +253,13 @@ path = "../../packages/isurus_std_stack/src/lib.isr"
 checksum = "sha256:d8f1fe482ca855008f98bc4c3e5f76233f7bfb65bd724e30f66c365e520dec36"
 hash = "fnv1a64:b02a13ebc938ef6b"
 capabilities = []
+
+[[dependency]]
+name = "isurus_zlib"
+path = "../../packages/isurus_zlib/src/lib.isr"
+checksum = "sha256:e252d84a57a29a2f2cc51dd7f08cca7d5c7e9f9a582e3b5b412ba0b78dd41e06"
+hash = "fnv1a64:5c93efd951c567b9"
+capabilities = ["FFI("z")"]
 
 [[dependency]]
 name = "json_codec"
@@ -255,6 +307,13 @@ path = "../../packages/openapi_spec/lib.isr"
 version = "0.1.0"
 checksum = "sha256:ebaf74e38b88364d9711960446fedf1ae032ad33cdeb891a6a5d8c672e845ad9"
 hash = "fnv1a64:b3a00e794031df81"
+capabilities = []
+
+[[dependency]]
+name = "ops_telemetry"
+path = "../../packages/ops_telemetry/src/safe_telemetry.isr"
+checksum = "sha256:d1d915afacec00ee1a012c64021d32f72ee1de186e6fe19280dc0001054195f8"
+hash = "fnv1a64:ad509622e60b89ff"
 capabilities = []
 
 [[dependency]]
@@ -314,6 +373,13 @@ hash = "fnv1a64:8d5ed6a6b1c2c8d5"
 capabilities = []
 
 [[dependency]]
+name = "stream_guard"
+path = "../../packages/stream_guard/src/sliding_window.isr"
+checksum = "sha256:a881925a39fb90ef98b5c706fd72ff561f4be0b6e50eb69abddd03560deae109"
+hash = "fnv1a64:494a512c55cde95c"
+capabilities = []
+
+[[dependency]]
 name = "tenant_isolation"
 path = "../../packages/tenant_isolation/lib.isr"
 version = "0.1.0"
@@ -335,4 +401,12 @@ path = "../../packages/webhook_hmac_policy/lib.isr"
 version = "0.1.0"
 checksum = "sha256:4192cdb17e5df3af3bfa156e28c33270db0ecafc19688e839168681a414f1d69"
 hash = "fnv1a64:9ee61d553f11777f"
+capabilities = []
+
+[[dependency]]
+name = "worker_scheduler"
+path = "../../packages/worker_scheduler/lib.isr"
+version = "0.1.0"
+checksum = "sha256:030ab76626efc608204693ce507e52e82398ede0b5cc917f28a5ea5926748b6a"
+hash = "fnv1a64:225afbc55e0f5edb"
 capabilities = []
