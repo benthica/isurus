@@ -348,6 +348,9 @@ pub fn parse_json(input: &str) -> Result<JsonValue, String> {
     let mut p = JsonParser::new(input);
     let val = p.parse_value()?;
     p.skip_ws();
+    if p.pos != p.bytes.len() {
+        return Err(format!("unexpected trailing characters at byte {}", p.pos));
+    }
     Ok(val)
 }
 
@@ -786,6 +789,7 @@ struct DapServer {
     gdb_child: Option<Child>,
     stop_on_entry: bool,
     terminated: bool,
+    next_bp_id: i64,
     breakpoints: BTreeMap<String, Vec<usize>>,
     source_lines: Vec<SourceLineEntry>,
     cursor: usize,
@@ -805,6 +809,7 @@ impl DapServer {
             gdb_child: None,
             stop_on_entry: false,
             terminated: false,
+            next_bp_id: 1,
             breakpoints: BTreeMap::new(),
             source_lines: Vec::new(),
             cursor: 0,
@@ -864,6 +869,11 @@ impl DapServer {
         let s = self.next_seq;
         self.next_seq += 1;
         s
+    }
+
+    fn reset_var_refs(&mut self) {
+        self.var_children.clear();
+        self.next_var_ref = 10;
     }
 
     fn response_ok(&mut self, req_seq: i64, command: &str, body: JsonValue) -> String {
@@ -1066,12 +1076,18 @@ impl DapServer {
                     .and_then(|a| a.get("breakpoints"))
                     .and_then(JsonValue::as_arr)
                 {
-                    for (idx, bp) in bp_arr.iter().enumerate() {
+                    for bp in bp_arr {
                         let line = bp.get("line").and_then(JsonValue::as_i64).unwrap_or(1).max(1) as usize;
-                        stored_lines.push(line);
+                        let bp_id = self.next_bp_id;
+                        self.next_bp_id += 1;
+                        let is_verified = self.source_lines.is_empty()
+                            || self.source_lines.iter().any(|sl| sl.line == line);
+                        if is_verified {
+                            stored_lines.push(line);
+                        }
                         verified_bps.push(json_obj(vec![
-                            ("id", JsonValue::Int((idx + 1) as i64)),
-                            ("verified", JsonValue::Bool(true)),
+                            ("id", JsonValue::Int(bp_id)),
+                            ("verified", JsonValue::Bool(is_verified)),
                             ("line", JsonValue::Int(line as i64)),
                             (
                                 "source",
@@ -1247,13 +1263,21 @@ impl DapServer {
                 )]
             }
             "continue" => {
+                self.reset_var_refs();
                 let mut out = vec![self.response_ok(
                     req_seq,
                     "continue",
                     json_obj(vec![("allThreadsContinued", JsonValue::Bool(true))]),
                 )];
-                if self.cursor + 1 < self.source_lines.len() {
-                    self.cursor += 1;
+                let bp_lines: Vec<usize> = self
+                    .breakpoints
+                    .values()
+                    .flat_map(|v| v.iter().copied())
+                    .collect();
+                let next_bp_idx = ((self.cursor + 1)..self.source_lines.len())
+                    .find(|&idx| bp_lines.contains(&self.source_lines[idx].line));
+                if let Some(target_idx) = next_bp_idx {
+                    self.cursor = target_idx;
                     out.push(self.event(
                         "stopped",
                         json_obj(vec![
@@ -1268,19 +1292,26 @@ impl DapServer {
                 out
             }
             "next" | "stepIn" | "stepOut" => {
+                self.reset_var_refs();
                 if self.cursor + 1 < self.source_lines.len() {
                     self.cursor += 1;
+                    vec![
+                        self.response_ok(req_seq, &command, json_obj(vec![])),
+                        self.event(
+                            "stopped",
+                            json_obj(vec![
+                                ("reason", JsonValue::Str("step".to_string())),
+                                ("threadId", JsonValue::Int(1)),
+                            ]),
+                        ),
+                    ]
+                } else {
+                    self.terminated = true;
+                    vec![
+                        self.response_ok(req_seq, &command, json_obj(vec![])),
+                        self.event("terminated", json_obj(vec![])),
+                    ]
                 }
-                vec![
-                    self.response_ok(req_seq, &command, json_obj(vec![])),
-                    self.event(
-                        "stopped",
-                        json_obj(vec![
-                            ("reason", JsonValue::Str("step".to_string())),
-                            ("threadId", JsonValue::Int(1)),
-                        ]),
-                    ),
-                ]
             }
             "pause" => vec![
                 self.response_ok(req_seq, "pause", json_obj(vec![])),
@@ -1447,5 +1478,41 @@ mod wave16_dap_tests {
         let disc = srv.handle_message(r#"{"seq":5,"type":"request","command":"disconnect"}"#);
         assert!(disc[0].contains("\"success\":true"));
         assert!(srv.terminated);
+    }
+
+    #[test]
+    fn dap_breakpoints_var_reset_and_strict_json() {
+        assert!(parse_json(r#"{"a":1} trailing"#).is_err());
+
+        let mut srv = DapServer::new();
+        srv.source_lines = vec![
+            SourceLineEntry { line: 1, fn_name: "main".into(), text: "let a = 1".into() },
+            SourceLineEntry { line: 2, fn_name: "main".into(), text: "let b = 2".into() },
+            SourceLineEntry { line: 5, fn_name: "main".into(), text: "return a + b".into() },
+        ];
+
+        // Set one valid line (5) and one missing line (99)
+        let bp_resp = srv.handle_message(
+            r#"{"seq":1,"type":"request","command":"setBreakpoints","arguments":{"source":{"path":"demo.isr"},"breakpoints":[{"line":5},{"line":99}]}}"#,
+        );
+        assert!(bp_resp[0].contains("\"id\":1"), "{}", bp_resp[0]);
+        assert!(bp_resp[0].contains("\"id\":2"), "{}", bp_resp[0]);
+        assert!(bp_resp[0].contains("\"verified\":true"), "{}", bp_resp[0]);
+        assert!(bp_resp[0].contains("\"verified\":false"), "{}", bp_resp[0]);
+
+        // Populate var_children, then continue -> jumps to line 5 (idx 2) and clears var_children
+        let _ = srv.handle_message(
+            r#"{"seq":2,"type":"request","command":"variables","arguments":{"variablesReference":1}}"#,
+        );
+        assert!(!srv.var_children.is_empty());
+        let cont1 = srv.handle_message(r#"{"seq":3,"type":"request","command":"continue"}"#);
+        assert_eq!(srv.cursor, 2);
+        assert!(srv.var_children.is_empty());
+        assert!(cont1[1].contains("\"reason\":\"breakpoint\""), "{}", cont1[1]);
+
+        // Step past EOF -> terminated
+        let step_eof = srv.handle_message(r#"{"seq":4,"type":"request","command":"next"}"#);
+        assert!(srv.terminated);
+        assert!(step_eof[1].contains("\"event\":\"terminated\""), "{}", step_eof[1]);
     }
 }
