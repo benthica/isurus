@@ -8122,7 +8122,8 @@ impl<'a> FnChecker<'a> {
                         let hint = Type::Fn(vec![(**elem).clone()], Box::new(Type::infer()), Vec::new());
                         let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                         match fn_ty {
-                            Type::Fn(params, ret, _) => {
+                            Type::Fn(params, ret, req_caps) => {
+                                self.check_callback_caps(args[0].span, "opt.map(f)", &req_caps);
                                 if params.len() != 1 {
                                     self.err(
                                         args[0].span,
@@ -8167,7 +8168,8 @@ impl<'a> FnChecker<'a> {
                         let hint = Type::Fn(vec![(**elem).clone()], Box::new(Type::infer()), Vec::new());
                         let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                         match fn_ty {
-                            Type::Fn(params, ret, _) => {
+                            Type::Fn(params, ret, req_caps) => {
+                                self.check_callback_caps(args[0].span, "opt.and_then(f)", &req_caps);
                                 if params.len() != 1 {
                                     self.err(
                                         args[0].span,
@@ -8344,7 +8346,8 @@ impl<'a> FnChecker<'a> {
                         let hint = Type::Fn(vec![(**ok_ty).clone()], Box::new(Type::infer()), Vec::new());
                         let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                         match fn_ty {
-                            Type::Fn(params, ret, _) => {
+                            Type::Fn(params, ret, req_caps) => {
+                                self.check_callback_caps(args[0].span, "res.map(f)", &req_caps);
                                 if params.len() != 1 {
                                     self.err(
                                         args[0].span,
@@ -8389,7 +8392,8 @@ impl<'a> FnChecker<'a> {
                         let hint = Type::Fn(vec![(**err_ty).clone()], Box::new(Type::infer()), Vec::new());
                         let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                         match fn_ty {
-                            Type::Fn(params, ret, _) => {
+                            Type::Fn(params, ret, req_caps) => {
+                                self.check_callback_caps(args[0].span, "res.map_err(f)", &req_caps);
                                 if params.len() != 1 {
                                     self.err(
                                         args[0].span,
@@ -8434,7 +8438,8 @@ impl<'a> FnChecker<'a> {
                         let hint = Type::Fn(vec![(**ok_ty).clone()], Box::new(Type::infer()), Vec::new());
                         let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                         match fn_ty {
-                            Type::Fn(params, ret, _) => {
+                            Type::Fn(params, ret, req_caps) => {
+                                self.check_callback_caps(args[0].span, "res.and_then(f)", &req_caps);
                                 if params.len() != 1 {
                                     self.err(
                                         args[0].span,
@@ -9522,7 +9527,8 @@ impl<'a> FnChecker<'a> {
                 let hint = Type::Fn(vec![elem.clone()], Box::new(Type::infer()), Vec::new());
                 let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        self.check_callback_caps(args[0].span, "vec.map(f)", &req_caps);
                         if params.len() != 1 {
                             self.err(
                                 args[0].span,
@@ -9567,7 +9573,9 @@ impl<'a> FnChecker<'a> {
                 let hint = Type::Fn(vec![elem.clone()], Box::new(Type::Bool), Vec::new());
                 let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        let ctx = format!("vec.{}(pred)", method);
+                        self.check_callback_caps(args[0].span, &ctx, &req_caps);
                         if params.len() != 1 {
                             self.err(
                                 args[0].span,
@@ -9643,7 +9651,8 @@ impl<'a> FnChecker<'a> {
                 );
                 let fn_ty = self.check_expr(&args[1], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        self.check_callback_caps(args[1].span, "vec.fold(init, f)", &req_caps);
                         if params.len() != 2 {
                             self.err(
                                 args[1].span,
@@ -9718,7 +9727,8 @@ impl<'a> FnChecker<'a> {
                 let hint = Type::Fn(vec![elem.clone()], Box::new(Type::infer()), Vec::new());
                 let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        self.check_callback_caps(args[0].span, "vec.flat_map(f)", &req_caps);
                         if params.len() != 1 {
                             self.err(
                                 args[0].span,
@@ -9774,6 +9784,32 @@ impl<'a> FnChecker<'a> {
         }
     }
 
+    fn check_callback_caps(&mut self, span: Span, context: &str, req_caps: &[String]) {
+        for req in req_caps {
+            if !self.allowed_caps.iter().any(|a| cap_satisfies(a, req)) {
+                let (req_base, _) = split_cap(req);
+                if self.allowed_caps.iter().any(|a| split_cap(a).0 == req_base) {
+                    self.err_patch(
+                        span,
+                        "E221_CAPABILITY_SCOPE_EXCEEDED",
+                        format!(
+                            "{} callback requires '{}' which exceeds caller's '{}' scope",
+                            context, req, req_base
+                        ),
+                        format!("widen caller uses [...] to include '{}'", req),
+                    );
+                } else {
+                    self.err_patch(
+                        span,
+                        "E204_MISSING_CAPABILITY",
+                        format!("{} callback requires capability '{}'", context, req),
+                        format!("add '{}' to caller signature: uses [{}]", req, req),
+                    );
+                }
+            }
+        }
+    }
+
     fn check_iter_method(
         &mut self,
         span: Span,
@@ -9790,7 +9826,8 @@ impl<'a> FnChecker<'a> {
                 let hint = Type::Fn(vec![elem.clone()], Box::new(Type::infer()), Vec::new());
                 let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        self.check_callback_caps(args[0].span, "iter.map(f)", &req_caps);
                         if params.len() != 1 {
                             self.err(
                                 args[0].span,
@@ -9835,7 +9872,9 @@ impl<'a> FnChecker<'a> {
                 let hint = Type::Fn(vec![elem.clone()], Box::new(Type::Bool), Vec::new());
                 let fn_ty = self.check_expr(&args[0], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        let ctx = format!("iter.{}(pred)", method);
+                        self.check_callback_caps(args[0].span, &ctx, &req_caps);
                         if params.len() != 1 {
                             self.err(
                                 args[0].span,
@@ -9963,7 +10002,8 @@ impl<'a> FnChecker<'a> {
                 );
                 let fn_ty = self.check_expr(&args[1], Some(&hint))?;
                 match fn_ty {
-                    Type::Fn(params, ret, _) => {
+                    Type::Fn(params, ret, req_caps) => {
+                        self.check_callback_caps(args[1].span, "iter.fold(init, f)", &req_caps);
                         if params.len() != 2 {
                             self.err(
                                 args[1].span,
