@@ -182,7 +182,11 @@ defects = "none-known"
 
 [[package]]
 name = "ffi_tls"
-tier = "experimental"
+tier = "stable"
+test = "packages/ffi_tls/test_ffi_tls.isr"
+docs = "packages/ffi_tls/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "ffi_zstd"

@@ -251,7 +251,8 @@ jobs:
           "$ISURUS_BIN" test --manifest "packages/daemon_lifecycle/isurus.toml" # packages/daemon_lifecycle/src/main.isr
           "$ISURUS_BIN" test --manifest "packages/ops_telemetry/isurus.toml" # packages/ops_telemetry/src/main.isr
           "$ISURUS_BIN" test --manifest "packages/stream_guard/isurus.toml" # packages/stream_guard/src/main.isr
-          ISURUS_CC_LINK_FLAGS="-lz" "$ISURUS_BIN" test "packages/isurus_zlib/src/test_isurus_zlib.isr"
+          "$ISURUS_BIN" test --link-lib z "packages/isurus_zlib/src/test_isurus_zlib.isr"
+          "$ISURUS_BIN" test --manifest "packages/ffi_tls/isurus.toml" "packages/ffi_tls/test_ffi_tls.isr"
           "$ISURUS_BIN" test "packages/http_server/test_http_server.isr"
           "$ISURUS_BIN" test "packages/isurus_async_structured/src/test_isurus_async_structured.isr"
           "$ISURUS_BIN" test "packages/isurus_concurrency/src/test_isurus_concurrency.isr"
