@@ -4959,7 +4959,7 @@ fn main() {
                     for target in &targets {
                         match load_and_check_with_policy_ctx(target, &pol, Some(&load_ctx)) {
                             Ok((module, ti)) => {
-                                match tester::run_tests_with_options(&module, &ti, seeds, seed) {
+                                match tester::run_tests_with_options_and_links(&module, &ti, seeds, seed, &cli_link_options(&parsed)) {
                                     Ok(report) => {
                                         member_ok &= report.ok;
                                         member_report.ok &= report.ok;
@@ -5088,11 +5088,12 @@ fn main() {
             };
             for target in &targets {
                 match load_and_check_with_policy_ctx(target, &pol, Some(&load_ctx)) {
-                    Ok((m, ti)) => match tester::run_tests_with_options(
+                    Ok((m, ti)) => match tester::run_tests_with_options_and_links(
                         &m,
                         &ti,
                         parsed.seeds_opt.unwrap_or(tester::DEFAULT_PROPERTY_SEEDS),
                         parsed.seed_opt.unwrap_or(fuzz::DEFAULT_FUZZ_SEED),
+                        &cli_link_options(&parsed),
                     ) {
                         Ok(report) => {
                             agg.ok &= report.ok;
