@@ -166,7 +166,11 @@ defects = "none-known"
 
 [[package]]
 name = "ffi_postgres"
-tier = "experimental"
+tier = "stable"
+test = "packages/ffi_postgres/test_postgres_e2e.isr"
+docs = "packages/ffi_postgres/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "ffi_sqlite"
@@ -524,7 +528,11 @@ defects = "none-known"
 
 [[package]]
 name = "isurus_zlib"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_zlib/src/test_isurus_zlib.isr"
+docs = "packages/isurus_zlib/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "json_codec"
