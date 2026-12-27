@@ -296,11 +296,11 @@ fn compile_to_bin_with_links(
     }
 
     let mut c_code = codegen_c::emit_c_with_options(&module, &type_info, hardened, debug);
+    if stack_trace && !c_code.contains("#define ISURUS_STACK_TRACE 1") {
+        c_code = format!("#define ISURUS_STACK_TRACE 1\n{c_code}");
+    }
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
-    }
-    if stack_trace {
-        c_code = format!("#define ISURUS_STACK_TRACE 1\n{c_code}");
     }
     let tmp_c = env::temp_dir().join(format!("isurus_build_{}.c", std::process::id()));
     if let Err(e) = fs::write(&tmp_c, &c_code) {
@@ -337,7 +337,11 @@ fn compile_to_bin_with_links(
         }
     }
 
-    let rt_obj = cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target);
+    let rt_obj = if stack_trace {
+        None
+    } else {
+        cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target)
+    };
     if rt_obj.is_some() {
         let user_code = c_code
             .split("#pragma clang diagnostic push")

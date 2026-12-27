@@ -9,6 +9,17 @@ fn stdout_norm(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
 }
 
+/// Locate a GCC-compatible compiler for tests that compile emitted C directly.
+/// Hosts without one (e.g. Windows/MSVC) emit a SKIP notice instead of crashing.
+fn find_host_gcc() -> Option<&'static str> {
+    for candidate in ["gcc", "cc", "clang"] {
+        if matches!(Command::new(candidate).arg("--version").output(), Ok(out) if out.status.success()) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 #[test]
 fn run_v01_examples() {
     let out = Command::new(isurus_bin())
@@ -1904,7 +1915,7 @@ fn main() -> unit {
     )
     .unwrap();
     let output = Command::new(isurus_bin())
-        .args(["run", tmp.to_str().unwrap()])
+        .args(["run", "--stack-trace", tmp.to_str().unwrap()])
         .output()
         .expect("isurus run stacktrace");
     assert_eq!(output.status.code(), Some(101), "expected exit 101");
@@ -6322,7 +6333,11 @@ pub fn main() uses [IO] {
     let bin_path = dir.join("nested_fa_ok_asan");
     std::fs::write(&c_path, stdout_norm(&emit)).unwrap();
 
-    let mut gcc_cmd = Command::new("gcc");
+    let Some(gcc_bin) = find_host_gcc() else {
+        eprintln!("SKIP: gcc-compatible C compiler not found");
+        return;
+    };
+    let mut gcc_cmd = Command::new(gcc_bin);
     gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
@@ -6542,7 +6557,11 @@ pub fn main() uses [IO] {
         String::from_utf8_lossy(&emit.stderr)
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
-    let mut gcc_cmd = Command::new("gcc");
+    let Some(gcc_bin) = find_host_gcc() else {
+        eprintln!("SKIP: gcc-compatible C compiler not found");
+        return;
+    };
+    let mut gcc_cmd = Command::new(gcc_bin);
     gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
@@ -6697,7 +6716,11 @@ int main(void) {{
 "#
     );
     std::fs::write(&c_path, c_src).unwrap();
-    let gcc = Command::new("gcc")
+    let Some(gcc_bin) = find_host_gcc() else {
+        eprintln!("SKIP: gcc-compatible C compiler not found");
+        return;
+    };
+    let gcc = Command::new(gcc_bin)
         .args([
             "-std=c99",
             "-O2",
@@ -7082,7 +7105,11 @@ pub fn main() -> unit uses [IO] {
         String::from_utf8_lossy(&emit.stderr)
     );
     std::fs::write(&c_path, &emit.stdout).unwrap();
-    let mut gcc_cmd = Command::new("gcc");
+    let Some(gcc_bin) = find_host_gcc() else {
+        eprintln!("SKIP: gcc-compatible C compiler not found");
+        return;
+    };
+    let mut gcc_cmd = Command::new(gcc_bin);
     gcc_cmd.args(["-std=c99", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror"]);
     if cfg!(unix) {
         gcc_cmd.arg("-fsanitize=address,undefined");
