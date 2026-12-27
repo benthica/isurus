@@ -1,9 +1,9 @@
 fn main() {
     let mut sum: i64 = 0;
     let mut i: i64 = 0;
-    while i < 2000 {
+    while i < 18000 {
         let mut j: i64 = 0;
-        while j < 2000 {
+        while j < 18000 {
             sum += ((i * 3 + j) % 97) * ((j * 5 + i) % 89);
             j += 1;
         }

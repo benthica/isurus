@@ -1,4 +1,4 @@
-﻿package main
+package main
 
 import "fmt"
 
@@ -18,7 +18,7 @@ func collatzSteps(start int64) int64 {
 
 func main() {
 	var total int64
-	for i := int64(1); i <= 200000; i++ {
+	for i := int64(1); i <= 5000000; i++ {
 		total += collatzSteps(i)
 	}
 	fmt.Println(total)

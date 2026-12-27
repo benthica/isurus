@@ -10,7 +10,7 @@ fn collatz_steps(start: i64) -> i64 {
 
 fn main() {
     let mut total: i64 = 0;
-    for i in 1..=200000 {
+    for i in 1..=5000000 {
         total += collatz_steps(i);
     }
     println!("{}", total);

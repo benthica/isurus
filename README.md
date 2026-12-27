@@ -258,7 +258,18 @@ The SQLite and PostgreSQL packages call the native C libraries. To publish your 
 
 ## Performance
 
-In [v3.3.0 benchmarks on Linux](bench/CROSS_LANG.md) (`-O2`), `str_len` runs at **0.69x Rust / 0.12x C99**, `str_concat` at **0.95x Rust / 1.00x C99**, and `collatz` at **1.02x C99 / 1.25x Rust** with `17–22 KiB` binaries. First-class `extern "C"` FFI runs at **0.92x–0.97x native C99** ([report](bench/WAVE16_FFI_BENCHMARK.md)), and the C10K `epoll` server sustains **219,555.8 req/s** while holding 10,000 idle sockets and **81,603.3 req/s** over live TLS 1.3 ([C10K report](bench/WAVE16_C10K_BENCHMARK.md), [soak report](bench/PRODUCTION_SOAK_REPORT.md)).
+The [cross-language benchmark](bench/CROSS_LANG.md) compares version 3.3.1 with C, C++, Go and Rust on one Windows laptop at `-O2`. Isurus always checks integer overflow, so Rust appears with and without that check. The numbers are Isurus time divided by the other language's time; below 1.00x, Isurus was faster.
+
+| Workload | C99 | Rust | Rust, overflow checks | Go | C++ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Integer loop (`collatz`) | 1.18x | 1.16x | 0.69x | 0.76x | 1.19x |
+| Nested loop (`dot2d`) | 1.14x | 1.14x | 0.97x | 1.14x | 1.14x |
+| String append (`str_concat`) | 4.08x | 3.65x | 3.51x | 1.45x | 0.90x |
+| Substring search (`str_search`) | 1.01x | 11.15x | 11.19x | 0.33x | 0.61x |
+
+Strings are the weak spot: appending is about 4 times slower than C, and Rust's search is about 11 times faster. For a whole backend with PostgreSQL, see the [comparison with Go and Rust](bench/backend_api/README.md).
+
+First-class `extern "C"` FFI runs at **0.92x–0.97x native C99** ([report](bench/WAVE16_FFI_BENCHMARK.md)), and the C10K `epoll` server sustains **219,555.8 req/s** while holding 10,000 idle sockets and **81,603.3 req/s** over live TLS 1.3 ([C10K report](bench/WAVE16_C10K_BENCHMARK.md), [soak report](bench/PRODUCTION_SOAK_REPORT.md)).
 
 ## Learn more
 

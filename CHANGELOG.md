@@ -13,6 +13,7 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 - A concurrent HTTP server: `httpd_listen`, `httpd_port`, `httpd_serve`, `httpd_stop` and the built-in module `http_server` (types, replies, routing with path parameters). The handler is written in Isurus and runs on worker threads; request data is `untrusted[str]`; limits, timeouts and graceful shutdown are built in (`tests/http_serve.rs`, `examples/v34_http_json_api.isr`). All four need `Net.Listen`.
 
 ### Changed
+- The cross-language benchmark (`bench/cross_lang_bench.py`) now compares equal work. Go is no longer built without inlining, Go and C++ run the same `str_concat` as the others, Rust is also measured with overflow checks, Isurus and C share one compiler and CPU target, and peak memory is each program's own. `str_search` replaces `str_len`, which compared a stored length with C's `strlen` scan; the `str_len` ratios published for v3.3.0 should not be used.
 - Threads that work with `str` values no longer wait for one global lock. A program that splits and joins strings on four threads ran about 9 times faster in our test. Single-threaded speed is unchanged.
 - PostgreSQL connections keep up to 64 statements prepared (`prepare=0` turns it off).
 - `vec`, `map`, and structs, enums, `opt`, `res` and channels holding them may now be passed to `spawn` (both forms). Nothing is copied at the boundary; a write copies a buffer that is still shared (`tests/cross_thread_values.rs`).

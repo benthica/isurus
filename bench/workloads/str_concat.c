@@ -1,23 +1,36 @@
+#include <inttypes.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-int main(void) {
+static char *build(int64_t appends, size_t *out_len) {
     size_t cap = 64, len = 0;
     char *s = (char *)malloc(cap);
-    if (!s) return 1;
+    if (!s) exit(1);
     s[0] = '\0';
-    for (int i = 0; i < 10000; i++) {
+    for (int64_t i = 0; i < appends; i++) {
         if (len + 7 > cap) {
             cap *= 2;
-            s = (char *)realloc(s, cap);
-            if (!s) return 1;
+            char *grown = (char *)realloc(s, cap);
+            if (!grown) exit(1);
+            s = grown;
         }
-        memcpy(s + len, "abcdef", 6);
+        memcpy(s + len, "abcdef", 7);
         len += 6;
-        s[len] = '\0';
     }
-    printf("%zu\n", len);
-    free(s);
+    *out_len = len;
+    return s;
+}
+
+int main(void) {
+    int64_t total = 0;
+    for (int64_t round = 0; round < 2200; round++) {
+        size_t len = 0;
+        char *s = build(100000 + round, &len);
+        total += (int64_t)len;
+        free(s);
+    }
+    printf("%" PRId64 "\n", total);
     return 0;
 }
