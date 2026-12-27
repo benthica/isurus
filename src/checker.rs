@@ -3015,15 +3015,29 @@ fn is_trait_derive_field_type(
                     .is_some_and(|en| en.derives.iter().any(|d| d == trait_name))
         }
         Type::Opt(inner) | Type::Vec(inner) => {
-            is_trait_derive_field_type(inner, trait_name, structs, enums)
+            if trait_name == "Default" {
+                true
+            } else {
+                is_trait_derive_field_type(inner, trait_name, structs, enums)
+            }
         }
         Type::Res(ok, err) => {
-            is_trait_derive_field_type(ok, trait_name, structs, enums)
-                && is_trait_derive_field_type(err, trait_name, structs, enums)
+            if trait_name == "Default" {
+                false
+            } else {
+                is_trait_derive_field_type(ok, trait_name, structs, enums)
+                    && is_trait_derive_field_type(err, trait_name, structs, enums)
+            }
         }
         Type::Map(k, v) => {
-            is_trait_derive_field_type(k, trait_name, structs, enums)
-                && is_trait_derive_field_type(v, trait_name, structs, enums)
+            if trait_name == "Ord" {
+                false
+            } else if trait_name == "Default" {
+                true
+            } else {
+                is_trait_derive_field_type(k, trait_name, structs, enums)
+                    && is_trait_derive_field_type(v, trait_name, structs, enums)
+            }
         }
         _ => false,
     }
@@ -3067,6 +3081,7 @@ fn check_and_register_derives(
         }
         let (mut has_json, mut has_eq, mut has_clone, mut has_debug) =
             (false, false, false, false);
+        let (mut has_default, mut has_hash, mut has_ord) = (false, false, false);
         let mut has_row = false;
         for d in &s.derives {
             match d.as_str() {
@@ -3074,6 +3089,9 @@ fn check_and_register_derives(
                 "Eq" => has_eq = true,
                 "Clone" => has_clone = true,
                 "Debug" => has_debug = true,
+                "Default" => has_default = true,
+                "Hash" => has_hash = true,
+                "Ord" => has_ord = true,
                 "Row" => has_row = true,
                 _ => {
                     diags.push(
@@ -3084,7 +3102,7 @@ fn check_and_register_derives(
                             s.span.col,
                             format!("unknown derive '{}' on struct '{}'", d, s.name),
                         )
-                        .with_patch("supported derives: Json, Eq, Clone, Debug, Row"),
+                        .with_patch("supported derives: Json, Eq, Clone, Debug, Default, Hash, Ord, Row"),
                     );
                 }
             }
@@ -3390,6 +3408,171 @@ fn check_and_register_derives(
                 );
             }
         }
+
+        if has_default {
+            let mut valid = true;
+            if s.is_linear {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!("#[derive(Default)] is not supported on linear struct '{}'", s.name),
+                ));
+            }
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!("#[derive(Default)] is not supported on generic struct '{}'", s.name),
+                ));
+            }
+            for f in &s.fields {
+                if !is_trait_derive_field_type(&f.ty, "Default", structs, enums) {
+                    valid = false;
+                    let msg = if contains_secret_deep(&f.ty) {
+                        format!(
+                            "#[derive(Default)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be zero-defaulted)",
+                            s.name, f.name, f.ty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Default)] field '{}.{}' has unsupported type '{}' (supported: primitives, str, opt[T], vec[T], map[K, V], and nested #[derive(Default)] structs/enums)",
+                            s.name, f.name, f.ty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new("E202_TYPE_MISMATCH", file, f.span.line, f.span.col, msg));
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_default", s.name),
+                    FnSig {
+                        params: vec![],
+                        ret: Type::Named(s.name.clone()),
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_hash {
+            let mut valid = true;
+            if s.is_linear {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!("#[derive(Hash)] is not supported on linear struct '{}'", s.name),
+                ));
+            }
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!("#[derive(Hash)] is not supported on generic struct '{}'", s.name),
+                ));
+            }
+            for f in &s.fields {
+                if !is_trait_derive_field_type(&f.ty, "Hash", structs, enums) {
+                    valid = false;
+                    let msg = if contains_secret_deep(&f.ty) {
+                        format!(
+                            "#[derive(Hash)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-hashed)",
+                            s.name, f.name, f.ty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Hash)] field '{}.{}' has unsupported type '{}' (supported: primitives, opt[T], vec[T], res[O, E], map[K, V], and nested #[derive(Hash)] structs/enums)",
+                            s.name, f.name, f.ty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new("E202_TYPE_MISMATCH", file, f.span.line, f.span.col, msg));
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_hash", s.name),
+                    FnSig {
+                        params: vec![Type::Named(s.name.clone())],
+                        ret: Type::U64,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_ord {
+            let mut valid = true;
+            if s.is_linear {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!("#[derive(Ord)] is not supported on linear struct '{}'", s.name),
+                ));
+            }
+            if !s.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    s.span.line,
+                    s.span.col,
+                    format!("#[derive(Ord)] is not supported on generic struct '{}'", s.name),
+                ));
+            }
+            for f in &s.fields {
+                if !is_trait_derive_field_type(&f.ty, "Ord", structs, enums) {
+                    valid = false;
+                    let msg = if contains_secret_deep(&f.ty) {
+                        format!(
+                            "#[derive(Ord)] field '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-ordered)",
+                            s.name, f.name, f.ty.display()
+                        )
+                    } else {
+                        format!(
+                            "#[derive(Ord)] field '{}.{}' has unsupported type '{}' (supported: primitives, str, opt[T], vec[T], res[O, E], and nested #[derive(Ord)] structs/enums)",
+                            s.name, f.name, f.ty.display()
+                        )
+                    };
+                    diags.push(Diagnostic::new("E202_TYPE_MISMATCH", file, f.span.line, f.span.col, msg));
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    s.span,
+                    format!("{}_cmp", s.name),
+                    FnSig {
+                        params: vec![Type::Named(s.name.clone()), Type::Named(s.name.clone())],
+                        ret: Type::I64,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
     }
 
     for e in &module.enums {
@@ -3398,12 +3581,16 @@ fn check_and_register_derives(
         }
         let (mut has_json, mut has_eq, mut has_clone, mut has_debug) =
             (false, false, false, false);
+        let (mut has_default, mut has_hash, mut has_ord) = (false, false, false);
         for d in &e.derives {
             match d.as_str() {
                 "Json" => has_json = true,
                 "Eq" => has_eq = true,
                 "Clone" => has_clone = true,
                 "Debug" => has_debug = true,
+                "Default" => has_default = true,
+                "Hash" => has_hash = true,
+                "Ord" => has_ord = true,
                 _ => {
                     diags.push(
                         Diagnostic::new(
@@ -3413,7 +3600,7 @@ fn check_and_register_derives(
                             e.span.col,
                             format!("unknown derive '{}' on enum '{}'", d, e.name),
                         )
-                        .with_patch("supported derives: Json, Eq, Clone, Debug"),
+                        .with_patch("supported derives: Json, Eq, Clone, Debug, Default, Hash, Ord"),
                     );
                 }
             }
@@ -3634,6 +3821,156 @@ fn check_and_register_derives(
                     FnSig {
                         params: vec![Type::Named(e.name.clone())],
                         ret: Type::Str,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_default {
+            let mut valid = true;
+            if !e.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!("#[derive(Default)] is not supported on generic enum '{}'", e.name),
+                ));
+            }
+            if let Some(first) = e.variants.first() {
+                if let Some(pty) = &first.payload {
+                    if !is_trait_derive_field_type(pty, "Default", structs, enums) {
+                        valid = false;
+                        let msg = if contains_secret_deep(pty) {
+                            format!(
+                                "#[derive(Default)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be zero-defaulted)",
+                                e.name, first.name, pty.display()
+                            )
+                        } else {
+                            format!(
+                                "#[derive(Default)] variant '{}.{}' has unsupported type '{}' (supported: primitives, str, opt[T], vec[T], map[K, V], and nested #[derive(Default)] structs/enums)",
+                                e.name, first.name, pty.display()
+                            )
+                        };
+                        diags.push(Diagnostic::new("E202_TYPE_MISMATCH", file, first.span.line, first.span.col, msg));
+                    }
+                }
+            } else {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!("#[derive(Default)] requires at least one variant on enum '{}'", e.name),
+                ));
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_default", e.name),
+                    FnSig {
+                        params: vec![],
+                        ret: Type::Named(e.name.clone()),
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_hash {
+            let mut valid = true;
+            if !e.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!("#[derive(Hash)] is not supported on generic enum '{}'", e.name),
+                ));
+            }
+            for v in &e.variants {
+                if let Some(pty) = &v.payload {
+                    if !is_trait_derive_field_type(pty, "Hash", structs, enums) {
+                        valid = false;
+                        let msg = if contains_secret_deep(pty) {
+                            format!(
+                                "#[derive(Hash)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-hashed)",
+                                e.name, v.name, pty.display()
+                            )
+                        } else {
+                            format!(
+                                "#[derive(Hash)] variant '{}.{}' has unsupported type '{}' (supported: primitives, opt[T], vec[T], res[O, E], map[K, V], and nested #[derive(Hash)] structs/enums)",
+                                e.name, v.name, pty.display()
+                            )
+                        };
+                        diags.push(Diagnostic::new("E202_TYPE_MISMATCH", file, v.span.line, v.span.col, msg));
+                    }
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_hash", e.name),
+                    FnSig {
+                        params: vec![Type::Named(e.name.clone())],
+                        ret: Type::U64,
+                        uses: vec![],
+                    },
+                    fns,
+                    diags,
+                );
+            }
+        }
+
+        if has_ord {
+            let mut valid = true;
+            if !e.type_params.is_empty() {
+                valid = false;
+                diags.push(Diagnostic::new(
+                    "E202_TYPE_MISMATCH",
+                    file,
+                    e.span.line,
+                    e.span.col,
+                    format!("#[derive(Ord)] is not supported on generic enum '{}'", e.name),
+                ));
+            }
+            for v in &e.variants {
+                if let Some(pty) = &v.payload {
+                    if !is_trait_derive_field_type(pty, "Ord", structs, enums) {
+                        valid = false;
+                        let msg = if contains_secret_deep(pty) {
+                            format!(
+                                "#[derive(Ord)] variant '{}.{}' has forbidden type '{}' (secret[T] cannot be auto-ordered)",
+                                e.name, v.name, pty.display()
+                            )
+                        } else {
+                            format!(
+                                "#[derive(Ord)] variant '{}.{}' has unsupported type '{}' (supported: primitives, str, opt[T], vec[T], res[O, E], and nested #[derive(Ord)] structs/enums)",
+                                e.name, v.name, pty.display()
+                            )
+                        };
+                        diags.push(Diagnostic::new("E202_TYPE_MISMATCH", file, v.span.line, v.span.col, msg));
+                    }
+                }
+            }
+            if valid {
+                register_derived_fn(
+                    file,
+                    e.span,
+                    format!("{}_cmp", e.name),
+                    FnSig {
+                        params: vec![Type::Named(e.name.clone()), Type::Named(e.name.clone())],
+                        ret: Type::I64,
                         uses: vec![],
                     },
                     fns,

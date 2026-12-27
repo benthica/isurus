@@ -92,9 +92,9 @@ fn print_usage() {
     eprintln!("  isurus test [--ai] [--workspace] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--seeds N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus fuzz [--ai] [--manifest <isurus.toml>] [--no-manifest] [--iters N] [--seed <u64|0xhex|isr1_token>] [<file.isr>]");
     eprintln!("  isurus prove [--emit-smt2] [--ai] [--fn <name>] [--manifest <isurus.toml>] [--no-manifest] <file.isr>");
-    eprintln!("  isurus emit-c [--debug | -g] [--hardened] <file.isr>");
-    eprintln!("  isurus build [--release [--stack-trace] | --hardened | --debug | -g] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
-    eprintln!("  isurus run [--release [--stack-trace] | --hardened | --debug | -g] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
+    eprintln!("  isurus emit-c [--debug | -g] [--hardened] [--os-sandbox | --os-sandbox-strict] <file.isr>");
+    eprintln!("  isurus build [--release [--stack-trace] | --hardened | --debug | -g] [--os-sandbox | --os-sandbox-strict] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
+    eprintln!("  isurus run [--release [--stack-trace] | --hardened | --debug | -g] [--os-sandbox | --os-sandbox-strict] [--jit | --backend <auto|cranelift|c99>] [--record <trace.ytrace>] [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [<file.isr>]");
     eprintln!("  isurus repl [--script <file>] [--jit | --backend <auto|cranelift|c99>]");
     eprintln!("  isurus emit-c [--debug] [--hardened] <file.isr>");
     eprintln!("  isurus build [--manifest <isurus.toml>] [--no-manifest] [--allow <caps>] [--deny <caps>] [--target <triple|wgsl> | --targets <a,b,c>] [--no-cache] [<file.isr>] [-o <out>]");
@@ -198,6 +198,7 @@ fn compile_to_bin(
         manifest_ctx,
         load_ctx,
         &cc::NativeLinkOptions::default(),
+        codegen_c::OsSandboxMode::Off,
     )
 }
 
@@ -215,6 +216,7 @@ fn compile_to_bin_with_links(
     manifest_ctx: Option<(&Path, &manifest::Manifest)>,
     load_ctx: Option<&loader::LoadContext>,
     cli_links: &cc::NativeLinkOptions,
+    os_sandbox: codegen_c::OsSandboxMode,
 ) -> i32 {
     let pol_hdr = build_policy_header(pol);
 
@@ -234,6 +236,11 @@ fn compile_to_bin_with_links(
     }
     if stack_trace {
         flags.push("--stack-trace".to_string());
+    }
+    match os_sandbox {
+        codegen_c::OsSandboxMode::Off => {}
+        codegen_c::OsSandboxMode::Enabled => flags.push("--os-sandbox".to_string()),
+        codegen_c::OsSandboxMode::Strict => flags.push("--os-sandbox-strict".to_string()),
     }
     for l in &cli_links.libs {
         flags.push(format!("--link-lib={}", l));
@@ -295,7 +302,7 @@ fn compile_to_bin_with_links(
         cache::record_mod_cache_tree(&project_root, Path::new(src_path));
     }
 
-    let mut c_code = codegen_c::emit_c_with_options(&module, &type_info, hardened, debug);
+    let mut c_code = codegen_c::emit_c_with_sandbox_options(&module, &type_info, hardened, debug, os_sandbox);
     if stack_trace && !c_code.contains("#define ISURUS_STACK_TRACE 1") {
         c_code = format!("#define ISURUS_STACK_TRACE 1\n{c_code}");
     }
@@ -507,6 +514,7 @@ struct ParsedArgs {
     release: bool,
     hardened: bool,
     debug: bool,
+    os_sandbox: codegen_c::OsSandboxMode,
     out_opt: Option<String>,
     target_opt: Option<String>,
     targets_opt: Option<String>,
@@ -613,6 +621,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut release = false;
     let mut hardened = false;
     let mut debug = false;
+    let mut os_sandbox = codegen_c::OsSandboxMode::Off;
     let mut out_opt: Option<String> = None;
     let mut target_opt: Option<String> = None;
     let mut targets_opt: Option<String> = None;
@@ -641,6 +650,12 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--release" => release = true,
             "--hardened" => hardened = true,
             "--debug" | "-g" => debug = true,
+            "--os-sandbox" => {
+                if os_sandbox == codegen_c::OsSandboxMode::Off {
+                    os_sandbox = codegen_c::OsSandboxMode::Enabled;
+                }
+            }
+            "--os-sandbox-strict" => os_sandbox = codegen_c::OsSandboxMode::Strict,
             "--no-cache" => no_cache = true,
             "--stack-trace" => stack_trace = true,
             "--auto-toolchain" => auto_toolchain = true,
@@ -845,6 +860,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         release,
         hardened,
         debug,
+        os_sandbox,
         out_opt,
         target_opt,
         targets_opt,
@@ -5097,6 +5113,7 @@ fn main() {
             }
             let mut hardened = false;
             let mut debug = false;
+            let mut os_sandbox = codegen_c::OsSandboxMode::Off;
             let mut path_opt: Option<&str> = None;
             let mut after_double_dash = false;
             for a in &args[2..] {
@@ -5110,6 +5127,14 @@ fn main() {
                         continue;
                     } else if a == "--debug" || a == "-g" {
                         debug = true;
+                        continue;
+                    } else if a == "--os-sandbox" {
+                        if os_sandbox == codegen_c::OsSandboxMode::Off {
+                            os_sandbox = codegen_c::OsSandboxMode::Enabled;
+                        }
+                        continue;
+                    } else if a == "--os-sandbox-strict" {
+                        os_sandbox = codegen_c::OsSandboxMode::Strict;
                         continue;
                     } else if is_unknown_flag(a) {
                         eprintln!(
@@ -5151,7 +5176,7 @@ fn main() {
                 }
             }
             match load_and_check_ctx(path, Some(&load_ctx)) {
-                Ok((m, ti)) => print!("{}", codegen_c::emit_c_with_options(&m, &ti, hardened, debug)),
+                Ok((m, ti)) => print!("{}", codegen_c::emit_c_with_sandbox_options(&m, &ti, hardened, debug, os_sandbox)),
                 Err(diags) => {
                     for d in &diags {
                         term::eprint_diag(&d);
@@ -5600,6 +5625,7 @@ fn main() {
                 manifest_ctx,
                 Some(&load_ctx),
                 &cli_links,
+                parsed.os_sandbox,
             );
             exit(code);
         }
@@ -5648,6 +5674,8 @@ fn main() {
             if backend != Backend::C99 {
                 let fallback_reason: Option<String> = if parsed.hardened {
                     Some("--hardened requires C99 backend".to_string())
+                } else if parsed.os_sandbox != codegen_c::OsSandboxMode::Off {
+                    Some("--os-sandbox requires C99 backend".to_string())
                 } else if parsed.target_opt.is_some() {
                     Some("--target requires C99 backend".to_string())
                 } else if record_trace.is_some() {
@@ -5746,7 +5774,7 @@ fn main() {
             }
             let out = cc::exe_path(&env::temp_dir().join(format!("isurus_run_{}", std::process::id())));
             let cli_links = cli_link_options(&parsed);
-            let code = compile_to_bin_with_links(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.stack_trace, None, false, None, Some(&load_ctx), &cli_links);
+            let code = compile_to_bin_with_links(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.stack_trace, None, false, None, Some(&load_ctx), &cli_links, parsed.os_sandbox);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);
