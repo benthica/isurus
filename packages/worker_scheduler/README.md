@@ -21,3 +21,16 @@ To expose the native C99 thread-pool runtime directly to `.isr` code (beyond the
 - `sched_shutdown_now(handle: i64) -> i64`
 - `sched_destroy(handle: i64)`
 - `sched_stats(handle: i64) -> SchedulerStats`
+
+## API
+
+- `default_config(num_workers: i64, max_queue: i64) -> SchedulerConfig`
+- `scheduler_new(cfg: SchedulerConfig) -> SchedulerState`
+- `submit_decision(state: SchedulerState, deadline_ms: i64, now_ms: i64, parent_cancelled: bool) -> SubmitResult`
+- `begin_shutdown(state: SchedulerState, immediate: bool) -> SchedulerState`
+- `min_deadline(parent_ms: i64, child_ms: i64) -> i64`
+- `status_code(status: SchedStatus) -> i64`
+
+## Capabilities
+
+Zero-capability pure package (`allow = []`, all public functions `uses []`).

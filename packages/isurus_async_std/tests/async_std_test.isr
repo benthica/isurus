@@ -142,7 +142,7 @@ pub fn cancel_token_root(id: str, deadline_ms: i64) -> CancelToken
     }
 }
 
-pub fn cancel_token_child(parent: CancelToken, child_id: str, requested_deadline_ms: i64) -> CancelToken
+pub fn async_cancel_token_child(parent: CancelToken, child_id: str, requested_deadline_ms: i64) -> CancelToken
     uses []
     pre requested_deadline_ms >= 0
     post (c) => c.deadline_ms >= 0
@@ -525,7 +525,7 @@ pub fn test_timeout_budget_clamping_and_expiry() -> bool {
 
 pub fn test_cancel_token_hierarchy() -> bool {
     let root = cancel_token_root("root", 2000)
-    let child = cancel_token_child(root, "child", 5000)
+    let child = async_cancel_token_child(root, "child", 5000)
     let root_cancelled = cancel_token_trigger(root, "shutdown")
     let child_after = cancel_token_propagate(root_cancelled, child)
 

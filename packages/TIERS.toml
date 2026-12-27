@@ -332,7 +332,11 @@ used_by = "examples/defense_in_depth_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "isurus_async_std"
-tier = "experimental"
+tier = "stable"
+test = "packages/isurus_async_std/tests/async_std_test.isr"
+docs = "packages/isurus_async_std/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "isurus_async_structured"
@@ -851,7 +855,11 @@ used_by = "examples/security_gateway_kit/isurus.toml"
 defects = "none-known"
 [[package]]
 name = "worker_scheduler"
-tier = "experimental"
+tier = "stable"
+test = "packages/worker_scheduler/test_worker_scheduler.isr"
+docs = "packages/worker_scheduler/README.md"
+used_by = "examples/appsec_pipeline_kit/isurus.toml"
+defects = "none-known"
 
 [[package]]
 name = "yaml"

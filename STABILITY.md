@@ -36,7 +36,7 @@ The index also records selected non-package surfaces. Raft, Kafka, and QUIC/HTTP
 
 This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 
-### Stable (103)
+### Stable (105)
 
 - `api_key_policy` — test `packages/api_key_policy/test_api_key_policy.isr`; documented in `packages/api_key_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `audit_event` — test `packages/audit_event/test_audit_event.isr`; documented in `packages/audit_event/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
@@ -78,6 +78,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `http_server` — test `packages/http_server/test_http_server.isr`; documented in `packages/http_server/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `idempotency_store` — test `packages/idempotency_store/test_idempotency_store.isr`; documented in `packages/idempotency_store/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
 - `ip_cidr` — test `packages/ip_cidr/test_ip_cidr.isr`; documented in `packages/ip_cidr/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
+- `isurus_async_std` — test `packages/isurus_async_std/tests/async_std_test.isr`; documented in `packages/isurus_async_std/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_async_structured` — test `packages/isurus_async_structured/src/test_isurus_async_structured.isr`; documented in `packages/isurus_async_structured/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_concurrency` — test `packages/isurus_concurrency/src/test_isurus_concurrency.isr`; documented in `packages/isurus_concurrency/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_config_12factor` — test `packages/isurus_config_12factor/src/test_isurus_config_12factor.isr`; documented in `packages/isurus_config_12factor/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -140,22 +141,21 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `web_health` — test `packages/web_health/test_web_health.isr`; documented in `packages/web_health/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `webhook_hmac_policy` — test `packages/webhook_hmac_policy/test_webhook_hmac_policy.isr`; documented in `packages/webhook_hmac_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `webhook_sig` — test `packages/webhook_sig/test_webhook_sig.isr`; documented in `packages/webhook_sig/README.md`; used by `examples/security_gateway_kit/isurus.toml`; defects: none-known.
+- `worker_scheduler` — test `packages/worker_scheduler/test_worker_scheduler.isr`; documented in `packages/worker_scheduler/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (12)
+### Experimental (10)
 
 - `daemon_lifecycle` — experimental; promotion evidence is incomplete.
 - `ffi_postgres` — experimental; promotion evidence is incomplete.
 - `ffi_tls` — experimental; promotion evidence is incomplete.
 - `ffi_zstd` — experimental; promotion evidence is incomplete.
-- `isurus_async_std` — experimental; promotion evidence is incomplete.
 - `isurus_ffi` — experimental; promotion evidence is incomplete.
 - `isurus_libsodium` — experimental; promotion evidence is incomplete.
 - `isurus_sqlite3` — experimental; promotion evidence is incomplete.
 - `isurus_zlib` — experimental; promotion evidence is incomplete.
 - `ops_telemetry` — experimental; promotion evidence is incomplete.
 - `stream_guard` — experimental; promotion evidence is incomplete.
-- `worker_scheduler` — experimental; promotion evidence is incomplete.
 <!-- package-tiers:end -->
 
 ---

@@ -20,6 +20,7 @@ password_policy = "../../packages/password_policy/lib.isr"
 ffi_sqlite = "../../packages/ffi_sqlite/lib.isr"
 html_safe = "../../packages/html_safe/lib.isr"
 http_server = "../../packages/http_server/lib.isr"
+isurus_async_std = "../../packages/isurus_async_std/src/lib.isr"
 isurus_async_structured = "../../packages/isurus_async_structured/src/lib.isr"
 isurus_concurrency = "../../packages/isurus_concurrency/src/lib.isr"
 isurus_config_12factor = "../../packages/isurus_config_12factor/src/lib.isr"
@@ -50,6 +51,7 @@ sse = "../../packages/sse/lib.isr"
 tenant_isolation = "../../packages/tenant_isolation/lib.isr"
 web_health = "../../packages/web_health/lib.isr"
 webhook_hmac_policy = "../../packages/webhook_hmac_policy/lib.isr"
+worker_scheduler = "../../packages/worker_scheduler/lib.isr"
 
 [policy]
 allow = []

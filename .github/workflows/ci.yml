@@ -246,6 +246,8 @@ jobs:
             | xargs -P "$(nproc)" -I {} bash -c 'run_pkg "$@"' _ {}
           "$ISURUS_BIN" test "packages/html_safe/test_html_safe.isr"
           "$ISURUS_BIN" test --no-manifest "packages/isurus_protobuf/test_protobuf.isr"
+          "$ISURUS_BIN" test "packages/worker_scheduler/test_worker_scheduler.isr"
+          "$ISURUS_BIN" test --no-manifest "packages/isurus_async_std/tests/async_std_test.isr"
           "$ISURUS_BIN" test "packages/http_server/test_http_server.isr"
           "$ISURUS_BIN" test "packages/isurus_async_structured/src/test_isurus_async_structured.isr"
           "$ISURUS_BIN" test "packages/isurus_concurrency/src/test_isurus_concurrency.isr"

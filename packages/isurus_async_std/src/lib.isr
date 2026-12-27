@@ -142,7 +142,7 @@ pub fn cancel_token_root(id: str, deadline_ms: i64) -> CancelToken
     }
 }
 
-pub fn cancel_token_child(parent: CancelToken, child_id: str, requested_deadline_ms: i64) -> CancelToken
+pub fn async_cancel_token_child(parent: CancelToken, child_id: str, requested_deadline_ms: i64) -> CancelToken
     uses []
     pre requested_deadline_ms >= 0
     post (c) => c.deadline_ms >= 0
