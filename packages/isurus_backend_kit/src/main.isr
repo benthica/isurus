@@ -3,8 +3,52 @@ import lifecycle
 import db
 import observability
 import router
+import server
 
-pub fn main() -> i64 uses [IO, Clock] {
+fn parse_dec_or(s: str, fallback: i64) -> i64 {
+    let n: i64 = str_len(s)
+    if n == 0 {
+        return fallback
+    }
+    let mut acc: i64 = 0
+    let mut i: i64 = 0
+    while i < n {
+        let ch: str = str_slice(s, i, i + 1)
+        let d: i64 = if str_eq(ch, "0") { 0 }
+            else if str_eq(ch, "1") { 1 }
+            else if str_eq(ch, "2") { 2 }
+            else if str_eq(ch, "3") { 3 }
+            else if str_eq(ch, "4") { 4 }
+            else if str_eq(ch, "5") { 5 }
+            else if str_eq(ch, "6") { 6 }
+            else if str_eq(ch, "7") { 7 }
+            else if str_eq(ch, "8") { 8 }
+            else if str_eq(ch, "9") { 9 }
+            else { -1 }
+        if d < 0 {
+            return fallback
+        }
+        acc = acc * 10 + d
+        i = i + 1
+    }
+    return acc
+}
+
+pub fn main() -> i64 uses [IO, Clock, CLI, Net.Listen] {
+    if cli_has_flag("serve") {
+        let port: i64 = match cli_flag("port") {
+            Some(pv) => parse_dec_or(pv, 8080),
+            None => 8080,
+        }
+        let max_req: i64 = match cli_flag("max-requests") {
+            Some(mv) => parse_dec_or(mv, 0),
+            None => 0,
+        }
+        let rc: i64 = serve_http_loop("127.0.0.1", port, max_req)
+        let live_rc: i64 = rc_live()
+        assert(live_rc == 0)
+        return rc
+    }
     print("=== Isurus Backend Kit v0.1.0 ===")
     let now_s: i64 = clock_now_s()
     let st0: BackendState = new_backend_state("isurus-api", 128, 16)
@@ -109,4 +153,14 @@ pub fn test_router_security_headers_problem_json_and_redaction() {
     assert(r_ready_503.status == 503)
     let r_health_200: HttpResponse = handle_request(r_ready_503.state, HttpRequest { method: "GET", path: "/healthz", body: "" }, 1700000005)
     assert(r_health_200.status == 200)
+}
+
+
+@test
+pub fn test_http_request_parser_extracts_method_path_and_body() {
+    let raw: str = "POST /api/v1/query HTTP/1.1\r\nHost: localhost\r\nContent-Length: 8\r\n\r\nSELECT 1"
+    let req: HttpRequest = parse_http_request(untrusted(raw))
+    assert(str_eq(req.method, "POST"))
+    assert(str_eq(req.path, "/api/v1/query"))
+    assert(str_eq(req.body, "SELECT 1"))
 }

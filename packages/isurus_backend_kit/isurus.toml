@@ -4,5 +4,5 @@ version = "0.1.0"
 entry = "src/main.isr"
 
 [policy]
-allow = ["IO", "Clock", "CLI", "Net.Listen", "Crypto.Rng"]
+allow = ["IO", "Clock", "CLI", "Net.Listen", "Crypto.Rng", "FFI(\"pq\")"]
 deny = ["Proc", "FS.Write", "Env"]
