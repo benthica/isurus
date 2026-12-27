@@ -245,6 +245,7 @@ jobs:
             cors_policy csp_headers webhook_sig idempotency_store url_query cookie_policy pagination retry_budget http_etag content_negotiation http_cache_control jwt_policy http_range health_probe http_date csrf_policy circuit_breaker structured_log http_forwarded mime_sniff tenant_isolation oauth_scope audit_event ip_cidr url_ssrf_guard json_patch_guard graphql_guard sbom_manifest http_basic_auth api_key_policy sql_guard http_redirect_guard password_policy feature_flags secrets_env_guard webhook_hmac_policy http_security_headers rate_limit_key http_method_override path_traversal_guard email_header_guard log_redaction jsonrpc yaml md diff sse multipart session_manage cli_args http_router \
             | xargs -P "$(nproc)" -I {} bash -c 'run_pkg "$@"' _ {}
           "$ISURUS_BIN" test "packages/html_safe/test_html_safe.isr"
+          "$ISURUS_BIN" test --no-manifest "packages/isurus_protobuf/test_protobuf.isr"
           "$ISURUS_BIN" test "packages/http_server/test_http_server.isr"
           "$ISURUS_BIN" test "packages/isurus_async_structured/src/test_isurus_async_structured.isr"
           "$ISURUS_BIN" test "packages/isurus_concurrency/src/test_isurus_concurrency.isr"
