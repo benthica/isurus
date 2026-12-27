@@ -200,6 +200,7 @@ fn compile_to_bin(
         load_ctx,
         &cc::NativeLinkOptions::default(),
         &codegen_c::OsSandboxConfig::default(),
+        false,
     )
 }
 
@@ -218,12 +219,14 @@ fn compile_to_bin_with_links(
     load_ctx: Option<&loader::LoadContext>,
     cli_links: &cc::NativeLinkOptions,
     os_sandbox: &codegen_c::OsSandboxConfig,
+    keep_c: bool,
 ) -> i32 {
     let pol_hdr = build_policy_header(pol);
 
     // Incremental build cache: fingerprint all inputs before loading, checking,
     // generating C, or invoking the host C compiler.
     let cache_enabled = use_cache
+        && !keep_c
         && !matches!(std::env::var("ISURUS_NO_CACHE"), Ok(v) if !v.is_empty() && v != "0");
     let mut flags: Vec<String> = Vec::new();
     if release {
@@ -419,6 +422,10 @@ fn compile_to_bin_with_links(
     } else {
         cc::compile_c_target_with_rt_and_links(&tmp_c, out_path, opt, target, rt_obj.as_deref(), &link_opts)
     };
+    if keep_c {
+        let kept_c = out_path.with_extension("c");
+        let _ = fs::copy(&tmp_c, &kept_c);
+    }
     let _ = fs::remove_file(&tmp_c);
 
     match res {
@@ -524,6 +531,7 @@ struct ParsedArgs {
     release: bool,
     hardened: bool,
     debug: bool,
+    keep_c: bool,
     os_sandbox: codegen_c::OsSandboxConfig,
     out_opt: Option<String>,
     target_opt: Option<String>,
@@ -633,6 +641,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
     let mut release = false;
     let mut hardened = false;
     let mut debug = false;
+    let mut keep_c = false;
     let mut os_sandbox = codegen_c::OsSandboxConfig::default();
     let mut out_opt: Option<String> = None;
     let mut target_opt: Option<String> = None;
@@ -664,6 +673,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
             "--hardened" => hardened = true,
             "--static" => static_link = true,
             "--debug" | "-g" => debug = true,
+            "--keep-c" => keep_c = true,
             "--os-sandbox" => {
                 if os_sandbox.mode == codegen_c::OsSandboxMode::Off {
                     os_sandbox.mode = codegen_c::OsSandboxMode::Enabled;
@@ -888,6 +898,7 @@ fn parse_common_args(args: &[String]) -> ParsedArgs {
         release,
         hardened,
         debug,
+        keep_c,
         os_sandbox,
         out_opt,
         target_opt,
@@ -5677,6 +5688,7 @@ fn main() {
                 Some(&load_ctx),
                 &cli_links,
                 &parsed.os_sandbox,
+                parsed.keep_c,
             );
             exit(code);
         }
@@ -5825,7 +5837,7 @@ fn main() {
             }
             let out = cc::exe_path(&env::temp_dir().join(format!("isurus_run_{}", std::process::id())));
             let cli_links = cli_link_options(&parsed);
-            let code = compile_to_bin_with_links(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.stack_trace, None, false, None, Some(&load_ctx), &cli_links, &parsed.os_sandbox);
+            let code = compile_to_bin_with_links(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.stack_trace, None, false, None, Some(&load_ctx), &cli_links, &parsed.os_sandbox, parsed.keep_c);
             if code != 0 {
                 let _ = fs::remove_file(&out);
                 exit(code);
