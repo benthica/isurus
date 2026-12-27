@@ -81,3 +81,7 @@ the commitment chain stays transitive across snapshots.
 
 `kv_wal` is not an encryption layer: values are stored as given. Seal or encrypt
 them before writing if the medium is untrusted.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

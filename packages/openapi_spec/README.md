@@ -28,3 +28,7 @@ isurus check --manifest isurus.toml lib.isr
 isurus fmt --check lib.isr test_openapi_spec.isr
 isurus test --manifest isurus.toml test_openapi_spec.isr
 ```
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

@@ -31,3 +31,11 @@ isurus test packages/isurus_iter/src/lib.isr
 
 - `allow = []`
 - `deny = ["Proc", "Net.Http", "Net.Https", "Net.Listen", "FS.Read", "FS.Write", "FFI", "Env"]`
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

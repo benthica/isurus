@@ -60,3 +60,11 @@ let hok = crypto_hybrid_sig_verify(hkp.public_key, message, hsig)
 isurus check packages/isurus_pqc_fips/src/lib.isr
 isurus test packages/isurus_pqc_fips/src/lib.isr
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

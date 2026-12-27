@@ -18,3 +18,11 @@ All core types derive `#[derive(Json)]` for structured logging and wire serializ
 isurus check packages/isurus_concurrency/src/lib.isr
 isurus test packages/isurus_concurrency/src/lib.isr
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

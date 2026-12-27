@@ -32,3 +32,11 @@ Zero-capability (`allow = []`) pure Isurus (`.isr`) type-safe SQL query builder 
 isurus check packages/isurus_orm/src/lib.isr
 isurus test packages/isurus_orm/src/lib.isr
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.

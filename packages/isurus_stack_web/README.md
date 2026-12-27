@@ -32,3 +32,11 @@ isurus check packages/isurus_stack_web/src/lib.isr
 isurus prove packages/isurus_stack_web/src/lib.isr
 isurus test packages/isurus_stack_web/src/lib.isr
 ```
+
+## API
+
+See package source (`lib.isr` / `src/lib.isr`) for exported functions and types.
+
+## Capabilities
+
+Pure by default unless explicitly declared in function `uses [...]` clauses.
