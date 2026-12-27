@@ -78,8 +78,10 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then companion="$(cygpath -w "$companion")"; fi
           ISURUS_CRANELIFT="$companion" ISURUS_REQUIRE_CRANELIFT=1 \
             cargo test --locked --test backend_parity -- --nocapture
+          isurus="./target/debug/isurus"
+          if [ "$RUNNER_OS" = Windows ]; then isurus="$isurus.exe"; fi
           ISURUS_CRANELIFT="$companion" python3 bench/backend_compare.py \
-            --isurus ./target/debug/isurus --cranelift "$companion" --runs 2
+            --isurus "$isurus" --cranelift "$companion" --runs 2
       - name: Run C99 ASan/UBSan and TSan fuzz cases
         if: runner.os == 'Linux'
         run: |

@@ -175,16 +175,18 @@ impl JitCompiler {
         flag_builder
             .set("opt_level", "speed")
             .map_err(|e| JitError::Compile(format!("set opt_level: {e}")))?;
-        // Use the same relocation mode as JITBuilder's default. Runtime symbols
-        // can be outside the range of a direct PC-relative call on x86-64.
-        for flag in ["is_pic", "use_colocated_libcalls"] {
-            let value = if flag == "is_pic" { "true" } else { "false" };
+        let isa_builder = cranelift_native::builder()
+            .map_err(|e| JitError::Compile(format!("native ISA unavailable: {e}")))?;
+        // x86-64 Runtime symbols can be outside the range of a direct
+        // PC-relative call; GOT/PLT relocations handle that. On AArch64,
+        // cranelift-jit 0.116 only supports non-PIC relocations.
+        let is_x86_64 = format!("{:?}", isa_builder.triple().architecture).contains("X86_64");
+        let pic = if is_x86_64 { "true" } else { "false" };
+        for (flag, value) in [("is_pic", pic), ("use_colocated_libcalls", "false")] {
             flag_builder
                 .set(flag, value)
                 .map_err(|e| JitError::Compile(format!("set {flag}: {e}")))?;
         }
-        let isa_builder = cranelift_native::builder()
-            .map_err(|e| JitError::Compile(format!("native ISA unavailable: {e}")))?;
         let isa = isa_builder
             .finish(settings::Flags::new(flag_builder))
             .map_err(|e| JitError::Compile(format!("finish ISA: {e}")))?;
