@@ -326,7 +326,180 @@ fn compile_to_bin_with_links(
         cache::record_mod_cache_tree(&project_root, Path::new(src_path));
     }
 
-    let mut c_code = codegen_c::emit_c_with_sandbox_options(&module, &type_info, hardened, debug, os_sandbox);
+    let opt = if debug { cc::OptLevel::Debug } else if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O1 };
+    let force_unity = keep_c
+        || stack_trace
+        || matches!(std::env::var("ISURUS_UNITY_BUILD"), Ok(v) if !v.is_empty() && v != "0");
+
+    // Collect #[link(...)] attributes from module and extern functions early so both modular and unity paths share them.
+    let mut link_opts = cli_links.clone();
+    let mut raw_links: Vec<&ast::LinkSpec> = module.links.iter().collect();
+    for f in &module.functions {
+        if let Some(ref lk) = f.link {
+            raw_links.push(lk);
+        }
+    }
+    for lk in raw_links {
+        if let Some(ref lib) = lk.lib {
+            if let Err(d) = native_spec::validate_native_link_lib(src_path, lk.span.line, lib) {
+                term::eprint_diag(&d);
+                return 1;
+            }
+            link_opts.push_lib(lib.clone());
+        }
+        if let Some(ref fw) = lk.framework {
+            if let Err(d) = native_spec::validate_native_link_lib(src_path, lk.span.line, fw) {
+                term::eprint_diag(&d);
+                return 1;
+            }
+            link_opts.push_framework(fw.clone());
+        }
+    }
+    for lib in &cli_links.libs {
+        if let Err(d) = native_spec::validate_native_link_lib(src_path, 0, lib) {
+            term::eprint_diag(&d);
+            return 1;
+        }
+    }
+
+    let rt_obj = if stack_trace {
+        None
+    } else {
+        cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target)
+    };
+
+    // Modular per-module C99 emission + incremental object cache (.isurus-cache/obj/<profile>/<mod>-<hash>.o)
+    let (_, cc_kind) = cc::detect_compiler_for_target(target);
+    if !force_unity && cc_kind != cc::CompilerKind::Msvc {
+        if let Some(modular) = codegen_c::emit_c_modular(
+            &module,
+            &type_info,
+            hardened,
+            debug,
+            release,
+            os_sandbox,
+            &pol_hdr,
+            rt_obj.is_some(),
+        ) {
+            let profile = cc::profile_name(opt);
+            let gen_dir = cache::gen_cache_dir(&project_root, profile);
+            let obj_dir = cache::obj_cache_dir(&project_root, profile);
+            if let Err(e) = fs::create_dir_all(&gen_dir).and_then(|_| fs::create_dir_all(&obj_dir)) {
+                eprintln!("failed to create modular cache dir: {}", e);
+                return 1;
+            }
+            if let Err(e) = cache::write_file_if_changed(&gen_dir.join("isurus_shared.h"), &modular.shared_header) {
+                eprintln!("failed to write isurus_shared.h: {}", e);
+                return 1;
+            }
+            let mut sig_map: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+            for u in &modular.units {
+                sig_map.insert(u.name.as_str(), u.sig_hash.as_str());
+                if let Err(e) = cache::write_file_if_changed(&gen_dir.join(&u.header_name), &u.header_code) {
+                    eprintln!("failed to write {}: {}", u.header_name, e);
+                    return 1;
+                }
+                if let Err(e) = cache::write_file_if_changed(&gen_dir.join(&u.source_name), &u.source_code) {
+                    eprintln!("failed to write {}: {}", u.source_name, e);
+                    return 1;
+                }
+            }
+
+            let compiler_key = cc::compiler_cache_key(target);
+            let cc_flags = env::var("ISURUS_CC_FLAGS").unwrap_or_default()
+                + &env::var("ISURUS_LTO").unwrap_or_default();
+
+            let mut obj_paths: Vec<PathBuf> = Vec::with_capacity(modular.units.len());
+            let mut to_compile: Vec<(PathBuf, PathBuf)> = Vec::new();
+            for u in &modular.units {
+                let dep_sigs: Vec<(&str, &str)> = u
+                    .deps
+                    .iter()
+                    .filter_map(|d| sig_map.get(d.as_str()).map(|s| (d.as_str(), *s)))
+                    .collect();
+                let obj_hash = cache::compute_modular_obj_hash(
+                    &compiler_key,
+                    profile,
+                    target,
+                    &cc_flags,
+                    &modular.shared_hash,
+                    &dep_sigs,
+                    &u.sig_hash,
+                    &u.body_hash,
+                );
+                let obj_path = cache::modular_obj_path(&project_root, profile, &u.name, &obj_hash);
+                if !(cache_enabled && obj_path.exists()) {
+                    to_compile.push((gen_dir.join(&u.source_name), obj_path.clone()));
+                }
+                obj_paths.push(obj_path);
+            }
+
+            // Compile missing/changed module .c files in parallel using std::thread::scope
+            if !to_compile.is_empty() {
+                let compile_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+                let include_dir = &gen_dir;
+                let link_opts_ref = &link_opts;
+                std::thread::scope(|s| {
+                    for (src_c, out_o) in &to_compile {
+                        let err_slot = &compile_err;
+                        s.spawn(move || {
+                            if err_slot.lock().unwrap().is_some() {
+                                return;
+                            }
+                            if let Err(e) = cc::compile_c_to_obj(
+                                src_c,
+                                out_o,
+                                include_dir,
+                                opt,
+                                target,
+                                link_opts_ref,
+                            ) {
+                                let mut g = err_slot.lock().unwrap();
+                                if g.is_none() {
+                                    *g = Some(e);
+                                }
+                            }
+                        });
+                    }
+                });
+                if let Some(e) = compile_err.into_inner().unwrap() {
+                    eprintln!("{}", e);
+                    return 1;
+                }
+            }
+
+            match cc::link_objs(&obj_paths, out_path, opt, target, rt_obj.as_deref(), &link_opts) {
+                Ok(actual_out) => {
+                    if let Some(fp) = &fingerprint {
+                        let _ = fs::write(&cache_path, &fp[..16]);
+                        cache::store_artifact(&project_root, fp, &actual_out);
+                    }
+                    if term::is_rich_stderr() {
+                        let size_str = fs::metadata(&actual_out)
+                            .map(|m| format!("{}, ", term::format_bytes(m.len())))
+                            .unwrap_or_default();
+                        term::eprint_status(
+                            "Built",
+                            &format!(
+                                "{} ({}{})",
+                                actual_out.display(),
+                                size_str,
+                                term::format_duration(build_start.elapsed())
+                            ),
+                            true,
+                        );
+                    }
+                    return 0;
+                }
+                Err(e) => {
+                    eprintln!("{}", e);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    let mut c_code = codegen_c::emit_c_with_release_options(&module, &type_info, hardened, debug, release, os_sandbox);
     if stack_trace && !c_code.contains("#define ISURUS_STACK_TRACE 1") {
         c_code = format!("#define ISURUS_STACK_TRACE 1\n{c_code}");
     }
@@ -338,8 +511,6 @@ fn compile_to_bin_with_links(
         eprintln!("failed to write temp C file: {}", e);
         return 1;
     }
-
-    let opt = if debug { cc::OptLevel::Debug } else if hardened { cc::OptLevel::Hardened } else if release { cc::OptLevel::Release } else { cc::OptLevel::O1 };
     let mut hash: u64 = 0xcbf29ce484222325;
     for b in c_code.as_bytes() {
         hash ^= *b as u64;
@@ -368,11 +539,6 @@ fn compile_to_bin_with_links(
         }
     }
 
-    let rt_obj = if stack_trace {
-        None
-    } else {
-        cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target)
-    };
     if rt_obj.is_some() {
         let user_code = c_code
             .split("#pragma clang diagnostic push")
@@ -395,39 +561,6 @@ fn compile_to_bin_with_links(
         let _ = fs::write(&tmp_c, format!("{}{}", hdr, c_code));
     }
 
-    let mut link_opts = cli_links.clone();
-    // Collect #[link(...)] attributes from module and extern functions
-    let mut raw_links: Vec<&ast::LinkSpec> = module.links.iter().collect();
-    for f in &module.functions {
-        if let Some(ref lk) = f.link {
-            raw_links.push(lk);
-        }
-    }
-    for lk in raw_links {
-        if let Some(ref lib) = lk.lib {
-            if let Err(d) = native_spec::validate_native_link_lib(src_path, lk.span.line, lib) {
-                term::eprint_diag(&d);
-                let _ = fs::remove_file(&tmp_c);
-                return 1;
-            }
-            link_opts.push_lib(lib.clone());
-        }
-        if let Some(ref fw) = lk.framework {
-            if let Err(d) = native_spec::validate_native_link_lib(src_path, lk.span.line, fw) {
-                term::eprint_diag(&d);
-                let _ = fs::remove_file(&tmp_c);
-                return 1;
-            }
-            link_opts.push_framework(fw.clone());
-        }
-    }
-    for lib in &cli_links.libs {
-        if let Err(d) = native_spec::validate_native_link_lib(src_path, 0, lib) {
-            term::eprint_diag(&d);
-            let _ = fs::remove_file(&tmp_c);
-            return 1;
-        }
-    }
     let res = if link_opts.is_empty() {
         cc::compile_c_target_with_rt(&tmp_c, out_path, opt, target, rt_obj.as_deref())
     } else {
@@ -4794,6 +4927,9 @@ fn main() {
                                     traits: Vec::new(),
                                     impls: Vec::new(),
                                     functions: Vec::new(),
+                                    module_order: Vec::new(),
+                                    fn_origins: Default::default(),
+                                    module_imports: Default::default(),
                                 });
                             println!("{}", audit::render_sarif(&path, &m, &all_diags));
                             exit(1);
@@ -4823,6 +4959,9 @@ fn main() {
                                     traits: Vec::new(),
                                     impls: Vec::new(),
                                     functions: Vec::new(),
+                                    module_order: Vec::new(),
+                                    fn_origins: Default::default(),
+                                    module_imports: Default::default(),
                                 });
                             println!("{}", audit::render_audit_json(&m, &all_diags));
                             exit(1);

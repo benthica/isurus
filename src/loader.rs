@@ -181,9 +181,32 @@ pub fn load_module_dag_with_context(
     let mut seen_traits: HashMap<String, (PathBuf, TraitDecl)> = HashMap::new();
     let mut seen_impls: HashMap<(String, String), ()> = HashMap::new();
     let mut seen_fns: HashMap<String, (PathBuf, FnDecl)> = HashMap::new();
+    let mut module_order: Vec<String> = Vec::new();
+    let mut used_mod_keys: HashSet<String> = HashSet::new();
+    let mut fn_origins: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut module_imports: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+
+    let alloc_mod_key = |raw_name: &str, path: &Path, used: &mut HashSet<String>| -> String {
+        let base: String = raw_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect();
+        let base = if base.is_empty() { "mod".to_string() } else { base };
+        if used.insert(base.clone()) {
+            return base;
+        }
+        let h = crate::sha256::sha256_hex(path.to_string_lossy().as_bytes());
+        let cand = format!("{}_{}", base, &h[..8]);
+        used.insert(cand.clone());
+        cand
+    };
 
     for (dep_path, mut dep) in loaded {
         let dep_str = dep_path.to_string_lossy().to_string();
+        let dep_mod_key = alloc_mod_key(&dep.name, &dep_path, &mut used_mod_keys);
+        let dep_imp_names: Vec<String> = dep.imports.iter().map(|i| i.name.clone()).collect();
+        module_order.push(dep_mod_key.clone());
+        module_imports.insert(dep_mod_key.clone(), dep_imp_names);
         mangle_and_rewrite_dep(&dep_path, &mut dep);
         const_pins.extend(dep.const_pins);
         consts.extend(dep.consts.into_iter().filter(|c| c.is_pub));
@@ -295,6 +318,7 @@ pub fn load_module_dag_with_context(
             }
             match seen_fns.get(&f.name) {
                 None => {
+                    fn_origins.insert(f.name.clone(), dep_mod_key.clone());
                     seen_fns.insert(f.name.clone(), (dep_path.clone(), f.clone()));
                     functions.push(f);
                 }
@@ -337,6 +361,13 @@ pub fn load_module_dag_with_context(
             links.push(lk);
         }
     }
+    let root_mod_key = alloc_mod_key(&merged.name, &root, &mut used_mod_keys);
+    let root_imp_names: Vec<String> = merged.imports.iter().map(|i| i.name.clone()).collect();
+    module_order.push(root_mod_key.clone());
+    module_imports.insert(root_mod_key.clone(), root_imp_names);
+    for f in &merged.functions {
+        fn_origins.insert(f.name.clone(), root_mod_key.clone());
+    }
     structs.extend(merged.structs);
     enums.extend(merged.enums);
     traits.extend(merged.traits);
@@ -369,6 +400,9 @@ pub fn load_module_dag_with_context(
     merged.functions = functions;
     merged.opaque_types = opaque_types;
     merged.links = links;
+    merged.module_order = module_order;
+    merged.fn_origins = fn_origins;
+    merged.module_imports = module_imports;
 
     Ok(merged)
 }

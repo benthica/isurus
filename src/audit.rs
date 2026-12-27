@@ -1059,6 +1059,9 @@ mod tests {
             traits: Vec::new(),
             impls: Vec::new(),
             functions: Vec::new(),
+            module_order: Vec::new(),
+            fn_origins: Default::default(),
+            module_imports: Default::default(),
         };
         let warn = Diagnostic::new(
             "W252_PKG_YANKED",

@@ -318,6 +318,12 @@ pub struct Module {
     pub traits: Vec<TraitDecl>,
     pub impls: Vec<ImplDecl>,
     pub functions: Vec<FnDecl>,
+    /// Topological order of loaded modules (dependencies first, root last).
+    pub module_order: Vec<String>,
+    /// Maps each function name in `functions` to its originating module key.
+    pub fn_origins: std::collections::BTreeMap<String, String>,
+    /// Maps each module key to the module keys it directly imports.
+    pub module_imports: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone)]

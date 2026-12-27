@@ -906,6 +906,14 @@ pub fn compile_c_target_with_rt_and_links(
                 }
                 OptLevel::Release => {
                     cmd.arg("-O3").arg("-DNDEBUG");
+                    if target_info.os == TargetOs::Linux
+                        && probe_compiler_info(&compiler).flavor == CompilerFlavor::Gcc
+                    {
+                        cmd.arg("-fno-semantic-interposition");
+                    }
+                    if should_use_thin_lto(&compiler, target_info, opt) {
+                        cmd.arg("-flto=thin");
+                    }
                 }
                 OptLevel::Hardened => {
                     let compiler_info = probe_compiler_info(&compiler);
@@ -929,6 +937,9 @@ pub fn compile_c_target_with_rt_and_links(
             }
             if !target_is_windows && !target_is_wasm {
                 cmd.arg("-pthread");
+            }
+            if let Some(fast_ld) = detect_fast_linker(&compiler, target_info) {
+                cmd.arg(format!("-fuse-ld={}", fast_ld));
             }
 
             if let Ok(extra) = std::env::var("ISURUS_CC_FLAGS") {
@@ -1094,6 +1105,386 @@ pub fn compile_c_target_with_rt_and_links(
         return Err(detail);
     }
 
+    Ok(final_out)
+}
+
+
+#[allow(dead_code)]
+pub fn profile_name(opt: OptLevel) -> &'static str {
+    match opt {
+        OptLevel::Debug => "debug",
+        OptLevel::O1 => "dev",
+        OptLevel::O2 => "o2",
+        OptLevel::Release => "release",
+        OptLevel::Hardened => "hardened",
+    }
+}
+
+#[allow(dead_code)]
+fn exe_on_path(bin: &str) -> bool {
+    let Some(path_var) = env::var_os("PATH") else {
+        return false;
+    };
+    for dir in env::split_paths(&path_var) {
+        let p = dir.join(bin);
+        if p.is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(dead_code)]
+fn probe_linker_flag(compiler: &str, linker: &str) -> bool {
+    let is_zig = is_zig_name(compiler);
+    let mut cmd = Command::new(compiler);
+    if is_zig {
+        cmd.arg("cc");
+    }
+    let tmp_dir = env::temp_dir();
+    let pid = std::process::id();
+    let probe_c = tmp_dir.join(format!("isurus_ld_probe_{}_{}.c", linker, pid));
+    let probe_out = tmp_dir.join(format!("isurus_ld_probe_{}_{}", linker, pid));
+    if fs::write(&probe_c, "int main(void){return 0;}\n").is_err() {
+        return false;
+    }
+    let ok = cmd
+        .arg("-std=c99")
+        .arg(format!("-fuse-ld={}", linker))
+        .arg(&probe_c)
+        .arg("-o")
+        .arg(&probe_out)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let _ = fs::remove_file(&probe_c);
+    let _ = fs::remove_file(&probe_out);
+    ok
+}
+
+/// Auto-detect fast linkers (`mold`, `lld`) when available on PATH and supported
+/// by the active C compiler, falling back cleanly to `None` (default `cc`).
+#[allow(dead_code)]
+pub fn detect_fast_linker(compiler: &str, target_info: TargetInfo) -> Option<&'static str> {
+    if target_info.os != TargetOs::Linux {
+        return None;
+    }
+    if let Ok(override_ld) = env::var("ISURUS_LINKER") {
+        let trimmed = override_ld.trim();
+        if trimmed.eq_ignore_ascii_case("default") || trimmed.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        if trimmed.eq_ignore_ascii_case("mold") && exe_on_path("mold") && probe_linker_flag(compiler, "mold") {
+            return Some("mold");
+        }
+        if trimmed.eq_ignore_ascii_case("lld")
+            && (exe_on_path("ld.lld") || exe_on_path("lld"))
+            && probe_linker_flag(compiler, "lld")
+        {
+            return Some("lld");
+        }
+        return None;
+    }
+
+    static CACHED: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        if exe_on_path("mold") && probe_linker_flag(compiler, "mold") {
+            return Some("mold");
+        }
+        if (exe_on_path("ld.lld") || exe_on_path("lld")) && probe_linker_flag(compiler, "lld") {
+            return Some("lld");
+        }
+        None
+    })
+}
+
+/// Returns true when ThinLTO (`-flto=thin`) is requested/enabled and supported
+/// (Clang on non-Wasm release builds).
+#[allow(dead_code)]
+pub fn should_use_thin_lto(compiler: &str, target_info: TargetInfo, opt: OptLevel) -> bool {
+    if opt != OptLevel::Release || target_info.os == TargetOs::Wasm {
+        return false;
+    }
+    let requested = match env::var("ISURUS_LTO") {
+        Ok(v) => {
+            let v = v.trim().to_ascii_lowercase();
+            v == "thin" || v == "1" || v == "true"
+        }
+        Err(_) => false,
+    };
+    if !requested {
+        return false;
+    }
+    let info = probe_compiler_info(compiler);
+    info.flavor == CompilerFlavor::Clang
+}
+
+#[allow(dead_code)]
+pub fn compiler_cache_key(target: Option<&str>) -> String {
+    let (compiler, _) = detect_compiler_for_target(target);
+    let info = probe_compiler_info(&compiler);
+    format!("{}:{:?}:{:?}", compiler, info.flavor, info.major_version)
+}
+
+/// Compile a single C99 translation unit into an object file (`.o`) atomically.
+#[allow(dead_code)]
+pub fn compile_c_to_obj(
+    src_c: &Path,
+    out_obj: &Path,
+    include_dir: &Path,
+    opt: OptLevel,
+    target: Option<&str>,
+    link_opts: &NativeLinkOptions,
+) -> Result<PathBuf, String> {
+    if let Some(t) = target {
+        validate_target_triple(t)?;
+    }
+    let (compiler, kind) = detect_compiler_for_target(target);
+    let target_info = resolve_target_info(target);
+    let target_is_windows = target_info.os == TargetOs::Windows;
+    let target_is_wasm = target_info.os == TargetOs::Wasm;
+
+    if let Some(parent) = out_obj.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp_obj = out_obj.with_extension(format!("o.tmp.{}", std::process::id()));
+
+    let mut cmd = Command::new(&compiler);
+    match kind {
+        CompilerKind::GccLike => {
+            let is_zig = is_zig_name(&compiler);
+            if is_zig {
+                cmd.arg("cc");
+                if let Some(t) = target {
+                    cmd.arg("-target").arg(map_zig_target(t));
+                }
+            } else if let Some(t) = target {
+                if !is_host_target_triple(t) {
+                    cmd.arg(format!("--target={}", t));
+                }
+            }
+            cmd.arg("-std=c99").arg("-c");
+            match opt {
+                OptLevel::O1 => {
+                    cmd.arg("-O1");
+                }
+                OptLevel::O2 => {
+                    cmd.arg("-O2");
+                }
+                OptLevel::Release => {
+                    cmd.arg("-O3").arg("-DNDEBUG");
+                    if target_info.os == TargetOs::Linux
+                        && probe_compiler_info(&compiler).flavor == CompilerFlavor::Gcc
+                    {
+                        cmd.arg("-fno-semantic-interposition");
+                    }
+                    if should_use_thin_lto(&compiler, target_info, opt) {
+                        cmd.arg("-flto=thin");
+                    }
+                }
+                OptLevel::Hardened => {
+                    let compiler_info = probe_compiler_info(&compiler);
+                    cmd.arg("-O2").arg("-DISURUS_HARDENED=1");
+                    let hflags = hardening_flags(compiler_info, target_info, opt);
+                    for f in hflags.compile {
+                        cmd.arg(f);
+                    }
+                    if env_flag_enabled("ISURUS_ENABLE_CFI") {
+                        let cfi = clang_cfi_flags(compiler_info, target_info)?;
+                        for f in cfi.compile {
+                            cmd.arg(f);
+                        }
+                    }
+                }
+                OptLevel::Debug => {
+                    cmd.arg("-O0").arg("-g");
+                }
+            }
+            if !target_is_windows && !target_is_wasm {
+                cmd.arg("-pthread");
+            }
+            if let Ok(extra) = env::var("ISURUS_CC_FLAGS") {
+                for flag in extra.split_whitespace() {
+                    cmd.arg(flag);
+                }
+            }
+            cmd.arg("-I").arg(include_dir);
+            for inc in &link_opts.include_dirs {
+                cmd.arg("-I").arg(inc);
+            }
+            cmd.arg(src_c).arg("-o").arg(&tmp_obj);
+        }
+        CompilerKind::Tcc => {
+            cmd.arg("-c");
+            match opt {
+                OptLevel::O1 => { cmd.arg("-O1"); }
+                OptLevel::O2 => { cmd.arg("-O2"); }
+                OptLevel::Release => { cmd.arg("-O2").arg("-DNDEBUG"); }
+                OptLevel::Hardened => { cmd.arg("-O2").arg("-DISURUS_HARDENED=1"); }
+                OptLevel::Debug => { cmd.arg("-O0").arg("-g"); }
+            }
+            cmd.arg("-I").arg(include_dir);
+            for inc in &link_opts.include_dirs {
+                cmd.arg("-I").arg(inc);
+            }
+            cmd.arg(src_c).arg("-o").arg(&tmp_obj);
+        }
+        CompilerKind::Msvc => {
+            return Err("modular object compilation is not supported on MSVC yet".to_string());
+        }
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to invoke C compiler '{}': {}", compiler, e))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&tmp_obj);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(if !stderr.trim().is_empty() {
+            stderr.into_owned()
+        } else {
+            stdout.into_owned()
+        });
+    }
+    if let Err(e) = fs::rename(&tmp_obj, out_obj) {
+        let _ = fs::copy(&tmp_obj, out_obj);
+        let _ = fs::remove_file(&tmp_obj);
+        if !out_obj.exists() {
+            return Err(format!("failed to finalize object {}: {}", out_obj.display(), e));
+        }
+    }
+    Ok(out_obj.to_path_buf())
+}
+
+/// Link precompiled module `.o` files (+ optional precompiled runtime object)
+/// into the final executable, auto-detecting `mold` / `lld` when available.
+#[allow(dead_code)]
+pub fn link_objs(
+    objs: &[PathBuf],
+    out_path: &Path,
+    opt: OptLevel,
+    target: Option<&str>,
+    rt_obj: Option<&Path>,
+    link_opts: &NativeLinkOptions,
+) -> Result<PathBuf, String> {
+    if let Some(t) = target {
+        validate_target_triple(t)?;
+    }
+    let (compiler, kind) = detect_compiler_for_target(target);
+    let final_out = target_exe_path(out_path, target);
+    let target_info = resolve_target_info(target);
+    let target_is_windows = target_info.os == TargetOs::Windows;
+    let target_is_wasm = target_info.os == TargetOs::Wasm;
+
+    let mut cmd = Command::new(&compiler);
+    match kind {
+        CompilerKind::GccLike => {
+            let is_zig = is_zig_name(&compiler);
+            if is_zig {
+                cmd.arg("cc");
+                if let Some(t) = target {
+                    cmd.arg("-target").arg(map_zig_target(t));
+                }
+            } else if let Some(t) = target {
+                if !is_host_target_triple(t) {
+                    cmd.arg(format!("--target={}", t));
+                }
+            }
+            let mut post_link_flags: Vec<String> = Vec::new();
+            match opt {
+                OptLevel::Release => {
+                    cmd.arg("-O3");
+                    if should_use_thin_lto(&compiler, target_info, opt) {
+                        cmd.arg("-flto=thin");
+                    }
+                }
+                OptLevel::Hardened => {
+                    let compiler_info = probe_compiler_info(&compiler);
+                    let hflags = hardening_flags(compiler_info, target_info, opt);
+                    post_link_flags.extend(hflags.link);
+                    if env_flag_enabled("ISURUS_ENABLE_CFI") {
+                        let cfi = clang_cfi_flags(compiler_info, target_info)?;
+                        post_link_flags.extend(cfi.link);
+                    }
+                }
+                OptLevel::Debug => {
+                    cmd.arg("-g");
+                }
+                OptLevel::O1 | OptLevel::O2 => {}
+            }
+            if !target_is_windows && !target_is_wasm {
+                cmd.arg("-pthread");
+            }
+            if let Some(fast_ld) = detect_fast_linker(&compiler, target_info) {
+                cmd.arg(format!("-fuse-ld={}", fast_ld));
+            }
+            for obj in objs {
+                cmd.arg(obj);
+            }
+            if let Some(obj) = rt_obj {
+                cmd.arg(obj);
+            }
+            for csrc in &link_opts.c_sources {
+                cmd.arg(csrc);
+            }
+            cmd.arg("-o").arg(&final_out);
+            if let Some(static_flag) =
+                resolve_static_link_flag(link_opts.static_link, target, target_info.os, opt)
+            {
+                post_link_flags.retain(|f| f != "-pie" && f != "-static" && f != "-static-pie");
+                post_link_flags.push(static_flag.to_string());
+            }
+            for f in post_link_flags {
+                cmd.arg(f);
+            }
+            for dir in &link_opts.search_dirs {
+                cmd.arg("-L").arg(dir);
+            }
+            for lib in &link_opts.libs {
+                cmd.arg(format!("-l{}", lib));
+            }
+            if cfg!(target_os = "macos") && target.is_none() {
+                for fw in &link_opts.frameworks {
+                    cmd.arg("-framework").arg(fw);
+                }
+            }
+            append_link_flags(&mut cmd);
+            if target_is_windows {
+                cmd.arg("-lws2_32").arg("-lbcrypt").arg("-lcrypt32");
+            }
+        }
+        CompilerKind::Tcc => {
+            if !target_is_windows && !target_is_wasm {
+                cmd.arg("-pthread");
+            }
+            for obj in objs {
+                cmd.arg(obj);
+            }
+            if let Some(obj) = rt_obj {
+                cmd.arg(obj);
+            }
+            cmd.arg("-o").arg(&final_out);
+            append_link_flags(&mut cmd);
+        }
+        CompilerKind::Msvc => {
+            return Err("modular object linking is not supported on MSVC yet".to_string());
+        }
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to invoke C linker '{}': {}", compiler, e))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&final_out);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(if !stderr.trim().is_empty() {
+            stderr.into_owned()
+        } else {
+            stdout.into_owned()
+        });
+    }
     Ok(final_out)
 }
 
@@ -1514,5 +1905,23 @@ mod tests {
             resolve_static_link_flag(true, Some("x86_64-pc-windows-gnu"), TargetOs::Windows, OptLevel::Release),
             None
         );
+    }
+
+    #[test]
+    fn test_profile_name_and_compiler_cache_key() {
+        assert_eq!(profile_name(OptLevel::Debug), "debug");
+        assert_eq!(profile_name(OptLevel::O2), "o2");
+        assert_eq!(profile_name(OptLevel::Release), "release");
+        assert_eq!(profile_name(OptLevel::Hardened), "hardened");
+
+        let k1 = compiler_cache_key(None);
+        let k2 = compiler_cache_key(None);
+        assert_eq!(k1, k2);
+        assert!(!k1.is_empty());
+
+        let linker = detect_fast_linker("cc", resolve_target_info(None));
+        if let Some(name) = linker {
+            assert!(name == "mold" || name == "lld");
+        }
     }
 }

@@ -32,6 +32,91 @@ pub fn mod_cache_dir(project_root: &Path) -> PathBuf {
     project_root.join(".isr").join("mod_cache")
 }
 
+pub fn obj_cache_dir(project_root: &Path, profile: &str) -> PathBuf {
+    project_root.join(".isurus-cache").join("obj").join(profile)
+}
+
+pub fn gen_cache_dir(project_root: &Path, profile: &str) -> PathBuf {
+    project_root.join(".isurus-cache").join("gen").join(profile)
+}
+
+fn sanitize_cache_segment(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    if s.is_empty() { "mod".to_string() } else { s }
+}
+
+pub fn modular_obj_path(
+    project_root: &Path,
+    profile: &str,
+    module_name: &str,
+    obj_hash: &str,
+) -> PathBuf {
+    let short = if obj_hash.len() >= 16 { &obj_hash[..16] } else { obj_hash };
+    obj_cache_dir(project_root, profile)
+        .join(format!("{}-{}.o", sanitize_cache_segment(module_name), short))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_modular_obj_hash(
+    compiler_key: &str,
+    profile: &str,
+    target: Option<&str>,
+    cc_flags: &str,
+    shared_hash: &str,
+    dep_sig_hashes: &[(&str, &str)],
+    sig_hash: &str,
+    body_hash: &str,
+) -> String {
+    let mut h = Sha256::new();
+    h.update(b"isurus-mod-obj-v1
+");
+    h.update(compiler_key.as_bytes());
+    h.update(b"
+");
+    h.update(profile.as_bytes());
+    h.update(b"
+");
+    if let Some(t) = target {
+        h.update(t.as_bytes());
+    }
+    h.update(b"
+");
+    h.update(cc_flags.as_bytes());
+    h.update(b"
+shared=");
+    h.update(shared_hash.as_bytes());
+    h.update(b"
+sig=");
+    h.update(sig_hash.as_bytes());
+    h.update(b"
+body=");
+    h.update(body_hash.as_bytes());
+    for (dep_name, dep_sig) in dep_sig_hashes {
+        h.update(b"
+dep:");
+        h.update(dep_name.as_bytes());
+        h.update(b"=");
+        h.update(dep_sig.as_bytes());
+    }
+    h.finalize_hex()
+}
+
+pub fn write_file_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
+    if let Ok(existing) = fs::read_to_string(path) {
+        if existing == content {
+            return Ok(false);
+        }
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, content)?;
+    Ok(true)
+}
+
 pub fn mod_meta_path(project_root: &Path, source_hash: &str) -> PathBuf {
     mod_cache_dir(project_root).join(format!("{}.meta", source_hash))
 }
@@ -1438,6 +1523,71 @@ mod tests {
         assert!(!real.dry_run);
         assert_eq!(real.evicted_age, 1);
         assert!(!meta_path.is_file(), "max-age-days 0 must evict .meta");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn modular_obj_hash_and_path_are_deterministic_and_sensitive() {
+        let root = temp_project("modular_obj");
+        let h1 = compute_modular_obj_hash(
+            "cc:Gcc:Some(12)",
+            "dev",
+            None,
+            "-O0",
+            "shared_aaa",
+            &[("rng", "sig_rng_1")],
+            "sig_111",
+            "body_222",
+        );
+        let h2 = compute_modular_obj_hash(
+            "cc:Gcc:Some(12)",
+            "dev",
+            None,
+            "-O0",
+            "shared_aaa",
+            &[("rng", "sig_rng_1")],
+            "sig_111",
+            "body_222",
+        );
+        assert_eq!(h1, h2);
+        assert_eq!(h1.len(), 64);
+
+        let h_body = compute_modular_obj_hash(
+            "cc:Gcc:Some(12)",
+            "dev",
+            None,
+            "-O0",
+            "shared_aaa",
+            &[("rng", "sig_rng_1")],
+            "sig_111",
+            "body_333",
+        );
+        assert_ne!(h1, h_body);
+
+        let h_dep_sig = compute_modular_obj_hash(
+            "cc:Gcc:Some(12)",
+            "dev",
+            None,
+            "-O0",
+            "shared_aaa",
+            &[("rng", "sig_rng_2")],
+            "sig_111",
+            "body_222",
+        );
+        assert_ne!(h1, h_dep_sig);
+
+        let obj = modular_obj_path(&root, "release", "math", &h1);
+        assert!(obj.to_string_lossy().contains(".isurus-cache"));
+        assert!(obj.to_string_lossy().contains("obj"));
+        assert!(obj.to_string_lossy().contains("release"));
+        assert!(obj.file_name().unwrap().to_string_lossy().starts_with("math-"));
+        assert!(obj.file_name().unwrap().to_string_lossy().ends_with(".o"));
+
+        let gen_file = gen_cache_dir(&root, "release").join("math.c");
+        assert!(write_file_if_changed(&gen_file, "int x = 1;\n").unwrap());
+        assert!(!write_file_if_changed(&gen_file, "int x = 1;\n").unwrap());
+        assert!(write_file_if_changed(&gen_file, "int x = 2;\n").unwrap());
 
         let _ = fs::remove_dir_all(&root);
     }

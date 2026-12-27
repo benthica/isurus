@@ -425,10 +425,12 @@ static inline void isurus_print_stacktrace(void) {
 
 #if defined(__GNUC__) || defined(__clang__)
 #define ISURUS_UNLIKELY(x) __builtin_expect(!!(x), 0)
-#define ISURUS_COLD_NORETURN __attribute__((noreturn, cold, noinline))
+#define ISURUS_COLD_NORETURN __attribute__((noreturn, cold, noinline, unused))
+#define ISURUS_COLD __attribute__((cold, noinline, unused))
 #else
 #define ISURUS_UNLIKELY(x) (x)
 #define ISURUS_COLD_NORETURN
+#define ISURUS_COLD
 #endif
 
 static ISURUS_COLD_NORETURN void isurus_arith_fail(const char* op) {
@@ -524,12 +526,12 @@ static inline int64_t isurus_i64_select(bool cond, int64_t a, int64_t b) {
     return (int64_t)(((uint64_t)a & mask) | ((uint64_t)b & ~mask));
 }
 
-static inline void isurus_arith_fail_ty(const char* ty, const char* op) {
+static ISURUS_COLD_NORETURN void isurus_arith_fail_ty(const char* ty, const char* op) {
     fprintf(stderr, "ISURUS ARITHMETIC FAILURE: %s overflow or division by zero in '%s'\n", ty, op);
     exit(106);
 }
 
-static inline void isurus_shift_fail(int64_t n, int width) {
+static ISURUS_COLD_NORETURN void isurus_shift_fail(int64_t n, int width) {
     fprintf(stderr, "ISURUS BOUNDS FAILURE: shift/rotate amount %lld out of range 0..%d\n",
             (long long)n, width - 1);
     exit(102);
@@ -2072,20 +2074,20 @@ static inline int64_t isurus_raw_http_serve_n(int64_t port, int64_t max_reqs, is
     return served;
 }
 
-static inline void isurus_bounds_fail(int64_t idx, int64_t len) {
+static ISURUS_COLD_NORETURN void isurus_bounds_fail(int64_t idx, int64_t len) {
     fprintf(stderr, "ISURUS BOUNDS FAILURE: index %lld out of bounds for vec of len %lld\n",
             (long long)idx, (long long)len);
     isurus_print_stacktrace();
     exit(102);
 }
 
-static inline void isurus_bytes_bounds_fail(int64_t idx, int64_t len) {
+static ISURUS_COLD_NORETURN void isurus_bytes_bounds_fail(int64_t idx, int64_t len) {
     fprintf(stderr, "ISURUS BOUNDS FAILURE: index %lld out of bounds for bytes[%lld]\n",
             (long long)idx, (long long)len);
     exit(102);
 }
 
-static inline void isurus_tensor_bounds_fail(const char* name, int64_t idx, int64_t dim) {
+static ISURUS_COLD_NORETURN void isurus_tensor_bounds_fail(const char* name, int64_t idx, int64_t dim) {
     fprintf(stderr, "ISURUS BOUNDS FAILURE: index %lld out of bounds for tensor %s dimension %lld\n",
             (long long)idx, name ? name : "", (long long)dim);
     isurus_print_stacktrace();
@@ -2438,11 +2440,7 @@ static inline void isurus_depth_fail(const char* what, int limit) {
     }
 
 #define ISURUS_VEC_OPS(NAME, ELEM_T, OPT_T, ELEM_INC, ELEM_DEC) \
-    static inline NAME NAME##_ensure_unique(NAME v) { \
-        if (isurus_rc_is_unique(&v->hdr.rc)) { \
-            ISURUS_COUNT_REUSE(); \
-            return v; \
-        } \
+    static ISURUS_COLD NAME NAME##_clone_slow(NAME v) { \
         NAME copy = NAME##_new(); \
         if (v->len > 0) { \
             copy->cap = v->len; \
@@ -2454,6 +2452,11 @@ static inline void isurus_depth_fail(const char* what, int limit) {
         } \
         NAME##_dec(v); \
         return copy; \
+    } \
+    static inline NAME NAME##_ensure_unique(NAME v) { \
+        if (ISURUS_UNLIKELY(!isurus_rc_is_unique(&v->hdr.rc))) return NAME##_clone_slow(v); \
+        ISURUS_COUNT_REUSE(); \
+        return v; \
     } \
     static inline NAME NAME##_push(NAME v, ELEM_T elem) { \
         /* Retained first: if elem reaches v, v is then shared and gets copied. */ \
@@ -2469,9 +2472,9 @@ static inline void isurus_depth_fail(const char* what, int limit) {
         v->data[v->len++] = elem; \
         return v; \
     } \
-    static inline OPT_T NAME##_pop(NAME* vp) { \
+    static inline OPT_T NAME##_pop(NAME* restrict vp) { \
         NAME v = *vp; \
-        if (!v || v->len == 0) return OPT_T##_none(); \
+        if (ISURUS_UNLIKELY(!v || v->len == 0)) return OPT_T##_none(); \
         v = NAME##_ensure_unique(v); \
         *vp = v; \
         ELEM_T out = v->data[--v->len]; \
@@ -2481,37 +2484,37 @@ static inline void isurus_depth_fail(const char* what, int limit) {
         return v ? v->len : 0; \
     } \
     static inline OPT_T NAME##_get(NAME v, int64_t idx) { \
-        if (!v || idx < 0 || idx >= v->len) return OPT_T##_none(); \
+        if (ISURUS_UNLIKELY(!v || (uint64_t)idx >= (uint64_t)v->len)) return OPT_T##_none(); \
         return OPT_T##_some(v->data[idx]); \
     } \
     static inline ELEM_T NAME##_at(NAME v, int64_t idx) { \
-        if (!v || idx < 0 || idx >= v->len) isurus_bounds_fail(idx, v ? v->len : 0); \
+        if (ISURUS_UNLIKELY(!v || (uint64_t)idx >= (uint64_t)v->len)) isurus_bounds_fail(idx, v ? v->len : 0); \
         return v->data[idx]; \
     } \
     static inline ELEM_T NAME##_at_unchecked(NAME v, int64_t idx) { \
         return v->data[idx]; \
     } \
     /* Pointer to a writable element. Copies the buffer first if it is shared. */ \
-    static inline ELEM_T* NAME##_slot(NAME* vp, int64_t idx) { \
+    static inline ELEM_T* NAME##_slot(NAME* restrict vp, int64_t idx) { \
         NAME v = *vp; \
-        if (!v || idx < 0 || idx >= v->len) isurus_bounds_fail(idx, v ? v->len : 0); \
-        if (!isurus_rc_is_unique(&v->hdr.rc)) { v = NAME##_ensure_unique(v); *vp = v; } \
+        if (ISURUS_UNLIKELY(!v || (uint64_t)idx >= (uint64_t)v->len)) isurus_bounds_fail(idx, v ? v->len : 0); \
+        if (ISURUS_UNLIKELY(!isurus_rc_is_unique(&v->hdr.rc))) { v = NAME##_clone_slow(v); *vp = v; } \
         return &v->data[idx]; \
     } \
-    static inline void NAME##_swap(NAME* vp, int64_t i, int64_t j) { \
+    static inline void NAME##_swap(NAME* restrict vp, int64_t i, int64_t j) { \
         ELEM_T* a = NAME##_slot(vp, i); \
         ELEM_T* b = NAME##_slot(vp, j); \
         ELEM_T tmp = *a; \
         *a = *b; \
         *b = tmp; \
     } \
-    static inline void NAME##_insert(NAME* vp, int64_t idx, ELEM_T elem) { \
+    static inline void NAME##_insert(NAME* restrict vp, int64_t idx, ELEM_T elem) { \
         NAME v = *vp; \
-        if (!v || idx < 0 || idx > v->len) isurus_bounds_fail(idx, v ? v->len : 0); \
+        if (ISURUS_UNLIKELY(!v || (uint64_t)idx > (uint64_t)v->len)) isurus_bounds_fail(idx, v ? v->len : 0); \
         ELEM_INC(elem); \
         v = NAME##_ensure_unique(v); \
         *vp = v; \
-        if (v->len >= v->cap) { \
+        if (ISURUS_UNLIKELY(v->len >= v->cap)) { \
             int64_t ncap = v->cap == 0 ? 4 : v->cap * 2; \
             ELEM_T* ndata = (ELEM_T*)realloc(v->data, (size_t)ncap * sizeof(ELEM_T)); \
             if (!ndata) isurus_oom(); \
@@ -2523,9 +2526,9 @@ static inline void isurus_depth_fail(const char* what, int limit) {
         v->len++; \
     } \
     /* The caller takes over the vector's reference to the removed element. */ \
-    static inline ELEM_T NAME##_remove(NAME* vp, int64_t idx) { \
+    static inline ELEM_T NAME##_remove(NAME* restrict vp, int64_t idx) { \
         NAME v = *vp; \
-        if (!v || idx < 0 || idx >= v->len) isurus_bounds_fail(idx, v ? v->len : 0); \
+        if (ISURUS_UNLIKELY(!v || (uint64_t)idx >= (uint64_t)v->len)) isurus_bounds_fail(idx, v ? v->len : 0); \
         v = NAME##_ensure_unique(v); \
         *vp = v; \
         ELEM_T out = v->data[idx]; \

@@ -1184,6 +1184,9 @@ mod tests {
             enums: vec![],
             traits: vec![],
             impls: vec![],
+            module_order: Vec::new(),
+            fn_origins: Default::default(),
+            module_imports: Default::default(),
             functions: vec![make_fn(
                 "clamp_epoch",
                 vec![param("epoch", Type::I64), param("max_epochs", Type::I64)],
