@@ -72,10 +72,10 @@ pub fn status_code(s: SchedStatus) -> i64
     uses []
 {
     match s {
-        SchedStatus::Ok => return 0,
-        SchedStatus::Full => return 1,
-        SchedStatus::Shutdown => return 2,
-        SchedStatus::Expired => return 3,
+        SchedStatus.Ok => return 0,
+        SchedStatus.Full => return 1,
+        SchedStatus.Shutdown => return 2,
+        SchedStatus.Expired => return 3,
     }
 }
 
@@ -126,7 +126,7 @@ pub fn submit_decision(
             active_workers: s.active_workers,
         }
         return SubmitResult {
-            status: SchedStatus::Shutdown,
+            status: SchedStatus.Shutdown,
             state: SchedulerState {
                 config: st.config,
                 shutdown: st.shutdown,
@@ -146,7 +146,7 @@ pub fn submit_decision(
             active_workers: s.active_workers,
         }
         return SubmitResult {
-            status: SchedStatus::Expired,
+            status: SchedStatus.Expired,
             state: SchedulerState {
                 config: st.config,
                 shutdown: st.shutdown,
@@ -166,7 +166,7 @@ pub fn submit_decision(
             active_workers: s.active_workers,
         }
         return SubmitResult {
-            status: SchedStatus::Full,
+            status: SchedStatus.Full,
             state: SchedulerState {
                 config: st.config,
                 shutdown: st.shutdown,
@@ -185,7 +185,7 @@ pub fn submit_decision(
         active_workers: s.active_workers,
     }
     return SubmitResult {
-        status: SchedStatus::Ok,
+        status: SchedStatus.Ok,
         state: SchedulerState {
             config: st.config,
             shutdown: st.shutdown,
