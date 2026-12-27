@@ -1,6 +1,6 @@
 # Isurus Security Audit Scope Pack
 
-This document defines the threat model, attack surface map, formal security invariants, and verification harness for a 3rd-party security audit of the Isurus compiler and C99 runtime (baseline `v3.4.0` + pre-audit hardening PRs #224–#225).
+This document defines the threat model, attack surface map, formal security invariants, and verification harness for a 3rd-party security audit of the Isurus compiler and C99 runtime (baseline `v3.5.0` (including PRs #224–#243)).
 
 ## 1. Threat Model & Trust Boundaries
 

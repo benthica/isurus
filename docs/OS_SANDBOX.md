@@ -39,3 +39,8 @@ cc -std=c99 -O2 -Wall -Wextra -Werror -pthread -Iruntime tests/os_sandbox_test.c
 cargo test --test derive_default_hash_ord_and_os_sandbox
 cargo test --test macros_and_landlock_cli
 ```
+
+## v3.5.0 Win32 & Cross-OS Path Guard Updates
+
+- Windows Job Object now sets `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and enables `ProcessStrictHandleCheckPolicy` and `ProcessDynamicCodePolicy` (`ProhibitDynamicCode`).
+- Adds fail-closed `isurus_sandbox_check_fs_path()` rejecting `..` traversal, UNC/device prefixes (`\\\\`, `//`), and paths outside configured `ro_paths` / `rw_paths`.

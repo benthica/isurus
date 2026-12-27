@@ -61,8 +61,8 @@ It prints `hello from my_app`.
 - **Homebrew, on macOS and Linux:** `brew install benthica/tap/isurus`
 - **Scoop, on Windows:** `scoop bucket add benthica https://github.com/benthica/scoop-bucket`, then `scoop install isurus`
 - **Prebuilt binaries:** [GitHub Releases](https://github.com/benthica/isurus/releases/latest) has Linux and macOS builds for x86-64 and arm64, and Windows for x86-64.
-- **From source, with Cargo:** `cargo install --locked --git https://github.com/benthica/isurus --tag v3.4.0 isurus`
-- **GitHub Actions:** `uses: benthica/setup-isurus@2e74ff0d5298aa0c33d4b4d3bab0555cb6389bef`. The [action's](https://github.com/benthica/setup-isurus) `v1` tag is out of date and can't install Isurus 3.4.0.
+- **From source, with Cargo:** `cargo install --locked --git https://github.com/benthica/isurus --tag v3.5.0 isurus`
+- **GitHub Actions:** `uses: benthica/setup-isurus@2e74ff0d5298aa0c33d4b4d3bab0555cb6389bef`. The [action's](https://github.com/benthica/setup-isurus) `v1` tag is out of date and can't install Isurus 3.5.0.
 - **VS Code:** download the `.vsix` from [Releases](https://github.com/benthica/isurus/releases/latest). See the [extension guide](editors/vscode/README.md).
 
 </details>
@@ -275,7 +275,7 @@ First-class `extern "C"` FFI runs at **0.92x–0.97x native C99** ([report](benc
 
 - [Getting started](https://benthica.github.io/isurus/getting-started) and [tutorial](https://benthica.github.io/isurus/tutorial)
 - [Language specification](SPEC.md)
-- [v3.4.0 Release Notes](docs/RELEASE_NOTES_v3.4.0.md), [Changelog](CHANGELOG.md), and [roadmap](ROADMAP.md)
+- [v3.5.0 Release Notes](docs/RELEASE_NOTES_v3.5.0.md), [Changelog](CHANGELOG.md), and [roadmap](ROADMAP.md)
 - Deployment and integration guides: [C FFI Interop](docs/WAVE16_C_FFI_INTEROP.md) · [C10K / HTTP/2 / TLS 1.3](docs/WAVE16_C10K_PRODUCTION_NETWORKING.md) · [DX, DAP & WASM/WASI](docs/WAVE16_DX_TOOLING_DAP_WASM.md) · [Cross-Compilation](docs/CROSS_COMPILATION.md) · [Crypto Audit Package](docs/CRYPTO_AUDIT_PACKAGE.md)
 - [Guide for agents working on the compiler](AGENTS.md)
 - [Other Benthica projects](https://github.com/benthica), including apps written in Isurus

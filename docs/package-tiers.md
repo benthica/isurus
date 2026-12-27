@@ -1,6 +1,6 @@
 # Package Tiers: Stable vs Experimental
 
-> **Status:** Scope-reduction policy aligned with `isurus 3.3.1` (`main`).
+> **Status:** Scope-reduction policy aligned with `isurus 3.5.0` (`main`).
 > Anchors: [`STABILITY.md`](../STABILITY.md) (Tier 1/2/3 definitions),
 > [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (package CI loops).
 >
