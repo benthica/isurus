@@ -475,13 +475,26 @@ static inline int isurus_sandbox_apply_seccomp(uint32_t allow_mask, int strict) 
 #elif defined(__aarch64__)
     const uint32_t expected_arch = AUDIT_ARCH_AARCH64;
 #endif
-    struct sock_filter prog[32];
+    enum { ISURUS_SECCOMP_MAX_INSNS = 96 };
+    struct sock_filter prog[ISURUS_SECCOMP_MAX_INSNS];
     unsigned short len = 0;
     struct sock_fprog fprog;
 
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
         return ISURUS_SANDBOX_ERR_PRCTL;
     }
+
+#define ISURUS_BPF_DENY_SYSCALL(nr_val)                                                   \
+    do {                                                                                  \
+        if ((unsigned int)len + 2U >= (unsigned int)ISURUS_SECCOMP_MAX_INSNS) {           \
+            return ISURUS_SANDBOX_ERR_SECCOMP;                                            \
+        }                                                                                 \
+        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,             \
+                                                   (uint32_t)(nr_val), 0, 1);             \
+        prog[len++] = (struct sock_filter)BPF_STMT(                                       \
+            BPF_RET | BPF_K,                                                              \
+            SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));                    \
+    } while (0)
 
     /* 1. Validate syscall architecture to block 32-bit compat ABI bypass */
     prog[len++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
@@ -496,36 +509,86 @@ static inline int isurus_sandbox_apply_seccomp(uint32_t allow_mask, int strict) 
     /* 3. Deny networking syscalls unless ISURUS_SANDBOX_ALLOW_NET is granted */
     if ((allow_mask & ISURUS_SANDBOX_ALLOW_NET) == 0U) {
 #ifdef __NR_socket
-        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_socket, 0, 1);
-        prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));
+        ISURUS_BPF_DENY_SYSCALL(__NR_socket);
+#endif
+#ifdef __NR_socketpair
+        ISURUS_BPF_DENY_SYSCALL(__NR_socketpair);
 #endif
 #ifdef __NR_connect
-        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_connect, 0, 1);
-        prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));
+        ISURUS_BPF_DENY_SYSCALL(__NR_connect);
 #endif
 #ifdef __NR_bind
-        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_bind, 0, 1);
-        prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));
+        ISURUS_BPF_DENY_SYSCALL(__NR_bind);
 #endif
 #ifdef __NR_listen
-        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_listen, 0, 1);
-        prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));
+        ISURUS_BPF_DENY_SYSCALL(__NR_listen);
+#endif
+#ifdef __NR_accept
+        ISURUS_BPF_DENY_SYSCALL(__NR_accept);
+#endif
+#ifdef __NR_accept4
+        ISURUS_BPF_DENY_SYSCALL(__NR_accept4);
+#endif
+#ifdef __NR_sendto
+        ISURUS_BPF_DENY_SYSCALL(__NR_sendto);
+#endif
+#ifdef __NR_recvfrom
+        ISURUS_BPF_DENY_SYSCALL(__NR_recvfrom);
+#endif
+#ifdef __NR_sendmsg
+        ISURUS_BPF_DENY_SYSCALL(__NR_sendmsg);
+#endif
+#ifdef __NR_recvmsg
+        ISURUS_BPF_DENY_SYSCALL(__NR_recvmsg);
 #endif
     }
 
-    /* 4. Deny process execution unless ISURUS_SANDBOX_ALLOW_PROC is granted */
+    /* 4. Deny process execution / tracing / memfd unless ISURUS_SANDBOX_ALLOW_PROC is granted
+     *    (Note: clone/clone3 remain permitted for in-process pthread_create worker threads). */
     if ((allow_mask & ISURUS_SANDBOX_ALLOW_PROC) == 0U) {
 #ifdef __NR_execve
-        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_execve, 0, 1);
-        prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));
+        ISURUS_BPF_DENY_SYSCALL(__NR_execve);
 #endif
 #ifdef __NR_execveat
-        prog[len++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_execveat, 0, 1);
-        prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)(EPERM & SECCOMP_RET_DATA));
+        ISURUS_BPF_DENY_SYSCALL(__NR_execveat);
+#endif
+#ifdef __NR_fork
+        ISURUS_BPF_DENY_SYSCALL(__NR_fork);
+#endif
+#ifdef __NR_vfork
+        ISURUS_BPF_DENY_SYSCALL(__NR_vfork);
+#endif
+#ifdef __NR_ptrace
+        ISURUS_BPF_DENY_SYSCALL(__NR_ptrace);
+#endif
+#ifdef __NR_pidfd_open
+        ISURUS_BPF_DENY_SYSCALL(__NR_pidfd_open);
+#endif
+#ifdef __NR_memfd_create
+        ISURUS_BPF_DENY_SYSCALL(__NR_memfd_create);
 #endif
     }
 
-    /* 5. Allow remaining syscalls */
+    /* 5. Deny io_uring bypass surface whenever either Net or Proc is restricted */
+    if ((allow_mask & ISURUS_SANDBOX_ALLOW_NET) == 0U ||
+        (allow_mask & ISURUS_SANDBOX_ALLOW_PROC) == 0U) {
+#ifdef __NR_io_uring_setup
+        ISURUS_BPF_DENY_SYSCALL(__NR_io_uring_setup);
+#endif
+#ifdef __NR_io_uring_enter
+        ISURUS_BPF_DENY_SYSCALL(__NR_io_uring_enter);
+#endif
+#ifdef __NR_io_uring_register
+        ISURUS_BPF_DENY_SYSCALL(__NR_io_uring_register);
+#endif
+    }
+
+#undef ISURUS_BPF_DENY_SYSCALL
+
+    /* 6. Allow remaining syscalls */
+    if ((unsigned int)len >= (unsigned int)ISURUS_SECCOMP_MAX_INSNS) {
+        return ISURUS_SANDBOX_ERR_SECCOMP;
+    }
     prog[len++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
 
     fprog.len = len;
@@ -576,9 +639,28 @@ static inline int isurus_sandbox_apply_landlock(
                          LANDLOCK_ACCESS_FS_REMOVE_FILE |
                          LANDLOCK_ACCESS_FS_MAKE_REG |
                          LANDLOCK_ACCESS_FS_MAKE_DIR;
+    uint64_t handled_fs = rw_access;
+#ifdef LANDLOCK_ACCESS_FS_REFER
+    if (abi >= 2) {
+        rw_access |= LANDLOCK_ACCESS_FS_REFER;
+        handled_fs |= LANDLOCK_ACCESS_FS_REFER;
+    }
+#endif
+#ifdef LANDLOCK_ACCESS_FS_TRUNCATE
+    if (abi >= 3) {
+        rw_access |= LANDLOCK_ACCESS_FS_TRUNCATE;
+        handled_fs |= LANDLOCK_ACCESS_FS_TRUNCATE;
+    }
+#endif
+#ifdef LANDLOCK_ACCESS_FS_IOCTL_DEV
+    if (abi >= 5) {
+        handled_fs |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
+    }
+#endif
 
     struct landlock_ruleset_attr attr;
-    attr.handled_access_fs = rw_access;
+    memset(&attr, 0, sizeof(attr));
+    attr.handled_access_fs = handled_fs;
     int ruleset_fd = (int)syscall(__NR_landlock_create_ruleset, &attr, sizeof(attr), (uint32_t)0);
     if (ruleset_fd < 0) {
         return strict ? ISURUS_SANDBOX_ERR_LANDLOCK : ISURUS_SANDBOX_OK;

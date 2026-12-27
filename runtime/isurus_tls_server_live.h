@@ -19,6 +19,7 @@
 #endif
 
 #include <stdint.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -216,14 +217,22 @@ static inline int isurus_tlss_add_sni(isurus_tlss_ctx_t *tctx,
                                       const char *cert_path,
                                       const char *key_path) {
 #ifdef ISURUS_TLS_OPENSSL
-    if (!host || !host[0] || tctx->sni_count >= ISURUS_TLSS_MAX_SNI) return ISURUS_TLS_ERR;
+    if (!tctx || !host || !host[0]) return ISURUS_TLS_ERR;
     SSL_CTX *ctx = isurus_tlss_build_ssl_ctx(tctx, cert_path, key_path);
     if (!ctx) return ISURUS_TLS_ERR;
 #if !defined(_WIN32)
     pthread_mutex_lock(&tctx->lock);
 #endif
+    if (tctx->sni_count >= ISURUS_TLSS_MAX_SNI) {
+#if !defined(_WIN32)
+        pthread_mutex_unlock(&tctx->lock);
+#endif
+        SSL_CTX_free(ctx);
+        return ISURUS_TLS_ERR;
+    }
     int idx = tctx->sni_count++;
     strncpy(tctx->sni[idx].host, host, sizeof(tctx->sni[idx].host) - 1);
+    tctx->sni[idx].host[sizeof(tctx->sni[idx].host) - 1] = '\0';
     tctx->sni[idx].ssl_ctx = ctx;
 #if !defined(_WIN32)
     pthread_mutex_unlock(&tctx->lock);
@@ -325,7 +334,8 @@ static inline int isurus_tlss_handshake_step(isurus_tlss_conn_t *conn) {
 static inline int isurus_tlss_read(isurus_tlss_conn_t *conn, void *buf, size_t len, size_t *out_n) {
     if (out_n) *out_n = 0;
 #ifdef ISURUS_TLS_OPENSSL
-    int rc = SSL_read(conn->ssl, buf, (int)len);
+    int chunk = (len > (size_t)INT_MAX) ? INT_MAX : (int)len;
+    int rc = SSL_read(conn->ssl, buf, chunk);
     if (rc > 0) {
         if (out_n) *out_n = (size_t)rc;
         return ISURUS_TLS_OK;
@@ -344,7 +354,8 @@ static inline int isurus_tlss_read(isurus_tlss_conn_t *conn, void *buf, size_t l
 static inline int isurus_tlss_write(isurus_tlss_conn_t *conn, const void *buf, size_t len, size_t *out_n) {
     if (out_n) *out_n = 0;
 #ifdef ISURUS_TLS_OPENSSL
-    int rc = SSL_write(conn->ssl, buf, (int)len);
+    int chunk = (len > (size_t)INT_MAX) ? INT_MAX : (int)len;
+    int rc = SSL_write(conn->ssl, buf, chunk);
     if (rc > 0) {
         if (out_n) *out_n = (size_t)rc;
         return ISURUS_TLS_OK;
