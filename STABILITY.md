@@ -49,7 +49,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `retry_budget` — test `packages/retry_budget/test_retry_budget.isr`; documented in `packages/retry_budget/README.md`; used by `examples/api_web_edge_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (101)
+### Experimental (102)
 
 - `api_key_policy` — experimental; promotion evidence is incomplete.
 - `audit_event` — experimental; promotion evidence is incomplete.
@@ -85,6 +85,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `http_redirect_guard` — experimental; promotion evidence is incomplete.
 - `http_router` — experimental; promotion evidence is incomplete.
 - `http_security_headers` — experimental; promotion evidence is incomplete.
+- `http_server` — experimental; promotion evidence is incomplete.
 - `idempotency_store` — experimental; promotion evidence is incomplete.
 - `ip_cidr` — experimental; promotion evidence is incomplete.
 - `isurus_async_std` — experimental; promotion evidence is incomplete.

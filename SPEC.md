@@ -467,3 +467,18 @@ Implemented `E2xx_*` diagnostic codes present in `src/` that were not yet named 
 | `E262_NO_HEAP_VIOLATION` | `src/no_heap.rs` | Function annotated with `no_heap` / `#[no_heap]` / `@no_heap` uses a heap/RC-allocating type or builtin |
 | `E263_SYMBOL_CONFLICT` | `src/loader.rs`, `src/checker.rs` | Loaded dependency introduces a struct, enum, trait, or function name that conflicts with an existing symbol, or a derived `<Struct>_to_json` / `<Struct>_from_json` conflicts with an existing function |
 | `E270_CONST_EVAL` | `src/lower.rs` | A `const` initializer isn't a constant expression, overflows, divides by zero, forms a cycle, or declares an unsupported type |
+
+## Wave 16–17 Additions (`v3.3.0`)
+
+### First-Class `extern "C"` C FFI Interop
+- `extern "C" { ... }` blocks declare external C functions with typed pointers (`Ptr[T]`, `MutPtr[T]`, `c_str`, `c_char`, `c_int`, `c_uint`, `c_long`, `c_ulong`, `c_size`, `c_ssize`, `c_void`) and variadic `...` parameters.
+- `pub extern "C" fn` exports unmangled C-ABI symbols (with optional `#[export_name = "..."]`).
+- `opaque type Foo;` declares nominal opaque C handles that cannot be constructed by value or mixed across distinct opaque pointer types.
+- `#[repr(C)]` enforces C-compatible struct layout and rejects managed Perceus types inside FFI structs.
+- `#[link(lib = "...", header = "...", framework = "...")]` and `#[link_name = "..."]` bind native libraries; calling any `extern "C"` function requires `uses [FFI("<lib>")]` under `[policy].allow_ffi`. See `docs/WAVE16_C_FFI_INTEROP.md`.
+
+### Pure-Rust WebAssembly 1.0 / WASI Target
+- `isurus build <file.isr> --target wasm32-wasi` and `--target wasm32-browser` compile `.isr` directly to WebAssembly 1.0 binaries (or `--emit wat`) without external C/Emscripten toolchains. See `docs/WAVE16_DX_TOOLING_DAP_WASM.md`.
+
+### Multi-Package Workspaces
+- A root `isurus.toml` containing `[workspace]` with `members = [...]` (supporting glob patterns and `exclude`) enables `isurus check --workspace`, `isurus test --workspace`, and `isurus build --workspace`.

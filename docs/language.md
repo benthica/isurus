@@ -309,3 +309,9 @@ See `examples/v34_http_json_api.isr` and `SPEC.md` for limits and defaults.
 | `E225_REAL_SECRET_IN_LURE` | Deception lure function accepts real `secret[T]` parameter |
 | `E226_FORBIDDEN_LURE_CAPABILITY` | Deception lure declares privileged capability (`FS.*`/`Proc`/`KeyStore`/`FFI`) |
 | `E227_AI_POLICY_EXCEEDED` | AI model in scoped `AI.Infer`/`AI.Embed` disallowed by `isurus.toml` `[ai].allow_models` |
+
+## C FFI (`extern "C"`) and WebAssembly (`v3.3.0`)
+
+Isurus supports first-class C interop via `extern "C" { ... }` blocks, `pub extern "C" fn`, nominal `opaque type`, `#[repr(C)]`, `#[link(lib = "...", header = "...")]`, and typed pointers (`Ptr[T]`, `MutPtr[T]`, `c_str`), gated by `uses [FFI("<lib>")]`. Generate bindings automatically with `isurus bindgen`.
+
+For browser and edge runtimes, compile directly to WebAssembly 1.0 without external toolchains using `isurus build app.isr --target wasm32-wasi` or `--target wasm32-browser`.

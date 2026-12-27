@@ -13,7 +13,7 @@ curl -fsSL https://github.com/benthica/isurus/releases/latest/download/install.s
 Options supported by `scripts/install.sh`:
 
 ```sh
-bash scripts/install.sh --version v3.2.0 --prefix /usr/local
+bash scripts/install.sh --version v3.3.0 --prefix /usr/local
 bash scripts/install.sh --from-source --prefix "$HOME/.local"
 bash scripts/install.sh --dry-run
 bash scripts/install.sh --help
@@ -33,7 +33,7 @@ irm https://github.com/benthica/isurus/releases/latest/download/install.ps1 | ie
 Options supported by `scripts/install.ps1`:
 
 ```powershell
-.\scripts\install.ps1 -Version v3.2.0 -Prefix "$env:LOCALAPPDATA\Isurus"
+.\scripts\install.ps1 -Version v3.3.0 -Prefix "$env:LOCALAPPDATA\Isurus"
 .\scripts\install.ps1 -DryRun
 ```
 
@@ -66,8 +66,8 @@ The `vscode-isurus` extension is zero-dependency: it talks to `isurus lsp` direc
 ```sh
 cd editors/vscode-isurus
 npm run check      # syntax-checks src/extension.js
-npm run package    # builds vscode-isurus-3.2.0.vsix via @vscode/vsce
-code --install-extension vscode-isurus-3.2.0.vsix
+npm run package    # builds vscode-isurus-3.3.0.vsix via @vscode/vsce
+code --install-extension vscode-isurus-3.3.0.vsix
 ```
 
 ### Configuration Settings

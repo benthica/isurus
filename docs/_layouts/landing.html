@@ -183,7 +183,7 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-3 pt-1">
-            <a href="#install" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight shadow-sm transition" data-i18n="cta_download">Download v3.2.0</a>
+            <a href="#install" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-keystone-teal text-white hover:bg-keystone-tealLight shadow-sm transition" data-i18n="cta_download">Download v3.3.0</a>
             <a href="#sandbox" class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-white dark:bg-keystone-nightCard border border-slate-300 dark:border-keystone-nightBorder hover:border-keystone-teal transition" data-i18n="cta_try">Try MCP Simulator →</a>
           </div>
         </div>
@@ -457,7 +457,7 @@
     <section id="install" class="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-6">
       <div class="rounded-2xl bg-keystone-teal text-white p-6 sm:p-8 shadow-lg grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         <div class="lg:col-span-7 space-y-3">
-          <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/15 text-teal-100">Release v3.2.0 · Linux · macOS · Windows</span>
+          <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/15 text-teal-100">Release v3.3.0 · Linux · macOS · Windows</span>
           <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight" data-i18n="dl_title">Start auditing your AI-generated systems code in 60 seconds.</h2>
           <p class="text-sm text-teal-100/90 max-w-xl" data-i18n="dl_sub">Prebuilt binaries with SHA256SUMS, install scripts, a Cargo build from source, and a GitHub Action (<code class="font-mono">benthica/setup-isurus</code>).</p>
         </div>
@@ -507,7 +507,7 @@
         ratio_ai: '90% generated & self-repaired via isurus mcp',
         ratio_human: '10% audit',
         ratio_caption: 'Review only declared capabilities (uses [...]), data layouts, and pre/post contracts with isurus audit.',
-        cta_download: 'Download v3.2.0',
+        cta_download: 'Download v3.3.0',
         cta_try: 'Try MCP Simulator →',
         stat_1_t: 'Invariants Caught Automatically',
         stat_1_s: '100% 1-round repair vs 3/10 on rustc',
@@ -541,7 +541,7 @@
         ratio_ai: '90% ให้ AI เขียนและซ่อมอัตโนมัติผ่าน isurus mcp',
         ratio_human: 'ตรวจ 10%',
         ratio_caption: 'คนรีวิวดูเฉพาะสิทธิ์ (uses [...]), โครงสร้างข้อมูล และสัญญา pre/post ผ่านคำสั่ง isurus audit',
-        cta_download: 'ดาวน์โหลด v3.2.0',
+        cta_download: 'ดาวน์โหลด v3.3.0',
         cta_try: 'ลองจำลอง MCP →',
         stat_1_t: 'จับบั๊กและข้อกำหนดอัตโนมัติ',
         stat_1_s: 'ซ่อมจบใน 1 รอบ 100% เทียบกับ 3/10 ของ rustc',
@@ -649,7 +649,7 @@
     const INSTALL_CMDS = {
       sh: 'curl -fsSL https://raw.githubusercontent.com/benthica/setup-isurus/main/install.sh | sh',
       ps1: 'irm https://raw.githubusercontent.com/benthica/setup-isurus/main/install.ps1 | iex',
-      cargo: 'cargo install --locked --git https://github.com/benthica/isurus --tag v3.2.0 isurus'
+      cargo: 'cargo install --locked --git https://github.com/benthica/isurus --tag v3.3.0 isurus'
     };
     let activeInst = 'sh';
 
