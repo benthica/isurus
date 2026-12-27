@@ -1,7 +1,7 @@
 # Isurus v3.3.1 Release Notes
 
 - **Release Tag:** `v3.3.1`
-- **Date:** 2026-12-26
+- **Date:** 2026-12-27
 - **Compiler Invariant:** Zero external Rust crates (`Cargo.toml` `[dependencies]` empty), strict ISO C99
 
 Upgrade if you use `let t = spawn f(s)` with a `str`: v3.3.0 can corrupt memory there. v3.3.0 was also published without binaries, so installers could not download it.
@@ -38,3 +38,5 @@ Measured on one Linux machine, median of repeated runs:
 - Code that passed a `vec` or `map` to `let t = spawn f(x)` no longer compiles.
 
 `str` keys in `map` are hashed with SipHash-1-3, adapted from the [reference implementation](https://github.com/veorq/SipHash) under MIT. The full list is in the [changelog](../CHANGELOG.md).
+- Backend support for PostgreSQL, concurrent HTTP (`packages/http_server`), and cross-thread `vec` and `map` (#209).
+- Compiler program fuzzer (`bench/compiler_fuzz.py`), machine-verified package support tiers (`packages/TIERS.toml`, `scripts/check_package_tiers.py`), and Cranelift promotion gates + AArch64 JIT PIC fix (#207, #208, #211, #212, #213).
