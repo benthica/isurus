@@ -36,7 +36,7 @@ The index also records selected non-package surfaces. Raft, Kafka, and QUIC/HTTP
 
 This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 
-### Stable (108)
+### Stable (110)
 
 - `api_key_policy` — test `packages/api_key_policy/test_api_key_policy.isr`; documented in `packages/api_key_policy/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `audit_event` — test `packages/audit_event/test_audit_event.isr`; documented in `packages/audit_event/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
@@ -59,6 +59,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `email_header_guard` — test `packages/email_header_guard/test_email_header_guard.isr`; documented in `packages/email_header_guard/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `env_config` — test `packages/env_config/test_env_config.isr`; documented in `packages/env_config/README.md`; used by `examples/api_service_kit/isurus.toml`; defects: none-known.
 - `feature_flags` — test `packages/feature_flags/test_feature_flags.isr`; documented in `packages/feature_flags/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `ffi_postgres` — test `packages/ffi_postgres/test_postgres_e2e.isr`; documented in `packages/ffi_postgres/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `ffi_sqlite` — test `packages/ffi_sqlite/test_sqlite_e2e.isr`; documented in `packages/ffi_sqlite/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `graphql_guard` — test `packages/graphql_guard/test_graphql_guard.isr`; documented in `packages/graphql_guard/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
 - `health_probe` — test `packages/health_probe/test_health_probe.isr`; documented in `packages/health_probe/README.md`; used by `examples/prod_mcp_gateway/isurus.toml`; defects: none-known.
@@ -101,6 +102,7 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `isurus_stack_kv` — test `packages/isurus_stack_kv/src/test_isurus_stack_kv.isr`; documented in `packages/isurus_stack_kv/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_stack_web` — test `packages/isurus_stack_web/src/test_isurus_stack_web.isr`; documented in `packages/isurus_stack_web/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `isurus_std_stack` — test `packages/isurus_std_stack/src/test_isurus_std_stack.isr`; documented in `packages/isurus_std_stack/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
+- `isurus_zlib` — test `packages/isurus_zlib/src/test_isurus_zlib.isr`; documented in `packages/isurus_zlib/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `json_codec` — test `packages/json_codec/test_json_codec.isr`; documented in `packages/json_codec/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `json_patch_guard` — test `packages/json_patch_guard/test_json_patch_guard.isr`; documented in `packages/json_patch_guard/README.md`; used by `examples/defense_in_depth_kit/isurus.toml`; defects: none-known.
 - `json_snapshot` — test `packages/json_snapshot/test_json_snapshot.isr`; documented in `packages/json_snapshot/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
@@ -147,15 +149,13 @@ This list is generated from [`packages/TIERS.toml`](packages/TIERS.toml).
 - `worker_scheduler` — test `packages/worker_scheduler/test_worker_scheduler.isr`; documented in `packages/worker_scheduler/README.md`; used by `examples/appsec_pipeline_kit/isurus.toml`; defects: none-known.
 - `yaml` — test `packages/yaml/test_yaml.isr`; documented in `packages/yaml/README.md`; used by `examples/agent_tools/isurus.toml`; defects: none-known.
 
-### Experimental (7)
+### Experimental (5)
 
-- `ffi_postgres` — experimental; promotion evidence is incomplete.
 - `ffi_tls` — experimental; promotion evidence is incomplete.
 - `ffi_zstd` — experimental; promotion evidence is incomplete.
 - `isurus_ffi` — experimental; promotion evidence is incomplete.
 - `isurus_libsodium` — experimental; promotion evidence is incomplete.
 - `isurus_sqlite3` — experimental; promotion evidence is incomplete.
-- `isurus_zlib` — experimental; promotion evidence is incomplete.
 <!-- package-tiers:end -->
 
 ---
