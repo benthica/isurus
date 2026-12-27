@@ -122,7 +122,7 @@ def main() -> int:
         if args.write_docs:
             DOC.write_text(expected, encoding="utf-8", newline="\n")
         elif expected != doc:
-            errors.append("STABILITY.md package list is stale; run python scripts/check_package_tiers.py --write-docs")
+            errors.append("STABILITY.md package list is stale; run python3 scripts/check_package_tiers.py --write-docs")
 
     if errors:
         print("package tier check failed:", file=sys.stderr)

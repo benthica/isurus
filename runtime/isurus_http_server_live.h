@@ -189,6 +189,9 @@ static inline int isurus_hs_wait_readable(isurus_hs_sock_t fd, int timeout_ms) {
     struct timeval *tvp = NULL;
     int rc;
 
+#ifndef _WIN32
+    if (fd < 0 || fd >= FD_SETSIZE) return 0;
+#endif
     FD_ZERO(&rfds);
     FD_SET(fd, &rfds);
     if (timeout_ms >= 0) {

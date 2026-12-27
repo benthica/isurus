@@ -136,7 +136,8 @@ static inline int64_t isurus_async_now_ns(void) {
     }
     QueryPerformanceCounter(&counter);
     if (freq.QuadPart <= 0) return 0;
-    return (int64_t)((counter.QuadPart * 1000000000LL) / freq.QuadPart);
+    return (int64_t)((counter.QuadPart / freq.QuadPart) * 1000000000LL
+                     + ((counter.QuadPart % freq.QuadPart) * 1000000000LL) / freq.QuadPart);
 #else
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
