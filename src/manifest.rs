@@ -316,6 +316,13 @@ impl Manifest {
             name
         )
     }
+
+    pub fn backend_template(name: &str) -> String {
+        format!(
+            "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.isr\"\n\n[policy]\nallow = [\"IO\", \"Net.Listen\"]\ndeny = [\"Proc\", \"FS.Read\", \"FS.Write\", \"Net.Http\", \"Net.Https\", \"FFI\", \"Env\"]\n\n[fuzz]\niters = 500\n",
+            name
+        )
+    }
 }
 
 /// Parses an inline-table dependency specification:

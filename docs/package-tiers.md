@@ -1,10 +1,12 @@
-# Package Tiers: Stable vs Experimental
+# Package Tiers
+
+> **Authoritative Source:** The machine-checked tier index lives in [`packages/TIERS.toml`](../packages/TIERS.toml) (`102 stable, 13 experimental; 18 runtime/product surfaces`), verified by `python3 scripts/check_package_tiers.py` and rendered in [`STABILITY.md`](../STABILITY.md).: Stable vs Experimental
 
 > **Status:** Scope-reduction policy aligned with `isurus 3.5.0` (`main`).
 > Anchors: [`STABILITY.md`](../STABILITY.md) (Tier 1/2/3 definitions),
 > [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (package CI loops).
 >
-> **Repository baseline:** 112 manifests under `packages/` + 24 under `examples/` = 136.
+> **Repository baseline:** 115 manifests under `packages/` + 24 under `examples/` = 139.
 > `raft`, `kafka`, and `quic` are **not** in-tree yet; they are pre-registered
 > as **Experimental (Tier 3)** so future additions cannot silently inherit Stable status.
 

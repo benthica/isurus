@@ -60,7 +60,8 @@ use std::process::{exit, Command};
 fn print_usage() {
     eprintln!("Isurus v{} — AI-native (90/10) systems language", env!("CARGO_PKG_VERSION"));
     eprintln!("Usage:");
-    eprintln!("  isurus init [dir]");
+    eprintln!("  isurus init [--template <default|backend>] [dir]");
+    eprintln!("  isurus new [--template <default|backend>] [dir]");
     eprintln!("  isurus fmt [--check] [--diff] [--stdout] [--stdin] [--config <file>] <file.isr|dir>...");
     eprintln!("  isurus doc <file.isr|dir> [--format html|md|json] [--out <path>|--out-dir <dir>] [--title <name>] [--include-private]");
     eprintln!("  isurus bench [--filter <pat>] [--warmup <N>] [--samples <N>] [--json] [--save-baseline <f>] [--compare <f>] <file.isr|dir>...");
@@ -1412,15 +1413,43 @@ fn cmd_dev(args: &[String]) -> i32 {
 }
 
 fn cmd_init(args: &[String]) -> i32 {
-    let dir = args
-        .first()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let mut template = "default".to_string();
+    let mut dir_arg: Option<PathBuf> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        if args[i] == "--template" {
+            if i + 1 >= args.len() {
+                eprintln!("missing value for --template (expected default or backend)");
+                return 2;
+            }
+            template = args[i + 1].clone();
+            i += 2;
+        } else if let Some(val) = args[i].strip_prefix("--template=") {
+            template = val.to_string();
+            i += 1;
+        } else if args[i].starts_with('-') {
+            eprintln!("unknown option: {}", args[i]);
+            return 2;
+        } else if dir_arg.is_none() {
+            dir_arg = Some(PathBuf::from(&args[i]));
+            i += 1;
+        } else {
+            eprintln!("unexpected argument: {}", args[i]);
+            return 2;
+        }
+    }
+    if template != "default" && template != "backend" {
+        eprintln!("unknown template '{}' (expected default or backend)", template);
+        return 2;
+    }
+
+    let dir = dir_arg.unwrap_or_else(|| PathBuf::from("."));
     let name = dir
         .file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && *s != ".")
         .unwrap_or("isurus_app");
+    let mod_name = name.replace('-', "_");
 
     let src_dir = dir.join("src");
     if let Err(e) = fs::create_dir_all(&src_dir) {
@@ -1430,23 +1459,38 @@ fn cmd_init(args: &[String]) -> i32 {
     let manifest_path = dir.join("isurus.toml");
     let entry_path = src_dir.join("main.isr");
     if !manifest_path.exists() {
-        if let Err(e) = fs::write(&manifest_path, manifest::Manifest::default_template(name)) {
+        let tmpl = if template == "backend" {
+            manifest::Manifest::backend_template(name)
+        } else {
+            manifest::Manifest::default_template(name)
+        };
+        if let Err(e) = fs::write(&manifest_path, tmpl) {
             eprintln!("failed to write {}: {}", manifest_path.display(), e);
             return 1;
         }
     }
     if !entry_path.exists() {
-        let starter = format!(
-            "mod {}\n\npub fn main() uses [IO] {{\n  print(\"hello from {}\")\n}}\n",
-            name.replace('-', "_"),
-            name
-        );
+        let starter = if template == "backend" {
+            format!(
+                "mod {}\n\npub fn serve(port: i64) -> res[str, str]\n    uses [Net.Listen]\n{{\n    return http_serve_once(port, \"{{\\\"status\\\":\\\"ok\\\",\\\"service\\\":\\\"{}\\\"}}\")\n}}\n\npub fn main()\n    uses [IO, Net.Listen]\n{{\n    match serve(8080) {{\n        Ok(path) => print(path),\n        Err(e) => print(e),\n    }}\n}}\n",
+                mod_name, name
+            )
+        } else {
+            format!(
+                "mod {}\n\npub fn main() uses [IO] {{\n  print(\"hello from {}\")\n}}\n",
+                mod_name, name
+            )
+        };
         if let Err(e) = fs::write(&entry_path, starter) {
             eprintln!("failed to write {}: {}", entry_path.display(), e);
             return 1;
         }
     }
-    println!("initialized Isurus project at {}", manifest_path.display());
+    println!(
+        "initialized Isurus project ({}) at {}",
+        template,
+        manifest_path.display()
+    );
     0
 }
 
@@ -3599,7 +3643,7 @@ fn main() {
         "update" => {
             exit(cmd_update(&args[2..]));
         }
-        "init" => {
+        "init" | "new" => {
             exit(cmd_init(&args[2..]));
         }
         "keygen" => {
