@@ -545,6 +545,13 @@ isolation, powering `benthica/shoal`.
 
 ---
 
+## Shipped in `v3.4.0` (2026-12-27, PRs #215–#222)
+
+- Cross-OS kernel capability sandbox (`--os-sandbox`, `--os-sandbox-strict`, `--sandbox-ro`, `--sandbox-rw`) across Linux (`seccomp-bpf` + Landlock LSM), macOS (Seatbelt), and Windows (Job Object).
+- Compile-time declarative macros (`macro name!(...) { ... }`, variadic `$($x),*`, cross-module `pub macro`, automatic hygiene).
+- Expanded `#[derive(Default, Hash, Ord)]` for structs and enums (8 built-in derives total).
+- 16 core service packages promoted to `stable` + `cli_args` (`26 stable, 87 experimental`) and `examples/production_service/` + 24h soak harness.
+
 ## Shipped in `v3.3.1` (2026-12-26)
 
 - `[x]` **Safety fix**: atomic reference counts for `str` shared with `let t = spawn f(s)`; `E215` on that form too.

@@ -5,6 +5,14 @@ For the full historical changelog across earlier releases, see [`docs/changelog.
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-27
+
+### Added
+- **Cross-OS kernel capability sandbox** (`runtime/isurus_os_sandbox.h`, `docs/OS_SANDBOX.md`): `--os-sandbox`, `--os-sandbox-strict`, `--sandbox-ro <path>`, and `--sandbox-rw <path>` across Linux (`seccomp-bpf` + Landlock LSM), macOS (Seatbelt), and Windows (Job Object), deriving kernel syscall masks from `fn main() uses [...]` (PRs #215, #217, #218, #219).
+- **Compile-time declarative & cross-module hygienic macros** (`src/macro_expand.rs`, `docs/MACROS.md`): fixed parameters, variadic repetition (`$($x),*`), `pub macro` exports across modules, automatic hygiene, depth guard (`E105_MACRO_DEPTH`), and arity diagnostics (`E105_MACRO_ERROR`) (PRs #218, #221).
+- **Expanded `#[derive(...)]`**: added `Default` (`T_default`), `Hash` (`T_hash`), and `Ord` (`T_cmp`) for structs and enums (PR #217).
+- **Stable service packages & production template**: promoted 16 core service packages to `stable` + added `cli_args` (`26 stable, 87 experimental`) and added `examples/production_service/` + 24h soak harness (PRs #220, #222).
+
 ### Added
 - `crypto_argon2id(password, salt, memory_kib, passes)`: Argon2id (RFC 9106) for passwords (`tests/argon2id.rs`). `crypto_kdf` is not memory-hard and is not meant for them.
 - `examples/backend_api`: a notes API with login, PostgreSQL and concurrent requests, its specification, a conformance test and a load generator. `bench/backend_api` has the same API in Go and Rust.
