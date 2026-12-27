@@ -296,11 +296,11 @@ fn compile_to_bin_with_links(
     }
 
     let mut c_code = codegen_c::emit_c_with_options(&module, &type_info, hardened, debug);
+    if stack_trace && !c_code.contains("#define ISURUS_STACK_TRACE 1") {
+        c_code = format!("#define ISURUS_STACK_TRACE 1\n{c_code}");
+    }
     if !pol_hdr.is_empty() {
         c_code = format!("{}{}", pol_hdr, c_code);
-    }
-    if stack_trace {
-        c_code = format!("#define ISURUS_STACK_TRACE 1\n{c_code}");
     }
     let tmp_c = env::temp_dir().join(format!("isurus_build_{}.c", std::process::id()));
     if let Err(e) = fs::write(&tmp_c, &c_code) {
@@ -337,7 +337,11 @@ fn compile_to_bin_with_links(
         }
     }
 
-    let rt_obj = cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target);
+    let rt_obj = if stack_trace {
+        None
+    } else {
+        cc::ensure_precompiled_rt(include_str!("../runtime/isurus_rt.h"), opt, target)
+    };
     if rt_obj.is_some() {
         let user_code = c_code
             .split("#pragma clang diagnostic push")
@@ -5732,6 +5736,14 @@ fn main() {
                 }
             }
 
+            // The C99 build helper uses human diagnostics. Preserve the run
+            // command's JSON mode for frontend errors on the C99 path too.
+            if parsed.ai_mode {
+                if let Err(diags) = load_and_check_with_policy_ctx(&path, &pol, Some(&load_ctx)) {
+                    print_diags(&diags, true);
+                    exit(1);
+                }
+            }
             let out = cc::exe_path(&env::temp_dir().join(format!("isurus_run_{}", std::process::id())));
             let cli_links = cli_link_options(&parsed);
             let code = compile_to_bin_with_links(&path, &out, &pol, parsed.release, parsed.hardened, parsed.debug, parsed.stack_trace, None, false, None, Some(&load_ctx), &cli_links);

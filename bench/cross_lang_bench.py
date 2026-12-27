@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Cross-language benchmark harness: Isurus vs C99 vs Rust.
+"""Cross-language benchmark harness: Isurus vs configurable peer languages.
 
-Compiles and runs matched workloads (`hello`, `collatz`, `dot2d`, `str_concat`,
-`str_len`), verifies identical stdout across all three languages, measures peak
-RSS per run, and writes both a JSON results file and a concise Markdown report.
+Compiles and runs matched workloads (by default `hello`, `collatz`, `dot2d`,
+`str_concat`, `str_len`), verifies identical stdout across every enabled
+language, measures peak RSS per run, and writes both a JSON results file and a
+concise Markdown report.
+
+Peer languages are configured via LANGUAGE_SPECS below and selected at runtime
+with `--langs` (default: `isurus,c99,rust`). A language is only enabled when its
+sources exist for a workload; missing sources are reported as `N/A` with a
+reason rather than crashing the run.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,20 +35,115 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_WORKLOADS = ["hello", "collatz", "dot2d", "str_concat", "str_len"]
-DEFAULT_ISURUS = str(REPO_ROOT / "target" / "release" / "isurus")
+DEFAULT_ISURUS = str(
+    REPO_ROOT / "target" / "release" / ("isurus.exe" if os.name == "nt" else "isurus")
+)
 DEFAULT_SRC_DIR = REPO_ROOT / "bench" / "workloads"
 DEFAULT_OUT_DIR = REPO_ROOT / "bench" / "out"
+
+
+@dataclass(frozen=True)
+class LanguageSpec:
+    """Declarative recipe for compiling and labelling one benchmark language."""
+
+    ext: str
+    compiler_arg: str  # CLI attribute for the compiler binary, e.g. "go"
+    default_compiler: str
+    version_flag: str
+    compile_args: Any  # callable(args, opt) -> list[str]
+    binary_suffix: str = ""
+    compile_order: str = "flags_src_out"  # or "flags_out_src" (go build)
+
+    def compile_cmd(self, args: argparse.Namespace, opt: str, src: Path, out_bin: Path) -> list[str]:
+        compiler = getattr(args, self.compiler_arg)
+        extra = self.compile_args(args, opt) if callable(self.compile_args) else self.compile_args[opt]
+        if self.compile_order == "flags_out_src":
+            return [compiler, *extra, str(out_bin), str(src)]
+        return [compiler, *extra, str(src), "-o", str(out_bin)]
+
+    def binary_name(self, workload: str) -> str:
+        name = f"{workload}_{self.binary_suffix}"
+        return f"{name}.exe" if os.name == "nt" else name
+
+
+def _isurus_compile_args(args: argparse.Namespace, opt: str) -> list[str]:
+    flags = OPT_PROFILES[opt]["isurus"]
+    return ["build", *flags, "--no-manifest", "--no-cache"]
+
+
+def _go_compile_args(_args: argparse.Namespace, opt: str) -> list[str]:
+    # Go uses `go build [flags] -o <bin> <src>`.
+    return ["build", *OPT_PROFILES[opt].get("go", []), "-o"]
+
+
+def _rust_compile_args(_args: argparse.Namespace, opt: str) -> list[str]:
+    return OPT_PROFILES[opt]["rust"]
+
+
+def _cxx_compile_args(_args: argparse.Namespace, opt: str) -> list[str]:
+    return ["-std=c++17", *OPT_PROFILES[opt].get("cxx", []), "-Wall", "-Wextra"]
+
+
+LANGUAGE_SPECS: dict[str, LanguageSpec] = {
+    "isurus": LanguageSpec(
+        ext="isr",
+        compiler_arg="isurus",
+        default_compiler=DEFAULT_ISURUS,
+        version_flag="--version",
+        compile_args=_isurus_compile_args,
+        binary_suffix="isurus",
+    ),
+    "c99": LanguageSpec(
+        ext="c",
+        compiler_arg="cc",
+        default_compiler="cc",
+        version_flag="--version",
+        compile_args=lambda _a, opt: ["-std=c99", *OPT_PROFILES[opt]["c99"], "-Wall", "-Wextra"],
+        binary_suffix="c99",
+    ),
+    "rust": LanguageSpec(
+        ext="rs",
+        compiler_arg="rustc",
+        default_compiler="rustc",
+        version_flag="--version",
+        compile_args=_rust_compile_args,
+        binary_suffix="rust",
+    ),
+    "go": LanguageSpec(
+        ext="go",
+        compiler_arg="go",
+        default_compiler="go",
+        version_flag="version",
+        compile_args=_go_compile_args,
+        binary_suffix="go",
+        compile_order="flags_out_src",
+    ),
+    "cxx": LanguageSpec(
+        ext="cpp",
+        compiler_arg="cxx",
+        default_compiler="c++",
+        version_flag="--version",
+        compile_args=_cxx_compile_args,
+        binary_suffix="cxx",
+    ),
+}
+
+DEFAULT_LANGS = ["isurus", "c99", "rust"]
 
 OPT_PROFILES: dict[str, dict[str, list[str]]] = {
     "O2": {
         "isurus": [],
         "c99": ["-O2"],
         "rust": ["-C", "opt-level=2"],
+        "go": ["-gcflags=all=-l"],
+        "cxx": ["-O2"],
     },
     "O3": {
         "isurus": ["--release"],
         "c99": ["-O3", "-DNDEBUG"],
         "rust": ["-C", "opt-level=3"],
+        "go": ["-gcflags=all=-l"],
+        "cxx": ["-O3", "-DNDEBUG"],
     },
 }
 
@@ -147,6 +249,12 @@ def bench_language(
     timeout_s: int,
 ) -> dict[str, Any]:
     ok, compile_ms, compile_err = compile_workload(compile_cmd, work_dir)
+    if ok and not out_bin.is_file():
+        ok = False
+        compile_err = (
+            f"compiler exited 0 but did not produce {out_bin}; "
+            "check that the C/C++ compiler supports GCC-style -o (e.g. clang or MinGW on Windows)"
+        )
     if not ok:
         return {
             "lang": lang,
@@ -237,64 +345,74 @@ def format_isurus_label(version_line: str) -> str:
     return "Isurus"
 
 
-def render_markdown(data: dict[str, Any]) -> str:
-    meta = data["meta"]
+def compile_flags_str(lang: str, meta: dict[str, Any]) -> str:
+    """Human-readable compile flags for the Markdown report."""
     opt = meta.get("opt", "O2")
     opt_flags = meta.get("opt_flags", OPT_PROFILES[opt])
-    isurus_flag_str = " ".join(["build", *opt_flags["isurus"], "--no-manifest", "--no-cache"])
-    c99_flag_str = " ".join([meta["compilers"]["c99"], "-std=c99", *opt_flags["c99"], "-Wall", "-Wextra"])
-    rust_flag_str = " ".join([meta["compilers"]["rust"], *opt_flags["rust"]])
-    isurus_label = format_isurus_label(meta["versions"].get("isurus", ""))
+    if lang == "isurus":
+        return "isurus build " + " ".join(["build", *opt_flags["isurus"], "--no-manifest", "--no-cache"])
+    if lang == "c99":
+        return " ".join([meta["compilers"]["c99"], "-std=c99", *opt_flags["c99"], "-Wall", "-Wextra"])
+    if lang == "cxx":
+        return " ".join([meta["compilers"]["cxx"], "-std=c++17", *opt_flags["cxx"], "-Wall", "-Wextra"])
+    if lang == "rust":
+        return " ".join([meta["compilers"]["rust"], *opt_flags["rust"]])
+    if lang == "go":
+        return " ".join(["go", "build", *opt_flags["go"]])
+    return meta["compilers"][lang]
+
+
+def render_markdown(data: dict[str, Any]) -> str:
+    meta = data["meta"]
+    langs: list[str] = meta["langs"]
+    opt = meta.get("opt", "O2")
+    isurus_label = format_isurus_label(meta["versions"].get("isurus", "")) if "isurus" in langs else "Isurus"
+
     lines: list[str] = [
-        f"# Cross-Language Benchmark: {isurus_label} vs C99 vs Rust ({opt})",
+        f"# Cross-Language Benchmark: {isurus_label} vs {' vs '.join(l.upper() if l != 'c99' else 'C99' for l in langs if l != 'isurus')} ({opt})",
         "",
         f"- **Date (UTC):** {meta['timestamp_utc']}",
         f"- **Host:** {meta['platform']} | CPU: {meta['cpu_model']} ({meta['cpu_count']} logical cores)",
         f"- **Config:** opt=`{opt}`, {meta['warmup']} warmup + {meta['runs']} timed runs per workload",
-        f"- **Isurus:** `{meta['versions']['isurus']}` (`{meta['compilers']['isurus']} {isurus_flag_str}`)",
-        f"- **C99:** `{meta['versions']['c99']}` (`{c99_flag_str}`)",
-        f"- **Rust:** `{meta['versions']['rust']}` (`{rust_flag_str}`)",
+        f"- **Languages:** {', '.join(langs)}",
         f"- **All Outputs Verified Identical:** {'PASS' if data['all_outputs_match'] else 'FAIL'}",
         "",
+    ]
+    for lang in langs:
+        lines.append(f"- **{lang}:** `{meta['versions'][lang]}` (`{compile_flags_str(lang, meta)}`)")
+    lines.append("")
+
+    runtime_cols = [f"{l.upper() if l != 'c99' else 'C99'} (ms)" for l in langs]
+    ratio_cols = [f"Isurus / {l.upper() if l != 'c99' else 'C99'}" for l in langs if l != "isurus"]
+    lines.extend([
         "## Runtime Comparison (Median Wall-Clock, ms)",
         "",
-        f"| Workload | Output | Match | {isurus_label} (ms) | C99 `-{opt}` (ms) | Rust `-{opt}` (ms) | Isurus / C99 | Isurus / Rust |",
-        "| --- | --- | :---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
+        "| Workload | Output | Match | " + " | ".join(runtime_cols + ratio_cols) + " |",
+        "| --- | --- | :---: | " + " | ".join(["---:"] * (len(runtime_cols) + len(ratio_cols))) + " |",
+    ])
     for w in data["workloads"]:
-        langs = w["languages"]
-        i_ms = langs["isurus"].get("median_ms")
-        c_ms = langs["c99"].get("median_ms")
-        r_ms = langs["rust"].get("median_ms")
+        w_langs = w["languages"]
         out_str = str(w["expected_output"]) if w["outputs_match"] else "MISMATCH"
         match_str = "PASS" if w["outputs_match"] else "FAIL"
-        lines.append(
-            f"| `{w['name']}` | `{out_str}` | {match_str} "
-            f"| {fmt_ms(i_ms)} | {fmt_ms(c_ms)} | {fmt_ms(r_ms)} "
-            f"| {fmt_ratio(w['ratios']['isurus_vs_c99'])} | {fmt_ratio(w['ratios']['isurus_vs_rust'])} |"
-        )
+        cells = [fmt_ms(w_langs[l].get("median_ms")) for l in langs]
+        cells += [fmt_ratio(w["ratios"].get(f"isurus_vs_{l}")) for l in langs if l != "isurus"]
+        lines.append(f"| `{w['name']}` | `{out_str}` | {match_str} | " + " | ".join(cells) + " |")
 
     lines.extend([
         "",
         "## Peak Memory (RSS), Compile Time & Binary Size",
         "",
-        "| Workload | Isurus RSS | C99 RSS | Rust RSS | Isurus compile (ms) | C99 compile (ms) | Rust compile (ms) | Isurus size | C99 size | Rust size |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Workload | " + " | ".join([f"{l} RSS" for l in langs]) + " | "
+        + " | ".join([f"{l} compile (ms)" for l in langs]) + " | "
+        + " | ".join([f"{l} size" for l in langs]) + " |",
+        "| --- | " + " | ".join(["---:"] * (3 * len(langs))) + " |",
     ])
     for w in data["workloads"]:
-        langs = w["languages"]
-        lines.append(
-            f"| `{w['name']}` "
-            f"| {fmt_rss_kib(langs['isurus'].get('peak_rss_kib'))} "
-            f"| {fmt_rss_kib(langs['c99'].get('peak_rss_kib'))} "
-            f"| {fmt_rss_kib(langs['rust'].get('peak_rss_kib'))} "
-            f"| {fmt_ms(langs['isurus'].get('compile_ms'))} "
-            f"| {fmt_ms(langs['c99'].get('compile_ms'))} "
-            f"| {fmt_ms(langs['rust'].get('compile_ms'))} "
-            f"| {fmt_kb(langs['isurus'].get('binary_bytes'))} "
-            f"| {fmt_kb(langs['c99'].get('binary_bytes'))} "
-            f"| {fmt_kb(langs['rust'].get('binary_bytes'))} |"
-        )
+        w_langs = w["languages"]
+        cells = [fmt_rss_kib(w_langs[l].get("peak_rss_kib")) for l in langs]
+        cells += [fmt_ms(w_langs[l].get("compile_ms")) for l in langs]
+        cells += [fmt_kb(w_langs[l].get("binary_bytes")) for l in langs]
+        lines.append(f"| `{w['name']}` | " + " | ".join(cells) + " |")
 
     lines.extend([
         "",
@@ -304,7 +422,7 @@ def render_markdown(data: dict[str, Any]) -> str:
         "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ])
     for w in data["workloads"]:
-        for lang in ("isurus", "c99", "rust"):
+        for lang in langs:
             d = w["languages"][lang]
             lines.append(
                 f"| `{w['name']}` | `{lang}` "
@@ -313,25 +431,38 @@ def render_markdown(data: dict[str, Any]) -> str:
                 f"| {fmt_ms(d.get('stdev_ms'))} |"
             )
 
-    lines.extend([
+    notes = [
         "",
         "## Notes",
         "",
-        f"- Workload sources are loaded from `{meta['src_dir']}` (`<name>.isr`, `<name>.c`, `<name>.rs`).",
+        f"- Workload sources are loaded from `{meta['src_dir']}` (`<name>.<ext>` for each enabled language).",
         "- `str_len` constructs two heap strings (4096 bytes and 2048 bytes via repeated doubling) and sums `str_len`/`strlen`/`.len()` over 500,000 alternating iterations.",
         "- Timings are end-to-end process wall-clock times (`perf_counter_ns`), which include process startup for tiny workloads (`hello`).",
-        "- Peak RSS is collected per child process via `os.wait4` (`ru_maxrss`, reported in KiB).",
-        "- Isurus compiles use `--no-manifest --no-cache` so compile times reflect clean builds; `--opt O3` passes `--release` (`-O3 -DNDEBUG`) to Isurus, `-O3 -DNDEBUG` to C99, and `-C opt-level=3` to Rust.",
-        "",
-    ])
+        "- Peak RSS is collected per child process via `os.wait4` (`ru_maxrss`, reported in KiB) on POSIX; on Windows it is reported as `n/a`.",
+        "- Isurus compiles use `--no-manifest --no-cache` so compile times reflect clean builds; `--opt O3` passes `--release` to Isurus, `-O3 -DNDEBUG` to C99, `-C opt-level=3` to Rust.",
+    ]
+    if any("N/A" in w.get("skipped", {}) or any("compile_error" in w["languages"][l] for l in langs)
+           for w in data["workloads"]):
+        notes.append("- `N/A` marks a language whose source or toolchain was unavailable in this run; see the JSON for reasons.")
+    lines.extend(notes)
+    lines.append("")
     return "\n".join(lines)
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Benchmark Isurus vs C99 vs Rust.")
+    parser = argparse.ArgumentParser(description="Benchmark Isurus vs configurable peer languages.")
     parser.add_argument("--isurus", default=DEFAULT_ISURUS, help="Path to isurus compiler binary")
     parser.add_argument("--cc", default="cc", help="C99 compiler command")
+    parser.add_argument("--cxx", default="c++", help="C++ compiler command")
     parser.add_argument("--rustc", default="rustc", help="Rust compiler command")
+    parser.add_argument("--go", default="go", help="Go toolchain command")
+    parser.add_argument(
+        "--langs",
+        nargs="+",
+        default=DEFAULT_LANGS,
+        choices=sorted(LANGUAGE_SPECS.keys()),
+        help="Languages to benchmark (default: isurus c99 rust)",
+    )
     parser.add_argument("--opt", choices=["O2", "O3"], default="O2", help="Optimization profile (O2 or O3/release)")
     parser.add_argument("--src-dir", default=str(DEFAULT_SRC_DIR), help="Directory with workload sources")
     parser.add_argument("--bin-dir", default=str(DEFAULT_OUT_DIR / "bin"), help="Directory for compiled binaries")
@@ -346,10 +477,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    isurus_path = Path(args.isurus)
+    langs = list(dict.fromkeys(args.langs))  # preserve order, deduplicate
     src_dir = Path(args.src_dir)
-    if not isurus_path.is_file():
-        print(f"error: isurus binary not found: {isurus_path}", file=sys.stderr)
+    if "isurus" in langs and not Path(args.isurus).is_file():
+        print(f"error: isurus binary not found: {args.isurus}", file=sys.stderr)
         return 1
     if not src_dir.is_dir():
         print(f"error: workload source directory not found: {src_dir}", file=sys.stderr)
@@ -363,6 +494,11 @@ def main() -> int:
     md_path.parent.mkdir(parents=True, exist_ok=True)
 
     opt_flags = OPT_PROFILES[args.opt]
+    compilers = {l: getattr(args, LANGUAGE_SPECS[l].compiler_arg) for l in langs}
+    versions = {
+        l: get_cmd_first_line([compilers[l], LANGUAGE_SPECS[l].version_flag])
+        for l in langs
+    }
 
     meta = {
         "timestamp_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -371,20 +507,13 @@ def main() -> int:
         "cpu_count": os.cpu_count(),
         "opt": args.opt,
         "opt_flags": opt_flags,
+        "langs": langs,
         "src_dir": str(src_dir),
         "warmup": args.warmup,
         "runs": args.runs,
         "timeout_s": args.timeout,
-        "compilers": {
-            "isurus": args.isurus,
-            "c99": args.cc,
-            "rust": args.rustc,
-        },
-        "versions": {
-            "isurus": get_cmd_first_line([args.isurus, "--version"]),
-            "c99": get_cmd_first_line([args.cc, "--version"]),
-            "rust": get_cmd_first_line([args.rustc, "--version"]),
-        },
+        "compilers": compilers,
+        "versions": versions,
     }
 
     workload_results: list[dict[str, Any]] = []
@@ -393,48 +522,23 @@ def main() -> int:
 
     for name in args.workloads:
         print(f"=== Benchmarking: {name} ({args.opt}) ===", flush=True)
-        isr_src = src_dir / f"{name}.isr"
-        c_src = src_dir / f"{name}.c"
-        rs_src = src_dir / f"{name}.rs"
+        languages: dict[str, dict[str, Any]] = {}
+        skipped: dict[str, str] = {}
 
-        isr_bin = bin_dir / f"{name}_isurus"
-        c_bin = bin_dir / f"{name}_c99"
-        rs_bin = bin_dir / f"{name}_rust"
+        for lang in langs:
+            spec = LANGUAGE_SPECS[lang]
+            src = src_dir / f"{name}.{spec.ext}"
+            out_bin = bin_dir / spec.binary_name(name)
+            if not src.is_file():
+                skipped[lang] = f"source not found: {src}"
+                continue
+            compile_cmd = spec.compile_cmd(args, args.opt, src, out_bin)
+            languages[lang] = bench_language(
+                lang, src, out_bin, compile_cmd, bin_dir,
+                args.warmup, args.runs, args.timeout,
+            )
 
-        langs = {
-            "isurus": bench_language(
-                "isurus",
-                isr_src,
-                isr_bin,
-                [args.isurus, "build", *opt_flags["isurus"], "--no-manifest", "--no-cache", str(isr_src), "-o", str(isr_bin)],
-                bin_dir,
-                args.warmup,
-                args.runs,
-                args.timeout,
-            ),
-            "c99": bench_language(
-                "c99",
-                c_src,
-                c_bin,
-                [args.cc, "-std=c99", *opt_flags["c99"], "-Wall", "-Wextra", str(c_src), "-o", str(c_bin)],
-                bin_dir,
-                args.warmup,
-                args.runs,
-                args.timeout,
-            ),
-            "rust": bench_language(
-                "rust",
-                rs_src,
-                rs_bin,
-                [args.rustc, *opt_flags["rust"], str(rs_src), "-o", str(rs_bin)],
-                bin_dir,
-                args.warmup,
-                args.runs,
-                args.timeout,
-            ),
-        }
-
-        for lang, res in langs.items():
+        for lang, res in languages.items():
             if not res.get("compile_ok") or not res.get("run_ok"):
                 all_ok = False
             print(
@@ -443,27 +547,35 @@ def main() -> int:
                 f"rss={fmt_rss_kib(res.get('peak_rss_kib')):>10s} | out={res.get('stdout')!r}",
                 flush=True,
             )
+        for lang, reason in skipped.items():
+            print(f"  {lang:6s} | N/A ({reason})", flush=True)
 
-        stdouts = {langs[l].get("stdout") for l in ("isurus", "c99", "rust") if langs[l].get("run_ok")}
-        outputs_match = all(langs[l].get("run_ok") for l in ("isurus", "c99", "rust")) and len(stdouts) == 1
+        runnable = [l for l in langs if languages.get(l, {}).get("run_ok")]
+        stdouts = {languages[l]["stdout"] for l in runnable}
+        outputs_match = len(runnable) == len(langs) and len(stdouts) == 1
         if not outputs_match:
             all_outputs_match = False
-            print(f"  [MISMATCH] {name}: outputs={ {l: langs[l].get('stdout') for l in ('isurus', 'c99', 'rust')} }", flush=True)
+            print(f"  [MISMATCH/INCOMPLETE] {name}: outputs={ {l: languages.get(l, {}).get('stdout', 'N/A') for l in langs} }", flush=True)
 
-        i_med = langs["isurus"].get("median_ms")
-        c_med = langs["c99"].get("median_ms")
-        r_med = langs["rust"].get("median_ms")
+        i_med = languages.get("isurus", {}).get("median_ms")
+        ratios: dict[str, float | None] = {}
+        for lang in langs:
+            if lang != "isurus":
+                ratios[f"isurus_vs_{lang}"] = ratio_or_none(i_med, languages.get(lang, {}).get("median_ms"))
+        for lang in langs:
+            if lang != "isurus":
+                ratios[f"{lang}_vs_c99"] = ratio_or_none(
+                    languages.get(lang, {}).get("median_ms"),
+                    languages.get("c99", {}).get("median_ms"),
+                )
 
         workload_results.append({
             "name": name,
             "outputs_match": outputs_match,
             "expected_output": next(iter(stdouts)) if outputs_match else None,
-            "ratios": {
-                "isurus_vs_c99": ratio_or_none(i_med, c_med),
-                "isurus_vs_rust": ratio_or_none(i_med, r_med),
-                "rust_vs_c99": ratio_or_none(r_med, c_med),
-            },
-            "languages": langs,
+            "skipped": skipped,
+            "ratios": ratios,
+            "languages": languages,
         })
 
     payload: dict[str, Any] = {

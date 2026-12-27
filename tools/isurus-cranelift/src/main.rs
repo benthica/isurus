@@ -114,6 +114,10 @@ fn main() -> ExitCode {
             match jit_run_module(&module, &cli.entry) {
                 Ok(_val) => return ExitCode::SUCCESS,
                 Err(JitError::Unsupported(reason)) => {
+                    if env::var("ISURUS_JIT_VERIFY").as_deref() == Ok("strict") {
+                        eprintln!("isurus-cranelift: native JIT unavailable ({reason})");
+                        return ExitCode::from(UNSUPPORTED_EXIT_CODE as u8);
+                    }
                     eprintln!("isurus-cranelift: jit fallback to eval ({reason})");
                 }
                 Err(JitError::Compile(reason)) => {
@@ -121,6 +125,9 @@ fn main() -> ExitCode {
                     return ExitCode::from(UNSUPPORTED_EXIT_CODE as u8);
                 }
             }
+        }
+        if env::var_os("ISURUS_JIT_VERIFY").is_some() {
+            eprintln!("isurus-cranelift: executing YDIR evaluator");
         }
         match run_module(&module, &cli.entry) {
             Ok(_val) => ExitCode::SUCCESS,
