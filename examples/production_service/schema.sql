@@ -11,3 +11,10 @@ CREATE TABLE IF NOT EXISTS prod_tasks (
 
 CREATE INDEX IF NOT EXISTS idx_prod_tasks_priority_id
     ON prod_tasks (priority ASC, id ASC);
+
+-- Aggressive autovacuum tuning for 24h-72h high-churn soak workloads
+ALTER TABLE prod_tasks SET (
+    autovacuum_vacuum_scale_factor = 0.01,
+    autovacuum_vacuum_threshold = 500,
+    autovacuum_analyze_scale_factor = 0.01
+);
